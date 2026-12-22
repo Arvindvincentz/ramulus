@@ -3,9 +3,7 @@
 // live OSC 0/2 title + OSC 7 cwd tracking, named reusable sessions, ownership metadata,
 // atomic restart, signal delivery, exited-session reaping, and Host lifecycle event hooks.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
 import type {
   DoctorCheckItem,
   RuntimeSessionLifecycle,
@@ -26,11 +24,11 @@ import {
 import type { IPty } from "node-pty";
 import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { newId } from "../util/ids.ts";
+import { ensureSpawnHelper } from "../util/pty-spawn.ts";
 import { PtyHolderClient, type PtyHolderEvent } from "./pty-holder-client.ts";
 
 export { EXITED_TERMINAL_TTL_MS, TerminalScrollback, trimScrollback };
 
-const require = createRequire(import.meta.url);
 const MAX_TERMINALS = 32;
 const OSC_TAIL_LIMIT = 512;
 const METADATA_DEBOUNCE_MS = 200;
@@ -189,23 +187,6 @@ interface Term {
   disposePty: (() => void) | null;
 }
 
-/**
- * node-pty 1.1.0's macOS prebuild ships `spawn-helper` without the executable bit, which makes
- * every spawn fail with "posix_spawnp failed". Restore the bit once before the first spawn.
- */
-function ensureSpawnHelper() {
-  const root = dirname(require.resolve("node-pty/package.json"));
-  for (const arch of ["darwin-arm64", "darwin-x64"]) {
-    const helper = join(root, "prebuilds", arch, "spawn-helper");
-    if (!existsSync(helper)) continue;
-    try {
-      accessSync(helper, constants.X_OK);
-    } catch {
-      chmodSync(helper, 0o755);
-    }
-  }
-}
-
 function normalizeName(raw: string | null | undefined): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -232,7 +213,6 @@ export class Terminals {
   private holderInitPromise: Promise<PtyHolderStatus> | null = null;
   private holderFallbackReason: string | null = null;
   private adoptedCount = 0;
-  private helperChecked = false;
   private closed = false;
 
   constructor(options: TerminalsOptions = {}) {
@@ -641,10 +621,7 @@ export class Terminals {
   ): Promise<void> {
     const { spawn } = (await import("node-pty")) as typeof import("node-pty");
     if (this.closed) throw new TerminalUnavailableError("Host is shutting down");
-    if (!this.helperChecked) {
-      ensureSpawnHelper();
-      this.helperChecked = true;
-    }
+    ensureSpawnHelper();
     const shell = terminalShell(process.env, process.platform);
     const pty = spawn(shell, terminalShellArgs(process.env, process.platform), {
       name: "xterm-256color",

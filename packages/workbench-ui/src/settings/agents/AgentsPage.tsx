@@ -128,7 +128,7 @@ export function AgentsPage({
 }: {
   hostKey?: string;
   setHostKey?: (key: string) => void;
-  onNavigateAccounts?: () => void;
+  onNavigateAccounts?: (section?: string) => void;
 } = {}) {
   const api = useShell();
   const t = useT();
@@ -420,6 +420,7 @@ export function AgentsPage({
       executor: e,
       hostKey: effectiveKey,
       remoteHost: !local,
+      onDonePrimary: () => openChatWith(e),
     });
   };
 
@@ -887,6 +888,7 @@ export function AgentsPage({
         ([a], [b]) => Number(b.toLowerCase() === current) - Number(a.toLowerCase() === current),
       );
     })();
+    const profiles = hostState.agentProfiles?.filter((p) => p.executor === rawId) ?? [];
     const authedProviders = new Set((e.auth?.accounts ?? []).map((a) => a.provider.toLowerCase()));
 
     const isSheetWorking = Boolean(
@@ -1079,6 +1081,28 @@ export function AgentsPage({
                     ) : null}
                   </div>
                 </div>
+                {onNavigateAccounts &&
+                e.auth?.supportsIsolatedProfiles !== false &&
+                e.manifest?.supportsIsolatedProfiles !== false &&
+                (profiles.length > 0 || (canAuth && targetClient.profiles)) ? (
+                  <button
+                    type="button"
+                    className="set-row hit"
+                    onClick={() => {
+                      closeSheet();
+                      onNavigateAccounts("accounts.profilesSection");
+                    }}
+                  >
+                    <Icon name="shield" cls="sm" />
+                    <span className="rt">
+                      <b>{t("accounts.profilesSection")}</b>
+                      <span className="set-sub">
+                        {profiles.length ? profiles.map((p) => p.name).join(" · ") : t("accounts.profilesSubtitle")}
+                      </span>
+                    </span>
+                    <Icon name="chev" cls="sm" />
+                  </button>
+                ) : null}
               </div>
             ) : status?.availableStrategies.length && canSoftware ? (
               <div className="set-group">
@@ -1375,28 +1399,6 @@ export function AgentsPage({
                         </button>
                       </div>
                     </>
-                  ) : null}
-
-                  {e.auth?.supportsIsolatedProfiles !== false && e.manifest?.tier !== "custom" ? (
-                    <div className="set-row">
-                      <div className="rt">
-                        <b>{t("accounts.profilesSection")}</b>
-                        <span className="set-sub">{t("accounts.profilesSubtitle")}</span>
-                      </div>
-                      {onNavigateAccounts ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          onClick={() => {
-                            closeSheet();
-                            onNavigateAccounts();
-                          }}
-                        >
-                          {t("accounts.title")}
-                          <Icon name="arrowR" cls="xs" />
-                        </button>
-                      ) : null}
-                    </div>
                   ) : null}
                 </Disclosure>
               </div>
@@ -1769,7 +1771,7 @@ export function AgentsPage({
       {/* Quick Navigation Footer */}
       <div className="set-quick-links">
         {onNavigateAccounts ? (
-          <button type="button" className="set-quick-link" onClick={onNavigateAccounts}>
+          <button type="button" className="set-quick-link" onClick={() => onNavigateAccounts()}>
             <span>{t("accounts.title")}</span>
             <Icon name="arrowR" cls="xs" />
           </button>

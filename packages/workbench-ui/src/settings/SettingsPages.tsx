@@ -140,7 +140,11 @@ export function SettingsPage({
       return <KeysPage />;
     case "agents":
       return (
-        <AgentsPage hostKey={hostKey} setHostKey={setHostKey} onNavigateAccounts={() => onNavigate("providers")} />
+        <AgentsPage
+          hostKey={hostKey}
+          setHostKey={setHostKey}
+          onNavigateAccounts={(section) => onNavigate("providers", section)}
+        />
       );
     case "providers":
       return (

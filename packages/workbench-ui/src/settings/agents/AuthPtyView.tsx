@@ -16,6 +16,7 @@ import { useKeyboardValue } from "../../shell/keyboard.ts";
 import { resolveTerminalFontStack } from "../../state/typography.ts";
 import { formDialog } from "../../ui/form-dialog.tsx";
 import { attemptChunkRecovery } from "../../ui/lazy-chunk.tsx";
+import { useDelayedPending } from "../../ui/use-delayed-pending.ts";
 import { buildTerminalTheme, TERMINAL_FONT_FAMILY } from "../../workbench/model/terminal.ts";
 import { TerminalAccessoryBar } from "../../workbench/TerminalAccessoryBar.tsx";
 
@@ -49,10 +50,8 @@ export function AuthPtyView({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [relayUrl, setRelayUrl] = useState("");
-  const [relayBusy, setRelayBusy] = useState(false);
-  const [relayNote, setRelayNote] = useState<string | null>(null);
-  const [relayErr, setRelayErr] = useState<string | null>(null);
+  const [starting, setStarting] = useState(true);
+  const showLoading = useDelayedPending(starting);
   const [ptyError, setPtyError] = useState<string | null>(null);
   const [reconnectSeq, setReconnectSeq] = useState(0);
   const onSessionUpdateRef = useRef(onSessionUpdate);
@@ -81,6 +80,7 @@ export function AuthPtyView({
     let disposed = false;
     let cleanupTerm: (() => void) | null = null;
     setPtyError(null);
+    setStarting(true);
 
     void (async () => {
       let XTerm: typeof import("@xterm/xterm").Terminal;
@@ -90,10 +90,10 @@ export function AuthPtyView({
         XTerm = Terminal;
         XFitAddon = FitAddon;
       } catch (err) {
+        if (disposed || ctrl.signal.aborted) return;
+        setStarting(false);
         void attemptChunkRecovery(err, "blocking");
-        if (!disposed && !ctrl.signal.aborted) {
-          setPtyError(formatUserError(err, tRef.current));
-        }
+        setPtyError(formatUserError(err, tRef.current));
         return;
       }
       if (disposed || ctrl.signal.aborted) return;
@@ -110,6 +110,7 @@ export function AuthPtyView({
       const fit = new XFitAddon();
       term.loadAddon(fit);
       term.open(container);
+      setStarting(false);
       termRef.current = term;
       fitRef.current = fit;
       fit.fit();
@@ -159,8 +160,10 @@ export function AuthPtyView({
             term.write(ev.data);
           } else if (ev.type === "auth.state") {
             onSessionUpdateRef.current(ev.session);
+            if (["succeeded", "failed", "cancelled", "expired"].includes(ev.session.state)) return;
           }
         }
+        if (!ctrl.signal.aborted && !disposed) setPtyError(tRef.current("term.disconnected"));
       } catch (err) {
         if (!ctrl.signal.aborted && !disposed) {
           setPtyError(formatUserError(err, tRef.current));
@@ -232,27 +235,6 @@ export function AuthPtyView({
     else api.overlays.toast(code, { kind: "info" });
   };
 
-  const submitRelay = async () => {
-    const trimmed = relayUrl.trim();
-    if (!trimmed || relayBusy) return;
-    setRelayBusy(true);
-    setRelayErr(null);
-    setRelayNote(null);
-    try {
-      const res = await authClient.callbackRelay(session.id, trimmed);
-      if (res.ok) {
-        setRelayNote(t("auth.relaySuccess"));
-        setRelayUrl("");
-      } else {
-        setRelayErr(`Host returned HTTP ${res.status}`);
-      }
-    } catch (err) {
-      setRelayErr(formatUserError(err, t));
-    } finally {
-      setRelayBusy(false);
-    }
-  };
-
   return (
     <div
       className="auth-pty-wrap"
@@ -316,8 +298,14 @@ export function AuthPtyView({
         </div>
         <div className="auth-pty-body">
           <div ref={hostRef} className="auth-pty-shell" role="application" aria-label={t("auth.ptyHint")} />
+          {showLoading ? (
+            <div className="auth-pty-status" role="status">
+              <span className="spin" aria-hidden="true" />
+              {t("auth.starting")}
+            </div>
+          ) : null}
           {ptyError ? (
-            <div className="auth-relay-box" role="status">
+            <div className="auth-pty-status" role="alert">
               <p>{ptyError}</p>
               <button type="button" className="btn xs" onClick={() => setReconnectSeq((n) => n + 1)}>
                 <Icon name="reload" cls="xs" />
@@ -341,35 +329,74 @@ export function AuthPtyView({
         />
       ) : null}
 
-      {showRelay ? (
-        <div className="auth-relay-box">
-          <b>{t("auth.relayTitle")}</b>
-          <p>{t("auth.relayDesc")}</p>
-          <div className="auth-relay-row">
-            <input
-              className="input mono"
-              value={relayUrl}
-              placeholder={t("auth.relayPlaceholder")}
-              onChange={(e) => setRelayUrl(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn sm primary"
-              disabled={!relayUrl.trim() || relayBusy}
-              onClick={() => void submitRelay()}
-            >
-              {t("auth.relaySubmit")}
-            </button>
-          </div>
-          {relayNote ? <small className="set-save">{relayNote}</small> : null}
-          {relayErr ? (
-            <div className="notice err" role="alert">
-              <Icon name="info" cls="sm" />
-              <span>{relayErr}</span>
-            </div>
-          ) : null}
+      {showRelay ? <AuthCallbackRelay key={session.id} authClient={authClient} sessionId={session.id} /> : null}
+    </div>
+  );
+}
+
+export function AuthCallbackRelay({ authClient, sessionId }: { authClient: AgentAuthClient; sessionId: string }) {
+  const t = useT();
+  const [relayUrl, setRelayUrl] = useState("");
+  const [relayBusy, setRelayBusy] = useState(false);
+  const [relayNote, setRelayNote] = useState<string | null>(null);
+  const [relayErr, setRelayErr] = useState<string | null>(null);
+  const submitRelay = async () => {
+    const trimmed = relayUrl.trim();
+    if (!trimmed || relayBusy) return;
+    setRelayBusy(true);
+    setRelayErr(null);
+    setRelayNote(null);
+    try {
+      const res = await authClient.callbackRelay(sessionId, trimmed);
+      if (res.ok) {
+        setRelayNote(t("auth.relaySuccess"));
+        setRelayUrl("");
+      } else {
+        setRelayErr(`${t("auth.incompleteRetry")} (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      setRelayErr(formatUserError(err, t));
+    } finally {
+      setRelayBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="auth-relay-box"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submitRelay();
+      }}
+    >
+      <b>{t("auth.relayTitle")}</b>
+      <p>{t("auth.relayDesc")}</p>
+      <div className="auth-relay-row">
+        <input
+          className="input mono"
+          aria-label={t("auth.relayTitle")}
+          autoComplete="off"
+          disabled={relayBusy}
+          value={relayUrl}
+          placeholder={t("auth.relayPlaceholder")}
+          onChange={(e) => {
+            setRelayUrl(e.target.value);
+            setRelayErr(null);
+            setRelayNote(null);
+          }}
+        />
+        <button type="submit" className="btn sm primary" disabled={!relayUrl.trim() || relayBusy}>
+          {relayBusy ? <span className="spin" aria-hidden="true" /> : null}
+          {t("auth.relaySubmit")}
+        </button>
+      </div>
+      {relayNote ? <small className="set-save">{relayNote}</small> : null}
+      {relayErr ? (
+        <div className="notice err" role="alert">
+          <Icon name="info" cls="sm" />
+          <span>{relayErr}</span>
         </div>
       ) : null}
-    </div>
+    </form>
   );
 }

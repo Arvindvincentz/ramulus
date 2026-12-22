@@ -69,6 +69,39 @@ const ramulus: ExecutorInfo = {
 };
 
 describe("composer capability gating", () => {
+  it("uses a verified isolated login when the native account is signed out", () => {
+    const exec = { ...codex, readiness: { ...codex.readiness, status: "needs-login" as const } };
+    const profile = {
+      executor: "codex",
+      lastAccountSummary: {
+        id: "p",
+        provider: "openai",
+        authKind: "subscription_oauth",
+        source: "isolated_profile",
+        status: "active",
+        email: null,
+        displayName: null,
+        orgOrWorkspace: null,
+        plan: null,
+        endpoint: null,
+        expiresAt: null,
+        rateLimits: null,
+        isActive: true,
+      },
+    } as const;
+    const ctx = { running: false, accountProfile: profile };
+    expect(composerGates(exec, ctx).send.enabled).toBe(true);
+    expect(composerGates(exec, { ...ctx, accountProfile: { ...profile, executor: "claude" } }).send.enabled).toBe(
+      false,
+    );
+    expect(composerGates(exec, { ...ctx, accountProfile: { ...profile, lastAccountSummary: null } }).send.enabled).toBe(
+      false,
+    );
+    expect(
+      composerGates({ ...exec, readiness: { ...exec.readiness, status: "not-installed" } }, ctx).send.enabled,
+    ).toBe(false);
+  });
+
   it("enables native controls only", () => {
     const g = composerGates(codex, { running: true });
     expect(g.send.enabled).toBe(true);

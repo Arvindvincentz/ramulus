@@ -6,6 +6,7 @@
 import { cacheScopeKey, newCommandId } from "@ramulus/client";
 import type {
   Agent,
+  AgentProfile,
   AttachmentRef,
   AutoResumeState,
   BuiltinSkillsPolicy,
@@ -258,6 +259,7 @@ export interface ComposerProps {
   startLabel?: string;
   contextUsage?: Agent["lastContextUsage"];
   isolatedProfileName?: string | null;
+  accountProfile?: AgentProfile | undefined;
   onCompact?: (instructions?: string) => Promise<void> | void;
   nativeGoal?: Agent["nativeGoal"];
   nativeId?: string | null;
@@ -572,7 +574,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const executors = liveExecutors ?? lastExecutorsRef.current;
   const execId = p.fixedExecutor ?? p.current?.executor ?? prefs.executor;
   const exec = executors.find((e) => e.id === execId);
-  const gates = composerGates(exec, { running: p.running });
+  const gates = composerGates(exec, { running: p.running, accountProfile: p.accountProfile });
   const probing = exec?.readiness.status === "probing";
   const showProbe = useDelayedPending(probing);
   const showReadiness = !gates.send.enabled && !!exec && (!probing || showProbe);

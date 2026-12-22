@@ -4,10 +4,8 @@
 // Survives Host restarts, independent upgrades, and `pnpm dev:host` L2 reloads across macOS, Linux,
 // Portable Linux, and Windows.
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, unlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { TerminalInfo } from "@ramulus/core";
 import { IpcEndpointOccupiedError, listenAtomicIpcServer } from "@ramulus/host-service/ipc-endpoint";
@@ -31,8 +29,8 @@ import {
 import { EXITED_TERMINAL_TTL_MS, TerminalScrollback } from "@ramulus/host-service/pty-vt";
 import type { IPty } from "node-pty";
 import { createHolderIdleTimer } from "../runtime/holder-idle.ts";
+import { ensureSpawnHelper } from "../util/pty-spawn.ts";
 
-const require = createRequire(import.meta.url);
 const MAX_HELD_TERMINALS = 32;
 const OSC_TAIL_LIMIT = 512;
 const OUTPUT_COALESCE_MS = 4;
@@ -55,19 +53,6 @@ interface HeldTerminal {
   paused: boolean;
   exited: Promise<void>;
   disposePty: (() => void) | null;
-}
-
-function ensureSpawnHelper(): void {
-  const root = dirname(require.resolve("node-pty/package.json"));
-  for (const arch of ["darwin-arm64", "darwin-x64"]) {
-    const helper = join(root, "prebuilds", arch, "spawn-helper");
-    if (!existsSync(helper)) continue;
-    try {
-      accessSync(helper, constants.X_OK);
-    } catch {
-      chmodSync(helper, 0o755);
-    }
-  }
 }
 
 function cleanOscTitle(raw: string): string | null {
@@ -125,7 +110,6 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
   const terms = new Map<string, HeldTerminal>();
   const closing = new Set<HeldTerminal>();
 
-  let helperChecked = false;
   let boundTimeline: { hostId: string; dataEpoch: string } | null = null;
   let activeClient: Socket | null = null;
   let clientSubscribed = false;
@@ -262,10 +246,7 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
   ): Promise<void> {
     const { spawn } = (await import("node-pty")) as typeof import("node-pty");
     if (closed) throw new Error("PTY holder is shutting down");
-    if (!helperChecked) {
-      ensureSpawnHelper();
-      helperChecked = true;
-    }
+    ensureSpawnHelper();
     const cols = Math.max(2, Math.min(1000, Math.round(params.cols)));
     const rows = Math.max(1, Math.min(1000, Math.round(params.rows)));
     const pty = spawn(params.shell, [...params.args], {

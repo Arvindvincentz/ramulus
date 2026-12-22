@@ -2,6 +2,7 @@
 // and Vault MCP secret env injection.
 import {
   AGY_API_KEY_MODE_ENV,
+  AgentError,
   MAGPIE_ACP_BINDING_ENV,
   MAGPIE_ACP_KEY_ENV,
   MAGPIE_ACP_URL_ENV,
@@ -311,12 +312,16 @@ export class AuthResolver {
       if (concrete.kind === "isolated_profile") {
         resolvedTargetKey = `profile:${concrete.profileId}`;
         const profile = this.#repo.agentProfile(concrete.profileId);
-        if (profile && profile.executor === target.executor) {
-          resolvedProfileId = profile.id;
-          const cfg = profileLaunchConfig(profile, this.#vault);
-          Object.assign(env, cfg.env);
-          extraArgs.push(...cfg.extraArgs);
+        if (!profile || profile.executor !== target.executor) {
+          throw new AgentError(
+            "auth_required",
+            "This isolated account is no longer available. Choose another account.",
+          );
         }
+        resolvedProfileId = profile.id;
+        const cfg = profileLaunchConfig(profile, this.#vault);
+        Object.assign(env, cfg.env);
+        extraArgs.push(...cfg.extraArgs);
       } else if (concrete.kind === "host_credential") {
         resolvedTargetKey = `cred:${concrete.credentialId}`;
         const cred = this.#repo.vaultCredential(concrete.credentialId);

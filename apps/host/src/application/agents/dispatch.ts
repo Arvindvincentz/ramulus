@@ -20,6 +20,7 @@ import { buildCarriedContextBundle, estimateTokens, extractPreviewLines } from "
 import { collectWorkspaceEnvContext } from "./env-context.ts";
 import { readComposerMemory, resolveExecutionWithRouting, resolveSuitePreview } from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
+import { findEffectiveBinding } from "./library-account.ts";
 import type { AgentRuntime, TurnStartMeta } from "./runtime.ts";
 
 export interface DispatchContext {
@@ -61,7 +62,28 @@ export function prepareWork({ repo, executors, runtime }: DispatchContext, comma
 
   const info = executors.info(executor);
   if (!info) throw new CommandError("not_found", "Executor not found");
-  assertExecutorReady(info);
+  // A profile signs in independently of the native CLI. Only relax the native
+  // login check for the verified identity that will actually launch this work.
+  const parent = command.type === "agent.create" && command.parentId ? repo.agent(command.parentId) : null;
+  const override =
+    command.type === "agent.create"
+      ? command.authBindingOverride !== undefined
+        ? command.authBindingOverride
+        : parent?.executor === executor
+          ? parent.authBindingOverride
+          : null
+      : agent?.authBindingOverride;
+  const target =
+    override ??
+    (info.readiness.status === "needs-login" ? findEffectiveBinding(repo, workspaceId, executor)?.target : null);
+  const profile = target?.kind === "isolated_profile" ? repo.agentProfile(target.profileId) : null;
+  if (target?.kind === "isolated_profile" && (!profile || profile.executor !== executor)) {
+    throw new CommandError("not_found", "Isolated account profile not found");
+  }
+  const status = profile?.lastAccountSummary?.status;
+  if (info.readiness.status !== "needs-login" || (status !== "active" && status !== "available")) {
+    assertExecutorReady(info);
+  }
   if (command.type === "agent.goal") runtime.assertGoalAvailable(command);
   if (command.type === "agent.create" || command.type === "agent.send") {
     runtime.validateAttachments(workspaceId, executor, command.attachments);
@@ -86,7 +108,6 @@ export function prepareWork({ repo, executors, runtime }: DispatchContext, comma
       throw new CommandError("unsupported", `${info.name} does not support this permission mode`);
     }
     if (command.parentId) {
-      const parent = repo.agent(command.parentId);
       if (!parent) throw new CommandError("not_found", "Parent Agent not found");
       if (parent.archived) throw new CommandError("archived", "Parent Agent is archived");
       if (runtime.isStopping(parent.id)) {
