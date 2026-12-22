@@ -9,6 +9,7 @@ import {
   type HostSourceSummary,
   type InspectedInvitation,
 } from "@ramulus/client";
+import type { CloudBindingStatus } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import { extractInviteToken, extractPairingCode, PairingScreen } from "../connec
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
+import { setCloudHostStatusSnapshot } from "../model/use-cloud-account.ts";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { setActiveCssZoom } from "../shell/context.ts";
 import { getInputModality, setInputModalityForTest } from "../shell/environment.ts";
@@ -84,7 +86,7 @@ describe("streamlined full-window onboarding", () => {
     expect(titles()).toEqual([""]);
   });
 
-  it("runs the 4-step Desktop flow (Welcome+AI -> Look & Companion -> Navigation & Rail -> Ready), persists completion, and re-triggers cleanly", async () => {
+  it("runs the five-step Desktop tour, persists completion, and re-triggers cleanly", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const storageKey = "ramulus.test.onboarding.persist";
@@ -110,10 +112,19 @@ describe("streamlined full-window onboarding", () => {
       expect(within(dialog).getAllByRole("tab")).toHaveLength(5);
       expect(screen.queryByRole("button", { name: "连接 Host" })).toBeNull();
 
-      // Step 1: Welcome + inline Ready AI & Agents card with zero dead-end actions
-      expect(screen.getByText("可用的 AI 与执行器")).toBeTruthy();
-      expect(screen.getByRole("button", { name: /配置 API Key/ })).toBeTruthy();
-      expect(screen.getByRole("button", { name: /管理执行器/ })).toBeTruthy();
+      const welcome = within(dialog);
+      const accountButton = welcome.getByRole("button", { name: "登录 Ramulus 账号" });
+      expect(accountButton.getAttribute("aria-haspopup")).toBe("dialog");
+      expect(welcome.queryByRole("button", { name: "配置 API Key" })).toBeNull();
+      expect(welcome.queryByRole("button", { name: "管理执行器" })).toBeNull();
+
+      const list = welcome.getByRole("list", { name: "已检测到的执行器" });
+      const agents = store.getState().executors.filter((e) => e.kind !== "builtin" && e.id !== "ramulus");
+      expect(agents.length).toBeGreaterThan(4);
+      expect(within(list).getAllByRole("listitem")).toHaveLength(agents.length);
+      for (const agent of agents) expect(within(list).getByText(agent.name)).toBeTruthy();
+      const ready = agents.filter((e) => ["ready", "partial"].includes(e.readiness.status));
+      expect(welcome.getByText(`${ready.length} / ${agents.length} 个已就绪`)).toBeTruthy();
 
       // Step 2: Combined Look & Companion step (appearance + companion on one calm step)
       fireEvent.click(screen.getByRole("button", { name: /开启引导之旅/ }));
@@ -199,7 +210,7 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(within(dialog).getByRole("radio", { name: /完整导航/ }));
       expect(preview?.querySelector('[data-pv-dest="companion"]')).toBeTruthy();
 
-      // Step 4: Ready to chat right away + layout summary + optional subtle quick links + shortcuts
+      // Step 5: Ready to chat right away + layout summary + optional subtle quick links + shortcuts
       fireEvent.click(screen.getByRole("button", { name: /继续/ }));
       expect(dialog.dataset.step).toBe("ready");
       expect(screen.getByRole("heading", { level: 1, name: "一切就绪" })).toBeTruthy();
@@ -208,6 +219,9 @@ describe("streamlined full-window onboarding", () => {
       expect(reviewList && within(reviewList).getByRole("button", { name: /导航布局/ })).toBeTruthy();
       expect(screen.getByRole("button", { name: /添加本地文件夹/ })).toBeTruthy();
       expect(screen.getByRole("button", { name: /配对其他设备/ })).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: "配置 API Key" })).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: "管理执行器" })).toBeTruthy();
+      expect(within(dialog).queryByRole("button", { name: "登录 Ramulus 账号" })).toBeNull();
       expect(screen.getByText("几个顺手的快捷键")).toBeTruthy();
       expect(screen.queryByText("触控与手势速览")).toBeNull();
 
@@ -231,6 +245,77 @@ describe("streamlined full-window onboarding", () => {
     } finally {
       setViewport(prevW, prevH);
       localStorage.removeItem(storageKey);
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("opens account sign-in in place and lets users stay local without leaving Welcome", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    client.bindCloudAccount = vi.fn();
+    client.getCloudAccountProviders = vi.fn().mockRejectedValue(new Error("offline"));
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={desktopPlatform()} storageKey={null} synthetic autoOnboard />);
+      const tour = await screen.findByRole("dialog", { name: "Ramulus 新手引导" });
+      fireEvent.click(within(tour).getByRole("button", { name: "登录 Ramulus 账号" }));
+      const stayLocal = await screen.findByRole("button", { name: "继续仅本地使用" });
+      expect(client.getCloudAccountProviders).toHaveBeenCalledOnce();
+      fireEvent.click(stayLocal);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "继续仅本地使用" })).toBeNull());
+      expect(tour.dataset.step).toBe("welcome");
+      fireEvent.click(within(tour).getByRole("button", { name: /开启引导之旅/ }));
+      expect(tour.dataset.step).toBe("look");
+      expect(client.bindCloudAccount).not.toHaveBeenCalled();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("updates Welcome when the Host disables sign-in or reports an existing account", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const disabled: CloudBindingStatus = {
+      enabled: false,
+      controlPlaneUrl: null,
+      bound: false,
+      user: null,
+      entitlements: null,
+      entitlementsValid: false,
+      entitlementsSource: "none",
+      boundAt: null,
+      lastHeartbeatAt: null,
+      lastError: null,
+    };
+    try {
+      setCloudHostStatusSnapshot(disabled);
+      render(<Workbench store={store} platform={desktopPlatform()} storageKey={null} synthetic autoOnboard />);
+      const tour = within(await screen.findByRole("dialog", { name: "Ramulus 新手引导" }));
+      expect(tour.queryByRole("button", { name: "登录 Ramulus 账号" })).toBeNull();
+      act(() =>
+        setCloudHostStatusSnapshot({
+          ...disabled,
+          enabled: true,
+          bound: true,
+          controlPlaneUrl: "https://example.invalid",
+          user: {
+            id: "test",
+            displayName: "Taylor",
+            email: "taylor@example.invalid",
+            emailVerified: true,
+            avatarUrl: null,
+            plan: "pro",
+            createdAt: 1,
+          },
+        }),
+      );
+      expect(tour.getByText("Taylor")).toBeTruthy();
+      expect(tour.queryByRole("button", { name: "登录 Ramulus 账号" })).toBeNull();
+      fireEvent.click(tour.getByRole("tab", { name: "准备就绪" }));
+      expect(tour.getByRole("button", { name: "管理账号" })).toBeTruthy();
+    } finally {
+      act(() => setCloudHostStatusSnapshot(null));
       store.stop();
       client.dispose();
     }
@@ -824,6 +909,7 @@ describe("streamlined full-window onboarding", () => {
       const dialog = await screen.findByRole("dialog", { name: "Ramulus 新手引导" });
       // Welcome: mobile companion explanation, tightly framed phone diorama, no dead local API key buttons
       expect(within(dialog).getByText("移动端如何工作")).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: "登录 Ramulus 账号" })).toBeTruthy();
       expect(within(dialog).queryByRole("button", { name: "配置 API Key" })).toBeNull();
       expect(dialog.querySelector(".ob-hero-svg")?.getAttribute("viewBox")).toBe("102 14 256 260");
 
@@ -854,6 +940,8 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(within(dialog).getByRole("tab", { name: "准备就绪" }));
       expect(dialog.dataset.step).toBe("ready");
       expect(within(dialog).queryByRole("button", { name: "添加本地文件夹" })).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "配置 API Key" })).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "管理执行器" })).toBeNull();
       expect(within(dialog).getByRole("button", { name: "连接电脑 Host" })).toBeTruthy();
       expect(within(dialog).getByRole("button", { name: /进入工作台/ })).toBeTruthy();
     } finally {
