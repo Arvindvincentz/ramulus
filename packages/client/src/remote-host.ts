@@ -108,6 +108,8 @@ const LATENCY_DEGRADED_THRESHOLD_MS = 300;
 const LATENCY_DEADBAND_MIN_MS = 8;
 const LATENCY_DEADBAND_RATIO = 0.18;
 const LIVE_SSE_ERROR_PROTECT_WINDOW_MS = 12_000;
+const LAN_READ_CHECK_MS = 1_500;
+const LAN_READ_CHECK_COOLDOWN_MS = 5_000;
 
 /**
  * True only for local-network addresses (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`, `.local`, loopback).
@@ -122,6 +124,8 @@ function isPrivateLanRoute(route: HostRoute): boolean {
     return false;
   }
 }
+
+const plainLan = (route: HostRoute) => route.kind === "lan" && route.origin.startsWith("http://");
 
 function routeTimeoutMs(route: HostRoute): number {
   if (route.kind === "relay") return 8_000;
@@ -1590,6 +1594,10 @@ export interface RemoteRecheckOptions {
 
 interface ActiveRoute {
   route: HostRoute;
+  /** After a network change, hold new requests until the old address answers a fresh challenge. */
+  lanCheck?: Promise<void> | null;
+  nextLanRetryAt?: number;
+  lanReads?: { pending: number; timer?: ReturnType<typeof setTimeout> };
   direct?: ReturnType<typeof createDirectPath> | undefined;
   nativeRelayAvailable?: boolean;
   traversalPolicy?: AbortSignal;
@@ -1796,6 +1804,7 @@ export function createRemoteHostConnection(
   let preferredCandidate: { route: HostRoute; instanceId: string; firstSeenAt: number } | null = null;
   let confirmationTimer: ReturnType<typeof setTimeout> | undefined;
   let networkGeneration = 0;
+  let lanNetwork = new AbortController();
   let selecting: Promise<void> | null = null;
   let checking: Promise<void> | null = null;
   let switching: AbortController | null = null;
@@ -1804,6 +1813,8 @@ export function createRemoteHostConnection(
   let stopped = false;
   let invalid: HostRequestError | null = null;
   let lastActivityAt = 0;
+  let activityRevision = 0;
+  let nextLanReadCheck = 0;
   let networkType: "wifi" | "cellular" | "none" | "unknown" = "unknown";
   let lastAllRoutesExhaustedAt = 0;
   let envMonitorCleanup: (() => void) | null = null;
@@ -1871,6 +1882,20 @@ export function createRemoteHostConnection(
   const adaptiveRouteTimeoutMs = (route: HostRoute): number =>
     computeAdaptiveTimeoutMs(routeTimeoutMs(route), currentLinkQuality());
 
+  function recordQuality(sample: number | null) {
+    const previous = currentLinkQuality();
+    if (sample === null) quality.recordOutcome(false);
+    else quality.recordRtt(sample);
+    const next = currentLinkQuality();
+    if (
+      previous.grade !== next.grade ||
+      previous.reason !== next.reason ||
+      previous.lossRate !== next.lossRate ||
+      (previous.jitterMs == null) !== (next.jitterMs == null)
+    )
+      publish();
+  }
+
   const rebuildObservationsSnapshot = () => {
     const byKind = new Map<RouteKind, RouteObservation>();
     const rank = (status: RouteObservation["status"]) => (status === "reachable" ? 0 : status === "rejected" ? 1 : 2);
@@ -1901,6 +1926,7 @@ export function createRemoteHostConnection(
   };
 
   const noteActivity = () => {
+    activityRevision++;
     lastActivityAt = Date.now();
     quality.noteSync(lastActivityAt);
     if (active) {
@@ -2011,6 +2037,7 @@ export function createRemoteHostConnection(
   }
 
   const clearNetworkConfirmation = () => {
+    nextLanReadCheck = 0;
     slowRelayReads = null;
     lastRegionCheck = -Infinity;
     nextRegionCheck = 0;
@@ -2062,6 +2089,7 @@ export function createRemoteHostConnection(
     if (
       !current ||
       !envMonitorCleanup ||
+      backgroundIdle ||
       networkType === "none" ||
       (globalThis.document?.visibilityState !== "visible" &&
         !(multiRelay && fetchRoute.relayResponseTime && !globalThis.document)) ||
@@ -2101,9 +2129,8 @@ export function createRemoteHostConnection(
         }
         void checkActiveRoute(current, allowConfirmation)
           .then(() => {
-            // A healthy Relay can hide a LAN route that became reachable after the
-            // initial Happy Eyeballs race. Reuse this foreground latency refresh as
-            // a platform-independent opportunity to promote a better direct route.
+            // Reuse the foreground check to rediscover LAN even when an
+            // intermediate path (Tailscale or a public HTTPS origin) is healthy.
             const onCellular = mode === "auto" && networkType === "cellular";
             const hasBetterRoute = binding.routes.some(
               (route) =>
@@ -2111,9 +2138,16 @@ export function createRemoteHostConnection(
                 routeRank(route, onCellular) < routeRank(current.route, onCellular) &&
                 !isCooledDown(route),
             );
-            if (active !== current || current.route.kind !== "relay" || mode !== "auto" || checking || !hasBetterRoute)
+            if (
+              active !== current ||
+              mode !== "auto" ||
+              checking ||
+              backgroundIdle ||
+              !hasBetterRoute ||
+              isPrivateLanRoute(current.route)
+            )
               return;
-            void apiRef?.recheck(false).catch(() => {});
+            void apiRef?.recheck(false, { skipCurrentIfActiveWithinMs: ROUTE_PROBE_FRESH_MS }).catch(() => {});
           })
           .catch((error) => {
             if (active === current) invalidateForProofError(error);
@@ -2296,11 +2330,29 @@ export function createRemoteHostConnection(
   const detachEnvMonitors = () => {
     envMonitorCleanup?.();
     envMonitorCleanup = null;
+    hiddenAt = null;
     clearTimeout(latencyTimer);
     latencyTimer = undefined;
     clearTimeout(roamTimer);
     roamTimer = undefined;
   };
+
+  // Keep a fast failure path on healthy networks without treating ordinary
+  // cellular jitter as a dead socket. Never spend the full cold-dial budget.
+  function relayWakeBudget(current: ActiveRoute, minimumMs: number) {
+    const { srttMs, jitterMs } = currentLinkQuality();
+    const typical = current.latency?.ms ?? srttMs ?? 0;
+    return Math.round(Math.min(4_000, Math.max(minimumMs, typical * 2.5 + 350 + 2 * (jitterMs ?? 0))));
+  }
+
+  function probeStandby(current: ActiveRoute, minimumMs: number) {
+    const standby = relaySession(current.route);
+    if (!standby?.probe || !standby.connected?.()) return;
+    const generation = networkGeneration;
+    void standby.probe(relayWakeBudget(current, minimumMs)).catch(() => {
+      if (active === current && generation === networkGeneration && !current.direct?.active) routeFailed(current);
+    });
+  }
 
   const triggerRoamRecovery = () => {
     clearTimeout(roamTimer);
@@ -2314,16 +2366,14 @@ export function createRemoteHostConnection(
     syncDirect(cur);
     cur.direct?.checkActive();
     if (backgroundIdle || globalThis.document?.visibilityState === "hidden") return;
+    if (isPrivateLanRoute(cur.route)) {
+      if (!cur.latency) void checkLanFallback(cur, "roam");
+      return;
+    }
     // Check the existing WebSocket independently of the data channel.
     // A late failure on an old network cannot retire the new route.
-    const standby = relaySession(cur.route);
-    if (standby?.probe && standby.connected?.()) {
-      const generation = networkGeneration;
-      void standby.probe(1200).catch(() => {
-        if (active === cur && generation === networkGeneration && !cur.direct?.active) routeFailed(cur);
-      });
-    }
-    if (mode === "auto" && cur.route.kind !== "lan" && !checking) {
+    probeStandby(cur, networkType === "cellular" ? 2_000 : 1_200);
+    if (mode === "auto" && !checking) {
       void apiRef?.recheck(false, { skipCurrentIfActiveWithinMs: 25_000 }).catch(() => {});
     }
   };
@@ -2333,6 +2383,9 @@ export function createRemoteHostConnection(
   const notifyNetworkChange = () => {
     releaseSuspended();
     if (stopped || invalid) return;
+    lanNetwork.abort();
+    lanNetwork = new AbortController();
+    if (active && plainLan(active.route)) active.lanCheck = null;
     clearNetworkConfirmation();
     clearTimeout(roamTimer);
     roamTimer = undefined;
@@ -2426,18 +2479,9 @@ export function createRemoteHostConnection(
         }
         const awayMs = hiddenAt !== null ? Date.now() - hiddenAt : 0;
         hiddenAt = null;
-        // Happy-Eyeballs Resume: after >= 10s hidden on Relay, fire an immediate lightweight WS edge probe
-        // so dead mobile/NAT sockets recover in <= 1s instead of hanging until the 8s request timeout!
-        if (awayMs >= 10_000 && active?.route.kind === "relay" && fetchRoute === defaultRouteFetch && online()) {
-          const adapter = relayFetchInstances.get(active.route);
-          const cur = active;
-          if (adapter && loadedRelay) {
-            const generation = networkGeneration;
-            void loadedRelay.probeRelayFetch(adapter, awayMs >= 25_000 ? 1_000 : 1_500).catch(() => {
-              if (active === cur && generation === networkGeneration && !cur.direct?.active) routeFailed(cur);
-            });
-          }
-        }
+        // A simultaneous network switch already schedules its own wake probe.
+        if (awayMs >= 10_000 && active && !backgroundIdle && !roamTimer && networkType !== "none" && online())
+          probeStandby(active, awayMs >= 25_000 ? 1_000 : 1_500);
         // Do NOT wipe route cooldowns on ordinary tab/app switches (avoids doomed 1.5s LAN probes on cellular);
         // cooldowns reset on actual network changes or explicit recheck(true).
         // Stagger direct-route probes past foreground SSE reconnect & snapshot catch-up bursts so RTT stays accurate.
@@ -2504,6 +2548,7 @@ export function createRemoteHostConnection(
   const change = (route: HostRoute | null, instanceId = "", controller?: AbortController) => {
     if ((active?.route === route && active.instanceId === instanceId) || (!active && !route)) return;
     const previous = active;
+    nextLanReadCheck = 0;
     slowRelayReads = null;
     const priorPath = previous ?? failedRoute;
     if (route) failedRoute = null;
@@ -2657,6 +2702,41 @@ export function createRemoteHostConnection(
     return run;
   }
 
+  // Private HTTP addresses are reused across Wi-Fi networks. Challenge
+  // without a device token or an inline read before trusting this address.
+  async function challengeLan(route: HostRoute, signal: AbortSignal): Promise<void> {
+    const network = lanNetwork;
+    const scope = AbortSignal.any([signal, network.signal]);
+    try {
+      await prove(route, binding, fetchRoute, scope);
+      signal.throwIfAborted();
+    } catch (error) {
+      signal.throwIfAborted();
+      // A login portal or another machine at the old IP cannot revoke the
+      // pairing. An authenticated rejection below still stops selection.
+      if (network !== lanNetwork || error instanceof HostRequestError)
+        throw new HostRequestError(503, "unavailable", "Cannot verify this LAN address");
+      throw error;
+    }
+    if (network !== lanNetwork) throw new HostRequestError(503, "unavailable", "LAN changed during verification");
+  }
+
+  async function confirmLanNetwork(current: ActiveRoute) {
+    while (current.lanCheck !== undefined) {
+      const network = lanNetwork;
+      current.lanCheck ??= challengeLan(current.route, current.controller.signal);
+      const pending = current.lanCheck;
+      try {
+        await pending;
+      } catch (error) {
+        if (network !== lanNetwork) continue;
+        if (current.lanCheck === pending) current.lanCheck = null;
+        throw error;
+      }
+      if (current.lanCheck === pending) delete current.lanCheck;
+    }
+  }
+
   async function check(
     route: HostRoute,
     signal: AbortSignal,
@@ -2688,9 +2768,16 @@ export function createRemoteHostConnection(
       if (current && sameHealth && prevLatencyMs === nextLatencyMs) return;
       publish();
     };
-    const timeoutMs = adaptiveRouteTimeoutMs(route);
     const skipAuth = Boolean(opts?.skipAuth && current && route.kind !== "relay");
+    // A dropped read can inflate the application timeout. Keep the small
+    // credential-free LAN liveness check within the local discovery budget.
+    const timeoutMs = skipAuth && isPrivateLanRoute(route) ? routeTimeoutMs(route) : adaptiveRouteTimeoutMs(route);
     try {
+      if (plainLan(route)) {
+        if (current) await confirmLanNetwork(current);
+        else await challengeLan(route, signal);
+        signal.throwIfAborted();
+      }
       // Serve ports can be reassigned to a different Host. Challenge a newly learned origin
       // without device headers before sending this device's credential for the first time.
       if (route.kind === "tailscale" && route.origin === syncedOrigin && !verifiedOrigins.has(route)) {
@@ -2864,7 +2951,8 @@ export function createRemoteHostConnection(
 
   function scheduleRouteConfirmation(candidate: NonNullable<typeof preferredCandidate>) {
     const current = active;
-    if (!current || current.route.kind !== "relay" || mode !== "auto" || !envMonitorCleanup) return;
+    if (!current || mode !== "auto" || !envMonitorCleanup || backgroundIdle) return;
+    if (current.route.kind !== "relay" && !isPrivateLanRoute(candidate.route)) return;
     clearTimeout(confirmationTimer);
     confirmationTimer = setTimeout(() => {
       confirmationTimer = undefined;
@@ -2873,6 +2961,7 @@ export function createRemoteHostConnection(
         switching ||
         active !== current ||
         checking ||
+        backgroundIdle ||
         !online() ||
         networkType === "none" ||
         globalThis.document?.visibilityState === "hidden" ||
@@ -3040,11 +3129,121 @@ export function createRemoteHostConnection(
     }
   }
 
+  function canRecoverLan() {
+    return (
+      !stopped &&
+      !invalid &&
+      !backgroundIdle &&
+      networkType !== "none" &&
+      online() &&
+      globalThis.document?.visibilityState !== "hidden"
+    );
+  }
+
+  // One timer per LAN route. A successful sibling read or SSE heartbeat
+  // postpones the check, but must not strand requests still awaiting headers.
+  function watchLanRead(current: ActiveRoute) {
+    current.lanReads ??= { pending: 0 };
+    const reads = current.lanReads;
+    reads.pending++;
+    function arm(delay: number) {
+      if (reads.timer !== undefined) return;
+      const revision = activityRevision;
+      reads.timer = setTimeout(() => {
+        delete reads.timer;
+        if (!reads.pending || current !== active || !canRecoverLan()) return;
+        const cooldown = nextLanReadCheck - Date.now();
+        if (revision !== activityRevision || current.pendingWrites || switching || checking || cooldown > 0) {
+          arm(Math.max(2_000, cooldown));
+          return;
+        }
+        const probe = checkLanFallback(current, "read");
+        // New data can also arrive while checking the Host. A heartbeat
+        // alone must not end supervision of the pending reads.
+        void probe?.then(() => {
+          if (reads.pending && current === active && activityRevision !== revision && canRecoverLan())
+            arm(Math.max(LAN_READ_CHECK_MS, nextLanReadCheck - Date.now()));
+        });
+      }, delay);
+    }
+    arm(LAN_READ_CHECK_MS);
+    return () => {
+      if (--reads.pending) return;
+      clearTimeout(reads.timer);
+      delete current.lanReads;
+    };
+  }
+
+  // A private address can silently stop routing when Wi-Fi changes. Check
+  // the Host independently before blaming the path for a slow application
+  // read. Keep the existing requests alive until a replacement is verified.
+  function checkLanFallback(current: ActiveRoute, reason: "read" | "roam") {
+    const generation = networkGeneration;
+    const revision = activityRevision;
+    const stillIdle = () =>
+      active === current &&
+      networkGeneration === generation &&
+      (activityRevision === revision || (reason === "read" && Date.now() - lastActivityAt >= LAN_READ_CHECK_MS)) &&
+      (reason === "roam" || !!current.lanReads?.pending) &&
+      !current.pendingWrites &&
+      !switching &&
+      canRecoverLan();
+    if (checking || !stillIdle() || Date.now() < nextLanReadCheck) return;
+    const cellular = mode === "auto" && networkType === "cellular";
+    const alternatives = ordered(binding.routes, mode, cellular).filter((r) => routeKey(r) !== routeKey(current.route));
+    if (!alternatives.length) return;
+    nextLanReadCheck = Date.now() + LAN_READ_CHECK_COOLDOWN_MS;
+    const attempt = (async () => {
+      try {
+        if (current.lanCheck !== undefined) await confirmLanNetwork(current);
+        else await checkActiveRoute(current, false);
+        return;
+      } catch (error) {
+        if (!routeUnavailable(error)) throw error;
+      }
+      if (!stillIdle()) return;
+      const available = alternatives.filter((route) => !isCooledDown(route));
+      const { route, result } = await selectRoute(
+        prioritizeRelayRoutesByLatency(available.length ? available : alternatives),
+        (candidate, signal) => check(candidate, signal),
+        current.controller.signal,
+        cellular,
+      );
+      if (!stillIdle() || !binding.routes.includes(route)) return;
+      requireAccess();
+      assertMatchingInstance(current, result);
+      markRouteCooldown(current.route);
+      change(route, result.instanceId);
+    })()
+      .catch((error) => {
+        if (active === current && generation === networkGeneration) invalidateForProofError(error);
+      })
+      .finally(() => {
+        if (checking === attempt) {
+          checking = null;
+          suspendAlternates();
+        }
+      });
+    checking = attempt;
+    return attempt;
+  }
+
   const ALL_ROUTES_EXHAUSTED_COOLDOWN_MS = 1_500;
 
   async function ensureActiveRoute(initial?: InitialRead): Promise<NonNullable<typeof active>> {
     if (stopped) throw new Error("Host disconnected");
     requireAccess();
+    if (active?.lanCheck !== undefined) {
+      const current = active;
+      try {
+        await confirmLanNetwork(current);
+      } catch (error) {
+        if (!routeUnavailable(error) || current.pendingWrites) throw error;
+        routeFailed(current);
+      }
+      if (stopped) throw new Error("Host disconnected");
+      requireAccess();
+    }
     const probe = probes.signal;
     if (!active && !selecting) {
       const onCellular = mode === "auto" && networkType === "cellular";
@@ -3270,6 +3469,10 @@ export function createRemoteHostConnection(
             )
           : undefined;
       const t0 = performance.now();
+      const stopLanWatch =
+        attempt === 0 && canFailoverRetry && hasOtherRoute && isPrivateLanRoute(current.route)
+          ? watchLanRead(current)
+          : undefined;
       // The SSE heartbeat watchdog starts after headers arrive.
       const opening = isEventStream ? new AbortController() : null;
       const openingTimer = opening
@@ -3346,7 +3549,7 @@ export function createRemoteHostConnection(
           else current.relayMetered = relayMetered === "1";
         }
         if (response.status >= 502 && response.status <= 504 && !hostAnswered) {
-          quality.recordOutcome(false);
+          recordQuality(null);
           if (link && !viaRelayHedge) {
             current.direct?.fail(link);
             if (attempt === 0 && canFailoverRetry && active === current && !init?.signal?.aborted) {
@@ -3481,9 +3684,7 @@ export function createRemoteHostConnection(
           const rawSample = muxSample ?? Math.max(0, Math.min(30_000, performance.now() - t0));
           const appDur = parseServerTimingAppMs(response);
           const sample = appDur > 0 && rawSample > appDur ? Math.max(1, rawSample - appDur) : rawSample;
-          const prevGrade = currentLinkQuality().grade;
-          quality.recordRtt(sample);
-          const nextGrade = currentLinkQuality().grade;
+          recordQuality(sample);
           const now = Date.now();
           const previous = current.observedRtt;
           const recent = previous && now - previous.at < latencySampleMaxAge(current.route) ? previous.ms : null;
@@ -3491,7 +3692,6 @@ export function createRemoteHostConnection(
           if (multiRelay && !link && !writing && muxSample !== undefined && Number.isFinite(muxSample)) {
             observeRelayDelay(current, Math.max(0, muxSample - appDur), now);
           }
-          if (prevGrade !== nextGrade) publish();
           // A snapshot can take longer to prepare than an ordinary request.
           // Reuse the first faster response without adding a metered probe.
           if (
@@ -3516,11 +3716,7 @@ export function createRemoteHostConnection(
         }
         return response;
       } catch (error) {
-        if (!init?.signal?.aborted && routeUnavailable(error)) {
-          const prevGrade = currentLinkQuality().grade;
-          quality.recordOutcome(false);
-          if (prevGrade !== currentLinkQuality().grade) publish();
-        }
+        if (active === current && !init?.signal?.aborted && routeUnavailable(error)) recordQuality(null);
         if (
           link &&
           !viaRelayHedge &&
@@ -3557,7 +3753,22 @@ export function createRemoteHostConnection(
         )
           continue;
         if (routeUnavailable(error) && !init?.signal?.aborted && !current.direct?.active) {
-          if (!protectStream(current, isStreaming)) {
+          if (protectStream(current, isStreaming)) {
+            // A pooled HTTP connection can go stale while SSE is still
+            // receiving events. Limit a burst to one extra read in total.
+            if (
+              attempt === 0 &&
+              canFailoverRetry &&
+              error instanceof TypeError &&
+              isTransientHostReadError(error) &&
+              isPrivateLanRoute(current.route) &&
+              Date.now() >= (current.nextLanRetryAt ?? 0) &&
+              canRecoverLan()
+            ) {
+              current.nextLanRetryAt = Date.now() + LAN_READ_CHECK_COOLDOWN_MS;
+              continue;
+            }
+          } else {
             routeFailed(current);
             if (
               attempt === 0 &&
@@ -3572,6 +3783,7 @@ export function createRemoteHostConnection(
         }
         throw error;
       } finally {
+        stopLanWatch?.();
         pendingDownload?.();
         unwatch?.();
         if (writing && --current.pendingWrites === 0) {
@@ -3820,6 +4032,7 @@ export function createRemoteHostConnection(
       if (backgroundIdle === idle) return;
       backgroundIdle = idle;
       if (active) syncDirect(active);
+      scheduleLatencyRefresh(LATENCY_FOREGROUND_SETTLE_MS);
     },
     setNatTraversal(enabled: boolean) {
       allowNatTraversal = enabled;
@@ -4086,12 +4299,11 @@ export function createRemoteHostConnection(
         active?.route.kind === "relay" && online() && networkType !== "none" && fetchRoute === defaultRouteFetch
           ? active.route
           : null;
-      if (relay) {
-        const typical = active?.latency?.ms ?? 500;
+      if (relay && active) {
         suspendedRelay = {
           route: relay,
           until: Date.now() + RELAY_SUSPEND_GRACE_MS,
-          timeoutMs: Math.round(Math.max(1_200, Math.min(3_000, typical * 2.5 + 350))),
+          timeoutMs: relayWakeBudget(active, 1_200),
         };
       }
       reset();

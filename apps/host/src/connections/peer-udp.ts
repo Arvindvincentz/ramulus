@@ -23,6 +23,58 @@ import {
 import { connectPeerRelayUdp } from "@ramulus/relay-transport/udp";
 import { type RTCDataChannel, RTCPeerConnection } from "werift";
 
+// werift discards STUN replies past this deadline, even with trickle ICE.
+// Let the 750 ms retransmission and its reply fit without extending the
+// overall handshake. Gathering still ends early when the servers answer.
+export const DIRECT_STUN_GATHER_SECONDS = 1.5;
+
+// For trickle-capable application channels start gathering on the actual
+// transport before applying SDP. werift otherwise waits for every STUN
+// server on the default interface before starting connectivity checks.
+// setLocalDescription includes the candidates already gathered. The same
+// sockets continue gathering and emit subsequent candidates normally.
+export async function gatherDirectCandidates(
+  pc: RTCPeerConnection,
+  signal: AbortSignal,
+  remoteSdp?: string,
+): Promise<void> {
+  signal.throwIfAborted();
+  const [ice] = pc.iceTransports;
+  if (!ice || pc.iceTransports.length !== 1 || ice.gatheringState !== "new") return;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let ipv6Grace: ReturnType<typeof setTimeout> | undefined;
+  const canUseV6 = remoteSdp === undefined || /^a=candidate:\S+ \d+ udp \d+ [23][\da-f]{3}:/im.test(remoteSdp);
+  const subscription = ice.onIceCandidate.subscribe((candidate) => {
+    // Give fast sibling interfaces a chance to join the first SDP without
+    // shortening the STUN timeout when there is no reflexive address yet.
+    if (candidate?.type === "srflx" && grace === undefined) grace = setTimeout(release, 40);
+    // An IPv6 pair can run checks without waiting for an IPv4 mapping.
+    // Still allow a short window for a second family to join the SDP.
+    if (
+      canUseV6 &&
+      ipv6Grace === undefined &&
+      candidate?.type === "host" &&
+      candidate.protocol.toLowerCase() === "udp" &&
+      /^[23][\da-f]{3}:/i.test(candidate.ip)
+    )
+      ipv6Grace = setTimeout(release, 180);
+  });
+  signal.addEventListener("abort", release, { once: true });
+  try {
+    await Promise.race([ice.gather(), ready]);
+    signal.throwIfAborted();
+  } finally {
+    clearTimeout(grace);
+    clearTimeout(ipv6Grace);
+    signal.removeEventListener("abort", release);
+    subscription.unSubscribe();
+  }
+}
+
 export function rtcBinaryChannel(dc: RTCDataChannel): BinaryChannel {
   dc.binaryType = "arraybuffer";
   return {
@@ -51,7 +103,7 @@ export function createNativeDirectRtc(relay: typeof fetch): DirectRtc {
   const pc = new RTCPeerConnection({
     iceServers: DIRECT_STUN_URLS.map((urls) => ({ urls })),
     iceUseDefaultStunServer: false,
-    iceStunGatherTimeout: 0.45,
+    iceStunGatherTimeout: DIRECT_STUN_GATHER_SECONDS,
     iceUseTcp: false,
     iceTcpPassive: false,
   });
@@ -61,9 +113,10 @@ export function createNativeDirectRtc(relay: typeof fetch): DirectRtc {
     dc,
     relay,
     channel: rtcBinaryChannel(dc),
-    async prepareOffer(signal) {
+    async prepareOffer(signal, trickle) {
       const offer = await pc.createOffer();
       signal.throwIfAborted();
+      if (trickle) await gatherDirectCandidates(pc, signal);
       await pc.setLocalDescription(offer);
     },
   };

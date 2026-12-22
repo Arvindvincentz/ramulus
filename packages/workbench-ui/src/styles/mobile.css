@@ -2749,6 +2749,16 @@ button.mob-title-btn:active {
   color: var(--secondary);
 }
 
+.mob-host-card .mob-host-copy > .ell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+}
+
 .mob-host-act {
   position: relative;
   flex: none;
@@ -4158,8 +4168,12 @@ button.mob-title-btn:active {
   font-size: var(--text-nav);
 }
 
+.pop.is-sheet.conn-pop .conn-pop-row-main,
 .pop.is-sheet.conn-pop .conn-pop-head > .btn.xs {
-  min-height: 36px;
+  min-height: 44px;
+}
+
+.pop.is-sheet.conn-pop .conn-pop-head > .btn.xs {
   padding: 0 14px;
   font-size: var(--text-meta);
 }

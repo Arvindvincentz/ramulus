@@ -298,6 +298,48 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
     await Promise.allSettled([...reads, cmd]);
   });
 
+  it("keeps a weak link responsive and expires queued work without starting it", async () => {
+    const calls: string[] = [];
+    const deadlines: AbortController[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const deadline = new AbortController();
+      deadlines.push(deadline);
+      return deadline.signal;
+    });
+    let resolve!: () => void;
+    const promise = new Promise<void>((release) => {
+      resolve = release;
+    });
+    const client = createHostClient({
+      baseUrl: "https://host.invalid",
+      requestTimeoutMs: 5_000,
+      retryDelaysMs: [],
+      getRouteKind: () => "relay",
+      getLowBandwidthMode: () => "on",
+      fetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        calls.push(path);
+        if (path.startsWith(Routes.snapshotDeferred)) await promise;
+        return Response.json([]);
+      },
+    });
+    const first = client.snapshotDeferred?.()?.catch(() => {});
+    const queued = deadlines.length;
+    const waiting = client.snapshotDeferred?.();
+    try {
+      expect(calls).toHaveLength(1);
+      expect(deadlines.length).toBe(queued + 1);
+      await expect(client.listFiles("w", "")).resolves.toEqual([]);
+      deadlines[queued]?.abort(new DOMException("Deadline expired", "TimeoutError"));
+      await expect(waiting).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(calls).toHaveLength(2);
+    } finally {
+      resolve();
+      await first;
+    }
+    expect(calls).toHaveLength(2);
+  });
+
   it.each(["paced", "stopped", "loss", "manual", "slow_cellular", "save_data", "lan"] as const)(
     "reserves control reads only during a paced, loss-free Relay download (%s)",
     async (scenario) => {
@@ -413,11 +455,14 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
     ).toBe("unknown");
     expect(classifyNatCandidates(["candidate:1 1 tcp 1 192.168.0.2 9 typ host tcptype active"], true)).toBe("unknown");
     expect(classifyNatCandidates(["candidate:1 1 udp 1 192.168.0.2 0 typ host"], true)).toBe("unknown");
+    expect(classifyNatCandidates(["candidate:1 1 udp 1 2001:db8::1 41002 typ host"], true)).toBe("unknown");
+    expect(classifyNatCandidates(["candidate:1 1 udp 1 fd00::42 41002 typ host"], true)).toBe("udp_blocked");
   });
 
   it("RFC 6298 link quality tracker computes SRTT, jitter, loss rate, hysteresis and adaptive concurrency/timeouts", () => {
     const tracker = createLinkQualityTracker();
     tracker.recordRtt(40);
+    expect(tracker.snapshot().jitterMs).toBeNull();
     tracker.recordRtt(44);
     const healthy = tracker.snapshot({ relayMetered: false, lowBandwidthMode: "auto" });
     expect(healthy.grade).toBe("excellent");
@@ -464,7 +509,7 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
     }
   });
 
-  it("HostClient drops concurrency to 2 on poor links and sheds P3 prefetches in low-bandwidth mode", async () => {
+  it("reserves one of two poor-link slots for an interactive request", async () => {
     const startedPaths: string[] = [];
     const resolvers: Array<() => void> = [];
     const mockFetch: typeof fetch = (input) => {
@@ -493,18 +538,22 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
       getLowBandwidthMode: () => "on",
     });
 
-    // Queue 4 background reads on Relay under poor/saver mode: only 2 slots launch at once!
+    // Only one of the two slots may be occupied by background work.
     const r1 = client.snapshotDeferred?.();
     const r2 = client.snapshotDeferred?.();
     const r3 = client.snapshotDeferred?.();
-    expect(startedPaths.length).toBe(2);
+    expect(startedPaths).toEqual([Routes.snapshotDeferred]);
+    const live = client.listFiles("w", "src");
+    const all = Promise.allSettled([r1, r2, r3, live]);
+    expect(startedPaths).toEqual([Routes.snapshotDeferred, Routes.files("w")]);
 
     while (resolvers.length > 0) {
       resolvers.shift()?.();
       await Promise.resolve();
       await Promise.resolve();
     }
-    await Promise.allSettled([r1, r2, r3]);
+    await all;
+    expect(startedPaths).toHaveLength(4);
   });
 
   it("createTerminalInputQueue flushes interactive control keys at 0ms while coalescing ordinary typing", async () => {

@@ -56,7 +56,9 @@ async function connectedRelay(
   extra?: {
     server?: Omit<RelayServerOptions, "routes">;
     host?: Partial<Pick<RelayHostOptions, "connectTimeoutMs" | "inactivityTimeoutMs">>;
-    client?: Partial<Pick<RelayFetchOptions, "connectTimeoutMs" | "inactivityTimeoutMs" | "idleSessionTimeoutMs">>;
+    client?: Partial<
+      Pick<RelayFetchOptions, "connectTimeoutMs" | "inactivityTimeoutMs" | "idleSessionTimeoutMs" | "pingIntervalMs">
+    >;
   },
 ) {
   const hostId = "test-host";
@@ -195,6 +197,62 @@ it("reuses the authenticated idle channel for a short suspension and closes it o
   expect(suspendRelayFetch(link.fetch, 1_000)).toBe(true);
   closeRelayFetch(link.fetch);
   expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(false);
+});
+
+it("cancels a pending wake probe on suspension without killing the retained session", async () => {
+  const link = await connectedRelay(() => new Response("ready"), { client: { pingIntervalMs: 0 } });
+  const upgrades = vi.fn();
+  link.server.server.on("upgrade", upgrades);
+  await prepareRelayFetch(link.fetch, new AbortController().signal);
+  const probe = probeRelayFetch(link.fetch, 100);
+  expect(suspendRelayFetch(link.fetch, 2_000)).toBe(true);
+  await expect(probe).rejects.toMatchObject({ name: "AbortError" });
+  await expect(probeRelayFetch(link.fetch, 100)).rejects.toThrow();
+  await expect(pingRelayHost(link.fetch, 100)).rejects.toThrow();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(true);
+  expect(await (await link.fetch(`${requestOrigin}/api/test`)).text()).toBe("ready");
+  expect(upgrades).toHaveBeenCalledOnce();
+});
+
+it("shares one edge ping and honors the earliest caller deadline from each probe's start", async () => {
+  const link = await connectedRelay(() => new Response("ready"), { client: { pingIntervalMs: 0 } });
+  await prepareRelayFetch(link.fetch, new AbortController().signal);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const send = vi.spyOn(WebSocket.prototype, "send").mockImplementation(() => {});
+  try {
+    const first = probeRelayFetch(link.fetch, 3_000);
+    vi.advanceTimersByTime(1_400);
+    const second = probeRelayFetch(link.fetch, 1_000);
+    vi.advanceTimersByTime(500);
+    const third = probeRelayFetch(link.fetch, 2_000);
+    const results = Promise.allSettled([first, second, third]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(RELAY_PING);
+    vi.advanceTimersByTime(499);
+    expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(false);
+    for (const result of await results)
+      expect(result).toMatchObject({ status: "rejected", reason: { name: "TimeoutError" } });
+  } finally {
+    send.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("defers routine edge pings during authenticated traffic and resumes them on silence", async () => {
+  const link = await connectedRelay(() => new Response("ready"), { client: { pingIntervalMs: 300 } });
+  const read = async () => (await link.fetch(`${requestOrigin}/api/test`)).text();
+  await read();
+  await vi.waitFor(() => expect(getRelayFetchTelemetry(link.fetch)?.edgeRttMs).not.toBeNull());
+  const initial = getRelayFetchTelemetry(link.fetch)?.lastPongAt;
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(await read()).toBe("ready");
+  }
+  expect(getRelayFetchTelemetry(link.fetch)?.lastPongAt).toBe(initial);
+  await vi.waitFor(() => expect(getRelayFetchTelemetry(link.fetch)?.lastPongAt).not.toBe(initial));
+  await expect(probeRelayFetch(link.fetch, 500)).resolves.toBeGreaterThanOrEqual(0);
 });
 
 it("prepares a shared Noise session without sending a speculative Host request", async () => {
@@ -933,7 +991,24 @@ it("completes 0-RTT Noise IK with early GET payload, supports E2E mux ping and f
   const ikReady = setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig);
 
   // First GET travels 0-RTT inside Noise IK Message 1!
-  const res = await ikFetch(`${requestOrigin}/api/snapshot`);
+  // Move the clock forward before attaching the pre-sent GET. Its entire
+  // first round trip can already have elapsed by this point.
+  const now = performance.now.bind(performance);
+  let wireMs = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + wireMs);
+  const original = RelayMux.prototype.attachEarlyRequest;
+  const attach = vi.spyOn(RelayMux.prototype, "attachEarlyRequest").mockImplementationOnce(function (
+    this: RelayMux,
+    prepared,
+  ) {
+    wireMs += 620;
+    return original.call(this, prepared);
+  });
+  const res = await ikFetch(`${requestOrigin}/api/snapshot`).finally(() => {
+    clock.mockRestore();
+    attach.mockRestore();
+  });
+  expect(getRelayResponseTime(res)).toBeGreaterThanOrEqual(620);
   expect(await ikReady).toBe(true);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ path: "/api/snapshot", ok: true });

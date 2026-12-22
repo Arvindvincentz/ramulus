@@ -115,7 +115,8 @@ export function createLinkQualityTracker(): LinkQualityTracker {
       const clamped = Math.min(30_000, sampleMs);
       if (srtt === null) {
         srtt = clamped;
-        rttVar = Math.round(clamped * 0.25);
+        // A single RTT cannot establish variation on this route.
+        rttVar = null;
       } else {
         const diff = Math.abs(srtt - clamped);
         rttVar = (rttVar ?? diff) * 0.75 + diff * 0.25;

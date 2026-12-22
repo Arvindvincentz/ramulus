@@ -25,10 +25,10 @@ import {
 } from "@ramulus/relay-transport";
 import { RTCIceCandidate, RTCPeerConnection } from "werift";
 import type { HostInstance } from "../host.ts";
-import { createPeerUdpRtc, rtcBinaryChannel } from "./peer-udp.ts";
+import { createPeerUdpRtc, DIRECT_STUN_GATHER_SECONDS, gatherDirectCandidates, rtcBinaryChannel } from "./peer-udp.ts";
 
 const DIRECT_RECEIVE_FRAME_BYTES = 64 * 1024;
-const DISCONNECTED_GRACE_MS = 3_000;
+const DISCONNECTED_GRACE_MS = 6_500;
 const directPeerRequests = new WeakSet<Request>();
 
 /** Marks an internal Hono `Request` arriving over a verified WebRTC direct DataChannel (never forgeable from wire headers). */
@@ -196,8 +196,7 @@ export function createDirectSessions(
             }
           : {}),
         iceUseDefaultStunServer: false,
-        // Faster initial gather (450ms); late multi-NIC candidates flow via batched trickle ICE (`directIce`).
-        iceStunGatherTimeout: offer.trickle ? 0.45 : 0.85,
+        iceStunGatherTimeout: DIRECT_STUN_GATHER_SECONDS,
       });
 
     const record: DirectSessionRecord = {
@@ -260,7 +259,7 @@ export function createDirectSessions(
         return;
       }
       if (state === "disconnected" && disconnectGraceTimer === null) {
-        // Give transient Wi-Fi/cellular UDP blips 3s to recover via ICE consent before tearing down the tunnel.
+        // Let the device finish its six-second ICE recovery window first.
         disconnectGraceTimer = setTimeout(() => {
           disconnectGraceTimer = null;
           if (!lifetime.aborted && pc.connectionState !== "connected") close();
@@ -345,6 +344,7 @@ export function createDirectSessions(
       });
       lifetime.throwIfAborted();
       const localAnswer = await pc.createAnswer();
+      if (!ice && !tunnel && offer.trickle) await gatherDirectCandidates(pc, lifetime, offer.sdp);
       await pc.setLocalDescription(localAnswer);
       lifetime.throwIfAborted();
       if (ice && registerIce) {
@@ -375,6 +375,7 @@ export function createDirectSessions(
       }
       // Drain candidates already embedded in SDP so subsequent directIce only returns incremental stragglers.
       const answerSdp = pc.localDescription?.sdp ?? "";
+      record.gatheringComplete ||= pc.iceGatheringState === "complete";
       record.pendingLocalCandidates = record.pendingLocalCandidates.filter((cand) => !answerSdp.includes(cand));
       return Response.json(
         DirectAnswer.parse({
@@ -416,7 +417,8 @@ export function createDirectSessions(
     for (const raw of batch.candidates) {
       const normalized = raw.trim().replace(/^a=/, "");
       try {
-        await record.pc.addIceCandidate(new RTCIceCandidate({ candidate: normalized, sdpMid: "0", sdpMLineIndex: 0 }));
+        // Direct has one media section, but the offerer chooses its MID.
+        await record.pc.addIceCandidate(new RTCIceCandidate({ candidate: normalized, sdpMLineIndex: 0 }));
       } catch {
         // Ignore stale or unsupported candidate formats without tearing down the negotiation.
       }

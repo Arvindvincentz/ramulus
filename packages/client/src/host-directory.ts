@@ -1815,6 +1815,7 @@ export function createHostDirectoryStore(
         directDiagnostics?.discoLossRate,
         directDiagnostics?.hedgedFallbackCount,
         directDiagnostics?.retryAt,
+        directDiagnostics?.attemptCount,
         linkQuality?.grade,
         linkQuality?.srttMs,
         linkQuality?.jitterMs,
@@ -2986,7 +2987,20 @@ export function createHostDirectoryStore(
       if (handoff) void entry.store.recheck?.({ routeChanged: true });
       const obs = t.observations();
       const diag = t.directDiagnostics?.();
-      const healthSig = `${t.path() ?? ""}|${t.directState() ?? ""}|${diag?.reason ?? ""}|${diag?.transportMode ?? ""}|${diag?.retryAt ?? ""}|${obs.map((o) => `${o.kind}:${o.status}:${o.error ?? ""}`).join(",")}`;
+      const quality = t.linkQuality();
+      const healthSig = [
+        t.path(),
+        t.directState(),
+        diag?.reason,
+        diag?.transportMode,
+        diag?.retryAt,
+        diag?.attemptCount,
+        quality.grade,
+        quality.reason,
+        quality.lossRate,
+        quality.jitterMs == null ? null : Math.round(quality.jitterMs / 25),
+        obs.map((o) => `${o.kind}:${o.status}:${o.error ?? ""}`).join(","),
+      ].join("|");
       const rtt = t.activeRttMs();
       const rttChanged =
         (rtt === null) !== (lastTransportRtt === null) ||

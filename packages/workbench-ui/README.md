@@ -22,6 +22,8 @@ For first-time phone or tablet pairing, **Allow access across networks** is pres
 
 In the device pairing review and in **My Hosts → Routes & Diagnostics → Automatic**, you can disable NAT traversal for one Host. The local operator controls the Host end in Remote access. Both switches default to on. **Direct** and its latency appear only after a verified application handoff. The Relay row still reports the fallback address and its own measurement. See [Relay routing](../../docs/en/architecture/relay-modernization.md). After authorization expires, the sidebar opens the pairing wizard for that Host.
 
+Open the Host control to see the current path, latency, jitter and recent request failure rate. A failed Direct attempt leaves a healthy Relay connected. The countdown follows the SDK’s scheduled retry and stops updating while the page is hidden. Expand the route selector to compare tested alternatives and manage the connection. A check mark indicates the saved preference, while **Active** identifies the path in use.
+
 The active route and latency come from the device connection. A delayed directory entry shows its last update time. The local account card reports heartbeat failures and offers sign-in recovery without revoking paired devices.
 
 The account page uses the connected device’s routes when cloud discovery lags. In **My Hosts › Routes & Diagnostics**, **Test all routes** requests an authenticated check. If the original invitation omitted Tailscale, the Host operator can add it under **Authorized devices** without issuing another invitation.

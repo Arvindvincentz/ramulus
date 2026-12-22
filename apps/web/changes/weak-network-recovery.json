@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Remote Hosts shows the active route, connection quality and next direct retry. On weak links, background reads leave room for interactive requests.",
+  "zh-CN": "远程 Host 面板显示当前线路、连接质量和下次直连重试时间。弱网下，后台读取会为交互请求预留空间。"
+}

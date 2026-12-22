@@ -10,6 +10,10 @@
 
 `prepareRelayFetch` completes the shared Noise handshake without opening a Host request. A caller can check the remaining routes before deciding which read to send.
 
+For a GET sent with the initial handshake, timing starts when the opening message is prepared on the connected socket. This includes the trip to the Host even when the response is already buffered before the mux attaches. WebSocket dialing time remains separate.
+
+The device measures edge latency at connection time. Authenticated inbound data postpones routine pings until the channel is quiet for 28 seconds by default. Explicit wake probes share a pending ping and use the earliest caller deadline. Suspending an idle session cancels pending edge probes with `AbortError`. Both edge and Host probes reject while suspended. An application request or `prepareRelayFetch` can resume the session.
+
 For a short suspension, `suspendRelayFetch` retains only an idle authenticated channel and stops keepalives. The next use checks expiry even if timers were frozen. `closeRelayFetch` also cancels a handshake in progress. `getRelayResponseTime` measures from submission to the authenticated mux through Host response headers, including wire queues and processing. Deliberate waits before legacy download admission are excluded.
 
 End-to-end HTTP and event-stream transport between a paired device and its Host.

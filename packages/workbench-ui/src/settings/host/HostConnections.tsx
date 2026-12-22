@@ -27,6 +27,7 @@ import {
   type RouteKind,
   type Workspace,
 } from "@ramulus/core";
+import { formatNumber } from "@ramulus/i18n/runtime";
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -42,6 +43,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { formatRelayRuntimeError, formatUserError } from "../../errors.ts";
+import { DirectRetryTime } from "../../host/ConnectionHealth.tsx";
 import { connectionPath, rttQuality } from "../../host/use-connection-state.ts";
 import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
@@ -2204,7 +2206,9 @@ function HostNetcheckStrip({ source }: { source: HostSourceSummary }) {
   const dDiag = source.directDiagnostics;
   const natProfile = dDiag?.natProfile;
   const jitterMs = dDiag?.jitterMs ?? lq?.jitterMs ?? null;
-  const lossPct = Math.round((lq?.lossRate ?? dDiag?.discoLossRate ?? 0) * 100);
+  const locale = useLocale();
+  const lossPct =
+    lq && (lq.jitterMs != null || lq.lossRate > 0) ? formatNumber(lq.lossRate, locale, { style: "percent" }) : "—";
   const hedgedCount = dDiag?.hedgedFallbackCount ?? lq?.hedgedFallbacks ?? 0;
 
   if (!source.enabled || (source.connection !== "live" && !natProfile && !lq)) return null;
@@ -2222,10 +2226,10 @@ function HostNetcheckStrip({ source }: { source: HostSourceSummary }) {
         ) : null}
         <div className="host-netcheck-cell">
           <small>
-            {t("conn.netcheck.jitter")} / {t("conn.netcheck.loss")}
+            {t("conn.netcheck.jitter")} / {t("conn.requestFailures")}
           </small>
           <b className="num">
-            {jitterMs !== null ? `±${jitterMs}ms` : "—"} · {lossPct}%
+            {jitterMs !== null ? `±${jitterMs}ms` : "—"} · {lossPct}
           </b>
         </div>
         <div className="host-netcheck-cell host-netcheck-bw">
@@ -2716,7 +2720,7 @@ function HostDetailSheet({
                             open={directActive || dState === "unavailable" || dState === "retrying"}
                             bodyClassName="host-route-details"
                           >
-                            {dDiag?.reason ? (
+                            {dDiag?.reason && dState !== "checking" ? (
                               <div className="host-route-meta">
                                 <span>{t(`conn.directReason.${dDiag.reason}`)}</span>
                               </div>
@@ -2729,7 +2733,12 @@ function HostDetailSheet({
                                 </span>
                               </div>
                             ) : null}
-                            {dState !== "active" && dir?.retryDirect ? (
+                            {dState === "retrying" && dDiag?.retryAt ? <DirectRetryTime at={dDiag.retryAt} /> : null}
+                            {dState !== "active" &&
+                            dState !== "checking" &&
+                            dir?.retryDirect &&
+                            dDiag?.reason !== "webrtc_unavailable" &&
+                            dDiag?.reason !== "host_unsupported" ? (
                               <div className="host-route-meta">
                                 <button
                                   type="button"
