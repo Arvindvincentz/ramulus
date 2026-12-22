@@ -22,6 +22,7 @@ import { getInputModality, readSafeAreaInsets, triggerHaptic } from "../shell/en
 import { getKeyboardState, isEditableElement } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { BottomSheet, rubberBandOffset } from "./BottomSheet.tsx";
+import { watchEmbeddedFocus } from "./embedded-focus.ts";
 import { HoverCardLayer, hoverCard } from "./HoverCard.tsx";
 import { watchSingleTouch } from "./single-touch.ts";
 
@@ -2075,11 +2076,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
         e.preventDefault();
       }
     };
-    const down = (e: PointerEvent) => {
+    const dismissOutside = (target: Element) => {
       const pop = [...stackRef.current].reverse().find((x): x is PopEntry => x.kind === "pop");
       if (!pop) return;
       const el = document.querySelector(`[data-pop-id="${pop.id}"]`);
-      const target = e.target as Element;
       if (
         el?.contains(target) ||
         target.closest(".pop-scrim, .rsheet-scrim") ||
@@ -2089,9 +2089,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
       if (stackRef.current.some((x) => x.kind === "dlg") && !target.closest(".veil")) return;
       remove(pop.id, true);
     };
+    const down = (e: PointerEvent) => {
+      if (e.target instanceof Element) dismissOutside(e.target);
+    };
+    const stopWatching = watchEmbeddedFocus(dismissOutside);
     document.addEventListener("keydown", key, true);
     document.addEventListener("pointerdown", down);
     return () => {
+      stopWatching();
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("pointerdown", down);
     };

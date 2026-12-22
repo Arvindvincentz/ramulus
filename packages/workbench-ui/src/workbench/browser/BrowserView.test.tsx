@@ -283,6 +283,52 @@ describe("BrowserView end-to-end interactions", () => {
     }
   });
 
+  it.each(["iframe", "webview"])(
+    "dismisses browser lists when focus enters the %s without a parent click",
+    async (tag) => {
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const store = createHostStore(client, { reconnectDelayMs: 50 });
+      const browser = { ...makeMockAdapter(), nativeWebview: tag === "webview" };
+      const { container } = render(
+        <Workbench store={store} platform={{ ...webPlatform(), browser }} storageKey={null} synthetic />,
+      );
+      try {
+        await waitFor(() => expect(store.getState().connection).toBe("live"));
+        fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s/ }));
+        const input = await screen.findByRole("combobox", { name: "搜索或输入网址" });
+        fireEvent.change(input, { target: { value: "http://localhost:5173" } });
+        fireEvent.submit(input.closest("form")!);
+        const page = await waitFor(() => {
+          const el = container.querySelector<HTMLElement>(`.wbb-${tag}`);
+          if (!el) throw new Error("Expected embedded page");
+          return el;
+        });
+        page.tabIndex = 0;
+        const enterPage = () => {
+          act(() => page.focus());
+          if (tag === "iframe") fireEvent(window, new Event("blur"));
+          expect(document.activeElement).toBe(page);
+        };
+        const menu = screen.getByRole("button", { name: "浏览器菜单" });
+        menu.focus();
+        fireEvent.click(menu);
+        fireEvent(window, new Event("blur"));
+        expect(document.querySelector(".wbb-menu")).toBeTruthy();
+        enterPage();
+        expect(document.querySelector(".wbb-menu")).toBeNull();
+
+        act(() => input.focus());
+        expect(input.getAttribute("aria-expanded")).toBe("true");
+        enterPage();
+        expect(input.getAttribute("aria-expanded")).toBe("false");
+      } finally {
+        store.stop();
+        client.dispose();
+      }
+    },
+  );
+
   it("opens a browser tab, discovers workspace servers, navigates, toggles capture dock, and opens the overflow menu", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });

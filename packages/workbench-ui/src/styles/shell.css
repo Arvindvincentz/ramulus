@@ -1481,10 +1481,10 @@
   --peek-trigger-w: 14px;
 }
 .sidebar-peek-zone[data-side="right"] {
-  --peek-trigger-w: 10px;
+  --peek-trigger-w: 100%;
   top: calc(var(--chrome-header-h, 44px) + var(--sat) + 16px);
   bottom: calc(16px + var(--sab));
-  width: 12px;
+  width: 4px;
   right: var(--sar);
 }
 .sidebar-peek-aura {
@@ -1567,8 +1567,11 @@
     box-shadow var(--motion-surface) var(--ease-standard),
     opacity var(--motion-feedback) var(--ease-standard);
 }
-.sidebar-peek-zone[data-near="true"] .sidebar-peek-handle {
+/* The expanding right hint must never take clicks from the adjacent pane. */
+.sidebar-peek-zone[data-side="left"]:is([data-near="true"], [data-armed="true"]) .sidebar-peek-handle {
   pointer-events: auto;
+}
+.sidebar-peek-zone[data-near="true"] .sidebar-peek-handle {
   transition-duration:
     150ms, var(--motion-surface), var(--motion-surface), var(--motion-feedback), var(--motion-feedback),
     var(--motion-surface), var(--motion-feedback);
@@ -1578,7 +1581,7 @@
 }
 .sidebar-peek-zone[data-side="right"] .sidebar-peek-handle {
   left: auto;
-  right: 50%;
+  right: 3px;
   transform: translate3d(calc(50% + var(--peek-nudge)), calc(-50% + var(--peek-dy)), 0);
 }
 .sidebar-peek-pill {
@@ -1621,7 +1624,6 @@
   --peek-nudge: 6px;
   width: 20px;
   height: 50px;
-  pointer-events: auto;
   background: var(--raised);
   border-color: color-mix(in oklab, var(--brand-accent) 30%, var(--border));
   box-shadow:
