@@ -2091,6 +2091,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Next frame",
   "preview.loop": "Loop playback",
   "preview.pip": "Picture in Picture",
+  "preview.pipFailed": "Couldn’t switch Picture in Picture mode. Try again.",
   "preview.fullscreen": "Fullscreen",
   "preview.exitFullscreen": "Exit fullscreen",
   "preview.captureFrame": "Copy frame",

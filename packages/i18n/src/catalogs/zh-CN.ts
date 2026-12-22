@@ -2066,6 +2066,7 @@ export const zhCN = {
   "preview.nextFrame": "下一帧",
   "preview.loop": "循环播放",
   "preview.pip": "画中画",
+  "preview.pipFailed": "暂时无法切换画中画，请重试。",
   "preview.fullscreen": "全屏",
   "preview.exitFullscreen": "退出全屏",
   "preview.captureFrame": "复制当前帧",

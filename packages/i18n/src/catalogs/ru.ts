@@ -2122,6 +2122,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Следующий кадр",
   "preview.loop": "Зациклить воспроизведение",
   "preview.pip": "Картинка в картинке",
+  "preview.pipFailed": "Не удалось переключить режим «Картинка в картинке». Повторите попытку.",
   "preview.fullscreen": "Во весь экран",
   "preview.exitFullscreen": "Выйти из полноэкранного режима",
   "preview.captureFrame": "Копировать кадр",

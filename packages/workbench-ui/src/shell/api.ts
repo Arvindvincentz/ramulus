@@ -59,6 +59,7 @@ import {
   type UiStore,
 } from "../state/ui-store.ts";
 import type { Overlays } from "../ui/overlays.tsx";
+import { exitFullscreen, fullscreenElement } from "../workbench/preview/video-fullscreen.ts";
 import {
   computeSeats,
   currentFormTier,
@@ -1522,11 +1523,17 @@ export function createShellApi(o: {
     handleBackNavigation() {
       // 1. Leave video fullscreen before dismissing its viewer or navigating the underlying conversation.
       if (typeof document !== "undefined") {
-        if (document.fullscreenElement?.matches(".preview-video-shell, iframe.genui-frame, iframe.genui-modal-frame")) {
-          void document.exitFullscreen().catch(() => {});
+        if (
+          fullscreenElement(document)?.matches(".preview-video-shell, iframe.genui-frame, iframe.genui-modal-frame")
+        ) {
+          void exitFullscreen(document).catch(() => o.overlays.toast(o.t("fullscreen.failed"), { kind: "err" }));
           return true;
         }
-        if (document.querySelector(".img-lightbox, [data-media-preview-modal=true], .genui-modal")) {
+        if (
+          document.querySelector(
+            ".preview-video-shell[popover], .img-lightbox, .att-preview-backdrop, [data-media-preview-modal=true], .genui-modal",
+          )
+        ) {
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
           return true;
         }

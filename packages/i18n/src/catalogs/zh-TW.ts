@@ -2045,6 +2045,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "下一畫格",
   "preview.loop": "循環播放",
   "preview.pip": "子母畫面",
+  "preview.pipFailed": "無法切換子母畫面，請再試一次。",
   "preview.fullscreen": "全螢幕",
   "preview.exitFullscreen": "退出全螢幕",
   "preview.captureFrame": "複製目前畫格",

@@ -13,6 +13,7 @@ import { PreviewStatus } from "../preview/Controls.tsx";
 import { PreviewHeaderProvider, usePreviewHeaderHost } from "../preview/header-slot.tsx";
 import { MediaPreview, PdfPreview } from "../preview/lazy-previews.ts";
 import { useVideoTransfer } from "../preview/VideoDownload.tsx";
+import { fullscreenElement } from "../preview/video-fullscreen.ts";
 import { FileActions } from "./FileActions.tsx";
 import { readRamulusVisualSnapshot } from "./genui-kit.ts";
 import { formatImageBytes } from "./image-format.ts";
@@ -162,7 +163,8 @@ export function MediaPreviewOverlayModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (e.defaultPrevented || overlays?.hasOverlay() || document.fullscreenElement) return;
+      if (e.defaultPrevented || overlays?.hasOverlay() || fullscreenElement(document)?.matches(".preview-video-shell"))
+        return;
       e.preventDefault();
       requestClose();
     };
@@ -372,6 +374,7 @@ export function MediaPreviewOverlayModal({
                     onDownload={canDownload ? handleDownload : undefined}
                     initialMuted={request.initialMuted}
                     initialVolume={request.initialVolume}
+                    onExitInitialFullscreen={request.startFullscreen ? requestClose : undefined}
                     mime={loaded.mime ?? request.mime ?? undefined}
                     kind={kind}
                     name={request.title}

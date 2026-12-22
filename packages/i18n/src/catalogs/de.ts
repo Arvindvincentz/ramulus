@@ -2105,6 +2105,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Nächstes Einzelbild",
   "preview.loop": "Endlosschleife",
   "preview.pip": "Bild-in-Bild",
+  "preview.pipFailed": "Bild-in-Bild-Modus konnte nicht gewechselt werden. Versuche es erneut.",
   "preview.fullscreen": "Vollbild",
   "preview.exitFullscreen": "Vollbild beenden",
   "preview.captureFrame": "Einzelbild kopieren",

@@ -2115,6 +2115,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Image suivante",
   "preview.loop": "Lire en boucle",
   "preview.pip": "Image dans l’image",
+  "preview.pipFailed": "Impossible de changer le mode d’incrustation vidéo. Réessayez.",
   "preview.fullscreen": "Plein écran",
   "preview.exitFullscreen": "Quitter le plein écran",
   "preview.captureFrame": "Copier l’image",

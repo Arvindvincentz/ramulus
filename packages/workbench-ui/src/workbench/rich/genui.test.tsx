@@ -48,7 +48,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderInWorkbench(ui: React.ReactNode, client = createFixtureClient({ script: false, latencyMs: 0 })) {
+function renderInWorkbench(
+  ui: React.ReactNode,
+  client = createFixtureClient({ script: false, latencyMs: 0 }),
+  platform = webPlatform(),
+) {
   const i18n = createI18n("zh-CN");
   const store = createHostStore(client, { reconnectDelayMs: 50 });
   const uiStore = createUiStore(null);
@@ -59,7 +63,7 @@ function renderInWorkbench(ui: React.ReactNode, client = createFixtureClient({ s
       ui: uiStore,
       host: store,
       overlays,
-      platform: webPlatform(),
+      platform,
       dests: { workbench: workbenchDest() } as never,
       t: (k, values) => translate(i18n, k, values),
       actions: createWorkbenchActions,
@@ -285,6 +289,8 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain(".rm-glass-pill{");
     expect(doc).toContain(".rm-glass-sheet{");
     expect(doc).toContain(".rm-media-stage:focus:not(:focus-visible){box-shadow:none;}");
+    expect(doc).toMatch(/\.rm-media-stage,\.rm-audio-inline[^}]+user-select:none;[^}]+tap-highlight-color:transparent/);
+    expect(doc).toContain(".rm-media-cover:focus-visible");
     expect(doc).toContain("inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent)");
     expect(doc).toContain(".rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}");
     expect(doc).toContain("global.ramulus");
@@ -512,6 +518,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         const iframe = view.container.querySelector<HTMLIFrameElement>("iframe.genui-frame");
         expect(iframe).not.toBeNull();
         expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+        expect(iframe?.getAttribute("allow")).toBe("fullscreen");
         expect(iframe?.getAttribute("sandbox")).not.toContain("allow-same-origin");
         expect(iframe?.getAttribute("referrerpolicy")).toBe("no-referrer");
         expect(iframe?.getAttribute("srcdoc")).toContain("Latency Breakdown");
@@ -2972,6 +2979,81 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(loop.getAttribute("aria-pressed")).toBe("false");
     } finally {
       document.body.innerHTML = prevHtml;
+    }
+  });
+
+  it("hands a focused Desktop video to the trusted player and restores the inline position on fullscreen exit", async () => {
+    await preloadMediaPreviewModal();
+    const path = `data:video/mp4;base64,${"AAAA".repeat(400)}`;
+    const view = renderInWorkbench(
+      <Markdown text={`\`\`\`genui\n<div data-rm-video="${path}"></div>\n\`\`\``} />,
+      undefined,
+      { ...webPlatform(), kind: "desktop" },
+    );
+    let fullscreen: Element | null = null;
+    const request = vi.fn(async function (this: HTMLElement) {
+      fullscreen = this;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    Object.defineProperties(document, {
+      fullscreenEnabled: { configurable: true, value: true },
+      fullscreenElement: { configurable: true, get: () => fullscreen },
+    });
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", { configurable: true, value: request });
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
+    try {
+      const frame = await waitFor(() => {
+        const node = view.container.querySelector<HTMLIFrameElement>("iframe.genui-frame");
+        expect(node?.getAttribute("allow")).toBe("fullscreen 'none'");
+        return node!;
+      });
+      const nonce = /"nonce":"([^"]+)"/.exec(frame.srcdoc)?.[1];
+      const post = vi.spyOn(frame.contentWindow!, "postMessage");
+      const expand = () =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: frame.contentWindow,
+            data: {
+              __ramulusGenuiAction: true,
+              nonce,
+              action: "openMedia",
+              payload: { path, kind: "video", playbackId: 7, currentTime: 5, playbackRate: 1.5 },
+            },
+          }),
+        );
+      // A background frame cannot use a gesture elsewhere in the Workbench to enter fullscreen.
+      expand();
+      await waitFor(() => expect(document.querySelector("video.preview-video-el")).toBeTruthy());
+      expect(request).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(document.querySelector("[data-media-preview-modal]")).toBeNull());
+
+      frame.focus();
+      expand();
+      await waitFor(() => expect(request).toHaveBeenCalledOnce());
+      expect(fullscreen).toBe(document.querySelector(".preview-video-shell.is-fullscreen"));
+      const video = document.querySelector<HTMLVideoElement>("video.preview-video-el")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(5);
+      video.currentTime = 8;
+      fullscreen = null;
+      fireEvent(document, new Event("fullscreenchange"));
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          __ramulusGenuiPlayback: true,
+          playbackId: 7,
+          state: expect.objectContaining({ currentTime: 8, playbackRate: 1.5 }),
+        }),
+        "*",
+      );
+      await waitFor(() => expect(document.querySelector("[data-media-preview-modal]")).toBeNull());
+    } finally {
+      Reflect.deleteProperty(document, "fullscreenEnabled");
+      Reflect.deleteProperty(document, "fullscreenElement");
+      Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
+      Reflect.deleteProperty(navigator, "userActivation");
+      view.dispose();
     }
   });
 

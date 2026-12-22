@@ -2102,6 +2102,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Fotograma siguiente",
   "preview.loop": "Reproducir en bucle",
   "preview.pip": "Imagen en imagen",
+  "preview.pipFailed": "No se pudo cambiar el modo de imagen en imagen. Vuelve a intentarlo.",
   "preview.fullscreen": "Pantalla completa",
   "preview.exitFullscreen": "Salir de pantalla completa",
   "preview.captureFrame": "Copiar fotograma",

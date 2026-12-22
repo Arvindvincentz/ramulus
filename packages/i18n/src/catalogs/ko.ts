@@ -2066,6 +2066,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "다음 프레임",
   "preview.loop": "반복 재생",
   "preview.pip": "화면 속 화면",
+  "preview.pipFailed": "화면 속 화면 모드를 전환할 수 없습니다. 다시 시도해 주세요.",
   "preview.fullscreen": "전체 화면",
   "preview.exitFullscreen": "전체 화면 종료",
   "preview.captureFrame": "프레임 복사",

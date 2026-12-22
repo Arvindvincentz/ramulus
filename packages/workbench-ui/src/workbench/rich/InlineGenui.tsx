@@ -438,6 +438,10 @@ export const InlineGenui = memo(function InlineGenui({
   const api = useContext(ShellContext);
   const lightbox = useImageLightbox();
   const mediaPreview = useMediaPreview();
+  // Electron only grants fullscreen to the main renderer. A sandbox request can
+  // stay pending indefinitely, so advertise the restriction to the player up front.
+  const desktop = api?.platform.kind === "desktop";
+  const framePermissions = desktop ? "fullscreen 'none'" : "fullscreen";
   const frameId = useId();
   const nonce = useMemo(() => `rmg-${Math.random().toString(36).slice(2)}`, []);
   const streamNonce = useMemo(() => `rmgs-${Math.random().toString(36).slice(2)}`, []);
@@ -1434,6 +1438,7 @@ export const InlineGenui = memo(function InlineGenui({
       nextFrame: t("preview.nextFrame"),
       loop: t("preview.loop"),
       fullscreen: t("preview.fullscreen"),
+      fullscreenFailed: t("fullscreen.failed"),
       openLightbox: t("preview.openLightbox"),
       details: t("genui.kit.details"),
       copy: t("genui.kit.copy"),
@@ -1699,7 +1704,15 @@ export const InlineGenui = memo(function InlineGenui({
   }, [api, frameId, fullscreen]);
 
   const handleBridgeAction = useCallback(
-    (action: string, payload: Record<string, unknown>, onPlaybackReturn?: (state: VideoPlaybackState) => void) => {
+    (
+      action: string,
+      payload: Record<string, unknown>,
+      inlineVideo?: {
+        startFullscreen: boolean;
+        onPlaybackReturn: (state: VideoPlaybackState) => void;
+        playback: FilePlayback | undefined;
+      },
+    ) => {
       const haptics = api?.platform.haptics;
       const toast = api?.overlays.toast;
       switch (action) {
@@ -2009,11 +2022,8 @@ export const InlineGenui = memo(function InlineGenui({
           const rawPath = typeof payload.path === "string" ? payload.path.trim() : "";
           const rawSrc = typeof payload.src === "string" ? payload.src.trim() : "";
           const primaryInput = rawPath || rawSrc;
-          if (!primaryInput || primaryInput.length > 1024 || /[\r\n\0]/.test(primaryInput)) {
-            if (!rawSrc.toLowerCase().startsWith("data:video/") && !rawSrc.toLowerCase().startsWith("data:audio/")) {
-              return;
-            }
-          }
+          const dataUriInput = [primaryInput, rawSrc].find((src) => /^data:(?:video|audio)\//i.test(src));
+          if (!dataUriInput && (!primaryInput || primaryInput.length > 1024 || /[\r\n\0]/.test(primaryInput))) return;
           const initialTime =
             typeof payload.currentTime === "number" && Number.isFinite(payload.currentTime) && payload.currentTime > 0
               ? payload.currentTime
@@ -2042,7 +2052,8 @@ export const InlineGenui = memo(function InlineGenui({
             loop,
             posterUrl,
             hasAudioHint,
-            onPlaybackReturn,
+            onPlaybackReturn: inlineVideo?.onPlaybackReturn,
+            startFullscreen: inlineVideo?.startFullscreen,
             initialMuted: payload.muted === true,
             initialVolume:
               typeof payload.volume === "number" && payload.volume >= 0 && payload.volume <= 1
@@ -2050,12 +2061,6 @@ export const InlineGenui = memo(function InlineGenui({
                 : undefined,
           };
 
-          const dataUriInput =
-            primaryInput.toLowerCase().startsWith("data:video/") || primaryInput.toLowerCase().startsWith("data:audio/")
-              ? primaryInput
-              : rawSrc.toLowerCase().startsWith("data:video/") || rawSrc.toLowerCase().startsWith("data:audio/")
-                ? rawSrc
-                : null;
           if (dataUriInput) {
             if (!mediaPreview || dataUriInput.length > 36_000_000) return;
             const match = /^data:(video|audio)\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(
@@ -2111,8 +2116,11 @@ export const InlineGenui = memo(function InlineGenui({
               loadOriginalUrl: original?.loadStreamUrl,
               loadOriginalBlob: original?.loadBlob,
               openDownload: original?.openDownload,
-              load: async () => {
-                const blob = await fetchGenuiArchivedAsset(assetKey);
+              load: async (signal) => {
+                // Keep a segmented replay seekable without downloading the entire archive on expand.
+                const playback = inlineVideo?.playback;
+                if (playback) return { kind: "playback", playback, size: playback.size, mime: inferred.mime };
+                const blob = await fetchGenuiArchivedAsset(assetKey, signal);
                 return { kind: "blob", blob, mime: blob.type || inferred.mime };
               },
               ...handoff,
@@ -2693,16 +2701,23 @@ export const InlineGenui = memo(function InlineGenui({
         }
         const payload = data.payload && typeof data.payload === "object" ? data.payload : {};
         const playbackId = payload.playbackId;
-        b.handleBridgeAction(
-          data.action,
-          payload,
-          data.action === "openMedia" && Number.isSafeInteger(playbackId)
-            ? (state) => {
-                if (!mountedRef.current || !sourceWin || sourceFrameRef.current?.contentWindow !== sourceWin) return;
-                sourceWin.postMessage({ __ramulusGenuiPlayback: true, nonce: expectedNonce, playbackId, state }, "*");
-              }
-            : undefined,
-        );
+        if (data.action === "openMedia" && Number.isSafeInteger(playbackId)) {
+          const path = typeof payload.path === "string" ? payload.path.trim() : "";
+          const reader = parseGenuiAssetKey(path) ? readers.get(`${expectedNonce}:${path}`) : undefined;
+          b.handleBridgeAction(data.action, payload, {
+            playback: reader?.source === sourceWin ? reader.playback : undefined,
+            startFullscreen:
+              desktop &&
+              sourceFrameRef.current === document.activeElement &&
+              navigator.userActivation?.isActive === true,
+            onPlaybackReturn: (state) => {
+              if (!mountedRef.current || !sourceWin || sourceFrameRef.current?.contentWindow !== sourceWin) return;
+              sourceWin.postMessage({ __ramulusGenuiPlayback: true, nonce: expectedNonce, playbackId, state }, "*");
+            },
+          });
+        } else {
+          b.handleBridgeAction(data.action, payload);
+        }
       }
     };
     window.addEventListener("message", onMessage);
@@ -2714,7 +2729,7 @@ export const InlineGenui = memo(function InlineGenui({
       }
       window.removeEventListener("message", onMessage);
     };
-  }, [modalNonce, nonce, streamNonce]);
+  }, [desktop, modalNonce, nonce, streamNonce]);
 
   const title = doc?.title ?? directive.title ?? t("genui.label");
 
@@ -2988,8 +3003,7 @@ export const InlineGenui = memo(function InlineGenui({
                     title={title}
                     /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
                     sandbox="allow-scripts allow-forms"
-                    allow="fullscreen"
-                    allowFullScreen
+                    allow={framePermissions}
                     referrerPolicy="no-referrer"
                     src={streamFrameSource.src}
                     srcDoc={streamFrameSource.srcDoc}
@@ -3009,8 +3023,7 @@ export const InlineGenui = memo(function InlineGenui({
                     title={title}
                     /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
                     sandbox="allow-scripts allow-forms"
-                    allow="fullscreen"
-                    allowFullScreen
+                    allow={framePermissions}
                     referrerPolicy="no-referrer"
                     src={frameSource.src}
                     srcDoc={frameSource.srcDoc}
@@ -3163,8 +3176,7 @@ export const InlineGenui = memo(function InlineGenui({
                       className="genui-modal-frame"
                       title={title}
                       sandbox="allow-scripts allow-forms"
-                      allow="fullscreen"
-                      allowFullScreen
+                      allow={framePermissions}
                       referrerPolicy="no-referrer"
                       src={modalFrameSource.src}
                       srcDoc={modalFrameSource.srcDoc}

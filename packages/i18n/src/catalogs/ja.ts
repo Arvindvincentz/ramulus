@@ -2079,6 +2079,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "次のフレーム",
   "preview.loop": "ループ再生",
   "preview.pip": "ピクチャーインピクチャー",
+  "preview.pipFailed": "ピクチャーインピクチャーを切り替えられませんでした。もう一度お試しください。",
   "preview.fullscreen": "全画面表示",
   "preview.exitFullscreen": "全画面表示を終了",
   "preview.captureFrame": "フレームをコピー",

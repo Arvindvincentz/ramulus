@@ -146,6 +146,7 @@ export interface MediaPreviewRequest {
   initialMuted?: boolean | undefined;
   initialVolume?: number | undefined;
   onPlaybackReturn?: ((state: VideoPlaybackState) => void) | undefined;
+  startFullscreen?: boolean | undefined;
   autoPlay?: boolean | undefined;
   loop?: boolean | undefined;
   posterUrl?: string | undefined;

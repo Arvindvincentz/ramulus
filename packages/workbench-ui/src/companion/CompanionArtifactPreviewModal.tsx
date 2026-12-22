@@ -25,6 +25,7 @@ import {
   SourcePreview,
 } from "../workbench/preview/lazy-previews.ts";
 import { parseMarkdownDocument } from "../workbench/preview/markdown-doc.ts";
+import { fullscreenElement } from "../workbench/preview/video-fullscreen.ts";
 import { formatImageBytes } from "../workbench/rich/image-format.ts";
 import {
   canCopyFileNatively,
@@ -271,14 +272,19 @@ export function CompanionArtifactPreviewModal({
   useEffect(() => {
     if (!artifact) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !overlays.hasOverlay()) {
+        if (
+          fullscreenElement(document)?.matches(".preview-video-shell") ||
+          document.querySelector(".img-lightbox, [data-media-preview-modal=true], .genui-modal")
+        )
+          return;
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [artifact, onClose]);
+  }, [artifact, onClose, overlays]);
 
   const parsedMd = useMemo(() => {
     if (kind !== "markdown" || textContent === null) return null;

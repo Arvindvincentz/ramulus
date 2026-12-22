@@ -17,6 +17,7 @@ import {
   resolveFollowedStageGlass,
 } from "../../theme-chrome.ts";
 import { attachMediaParts, followVideoProgress } from "../preview/media-playback.ts";
+import { createVideoFullscreenRequest, exitFullscreen, fullscreenElement } from "../preview/video-fullscreen.ts";
 import { bindVideoGestures } from "../preview/video-gestures.ts";
 import { transpileGenuiJsxScript } from "./react-sandbox.ts";
 
@@ -716,7 +717,8 @@ const GENUI_NATIVE_KIT_CSS = `
 :where(a){color:var(--link);text-decoration:none;}
 :where(a:hover){text-decoration:underline;text-underline-offset:3px;}
 :where(button,input,select,textarea){font:inherit;color:inherit;}
-:where(button){cursor:pointer;border:0;background:none;}
+:where(button){cursor:pointer;border:0;background:none;-webkit-user-select:none;user-select:none;}
+:where(button,a,[role="button"],[role="tab"],[role="slider"]){-webkit-tap-highlight-color:transparent;}
 :where(code,pre){font-family:var(--font-mono);}
 :where(:not(pre) > code){
   font-size:0.87em;padding:1.5px 5.5px;border-radius:var(--radius-mark,7px);
@@ -1653,6 +1655,10 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 
 /* Declarative Video & Audio Media Players ([data-rm-video], [data-rm-audio]) */
+.rm-media-stage,.rm-audio-inline,video[data-rm-video]{
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+}
+.rm-media-stage > video::selection,video[data-rm-video]::selection{background:transparent;}
 .rm-media-card,.rm-audio-card{
   display:flex;flex-direction:column;gap:8px;padding:10px;
   border-radius:var(--radius-control,16px);border:1px solid var(--hairline);
@@ -1712,7 +1718,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   background:var(--rm-block-fill);border-radius:var(--radius-control);
 }
 .rm-media-card .rm-media-stage.is-empty > video{pointer-events:none;}
-.rm-media-stage:is(.is-empty,.is-cover) > video[poster]{background:var(--inset);}
+.rm-media-stage:is(.is-empty,.is-cover):not(.is-fullscreen) > video[poster]{background:var(--inset);}
 .rm-media-stage.is-empty:not(.is-awaiting-frame) > .rm-video-wait{
   grid-area:2/1;align-self:end;gap:6px;background:transparent;color:var(--secondary);
 }
@@ -2041,7 +2047,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 /* Don't expose Android WebView's default stretched play poster. The
    picture remains a tap target even while the video is being prepared. */
-.rm-media-stage.is-cover > video:not([poster]){opacity:0;}
+.rm-media-stage.is-cover:not(.is-fullscreen) > video:not([poster]){opacity:0;}
 .rm-media-cover{display:none;}
 .rm-media-stage.is-cover:not(:is(:fullscreen, :-webkit-full-screen)) .rm-media-cover,
 .rm-media-stage .rm-media-cover.is-feedback{
@@ -2050,6 +2056,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   background:rgba(20,21,24,0.78);border:1px solid rgba(255,255,255,0.24);box-shadow:var(--elevation-raised);
 }
 .rm-media-cover .rm-ic{width:44%;height:44%;margin-left:4%;}
+.rm-media-cover:focus-visible{outline:var(--focus-ring-width,2px) solid var(--focus);outline-offset:var(--focus-ring-offset,2px);}
 .rm-media-cover.is-feedback{pointer-events:none;animation:rmVideoFeedback calc(var(--motion-overlay) * 2) var(--ease-standard) both;}
 .rm-media-stage:is(:fullscreen, :-webkit-full-screen) .rm-media-cover.is-feedback{position:absolute;align-self:center;}
 @keyframes rmVideoFeedback{
@@ -3045,6 +3052,14 @@ function buildGenuiBridgeScript(
   var expandedVideo = null;
   var attachVideoParts = ${attachMediaParts};
   var bindGestures = ${bindVideoGestures};
+  var createFullscreenRequest = ${createVideoFullscreenRequest};
+  var fullscreenElement = ${fullscreenElement};
+  var exitFullscreen = ${exitFullscreen};
+  function leaveVideoFullscreen() {
+    exitFullscreen(document).catch(function() {
+      sendAction("toast", {text: lbl("fullscreenFailed", "Could not exit fullscreen"), kind: "err"});
+    });
+  }
   var animateVideoProgress = ${followVideoProgress};
   var createdBlobUrls = [];
   var compareSeq = 0;
@@ -4905,7 +4920,7 @@ function buildGenuiBridgeScript(
       syncTime();
     }
     function isStageFullscreen() {
-      return document.fullscreenElement === stage || document.webkitFullscreenElement === stage;
+      return fullscreenElement(document) === stage;
     }
     function syncFullscreen() {
       var active = isStageFullscreen();
@@ -4916,6 +4931,7 @@ function buildGenuiBridgeScript(
       expandBtn.innerHTML = renderIconSvg(active ? "fullscreenExit" : "fullscreen", { size: 14 });
     }
     function openExpandedPreview() {
+      if (document.documentElement.hasAttribute("data-rm-motion-hidden")) return;
       var wasPlaying = !video.paused && !video.ended;
       var curTime = isFinite(video.currentTime) ? video.currentTime : 0;
       var curRate = isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
@@ -4951,28 +4967,12 @@ function buildGenuiBridgeScript(
         });
       }
     }
+    var events = new AbortController();
+    var enterFullscreen = createFullscreenRequest(stage, video, events.signal, openExpandedPreview);
     function toggleFullscreen() {
       setVideoPanel(stage);
-      if (isStageFullscreen()) {
-        if (typeof document.exitFullscreen === "function") {
-          var exit = document.exitFullscreen();
-          if (exit && exit.catch) exit.catch(function() {});
-        } else if (typeof document.webkitExitFullscreen === "function") {
-          document.webkitExitFullscreen();
-        }
-        return;
-      }
-      if (typeof stage.requestFullscreen === "function" && document.fullscreenEnabled !== false) {
-        try {
-          var request = stage.requestFullscreen();
-          if (request && request.catch) request.catch(function() { if (video.isConnected) openExpandedPreview(); });
-          return;
-        } catch (_) { /* A WebView may expose the API but reject the call synchronously. */ }
-      }
-      if (video.webkitEnterFullscreen) {
-        try { video.webkitEnterFullscreen(); return; } catch (_) { /* Use the Workbench viewer. */ }
-      }
-      openExpandedPreview();
+      if (isStageFullscreen()) leaveVideoFullscreen();
+      else enterFullscreen();
     }
 
     syncPlay();
@@ -5018,11 +5018,10 @@ function buildGenuiBridgeScript(
     });
     // The stage survives a retry. Retire the failed player's shortcuts
     // before binding the replacement to the same element.
-    var events = new AbortController();
     stage.__rmVideoEvents = events;
-    events.signal.addEventListener("abort", bindGestures(stage, video, hud, function() { setVideoPanel(stage); }), { once: true });
     document.addEventListener("fullscreenchange", syncFullscreen, { signal: events.signal });
     document.addEventListener("webkitfullscreenchange", syncFullscreen, { signal: events.signal });
+    events.signal.addEventListener("abort", bindGestures(stage, video, hud, function() { setVideoPanel(stage); }), { once: true });
 
     stage.addEventListener("keydown", function(ev) {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -5035,7 +5034,7 @@ function buildGenuiBridgeScript(
       else if (k === ",") { ev.preventDefault(); stepBy(-1 / 30, true); }
       else if (k === ".") { ev.preventDefault(); stepBy(1 / 30, true); }
       else if ((k === "m" || k === "M") && hasAudio !== false) { ev.preventDefault(); video.muted = !video.muted; syncMute(); }
-      else if (k === "f" || k === "F") { ev.preventDefault(); toggleFullscreen(); }
+      else if (k === "f" || k === "F") { ev.preventDefault(); if (!ev.repeat) toggleFullscreen(); }
     }, { signal: events.signal });
 
     function fitPicture() {
@@ -5482,7 +5481,7 @@ function buildGenuiBridgeScript(
             actRow.className = "rm-row";
             var actionBtn = document.createElement("button");
             actionBtn.type = "button";
-            var inFullscreen = document.fullscreenElement === stage || document.webkitFullscreenElement === stage;
+            var inFullscreen = fullscreenElement(document) === stage;
             actionBtn.className = isRelayGate || inFullscreen ? "rm-btn is-primary is-sm" : "rm-btn is-sm";
             actionBtn.textContent = isRelayGate
               ? lbl("relayLargeMediaLoad", "Load over Relay")
@@ -5499,10 +5498,7 @@ function buildGenuiBridgeScript(
               exitBtn.className = "rm-media-hud-btn is-exit";
               exitBtn.setAttribute("aria-label", lbl("exitFullscreen", "Exit fullscreen"));
               exitBtn.innerHTML = renderIconSvg("fullscreenExit", {size:20});
-              exitBtn.addEventListener("click", function() {
-                if (document.exitFullscreen) document.exitFullscreen().catch(function() {});
-                else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-              });
+              exitBtn.addEventListener("click", leaveVideoFullscreen);
               actRow.appendChild(exitBtn);
             }
             if (rawPath.indexOf("genui-asset:") !== 0 && rawPath.indexOf("data:") !== 0) {

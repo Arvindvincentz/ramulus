@@ -57,6 +57,7 @@ export function bindVideoGestures(
   };
   for (const event of ["play", "pause", "ended"]) video.addEventListener(event, wake, { signal });
   document.addEventListener("visibilitychange", cancel, { signal });
+  stage.addEventListener("toggle", cancel, { signal });
   for (const event of ["fullscreenchange", "webkitfullscreenchange"])
     document.addEventListener(event, cancel, { signal });
   window.addEventListener("blur", cancel, { signal });

@@ -2094,6 +2094,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "preview.nextFrame": "Próximo quadro",
   "preview.loop": "Reproduzir em loop",
   "preview.pip": "Picture-in-Picture",
+  "preview.pipFailed": "Não foi possível alternar o modo Picture-in-Picture. Tente novamente.",
   "preview.fullscreen": "Tela cheia",
   "preview.exitFullscreen": "Sair da tela cheia",
   "preview.captureFrame": "Copiar quadro",
