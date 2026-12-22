@@ -151,7 +151,7 @@ import {
   isTabletTurn,
   SIDEBAR_DOCK_EXIT_MS,
 } from "./stage-motion.ts";
-import { ownsHorizontalScroll, resolveSwipe, type SwipeKind, swipeStart } from "./swipe.ts";
+import { mobileBackMotion, ownsHorizontalScroll, resolveSwipe, type SwipeKind, swipeStart } from "./swipe.ts";
 import { ThemeSwatches } from "./ThemeSwatches.tsx";
 import { treeKeyDown } from "./TreeRow.tsx";
 import { isTouchDragging, restoreOnAbortedDrop, useTouchDragSession } from "./touch-drag.ts";
@@ -164,14 +164,6 @@ import {
   useWebAppInstallation,
   useWindowTrafficLights,
 } from "./window-actions.ts";
-
-function paintMobileBack(app: HTMLElement, distance: number, width: number, zoom: number) {
-  const progress = Math.max(0, Math.min(1, distance / width));
-  // The leading edge follows the finger. The list travels less and slows as it comes into focus.
-  app.style.setProperty("--swipe-back-x", `${(progress * width) / zoom}px`);
-  app.style.setProperty("--swipe-back-depth", String((1 - progress) ** 1.28));
-  app.style.setProperty("--swipe-back-shadow-opacity", String(Math.min(1, progress / 0.08) * (1 - progress)));
-}
 
 export interface ShellProps {
   synthetic?: boolean;
@@ -726,6 +718,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     id: number;
     startX: number;
     startY: number;
+    viewportWidth: number;
     lastX: number;
     lastTime: number;
     vx: number;
@@ -737,6 +730,22 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     reducedMotion: boolean;
   } | null>(null);
   const swipeMoveRafRef = useRef<number | null>(null);
+  const backMotion = useRef<ReturnType<typeof mobileBackMotion> | null>(null);
+
+  useLayoutEffect(() => {
+    const app = root.current;
+    if (!swipingBack || !app) return;
+    app.classList.add("is-swiping-back");
+    const motion = mobileBackMotion(app);
+    backMotion.current = motion;
+    const d = swipeRef.current;
+    if (d) motion.paint(d.lastX - d.startX, d.viewportWidth, cssZoom);
+    return () => {
+      app.classList.remove("is-swiping-back");
+      motion.clear();
+      backMotion.current = null;
+    };
+  }, [swipingBack, root, cssZoom]);
 
   const resetSwipeVisuals = useCallback(() => {
     if (swipeMoveRafRef.current !== null) {
@@ -751,11 +760,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     if (swipeHint.current) delete swipeHint.current.dataset.action;
     const appEl = root.current;
     if (appEl) {
-      appEl.classList.remove("is-swiping-back");
       delete appEl.dataset.swipeSettle;
-      appEl.style.removeProperty("--swipe-back-x");
-      appEl.style.removeProperty("--swipe-back-depth");
-      appEl.style.removeProperty("--swipe-back-shadow-opacity");
       for (const selector of [".sb", ".rb", ".drawer-scrim", ".set-veil"]) {
         const panel = appEl.querySelector<HTMLElement>(selector);
         if (!panel) continue;
@@ -1181,7 +1186,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     const android = env.runtime === "capacitor-android" || env.os === "android";
     const edge = ios ? 34 : android ? 60 : 48;
     const reserved = x < (ios ? 0 : android ? 24 : 20);
-    const fromRight = x >= window.innerWidth - edge;
+    // Resize cancels the contact. Keep layout reads out of the drag and release.
+    const viewportWidth = window.innerWidth > 0 ? window.innerWidth : 390;
+    const fromRight = x >= viewportWidth - edge;
     const resolve = (rightward: boolean) => {
       const railEnd =
         rightward && railVisible && !seats.compact && start !== "reading"
@@ -1214,6 +1221,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       id,
       startX: x,
       startY: y,
+      viewportWidth,
       lastX: x,
       lastTime: time,
       vx: 0,
@@ -1266,7 +1274,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
         if (!d.reducedMotion && d.kind === "open-right" && seats.right === "sheet") setPreviewInspector(true);
         if (!d.reducedMotion && d.kind === "mobile-back") {
           cancelStageMotion(stageRef.current);
-          root.current?.classList.add("is-swiping-back");
           setSwipingBack(true);
         }
       } else {
@@ -1296,7 +1303,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
 
     if (d.kind === "settings-back") {
-      const vw = Math.max(1, typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 390);
+      const vw = d.viewportWidth;
       const clampedDx = Math.max(0, Math.min(vw, dx));
       const veil = appEl.querySelector<HTMLElement>(".set-veil");
       if (veil) {
@@ -1314,12 +1321,12 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
 
     if (d.kind === "mobile-back") {
-      const vw = Math.max(1, typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 390);
+      const vw = d.viewportWidth;
       const clampedDx = Math.max(0, Math.min(vw, dx));
-      if (swipeMoveRafRef.current === null) {
+      if (backMotion.current && swipeMoveRafRef.current === null) {
         swipeMoveRafRef.current = requestAnimationFrame(() => {
           swipeMoveRafRef.current = null;
-          if (swipeRef.current === d) paintMobileBack(appEl, d.lastX - d.startX, vw, cssZoom);
+          if (swipeRef.current === d) backMotion.current?.paint(d.lastX - d.startX, vw, cssZoom);
         });
       }
       const crossedNow = clampedDx >= vw * 0.36 || (d.vx > 0.45 && clampedDx > 48);
@@ -1379,7 +1386,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
 
     const dx = x - d.startX;
-    const vw = Math.max(1, typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 390);
+    const vw = d.viewportWidth;
 
     if (d.kind === "plan-section") {
       resetSwipeVisuals();
@@ -1427,7 +1434,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       if (shouldCommit && !d.crossed) triggerHaptic(api.platform, api.ui, "light");
       const app = root.current;
       const stage = stageRef.current;
-      if (d.reducedMotion || !app || !stage || !app.querySelector(":scope > .mob-hub")) {
+      const motion = backMotion.current;
+      if (d.reducedMotion || !app || !stage || !motion?.hub) {
         resetSwipeVisuals();
         if (shouldCommit) api.goBackMobile();
         return;
@@ -1436,10 +1444,10 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       removeTouchMove.current?.();
       removeTouchMove.current = null;
       // Flush the last move even when release arrives before the next animation frame.
-      paintMobileBack(app, dx, vw, cssZoom);
+      motion.paint(dx, vw, cssZoom);
       void getComputedStyle(stage).translate;
       app.dataset.swipeSettle = shouldCommit ? "commit" : "return";
-      paintMobileBack(app, shouldCommit ? vw : 0, vw, cssZoom);
+      motion.paint(shouldCommit ? vw : 0, vw, cssZoom);
       const animation = stage
         .getAnimations?.()
         .find((a) => "transitionProperty" in a && a.transitionProperty === "translate");
