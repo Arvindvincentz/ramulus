@@ -318,6 +318,15 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
       fireEvent.click(upgradeBtn);
       const confirm = await screen.findByRole("dialog", { name: "开启「全开畅行」？" });
       fireEvent.click(within(confirm).getByRole("button", { name: "一键开启畅行" }));
+      // The store can show the last batch optimistically before the fixture Host accepts it.
+      const state = await waitFor(
+        async () => {
+          const snapshot = await app.store.client.snapshot();
+          expect(snapshot.agents.find((agent) => agent.id === "a-ch3")?.permissionMode).toBe("full");
+          return snapshot;
+        },
+        { timeout: 5_000 },
+      );
       await waitFor(
         () => {
           expect(document.querySelector(".approval-card")).toBeNull();
@@ -328,7 +337,6 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
         { timeout: 5_000 },
       );
 
-      const state = app.store.getState();
       expect(state.permissionSettings?.prefs).toMatchObject({
         defaultMode: "full",
         fullConfirm: "never",
