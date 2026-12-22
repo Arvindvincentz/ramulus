@@ -15,6 +15,7 @@ import {
   type GraphEdge,
   type GraphNodeSummary,
   type RoleArchetype,
+  unscopeIdentifier,
 } from "@ramulus/core";
 import {
   type CSSProperties,
@@ -34,6 +35,7 @@ import { formatUserError } from "../errors.ts";
 import { runCommand, useEnsureDeferredSnapshot, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
+import { confirmLaunchFullAccess, permissionHostKey } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
 import { useFormTier, useShell, useTabHidden } from "../shell/context.ts";
@@ -1211,6 +1213,21 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
 
   const updateGraphNode = useCallback(
     async (input: UpdateGraphNodeInput): Promise<boolean> => {
+      if (input.permissionMode === "full") {
+        const target = liveAssignments?.find((a) => a.id === input.assignmentId);
+        if (!target) return false;
+        const workspaceId = target.targetWorkspaceId;
+        const pending = input.createWorktree === undefined ? target.pendingCreateWorktree : input.createWorktree;
+        if (
+          !(await confirmLaunchFullAccess(
+            api,
+            t,
+            permissionHostKey(host, { workspaceId }),
+            pending ? null : unscopeIdentifier(workspaceId),
+          ))
+        )
+          return false;
+      }
       setBusyAction(`update:${input.assignmentId}`);
       const res = await runCommand(host, "assignment.update", {
         assignmentId: input.assignmentId,
@@ -1231,7 +1248,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
       refresh();
       return true;
     },
-    [api.overlays, host, refresh, t],
+    [api, host, liveAssignments, refresh, t],
   );
 
   const connectDependency = useCallback(
@@ -1290,6 +1307,16 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           (n) => n.displayStatus === "pending_gate" && (n.assignment?.graphConfirmGate || n.node.graphConfirmGate),
         ),
       );
+      if (
+        input.permissionMode === "full" &&
+        !(await confirmLaunchFullAccess(
+          api,
+          t,
+          permissionHostKey(host, { workspaceId: targetWsId }),
+          input.createWorktree ? null : unscopeIdentifier(targetWsId),
+        ))
+      )
+        return false;
       setBusyAction("add-node");
       const nodeKey = `n-${Date.now().toString(36)}`;
       const res = await runCommand(host, "assignment.apply", {
@@ -1306,7 +1333,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
             ...(input.executor ? { executor: input.executor } : {}),
             model: null,
             effort: null,
-            permissionMode: input.permissionMode,
+            ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
             dependsOnKeys: input.dependsOn,
             gate: input.gate,
             context: {
@@ -1335,7 +1362,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
       }
       return true;
     },
-    [api.overlays, coordinationId, graph, host, refresh, t, workspaces, wsId],
+    [api, coordinationId, graph, host, refresh, t, workspaces, wsId],
   );
 
   const openAddNodeOverlay = useCallback(

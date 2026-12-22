@@ -8659,6 +8659,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "Componente React",
   "artifact.reactError": "Não foi possível renderizar a pré-visualização React: {message}",
   "approval.targetFiles": "Arquivos de destino",
+  "approval.reason": "Motivo do agente",
   "approval.command": "Comando",
   "approval.workingDir": "Diretório de trabalho",
   "locale.en": "English",

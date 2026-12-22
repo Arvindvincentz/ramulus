@@ -102,6 +102,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 
 `permission-settings.ts` 定义 Host 的 Agent 默认权限（含 `agentProjectScope`：默认及 `smooth`/`unrestricted` 为 `"all_projects"`，`safe` 为 `"current_project"`，并投影至 `ActorContext.scope.projectScope` 与 `AgentAccessSummary.projectScope`）、工作区记忆、「完全访问」确认状态与版本化更新。客户端通过快照与事件解码读取这些设置；缺少 `agentProjectScope` 的旧存储记录默认回退为 `"all_projects"`。
 
+`resolvePermission` 让工作台与 Host 共用权限偏好优先级。`approval.ts` 先用原始请求判断风险，再缩短摘要中以字面量设置的环境变量。命令字段保留完整命令并遮盖可识别的凭据。摘要和 Agent 提供的原因仅供核对，不授予权限。
+
 工作区和工作树条目的可选字段 `linkedAgentId` 记录关联的顶层会话。`worktree.linkAgent` 仅允许关联同一 Host、项目和仓库中另一工作区的可用会话。传入 `agentId: null` 可解除关联。创建者 `createdByAgentId` 和会话的 `workspaceId` 均保持原值。
 
 `HostWorktreeDiscoverySettings` 默认开启实时监听并自动纳管 Git 工作树，包括 HEAD 处于游离状态的工作树。Host 对缺失的字段使用默认值，并保留已保存的选择和忽略路径。

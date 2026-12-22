@@ -1,5 +1,6 @@
 // Structured human-readable permission approval risk classification shared across adapters, Host, and UI.
 import { z } from "zod";
+import { clampText } from "./text-bounds.ts";
 
 export const ApprovalRiskTier = z.enum(["read", "write", "execute", "high_risk"]);
 export type ApprovalRiskTier = z.infer<typeof ApprovalRiskTier>;
@@ -62,6 +63,67 @@ const WRITE_TOOL_KEYWORDS = /\b(write|edit|patch|modify|update|create|save|apply
 const EXEC_TOOL_KEYWORDS = /\b(bash|shell|exec|execute|run|terminal|command|python|node|bun|npm|pnpm|uv)\b/i;
 const NET_TOOL_KEYWORDS = /\b(fetch|web|http|curl|wget|browser|search_web|web_search|download|network)\b/i;
 
+// Display only. Classify the original input before masking any values or compacting setup.
+export function redactApprovalText(value: string): string {
+  return value
+    .replace(/\b(Bearer|Basic|Ramulus-Host|Ramulus-Device|Ramulus-Agent)\s+[\w.~+/-]+=*/gi, "$1 [REDACTED]")
+    .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
+    .replace(/\b(?:github_pat_|gh[pousr]_|sk-|xox[baprs]-)[\w-]{8,}/g, "[REDACTED]")
+    .replace(
+      /(\b[\w-]{0,96}(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|authorization|cookie)[\w-]{0,96}["']?\s*[:=]\s*|--(?:token|password|api-key|secret)\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|<>"']+)/gi,
+      "$1[REDACTED]",
+    );
+}
+
+// Only abbreviate literal setup. Keep substitutions, redirects and compound commands visible.
+function compactSetup(command: string): string {
+  const shell = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh[ \t]+-(?:lc|c)[ \t]+([\s\S]+)$/.exec(command);
+  let body = shell?.[1] ?? command;
+  if (shell) {
+    const quoted = /^'([^']*)'$|^"([^"\\]*)"$/.exec(body);
+    if (quoted) body = quoted[1] ?? quoted[2] ?? body;
+    else if (!/^(?:export[ \t]+)?(?:PATH|TMPDIR)=/.test(body)) return command;
+  }
+  return body.replace(
+    /(^|[;\n])([ \t]*)(?:export[ \t]+)?((?:PATH|TMPDIR)=[^;\n]+)(?=[;\n])/g,
+    (setup, separator: string, space: string, values: string) => {
+      const assignments = values.trim().split(/[ \t]+/);
+      if (
+        !assignments.every((part) =>
+          /^(?:PATH|TMPDIR)=(?:"(?:[\w./:+@%-]|\$PATH|\$\{PATH\})+"|(?:[\w./:+@%-]|\$PATH|\$\{PATH\})+)$/.test(part),
+        )
+      )
+        return setup;
+      return separator + space + assignments.map((part) => `${part.split("=", 1)[0]}=…`).join(" ");
+    },
+  );
+}
+
+function compactArgument(part: string): string {
+  if (part.length <= 90) return part;
+  // Don't let a long argument hide a destructive substitution or a force flag.
+  if (HIGH_RISK_COMMAND_PATTERNS.some((re) => re.test(part))) return part;
+  return clampText(part, 60) + part.slice(-28).replace(/^[\uDC00-\uDFFF]/, "");
+}
+
+export function approvalCommandSummary(command: string): string {
+  const preview = compactSetup(redactApprovalText(command).trim())
+    .replace(/\r?\n/g, " ↵ ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+  if (preview.length <= 160) return preview;
+  const parts = preview
+    .split(/([;&|<>↵]+)/)
+    .map(compactArgument)
+    .join("");
+  if (parts.length <= 320) return parts;
+  // Preserve an explicitly marked excerpt of the first high-risk operation in the omitted middle.
+  const middle = parts.slice(144, -72);
+  const risk = HIGH_RISK_COMMAND_PATTERNS.map((re) => middle.search(re)).filter((at) => at >= 0);
+  const excerpt = risk.length ? clampText(middle.slice(Math.min(...risk)), 100) : "";
+  return clampText(parts, 145) + (excerpt ? `${excerpt}…` : "") + parts.slice(-72).replace(/^[\uDC00-\uDFFF]/, "");
+}
+
 export interface ClassifyApprovalInput {
   title: string;
   detail?: string | null | undefined;
@@ -75,43 +137,60 @@ export interface ClassifyApprovalInput {
  * Classifies a native Agent permission request into a human-readable risk tier and
  * structured summary so every client can render calm, plain-language approval cards.
  */
-export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRiskView {
-  const title = input.title.trim();
-  const detail = input.detail?.trim() || null;
-  const command = input.command?.trim() || extractCommandFromText(title, detail);
-  const paths = normalizePaths(input.paths ?? extractPathsFromText(title, detail));
-  const combined = [title, detail ?? "", command ?? "", ...paths].join("\n");
+export function classifyApprovalRisk(input: ClassifyApprovalInput, redact = redactApprovalText): ApprovalRiskView {
+  const rawTitle = input.title.trim();
+  const rawDetail = input.detail?.trim() || null;
+  const rawCommand = input.command?.trim() || extractCommandFromText(rawTitle, rawDetail);
+  const rawPaths = normalizePaths(input.paths ?? extractPathsFromText(rawTitle, rawDetail));
+  const combined = [rawTitle, rawDetail ?? "", rawCommand ?? "", ...rawPaths].join("\n");
   const toolKind = (input.toolKind ?? "").toLowerCase();
 
-  const touchesSensitivePath = paths.some((p) => SENSITIVE_PATH_PATTERNS.some((re) => re.test(p)));
+  const riskPaths = rawCommand ? [...rawPaths, ...extractPathsFromText(compactSetup(rawCommand), null)] : rawPaths;
+  const touchesSensitivePath = riskPaths.some((p) => SENSITIVE_PATH_PATTERNS.some((re) => re.test(p)));
   const hasHighRiskCommand =
-    (command !== null && HIGH_RISK_COMMAND_PATTERNS.some((re) => re.test(command))) ||
+    (rawCommand !== null && HIGH_RISK_COMMAND_PATTERNS.some((re) => re.test(rawCommand))) ||
     HIGH_RISK_COMMAND_PATTERNS.some((re) => re.test(combined));
 
-  if (touchesSensitivePath || hasHighRiskCommand) {
+  const title = redact(rawTitle);
+  const detail = rawDetail && redact(rawDetail);
+  const command = rawCommand && redact(rawCommand);
+  const preview = command ? approvalCommandSummary(command) : "";
+  // PATH entries and the shell binary are not file targets. Keep the original paths for risk checks.
+  const paths = input.paths
+    ? rawPaths.map(redact)
+    : extractPathsFromText(
+        command ? compactSetup(command) : title,
+        command && detail?.includes(command) ? null : detail,
+      );
+  const cwd = input.cwd ? redact(input.cwd) : null;
+  if (
+    touchesSensitivePath ||
+    hasHighRiskCommand ||
+    (command && (toolKind === "delete" || DELETE_TOOL_KEYWORDS.test(rawTitle)))
+  ) {
     return {
       riskTier: "high_risk",
       actionKind: command ? "run_command" : touchesSensitivePath ? "system" : "delete_file",
       targetPaths: paths,
       command,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: command ? "approval.summary.highRiskCommand" : "approval.summary.highRiskPath",
-      summaryParams: command ? { command: truncate(command, 80) } : { target: truncate(paths[0] ?? title, 80) },
+      summaryParams: command ? { command: preview } : { target: truncate(paths[0] ?? title, 80) },
       summaryFallback: command
-        ? `High-risk command: ${truncate(command, 80)}`
+        ? `High-risk command: ${preview}`
         : `Sensitive system access: ${truncate(paths[0] ?? title, 80)}`,
       technicalDetail: detail ?? command ?? title,
     };
   }
 
   const firstPath = paths[0];
-  if (toolKind === "delete" || DELETE_TOOL_KEYWORDS.test(title)) {
+  if (!command && (toolKind === "delete" || DELETE_TOOL_KEYWORDS.test(rawTitle))) {
     return {
       riskTier: "high_risk",
       actionKind: "delete_file",
       targetPaths: paths,
       command,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: firstPath ? "approval.summary.deleteFiles" : "approval.summary.deleteGeneric",
       summaryParams: firstPath ? { count: paths.length, target: basenameLike(firstPath) } : undefined,
       summaryFallback: firstPath
@@ -121,27 +200,27 @@ export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRisk
     };
   }
 
-  if (toolKind === "execute" || command !== null || EXEC_TOOL_KEYWORDS.test(title)) {
+  if (toolKind === "execute" || command !== null || EXEC_TOOL_KEYWORDS.test(rawTitle)) {
     return {
       riskTier: "execute",
       actionKind: "run_command",
       targetPaths: paths,
       command,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: command ? "approval.summary.runCommand" : "approval.summary.runGeneric",
-      summaryParams: command ? { command: truncate(command, 80) } : undefined,
-      summaryFallback: command ? `Run command: ${truncate(command, 80)}` : title || "Run a local command",
+      summaryParams: command ? { command: preview } : undefined,
+      summaryFallback: command ? `Run command: ${preview}` : title || "Run a local command",
       technicalDetail: detail ?? command ?? title,
     };
   }
 
-  if (toolKind === "edit" || toolKind === "write" || WRITE_TOOL_KEYWORDS.test(title)) {
+  if (toolKind === "edit" || toolKind === "write" || WRITE_TOOL_KEYWORDS.test(rawTitle)) {
     return {
       riskTier: "write",
-      actionKind: toolKind === "write" || /\bcreate\b/i.test(title) ? "create_file" : "edit_file",
+      actionKind: toolKind === "write" || /\bcreate\b/i.test(rawTitle) ? "create_file" : "edit_file",
       targetPaths: paths,
       command: null,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: firstPath ? "approval.summary.editFiles" : "approval.summary.editGeneric",
       summaryParams: firstPath ? { count: paths.length, target: basenameLike(firstPath) } : undefined,
       summaryFallback: firstPath
@@ -151,13 +230,13 @@ export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRisk
     };
   }
 
-  if (toolKind === "fetch" || toolKind === "search" || NET_TOOL_KEYWORDS.test(title)) {
+  if (toolKind === "fetch" || toolKind === "search" || NET_TOOL_KEYWORDS.test(rawTitle)) {
     return {
       riskTier: "read",
       actionKind: "network",
       targetPaths: paths,
       command: null,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: "approval.summary.network",
       summaryParams: { target: truncate(title, 80) },
       summaryFallback: title || "Access web or external data",
@@ -165,13 +244,13 @@ export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRisk
     };
   }
 
-  if (toolKind === "read" || READ_TOOL_KEYWORDS.test(title)) {
+  if (toolKind === "read" || READ_TOOL_KEYWORDS.test(rawTitle)) {
     return {
       riskTier: "read",
       actionKind: "read_file",
       targetPaths: paths,
       command: null,
-      cwd: input.cwd ?? null,
+      cwd,
       summaryKey: firstPath ? "approval.summary.readFiles" : "approval.summary.readGeneric",
       summaryParams: firstPath ? { count: paths.length, target: basenameLike(firstPath) } : undefined,
       summaryFallback: firstPath
@@ -186,7 +265,7 @@ export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRisk
     actionKind: "other",
     targetPaths: paths,
     command: null,
-    cwd: input.cwd ?? null,
+    cwd,
     summaryKey: null,
     summaryFallback: title || "Permission requested",
     technicalDetail: detail ?? null,
@@ -219,9 +298,9 @@ function normalizePaths(paths: readonly string[]): string[] {
 
 function extractCommandFromText(title: string, detail: string | null): string | null {
   const source = detail ?? title;
-  const cmdMatch = source.match(/(?:^|\n)(?:command|cmd)\s*:\s*(.+)/i);
+  const cmdMatch = source.match(/(?:^|\n)(?:command|cmd)\s*:\s*([\s\S]+)/i);
   if (cmdMatch?.[1]) return cmdMatch[1].trim();
-  const dollarMatch = source.match(/^\$[ \t]+(\S[^\r\n]*)$/m);
+  const dollarMatch = source.match(/^\$[ \t]+(\S[\s\S]*)$/m);
   if (dollarMatch?.[1]) return dollarMatch[1].trim();
   return null;
 }

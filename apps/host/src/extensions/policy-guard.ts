@@ -7,9 +7,10 @@ import {
   type HostAuditRecord,
   type HostAuditSink,
   type HostPolicyProvider,
-  PERMISSION_MODE_RANK,
   type PermissionMode,
 } from "@ramulus/core";
+
+import { checkExecutionPolicy } from "../application/agents/launch-permission.ts";
 
 export type PolicyDecision = { allowed: true } | { allowed: false; code: string; message: string };
 
@@ -56,16 +57,16 @@ function extractCommandMetadata(cmd: Command): {
   switch (cmd.type) {
     case "agent.create":
       executors.push(cmd.executor);
-      permissionModes.push(cmd.permissionMode);
+      if (cmd.permissionMode) permissionModes.push(cmd.permissionMode);
       break;
     case "agent.delegate":
       if (cmd.executor) executors.push(cmd.executor);
-      permissionModes.push(cmd.permissionMode);
+      if (cmd.permissionMode) permissionModes.push(cmd.permissionMode);
       break;
     case "assignment.apply":
       for (const node of cmd.nodes) {
         if (node.executor) executors.push(node.executor);
-        permissionModes.push(node.permissionMode);
+        if (node.permissionMode) permissionModes.push(node.permissionMode);
       }
       break;
     case "agent.handoff":
@@ -147,45 +148,37 @@ export function checkCommandPolicy(provider: HostPolicyProvider | undefined, cmd
         message: "Browser use is disabled by Host policy",
       };
     }
-
-    if (baseline.disallowedExecutors?.length) {
-      const blocked = new Set(baseline.disallowedExecutors);
-      for (const executor of executors) {
-        if (blocked.has(executor)) {
-          return {
-            allowed: false,
-            code: "policy_executor_disallowed",
-            message: `Executor "${executor}" is disallowed by Host policy`,
-          };
-        }
-      }
-    }
-
-    if (baseline.maxPermissionMode) {
-      const maxRank = PERMISSION_MODE_RANK[baseline.maxPermissionMode];
-      for (const mode of permissionModes) {
-        if (PERMISSION_MODE_RANK[mode] > maxRank) {
-          return {
-            allowed: false,
-            code: "policy_permission_exceeded",
-            message: `Permission mode "${mode}" exceeds Host policy maximum "${baseline.maxPermissionMode}"`,
-          };
-        }
-      }
+  }
+  // Inline creation can run bootstrap before the new workspace exists. Keep an early
+  // policy check on the source, then check the resolved target again at launch.
+  if (cmd.type === "assignment.apply") {
+    for (const node of cmd.nodes) {
+      if (!node.createWorktree) continue;
+      const check = checkExecutionPolicy(
+        provider,
+        baseline,
+        cmd.type,
+        node.executor ? [node.executor] : [],
+        node.permissionMode ? [node.permissionMode] : [],
+        node.createWorktree.sourceWorkspaceId ?? node.targetWorkspaceId,
+      );
+      if (!check.allowed) return check;
     }
   }
-
-  if (provider.checkAction) {
-    const decision = provider.checkAction({
-      action: cmd.type,
-      ...(executors[0] ? { executor: executors[0] } : {}),
-      ...(permissionModes[0] ? { permissionMode: permissionModes[0] } : {}),
-      ...(workspaceId ? { workspaceId } : {}),
-    });
-    if (!decision.allowed) return decision;
-  }
-
-  return ALLOWED;
+  // Defer the action hook until each target, executor and permission are known. A batch's
+  // first explicit mode may not belong to its first executor. Keep the early baseline guard.
+  const deferred =
+    cmd.type === "assignment.apply" ||
+    (cmd.type === "agent.delegate" && !cmd.createWorktree) ||
+    (cmd.type === "agent.create" && !cmd.permissionMode);
+  return checkExecutionPolicy(
+    deferred ? undefined : provider,
+    baseline,
+    cmd.type,
+    executors,
+    permissionModes,
+    workspaceId,
+  );
 }
 
 /** Evaluates route-level policy guards (Computer, Browser, Public Hooks) when `policyProvider` is injected. */

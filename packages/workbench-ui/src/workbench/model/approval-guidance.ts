@@ -1,7 +1,15 @@
 // Pure presentation and localization helpers for inline permission approval cards.
 // Keeps native adapter options localized, eliminates duplicate command/detail chrome,
 // and maps risk tiers to calm, plain-language user guidance.
-import type { ApprovalRiskTier, PermissionOption } from "@ramulus/core";
+import {
+  type ApprovalRiskTier,
+  type ApprovalRiskView,
+  approvalCommandSummary,
+  clampText,
+  classifyApprovalRisk,
+  type PermissionOption,
+  redactApprovalText,
+} from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import type { T } from "../../i18n.tsx";
 import type { IconName } from "../../icons.tsx";
@@ -224,4 +232,37 @@ export function isRedundantTechnicalDetail(
     return true;
   }
   return false;
+}
+
+/** Older Hosts may have saved an 80-character preview. Keep their original risk decision. */
+export function approvalSummary(view: ApprovalRiskView, title: string, t: T): string {
+  if (view.command && view.actionKind === "run_command") {
+    const key = view.riskTier === "high_risk" ? "approval.summary.highRiskCommand" : "approval.summary.runCommand";
+    return t(key, { command: approvalCommandSummary(view.command) });
+  }
+  if (view.summaryKey) {
+    const translated = t(view.summaryKey as MessageKey, view.summaryParams);
+    if (translated && translated !== view.summaryKey) return redactApprovalText(translated);
+  }
+  return redactApprovalText(view.summaryFallback || t("approval.request", { title }));
+}
+
+export function approvalReason(detail: string | null | undefined, command: string | null): string | null {
+  if (!command || !detail || isRedundantTechnicalDetail(detail, { command })) return null;
+  const line = detail.trim().split("\n", 1)[0]?.trim();
+  if (!line || /^(?:[[{$]|(?:command|cmd|cwd)\s*:)/i.test(line) || command.includes(line)) return null;
+  return clampText(redactApprovalText(line), 240);
+}
+
+/** Compact cards may also be rendered from an older Host's pending preview. */
+export function pendingApprovalText(
+  item: { title: string; detail: string | null; riskView?: ApprovalRiskView | null | undefined },
+  t: T,
+  view = item.riskView ?? classifyApprovalRisk(item),
+): string {
+  const summary = approvalSummary(view, item.title, t);
+  const detail = view.command
+    ? approvalReason(item.detail, view.command)
+    : item.detail && redactApprovalText(item.detail);
+  return detail && !summary.includes(detail) ? `${summary} · ${detail}` : summary;
 }

@@ -125,15 +125,20 @@ export function notifyPermissionChange(
 }
 
 export async function confirmHostFullAccess(api: ShellApi, t: T, hostKey: HostKey, scope: string) {
+  return confirmLaunchFullAccess(api, t, hostKey, scope);
+}
+
+/** A pending worktree has no workspace ID yet. Never read or save consent against its source. */
+export async function confirmLaunchFullAccess(api: ShellApi, t: T, hostKey: HostKey, scope: string | null) {
   const prefs = readPermissionSettings(api.host.getState(), hostKey)?.prefs ?? DEFAULT_PREFS;
-  if (!shouldConfirmFullAccess(prefs, scope)) return true;
+  if (scope === null ? prefs.fullConfirm === "never" : !shouldConfirmFullAccess(prefs, scope)) return true;
   const ok = await api.overlays.confirm({
     title: t("perm.fullConfirmTitle"),
     body: t("perm.fullConfirmBody"),
     ok: t("perm.fullConfirmOk"),
     danger: true,
   });
-  if (ok && prefs.fullConfirm === "once") {
+  if (ok && scope !== null && prefs.fullConfirm === "once") {
     await rememberHostPermission(api, t, hostKey, (latest) =>
       latest.fullConfirm === "once" ? markFullAccessConfirmed(latest, scope) : latest,
     );

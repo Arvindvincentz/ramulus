@@ -8149,6 +8149,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "React 元件",
   "artifact.reactError": "無法渲染 React 預覽：{message}",
   "approval.targetFiles": "目標檔案",
+  "approval.reason": "Agent 提供的原因",
   "approval.command": "執行命令",
   "approval.workingDir": "工作目錄",
   "locale.en": "English",

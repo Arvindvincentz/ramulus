@@ -1613,6 +1613,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const scheduler = new Scheduler(
     schedulingRepo,
     {
+      policyProvider: options.policyProvider,
       repo,
       runtime,
       executors,
@@ -1838,6 +1839,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.pushFetch ? { fetchImpl: options.pushFetch } : {}),
   });
   const orchestration = new OrchestrationService({
+    policyProvider: options.policyProvider,
     repo,
     executors,
     runtime,

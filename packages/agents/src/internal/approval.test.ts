@@ -156,3 +156,10 @@ describe("@ramulus/agents i18n hygiene", () => {
     expect(violations).toEqual([]);
   });
 });
+
+it("redacts quoted assignments, credentials and raw payload fields without swallowing shell operators", () => {
+  const command = 'export API_TOKEN="private string";gh issue view 328 > out.log';
+  const view = buildApprovalRiskView({ title: command, command, rawPayload: { command, password: "private string" } });
+  expect(JSON.stringify(view)).not.toContain("private string");
+  expect(view.command).toContain(";gh issue view 328 > out.log");
+});

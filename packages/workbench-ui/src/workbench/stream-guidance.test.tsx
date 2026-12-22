@@ -178,6 +178,63 @@ describe("in-stream approval, error, and unknown-turn guidance", () => {
     ).toBe(false);
   });
 
+  it("rebuilds an older Host preview while retaining the risk, reason and complete masked command", () => {
+    const now = Date.now();
+    const command = `/bin/zsh -lc 'export PATH=${"/a/bin:".repeat(30)}$PATH; pnpm install > /tmp/log && sudo rm -rf dist'`;
+    const turn: Turn = {
+      id: "t",
+      agentId: "a-guidance",
+      index: 1,
+      status: "running",
+      startedAt: now,
+      endedAt: null,
+      message: null,
+    };
+    const item: Item = {
+      id: "p",
+      agentId: turn.agentId,
+      turnId: turn.id,
+      order: 1,
+      createdAt: now,
+      kind: "permission_request",
+      requestId: "r",
+      toolCallId: null,
+      title: command,
+      detail: "Install dependencies. TOKEN=private-value\ncwd: /repo",
+      riskView: {
+        riskTier: "high_risk",
+        actionKind: "run_command",
+        targetPaths: [],
+        command,
+        cwd: "/repo",
+        summaryKey: "approval.summary.highRiskCommand",
+        summaryParams: { command: command.slice(0, 80) },
+        summaryFallback: "old",
+        technicalDetail: command,
+      },
+      options: [{ id: "deny", label: "Deny", kind: "reject_once" }],
+      status: "pending",
+      decision: null,
+      decidedAt: null,
+    };
+    const copy = vi.fn();
+    const { container, dispose } = renderThread([turn], [item], { actions: { copy } });
+    try {
+      const card = container.querySelector<HTMLElement>('.approval-card[data-risk="high_risk"]')!;
+      expect(card.querySelector(".approval-summary")?.textContent).toContain(
+        "pnpm install > /tmp/log && sudo rm -rf dist",
+      );
+      expect(card.textContent).toContain("Agent 给出的原因");
+      expect(card.textContent).toContain("Install dependencies.");
+      expect(card.textContent).not.toContain("private-value");
+      expect(card.querySelector(".approval-cmd-code")?.textContent).toBe(command);
+      fireEvent.click(within(card).getByRole("button", { name: "复制命令" }));
+      expect(copy.mock.calls[0]?.[0]).toBe(command);
+    } finally {
+      dispose();
+    }
+  });
+
   it("renders friendly localized approval cards with clickable file pills, high-risk guardrails, and offline hints", () => {
     const now = Date.now();
     const openFile = vi.fn();

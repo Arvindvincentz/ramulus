@@ -30,6 +30,7 @@ import {
   type GraphLineage,
   type GraphNodeSummary,
   type GraphTreeNode,
+  type HostPolicyProvider,
   inferRoleArchetype,
   isAllBuiltinSkillsEnabled,
   isNativeSubagent,
@@ -68,6 +69,7 @@ import {
   resolveSuitePreview,
 } from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
+import { checkExecutionPolicy, launchPermission } from "./launch-permission.ts";
 import { libraryAccountSnapshot } from "./library-account.ts";
 import type { AgentRuntime } from "./runtime.ts";
 
@@ -184,6 +186,12 @@ function capPermissionMode(
   return PERMISSION_MODE_RANK[requested] <= PERMISSION_MODE_RANK[parentMode] ? requested : parentMode;
 }
 
+// A human may explicitly choose a different mode. An implicit choice stays within the source's authority.
+function delegationCeiling(caller: AgentPrincipal | null, source: Agent | null, explicit?: Agent["permissionMode"]) {
+  if (caller) return capPermissionMode(caller.permissionMode, source?.permissionMode, true);
+  return explicit ? undefined : source?.permissionMode;
+}
+
 function topoSortDagNodes<T extends { key: string; dependsOnKeys: readonly string[] }>(nodes: readonly T[]): T[] {
   const byKey = new Map(nodes.map((n) => [n.key, n]));
   const indexByKey = new Map(nodes.map((n, i) => [n.key, i]));
@@ -218,6 +226,7 @@ function topoSortDagNodes<T extends { key: string; dependsOnKeys: readonly strin
 }
 
 export interface OrchestrationServiceOptions {
+  policyProvider?: HostPolicyProvider | undefined;
   repo: CommandStore;
   executors: Executors;
   runtime: AgentRuntime;
@@ -242,6 +251,7 @@ export interface OrchestrationServiceOptions {
 }
 
 export class OrchestrationService {
+  private readonly policyProvider: HostPolicyProvider | undefined;
   private readonly repo: CommandStore;
   private readonly executors: Executors;
   private readonly runtime: AgentRuntime;
@@ -271,6 +281,7 @@ export class OrchestrationService {
   private closed = false;
 
   constructor(options: OrchestrationServiceOptions) {
+    this.policyProvider = options.policyProvider;
     this.repo = options.repo;
     this.executors = options.executors;
     this.runtime = options.runtime;
@@ -1056,6 +1067,20 @@ export class OrchestrationService {
     const profile = assignment.profile ? this.libraryCatalog.getProfile(assignment.profile, suite?.name ?? null) : null;
     const childPermissionMode: Agent["permissionMode"] =
       profile?.access === "read-only" ? "read-only" : (assignment.permissionMode ?? "auto");
+    // Deferred launches and retries can see different native capabilities or a tighter Host baseline.
+    if (!permissionModeAvailable(info.capabilities, childPermissionMode))
+      throw new CommandError("unsupported", "Executor does not support this permission mode");
+    if (this.policyProvider) {
+      const decision = checkExecutionPolicy(
+        undefined,
+        this.policyProvider.getBaseline(),
+        "agent.create",
+        [assignment.executor],
+        [childPermissionMode],
+        ws.id,
+      );
+      if (!decision.allowed) throw new CommandError(decision.code, decision.message);
+    }
     const inheritedPeers =
       childPermissionMode !== "read-only" && parentPrincipal && parentPrincipal.allowedPeerHostIds.length > 0
         ? [...parentPrincipal.allowedPeerHostIds]
@@ -1539,10 +1564,16 @@ export class OrchestrationService {
 
     const assignmentId = newId("asgn");
     const dispatchCommandId = isRemote ? newId("c") : null;
-    const effectiveMode =
-      targetProfile?.access === "read-only"
-        ? "read-only"
-        : capPermissionMode(cmd.permissionMode, fromAgent?.permissionMode, callerPrincipal !== null);
+    const effectiveMode = launchPermission(this.repo, this.executors, this.policyProvider, {
+      action: cmd.type,
+      workspaceId: cmd.targetWorkspaceId,
+      executor: execution.executor,
+      explicit: cmd.permissionMode,
+      ceiling: delegationCeiling(callerPrincipal, fromAgent, cmd.permissionMode),
+      readOnly: targetProfile?.access === "read-only",
+      remote: isRemote,
+      newWorktree: deferLocalWorktree,
+    });
     const targetWs = isRemote ? null : this.repo.workspace(cmd.targetWorkspaceId);
     const originWorkspaceId = targetWs?.worktree ? (targetWs.originWorkspaceId ?? null) : null;
     const concurrencyBlocked =
@@ -1803,41 +1834,6 @@ export class OrchestrationService {
       );
     }
 
-    if (suite?.orchestration.worktreePolicy === "parallel-writes-require-worktree") {
-      // Writers sharing a target must be ordered by a dependency path or declare separate inline worktrees.
-      const dependencies = new Map(cmd.nodes.map((n) => [n.key, n.dependsOnKeys]));
-      const ancestors = new Map<string, Set<string>>();
-      const upstream = (key: string): Set<string> => {
-        const cached = ancestors.get(key);
-        if (cached) return cached;
-        const result = new Set<string>();
-        for (const dep of dependencies.get(key) ?? []) {
-          result.add(dep);
-          for (const predecessor of upstream(dep)) result.add(predecessor);
-        }
-        ancestors.set(key, result);
-        return result;
-      };
-      const writers = cmd.nodes.filter((n) => this.writesWorkspace(n.profile, suite.name, n.permissionMode));
-      for (const [index, node] of writers.entries()) {
-        for (const other of writers.slice(0, index)) {
-          if (
-            (node.targetHostId ?? this.hostId) !== (other.targetHostId ?? this.hostId) ||
-            node.targetWorkspaceId !== other.targetWorkspaceId ||
-            node.createWorktree != null ||
-            other.createWorktree != null ||
-            upstream(node.key).has(other.key) ||
-            upstream(other.key).has(node.key)
-          )
-            continue;
-          throw new CommandError(
-            "worktree_required_for_parallel_writes",
-            `Suite "${suite.name}" requires concurrent write tasks (${other.key}, ${node.key}) to use separate worktrees or declare a dependency.`,
-          );
-        }
-      }
-    }
-
     const confirmGraph =
       cmd.confirmGraph !== undefined
         ? cmd.confirmGraph
@@ -2065,10 +2061,16 @@ export class OrchestrationService {
         }
       }
 
-      const effectiveNodeMode =
-        nodeProfile?.access === "read-only"
-          ? "read-only"
-          : capPermissionMode(n.permissionMode, fromAgent?.permissionMode, callerPrincipal !== null);
+      const effectiveNodeMode = launchPermission(this.repo, this.executors, this.policyProvider, {
+        action: cmd.type,
+        workspaceId: n.targetWorkspaceId,
+        executor: execution.executor,
+        explicit: n.permissionMode,
+        ceiling: delegationCeiling(callerPrincipal, fromAgent, n.permissionMode),
+        readOnly: nodeProfile?.access === "read-only",
+        remote: isRemote,
+        newWorktree: deferLocalWorktree,
+      });
       const nodeWs = isRemote ? null : this.repo.workspace(n.targetWorkspaceId);
       const nodeOriginWsId = nodeWs?.worktree ? (nodeWs.originWorkspaceId ?? null) : null;
       plannedByKey.set(n.key, {
@@ -2131,6 +2133,43 @@ export class OrchestrationService {
         updatedAt: now,
         completedAt: null,
       });
+    }
+
+    if (suite?.orchestration.worktreePolicy === "parallel-writes-require-worktree") {
+      // Writers sharing a target must be ordered by a dependency path or declare separate inline worktrees.
+      const dependencies = new Map(cmd.nodes.map((n) => [n.key, n.dependsOnKeys]));
+      const ancestors = new Map<string, Set<string>>();
+      const upstream = (key: string): Set<string> => {
+        const cached = ancestors.get(key);
+        if (cached) return cached;
+        const result = new Set<string>();
+        for (const dep of dependencies.get(key) ?? []) {
+          result.add(dep);
+          for (const predecessor of upstream(dep)) result.add(predecessor);
+        }
+        ancestors.set(key, result);
+        return result;
+      };
+      const writers = cmd.nodes.filter((n) =>
+        this.writesWorkspace(n.profile, suite.name, plannedByKey.get(n.key)?.permissionMode),
+      );
+      for (const [index, node] of writers.entries()) {
+        for (const other of writers.slice(0, index)) {
+          if (
+            (node.targetHostId ?? this.hostId) !== (other.targetHostId ?? this.hostId) ||
+            node.targetWorkspaceId !== other.targetWorkspaceId ||
+            node.createWorktree != null ||
+            other.createWorktree != null ||
+            upstream(node.key).has(other.key) ||
+            upstream(other.key).has(node.key)
+          )
+            continue;
+          throw new CommandError(
+            "worktree_required_for_parallel_writes",
+            `Suite "${suite.name}" requires concurrent write tasks (${other.key}, ${node.key}) to use separate worktrees or declare a dependency.`,
+          );
+        }
+      }
     }
 
     const planned: Assignment[] = cmd.nodes.flatMap((n) => {
@@ -2368,13 +2407,11 @@ export class OrchestrationService {
     const suite = this.resolveSuite(asgn.suiteName);
     const profile = asgn.profile ? this.libraryCatalog.getProfile(asgn.profile, suite?.name ?? null) : null;
     const fromAgent = asgn.fromAgent.agentId !== "operator" ? this.repo.agent(asgn.fromAgent.agentId) : null;
-    const parentPerm = fromAgent?.permissionMode ?? callerPrincipal?.permissionMode;
+    const requested = cmd.permissionMode ?? asgn.permissionMode ?? "auto";
     const nextPerm =
-      cmd.permissionMode !== undefined
-        ? profile?.access === "read-only"
-          ? "read-only"
-          : capPermissionMode(cmd.permissionMode, parentPerm, callerPrincipal !== null)
-        : asgn.permissionMode;
+      profile?.access === "read-only"
+        ? "read-only"
+        : capPermissionMode(requested, delegationCeiling(callerPrincipal, fromAgent, requested), true);
     const isConfirmDraft = this.isCoordinationAwaitingConfirmation(asgn.coordinationId);
     const hasUnfinishedDeps = nextDependsOn.some((depId) => byId.get(depId)?.status !== "completed");
     const keepGraphConfirmHold =
@@ -2407,7 +2444,7 @@ export class OrchestrationService {
       ...(hasExecutorChange
         ? { routingSource: "explicit" as const, routingReason: `Updated executor (${nextExecutor})` }
         : {}),
-      ...(nextPerm !== undefined ? { permissionMode: nextPerm } : {}),
+      permissionMode: nextPerm,
       scope: nextScope,
       ...(cmd.createWorktree !== undefined && isLocalTarget ? { pendingCreateWorktree: nextPendingWt } : {}),
       ...(cmd.createWorktree !== undefined && !isLocalTarget ? { remoteCreateWorktree: nextRemoteWt } : {}),
@@ -2471,7 +2508,7 @@ export class OrchestrationService {
       }
     }
 
-    const applyRetryOverrides = (base: Assignment, parentPrincipal: AgentPrincipal | null): Assignment => {
+    const applyRetryOverrides = (base: Assignment): Assignment => {
       const hasExecutorOverride = cmd.executor !== undefined && cmd.executor !== base.executor;
       const nextExecutor = cmd.executor ?? base.executor;
       if (hasExecutorOverride && base.targetHostId === this.hostId) {
@@ -2494,11 +2531,10 @@ export class OrchestrationService {
             : base.model;
       const nextEffort = cmd.effort !== undefined ? cmd.effort : hasExecutorOverride ? null : base.effort;
       const fromAgent = base.fromAgent.agentId !== "operator" ? this.repo.agent(base.fromAgent.agentId) : null;
-      const parentPerm = fromAgent?.permissionMode ?? parentPrincipal?.permissionMode;
-      const nextPerm =
-        cmd.permissionMode !== undefined
-          ? capPermissionMode(cmd.permissionMode, parentPerm, callerPrincipal !== null)
-          : base.permissionMode;
+      const requested = cmd.permissionMode ?? base.permissionMode ?? "auto";
+      const ceiling = delegationCeiling(callerPrincipal, fromAgent, requested);
+      const profile = base.profile ? this.libraryCatalog.getProfile(base.profile, base.suiteName ?? null) : null;
+      const nextPerm = profile?.access === "read-only" ? "read-only" : capPermissionMode(requested, ceiling, true);
       const nextContext =
         cmd.objective !== undefined && cmd.objective.trim()
           ? { ...base.context, objective: cmd.objective.trim() }
@@ -2511,7 +2547,7 @@ export class OrchestrationService {
         ...(hasExecutorOverride
           ? { routingSource: "explicit", routingReason: `Retry override (${nextExecutor})`, degradedReason: null }
           : {}),
-        ...(nextPerm !== undefined ? { permissionMode: nextPerm } : {}),
+        permissionMode: nextPerm,
         context: nextContext,
       };
       if (cmd.fast !== undefined) updated.fast = cmd.fast;
@@ -2523,7 +2559,7 @@ export class OrchestrationService {
     this.clearTimeoutTimer(asgn.id);
     if (asgn.targetHostId !== this.hostId) {
       const prevRemoteId = asgn.toAgent?.agentId ?? null;
-      const overridden = applyRetryOverrides(asgn, callerPrincipal);
+      const overridden = applyRetryOverrides(asgn);
       const reset: Assignment = {
         ...overridden,
         toAgent: null,
@@ -2555,7 +2591,7 @@ export class OrchestrationService {
       asgn.fromAgent.agentId !== "operator"
         ? (this.agentAccess.principalForAgent(asgn.fromAgent.agentId) ?? callerPrincipal)
         : callerPrincipal;
-    const overriddenLocal = applyRetryOverrides(asgn, eagerParentPrincipal);
+    const overriddenLocal = applyRetryOverrides(asgn);
 
     // Detach previous local child agent from this assignment (preserving its history).
     // If previous local agent is still active, await stopping it BEFORE checking workspace writers & spawning!
@@ -2575,7 +2611,7 @@ export class OrchestrationService {
             latestAsgn.fromAgent.agentId !== "operator"
               ? (this.agentAccess.principalForAgent(latestAsgn.fromAgent.agentId) ?? callerPrincipal)
               : callerPrincipal;
-          const overridden = applyRetryOverrides(latestAsgn, parentPrincipal);
+          const overridden = applyRetryOverrides(latestAsgn);
           this.checkWorkspaceWriter(overridden, this.resolveSuite(overridden.suiteName));
           const reset: Assignment = {
             ...overridden,

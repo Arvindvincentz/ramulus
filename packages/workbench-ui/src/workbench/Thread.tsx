@@ -15,7 +15,7 @@ import {
   type Turn,
   type TurnCheckpoint,
 } from "@ramulus/core";
-import { formatList, formatNumber, joinLocalizedClauses, type MessageKey } from "@ramulus/i18n/runtime";
+import { formatList, formatNumber, joinLocalizedClauses } from "@ramulus/i18n/runtime";
 import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import {
   createContext,
@@ -75,7 +75,12 @@ import { InlineDiff } from "./InlineDiff.tsx";
 import { agentKey } from "./keys.ts";
 import { LazyComposerEditor as ComposerEditor, type ComposerEditorHandle } from "./LazyComposerEditor.tsx";
 import { formatCompactDuration, formatHumanDuration, formatWorkCounts, verbKey } from "./labels.ts";
-import { approvalGuidanceKey, localizePermissionOption } from "./model/approval-guidance.ts";
+import {
+  approvalGuidanceKey,
+  approvalReason,
+  approvalSummary,
+  localizePermissionOption,
+} from "./model/approval-guidance.ts";
 import { isCodemodeToolCall } from "./model/codemode.ts";
 import {
   buildEntries,
@@ -2392,13 +2397,7 @@ function Approval({
     () => item.riskView ?? classifyApprovalRisk({ title: item.title, detail: item.detail }),
     [item.detail, item.riskView, item.title],
   );
-  const summaryText = useMemo(() => {
-    if (riskView.summaryKey) {
-      const translated = t(riskView.summaryKey as MessageKey, riskView.summaryParams);
-      if (translated && translated !== riskView.summaryKey) return translated;
-    }
-    return riskView.summaryFallback || t("approval.request", { title: item.title });
-  }, [item.title, riskView.summaryFallback, riskView.summaryKey, riskView.summaryParams, t]);
+  const summaryText = approvalSummary(riskView, item.title, t);
   const technicalDetail = riskView.technicalDetail ?? item.detail;
 
   if (item.status !== "pending") return null;
@@ -2535,6 +2534,7 @@ function Approval({
     <ApprovalRequestCard
       riskTier={riskView.riskTier}
       summary={summaryText}
+      reason={approvalReason(item.detail, riskView.command)}
       guide={t(approvalGuidanceKey(riskView.riskTier))}
       when={clock(t, item.createdAt)}
       command={riskView.command}

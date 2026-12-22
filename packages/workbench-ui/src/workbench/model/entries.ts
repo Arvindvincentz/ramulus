@@ -6,12 +6,14 @@
 // maintain seamless key & timer continuity from the instant the user hits Send.
 import {
   type AttachmentRef,
+  approvalCommandSummary,
   type FileDiff,
   type Item,
   type ItemOf,
   inferTurnInterruptionKind,
   isBlockingQuestion,
   type Mention,
+  redactApprovalText,
   type ToolKind,
   type Turn,
   type TurnOrigin,
@@ -427,7 +429,10 @@ export function activityOf(items: readonly Item[], turn?: Pick<Turn, "retryNotic
     const it = items[i] as Item;
     if (!last && it.kind !== "follow_up") last = it;
     if (it.kind === "permission_request" && it.status === "pending") {
-      return { kind: "approval", title: it.title };
+      return {
+        kind: "approval",
+        title: it.riskView?.command ? approvalCommandSummary(it.riskView.command) : redactApprovalText(it.title),
+      };
     }
     if (it.kind === "question" && it.status === "pending" && isBlockingQuestion(it)) {
       return { kind: "question", prompt: it.questions[0]?.prompt ?? null };

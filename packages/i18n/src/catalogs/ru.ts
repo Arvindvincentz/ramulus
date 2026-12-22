@@ -8484,6 +8484,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "Компонент React",
   "artifact.reactError": "Не удалось отрисовать предпросмотр React: {message}",
   "approval.targetFiles": "Целевые файлы",
+  "approval.reason": "Причина запроса агента",
   "approval.command": "Команда",
   "approval.workingDir": "Рабочий каталог",
   "locale.en": "English",

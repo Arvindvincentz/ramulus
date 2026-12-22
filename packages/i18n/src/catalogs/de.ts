@@ -8761,6 +8761,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "React-Komponente",
   "artifact.reactError": "React-Vorschau konnte nicht gerendert werden: {message}",
   "approval.targetFiles": "Zieldateien",
+  "approval.reason": "Begründung des Agenten",
   "approval.command": "Befehl",
   "approval.workingDir": "Arbeitsverzeichnis",
   "locale.en": "English",

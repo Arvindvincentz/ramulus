@@ -8726,6 +8726,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "Componente React",
   "artifact.reactError": "No se pudo renderizar la vista previa de React: {message}",
   "approval.targetFiles": "Archivos objetivo",
+  "approval.reason": "Motivo del agente",
   "approval.command": "Comando",
   "approval.workingDir": "Directorio de trabajo",
   "locale.en": "English",
