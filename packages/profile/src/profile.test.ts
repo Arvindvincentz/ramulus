@@ -756,7 +756,11 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(l0).toContain("complete, self-contained answer");
     expect(l0).toContain("On wake");
     expect(l0.indexOf("publish --intent progress")).toBeLessThan(l0.indexOf("companion worker start"));
-    expect(l0).toContain("One lookup");
+    expect(l0).toContain("Do it yourself by default");
+    expect(l0).toContain("several lookups");
+    expect(l0).toContain("If unsure, check scope first");
+    expect(l0).toContain("Only for confirmed long-running work");
+    expect(l0).not.toContain("Parallelize within grants");
     expect(l0).toContain("Publish only the result");
     expect(l0).toContain("--text-file -");
     expect(l0).toContain("companion turn silence");
@@ -788,6 +792,9 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(mainRes.adoption.l0Bootstrap).toContain("ramulus-companion-main");
     expect(mainSkills).toContain("ramulus-companion-main");
     const mainGuide = mainRes.adoption.skills.find((s) => s.name === "ramulus-companion-main")?.text;
+    expect(mainGuide).toContain("Compare two small reports yourself");
+    expect(mainGuide).toContain("Only for confirmed long-running work");
+    expect(mainGuide).not.toContain("Dispatch immediately");
     for (const command of [
       "companion publish --intent progress",
       "companion publish --intent answer",
@@ -845,6 +852,8 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(workerRes.adoption.l0Bootstrap).toContain("--status partial");
     expect(workerRes.adoption.l0Bootstrap).toContain("Never report plans");
     expect(workerRes.adoption.l0Bootstrap).toContain("Report unclear scope as blocked");
+    expect(workerRes.adoption.l0Bootstrap).toContain("Keep inputs read-only");
+    expect(workerRes.adoption.l0Bootstrap).toContain("Verify final report acceptance");
     expect(workerRes.adoption.l0Bootstrap).not.toContain("companion worker start");
     expect(workerRes.adoption.l0Bootstrap).not.toContain("companion delegate report");
     expect(workerRes.summary.l0Tokens).toBeLessThanOrEqual(350);

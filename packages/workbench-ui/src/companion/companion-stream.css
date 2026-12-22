@@ -31,22 +31,6 @@
   animation: companion-doc-fade var(--motion-surface) var(--ease-expo);
 }
 
-.companion-matter-banner-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-round);
-  background: var(--brand-accent);
-  flex: none;
-}
-
-.companion-matter-banner-dot[data-status="blocked"] {
-  background: var(--status-attention);
-}
-
-.companion-matter-banner-dot[data-status="resolved"] {
-  background: var(--status-accepted);
-}
-
 .companion-matter-banner-copy {
   display: flex;
   align-items: baseline;
@@ -64,7 +48,10 @@
 .companion-matter-banner-slug {
   font-size: var(--text-micro);
   color: var(--secondary);
-  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .companion-matter-banner-acts {
@@ -876,6 +863,142 @@
   align-items: center;
 }
 
+/* A background task belongs to the message that launched it. */
+.companion-worker-card {
+  --worker-size: 32px;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  background: color-mix(in oklab, var(--text) 4%, var(--stage-card));
+  font-size: var(--text-nav);
+  transition: background var(--motion-surface) var(--ease-standard);
+}
+.companion-worker-card[data-state="running"] {
+  background: color-mix(in oklab, var(--status-running) 8%, var(--stage-card));
+}
+.companion-worker-main,
+div.companion-worker-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--worker-size);
+  padding: 1px 4px 1px 2px;
+  text-align: start;
+}
+.companion-worker-main {
+  color: inherit;
+  border-radius: var(--radius-pill);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .companion-worker-main:hover {
+    background: var(--hover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-worker-main:active {
+    transform: scale(var(--press-scale-pill));
+  }
+}
+.companion-worker-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  min-width: 0;
+}
+.companion-worker-name {
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+}
+.companion-worker-state {
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+div.companion-worker-card {
+  background: transparent;
+}
+div.companion-worker-card .companion-worker-name {
+  color: inherit;
+}
+.companion-worker-card .companion-worker-more {
+  width: var(--worker-size);
+  height: var(--worker-size);
+}
+/* This button already has a full touch target. Keep it clear of the title action. */
+.companion-worker-card .companion-worker-more::after {
+  display: none;
+}
+.companion-worker-more::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  height: 14px;
+  width: 1px;
+  background: var(--border);
+}
+.pop.companion-worker-pop {
+  width: min(340px, calc(var(--vp-w) - 24px));
+}
+.companion-worker-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px;
+}
+.companion-worker-actions:focus {
+  outline: none;
+}
+.companion-worker-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+}
+.companion-worker-head strong {
+  display: block;
+  color: var(--text);
+  font-size: var(--text-nav);
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+}
+.companion-worker-head .companion-worker-state {
+  color: var(--secondary);
+}
+.companion-worker-actions .input-wrap .ibtn:enabled {
+  background: var(--button);
+  color: var(--button-text);
+}
+:is(:root[data-pointer="coarse"], .pop.is-sheet) .companion-worker-actions .input-wrap {
+  min-height: 52px;
+}
+:is(:root[data-pointer="coarse"], .pop.is-sheet) .companion-worker-actions .ibtn {
+  width: 44px;
+  height: 44px;
+}
+:is(:root[data-pointer="coarse"], .pop.is-sheet) .companion-worker-actions .btn {
+  min-height: 44px;
+}
+:is(:root[data-pointer="coarse"], .app[data-tier="mobile"]) .companion-worker-card {
+  --worker-size: 44px;
+}
+@media (pointer: coarse) {
+  .companion-worker-card {
+    --worker-size: 44px;
+  }
+}
+
 .companion-msg-companion-col {
   width: 100%;
   min-width: 0;
@@ -1295,9 +1418,13 @@
   height: 11px;
 }
 
-/* Companion bubble: clean, borderless soft-surface pebble matching Ramulbot rhythm in Ramulus tones */
-.companion-msg-bubble {
+/* Task capsules shrink to their content within the same measure as a reply. */
+.companion-msg-bubble,
+.companion-worker-card {
   max-width: min(72%, 580px);
+}
+
+.companion-msg-bubble {
   padding: 11px 16px;
   border-radius: var(--radius-message);
   background: color-mix(in srgb, var(--companion-reply-bg) var(--message-density), transparent);
@@ -2616,6 +2743,7 @@
   .companion-outbox-recovery {
     max-width: 66%;
   }
+  .companion-worker-card,
   .companion-msg-bubble,
   .companion-msg-quote-chip.is-companion,
   .companion-choice-row,
@@ -2632,6 +2760,7 @@
     .companion-msg-user-bubble,
     .companion-msg-quote-chip.is-user,
     .companion-outbox-recovery,
+    .companion-worker-card,
     .companion-msg-bubble,
     .companion-msg-quote-chip.is-companion,
     .companion-choice-row,
@@ -2647,6 +2776,7 @@
     .companion-msg-user-bubble,
     .companion-msg-quote-chip.is-user,
     .companion-outbox-recovery,
+    .companion-worker-card,
     .companion-msg-bubble,
     .companion-msg-quote-chip.is-companion,
     .companion-choice-row,
@@ -2667,6 +2797,7 @@
   .companion-outbox-recovery {
     max-width: 86%;
   }
+  .companion-worker-card,
   .companion-msg-bubble,
   .companion-msg-quote-chip.is-companion,
   .companion-choice-row,
@@ -3055,6 +3186,7 @@
   max-width: 82%;
 }
 
+:root[data-tier="mobile"] .companion-worker-card,
 :root[data-tier="mobile"] .companion-msg-bubble,
 :root[data-tier="mobile"] .companion-msg-quote-chip.is-companion,
 :root[data-tier="mobile"] .companion-choice-row,

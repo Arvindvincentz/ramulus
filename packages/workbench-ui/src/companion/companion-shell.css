@@ -1420,6 +1420,62 @@
   gap: 12px;
 }
 
+.companion-work-avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.companion-work-avatar .companion-work-dots {
+  display: none;
+}
+
+.companion-work-avatar[data-status="running"] {
+  --work-dot: var(--status-running);
+}
+.companion-work-avatar:is([data-status="blocked"], [data-status="queued"], [data-status="unreported"]) {
+  --work-dot: var(--status-attention);
+}
+.companion-work-avatar[data-status="failed"] {
+  --work-dot: var(--status-error);
+}
+.companion-work-avatar::after,
+.companion-work-done {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  border-radius: var(--radius-round);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.companion-work-avatar:is(
+  [data-status="running"],
+  [data-status="blocked"],
+  [data-status="queued"],
+  [data-status="unreported"],
+  [data-status="failed"]
+)::after {
+  content: "";
+  inset-inline-end: 2px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  background: var(--work-dot);
+}
+.companion-work-done {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  background: var(--status-accepted);
+  color: var(--surface);
+}
+.companion-work-done .i {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+
 .companion-section-head {
   display: flex;
   align-items: center;

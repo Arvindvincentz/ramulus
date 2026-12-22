@@ -16,6 +16,7 @@ import {
   type CompanionStreamPhase,
   type CompanionSummary,
   type CompanionTurn,
+  type CompanionWorkerSession,
   companionFsWorkspaceId,
   DEFAULT_COMPANION_PERSONA,
   isSafeRamulusHref,
@@ -86,6 +87,7 @@ import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionDelegationCard } from "./CompanionDelegationCard.tsx";
 import { useCompanionStatus } from "./CompanionList.tsx";
 import { CompanionPermissionCard } from "./CompanionPermissionCard.tsx";
+import { CompanionWorkerCard } from "./CompanionWorkerCard.tsx";
 import {
   type CompanionSavedScrollAnchor,
   loadCompanionSavedScrollAnchor,
@@ -105,6 +107,7 @@ import {
   useCompanionDelegations,
   useCompanionSlice,
   type useCompanionVoice,
+  useCompanionWorkers,
   usePatReaction,
 } from "./use-companion.ts";
 
@@ -1184,6 +1187,20 @@ export const CompanionStream = memo(function CompanionStream({
   const t = useT();
   const locale = useLocale();
   const { peekRun, openFile } = useCompanionActions();
+  const { workers, sendWorker, stopWorker } = useCompanionWorkers(messages.length ? companion.companionId : null);
+  const workersByMessageId = useMemo(() => {
+    const grouped = new Map<string, CompanionWorkerSession[]>();
+    for (const worker of workers) {
+      if (!worker.originMessageId) continue;
+      const group = grouped.get(worker.originMessageId);
+      if (group) group.push(worker);
+      else grouped.set(worker.originMessageId, [worker]);
+    }
+    // The Work panel sorts by last update. Keep chat controls still when a sibling reports.
+    for (const group of grouped.values())
+      group.sort((a, b) => a.createdAt - b.createdAt || a.workerId.localeCompare(b.workerId));
+    return grouped;
+  }, [workers]);
   const delegationMessageIdsRef = useRef<{
     messages: readonly CompanionPublicMessage[];
     ids: Set<string>;
@@ -2451,6 +2468,17 @@ export const CompanionStream = memo(function CompanionStream({
                     groupNext={groupNext}
                     isFreshArrival={isFresh}
                     linkedDelegations={linkedDelegations}
+                    workerCards={workersByMessageId
+                      .get(msg.messageId)
+                      ?.map((worker) => (
+                        <CompanionWorkerCard
+                          key={worker.workerId}
+                          companion={companion}
+                          worker={worker}
+                          onSend={sendWorker}
+                          onStop={stopWorker}
+                        />
+                      ))}
                     delegationTargets={delegationTargets}
                     companionHostId={companion.hostId}
                     resolvedSourceLabel={
@@ -2659,6 +2687,7 @@ interface CompanionMessageRowProps {
   groupPrev: boolean;
   groupNext: boolean;
   isFreshArrival: boolean;
+  workerCards?: ReactNode;
   linkedDelegations?: readonly import("@ramulus/core").CompanionDelegation[] | undefined;
   delegationTargets?: readonly import("./use-companion.ts").CompanionDelegationTarget[] | undefined;
   companionHostId: string;
@@ -2721,6 +2750,7 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
   groupPrev,
   groupNext,
   isFreshArrival,
+  workerCards,
   linkedDelegations = [],
   delegationTargets,
   companionHostId,
@@ -3296,6 +3326,7 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
           </div>
         </article>
       )}
+      {workerCards}
     </div>
   );
 });

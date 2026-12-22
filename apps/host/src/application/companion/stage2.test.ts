@@ -524,6 +524,122 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
     void createHash;
   });
 
+  it("pins Workers to their dispatching turn across queued questions, reports and stops", async () => {
+    const { host, cmd, adapter, agentApp, http } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    const request = await cmd("companion.send", { companionId, text: "Check the entire batch" });
+    const main = await adapter.waitForSend(1);
+    const token = main.options.env!.RAMULUS_AGENT_TOKEN!;
+    const start = async (title: string) => {
+      const response = await appFetchCmd(host, agentApp, token, "companion.worker.start", {
+        companionId,
+        title,
+        brief: "Private input",
+        originMessageId: "forged",
+      });
+      const receipt = (await response.json()) as { status: string; result: { workerId: string } };
+      expect(receipt.status).toBe("accepted");
+      return receipt.result.workerId;
+    };
+    const first = await start("Batch A");
+    const firstSession = await adapter.waitForSend(2);
+    expect(host.repo.companionWorker(first)?.originMessageId).toBe(request.result!.messageId);
+    const progress = await appFetchCmd(host, agentApp, token, "companion.publish", {
+      companionId,
+      opId: "batch-progress",
+      intent: "progress",
+      text: "Checking the second batch",
+    });
+    const { result } = (await progress.json()) as { result: { messageId: string } };
+    await cmd("companion.send", { companionId, text: "Unrelated question", mode: "queue" });
+    const second = await start("Batch B");
+    await adapter.waitForSend(3);
+    const partial = await appFetchCmd(
+      host,
+      agentApp,
+      firstSession.options.env!.RAMULUS_AGENT_TOKEN!,
+      "companion.worker.report",
+      {
+        companionId,
+        workerId: first,
+        status: "partial",
+        summary: "One row checked",
+      },
+    );
+    expect(await partial.json()).toMatchObject({ status: "accepted" });
+    firstSession.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.companionWorker(first)?.status).toBe("idle");
+    await cmd("companion.worker.stop", { companionId, workerId: second });
+    const standalone = await cmd("companion.worker.start", { companionId, title: "Manual", brief: "Standalone" });
+    expect(host.repo.companionWorker(standalone.result!.workerId!)?.originMessageId).toBeUndefined();
+    const workers = await http(CompanionRoutes.companionWorkers(companionId));
+    expect(await workers.json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ workerId: second, originMessageId: result.messageId, status: "stopped" }),
+        expect.objectContaining({
+          workerId: first,
+          originMessageId: request.result!.messageId,
+          latestProgress: "One row checked",
+          reportSummary: null,
+        }),
+      ]),
+    );
+    expect(host.repo.companionMessages(companionId).messages).toHaveLength(3);
+  });
+
+  it("keeps distinct chat follow-ups attached to their own evidence in a private wake", async () => {
+    const { host, cmd, adapter, agentApp } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    await cmd("companion.send", { companionId, text: "Watch registrations" });
+    const main = await adapter.waitForSend(1);
+    const launch = await appFetchCmd(host, agentApp, main.options.env!.RAMULUS_AGENT_TOKEN!, "companion.worker.start", {
+      companionId,
+      title: "Registrations",
+      brief: "Private assignment",
+    });
+    const {
+      result: { workerId },
+    } = (await launch.json()) as { result: { workerId: string } };
+    const worker = await adapter.waitForSend(2);
+    const handoff = await appFetchCmd(host, agentApp, main.options.env!.RAMULUS_AGENT_TOKEN!, "companion.publish", {
+      companionId,
+      opId: "watch-started",
+      intent: "answer",
+      text: "Watching registrations",
+    });
+    expect(await handoff.json()).toMatchObject({ status: "accepted" });
+    const questions = ["Morning total?", "Afternoon total?"];
+    for (const text of questions) await cmd("companion.worker.send", { companionId, workerId, text });
+    for (let n = 1; n <= 3; n++) {
+      await adapter.waitForSend(2, n);
+      const reply = await appFetchCmd(
+        host,
+        agentApp,
+        worker.options.env!.RAMULUS_AGENT_TOKEN!,
+        "companion.worker.report",
+        {
+          companionId,
+          workerId,
+          status: "done",
+          summary: "18",
+        },
+      );
+      expect(await reply.json()).toMatchObject({ status: "accepted" });
+      worker.emit({ type: "turn.done", status: "completed", message: null });
+    }
+    main.emit({ type: "turn.done", status: "completed", message: null });
+    await adapter.waitForSend(1, 2);
+    const prompt = main.sent[1]!.text;
+    const reports = JSON.parse(prompt.split("\n")[1]!);
+    expect(reports.map((r: { followUp?: string }) => r.followUp)).toEqual([undefined, ...questions]);
+    expect(prompt).not.toContain("Private assignment");
+    expect(host.repo.companionTurns(companionId).find((t) => t.priority === "P2")?.inputPreview).toBe("Registrations");
+    expect(host.repo.companionMessages(companionId).messages.map((m) => m.text)).toEqual([
+      "Watch registrations",
+      "Watching registrations",
+    ]);
+  });
+
   it("batches late Worker findings behind a foreground turn without mixing them into the chat prompt", async () => {
     const { host, cmd, adapter } = await setup();
     const companionId = host.snapshot().primaryCompanionId!;

@@ -934,6 +934,8 @@ export type CompanionWorkerWorkspaceRef = z.infer<typeof CompanionWorkerWorkspac
 export const CompanionWorkerSession = z.object({
   workerId: Id,
   companionId: Id,
+  /** Public message on the dispatching Main turn. Absent for standalone and legacy Workers. */
+  originMessageId: Id.optional(),
   taskId: Id,
   matterId: Id.nullable(),
   coordinationId: Id.nullable(),
