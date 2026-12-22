@@ -113,6 +113,7 @@ import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationFor
 import { AgentError, buildAgentError, classifyFailure, errorMessage, transportLost } from "./internal/errors.ts";
 import { GrokTasks } from "./internal/grok-tasks.ts";
 import { hermesTasks } from "./internal/hermes-tasks.ts";
+import { IsolationError, isolationFailure } from "./internal/isolation-links.ts";
 import { arr, type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
 import { kimiTasks } from "./internal/kimi-tasks.ts";
 import {
@@ -147,6 +148,7 @@ import { type ProbeLoginReport, parseVersion, probeCli } from "./internal/probe.
 import {
   AgentProcess,
   binaryOverrideVar,
+  captureInstallationDirs,
   resolveAgentLaunch,
   resolveSafeTempDir,
   runCommand,
@@ -5778,7 +5780,8 @@ async function readDroidGatewayCatalog(env: NodeJS.ProcessEnv) {
   return droidGatewayModels(text ? parseLine(text) : null);
 }
 
-export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions): AgentAdapter {
+export function createAcpAdapter(config: AcpAgentConfig, base: AdapterOptions): AgentAdapter {
+  const options = captureInstallationDirs(base);
   const baseCapabilities = acpCapabilities(config);
   const prepareGateway = createMagpieLaunch(config.custom ? "custom" : config.id, options.gatewayProfileRoot);
   // Keep cancellation and cleanup inside the Host deadline, including cold local gateways.
@@ -5911,21 +5914,28 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     const geminiDiscovery = config.id === "gemini";
     const openCodeDiscovery = config.id === "opencode";
     const isolated = Boolean(config.isolateDiscovery) || geminiDiscovery;
-    const directory = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-acp-discovery-"));
+    const directory = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-acp-discovery-")).catch((error) =>
+      isolationFailure("temporary directory", error),
+    );
     const cwd = options.cwd ?? directory;
     let session: AcpSession | undefined;
     let cleanupLaunch: (() => Promise<void>) | undefined;
     const onAbort = () => void session?.close().catch(() => {});
     try {
-      const launch = config.isolateDiscovery
-        ? await config.isolateDiscovery(directory, cwd, { env, extraArgs }, purpose, options.nativeId)
-        : {
-            env:
-              purpose === "catalog" || geminiDiscovery || openCodeDiscovery
-                ? await acpCatalogEnvironment(config.id, directory, env, purpose)
-                : env,
-            extraArgs,
-          };
+      const prepareIsolation = async () =>
+        config.isolateDiscovery
+          ? await config.isolateDiscovery(directory, cwd, { env, extraArgs }, purpose, options.nativeId)
+          : {
+              env:
+                purpose === "catalog" || geminiDiscovery || openCodeDiscovery
+                  ? await acpCatalogEnvironment(config.id, directory, env, purpose)
+                  : env,
+              extraArgs,
+            };
+      const launch = await prepareIsolation().catch((error: unknown) => {
+        if (error instanceof Error && !("code" in error) && !(error instanceof SyntaxError)) throw error;
+        return isolationFailure("discovery configuration", error);
+      });
       cleanupLaunch = launch.cleanup;
       signal?.throwIfAborted();
       const skipCodebuddyModelsHydration =
@@ -5953,7 +5963,9 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         await session?.close(300);
       } finally {
         await cleanupLaunch?.().catch(() => {});
-        await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }).catch(() => {});
+        await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }).catch((error) =>
+          isolationFailure("temporary directory cleanup", error),
+        );
       }
     }
   };
@@ -6344,6 +6356,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
                 },
               };
             } catch (error) {
+              if (error instanceof IsolationError) throw error;
               const failedInit = lastInit as AcpInitSnapshot | null;
               if (failedInit) {
                 report = {
@@ -6428,7 +6441,10 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
                 ...(sig ? { signal: sig } : {}),
               },
               (session) => session.probeInitialize(catalogBudgetMs),
-            ).catch(() => null);
+            ).catch((error: unknown) => {
+              if (error instanceof IsolationError) throw error;
+              return null;
+            });
 
             const [init, liveRateLimits] = await Promise.all([initPromise, rateLimitPromise]);
             const prevAuth = report.auth as ExecutorAuthInfo;

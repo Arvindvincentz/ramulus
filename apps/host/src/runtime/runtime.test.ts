@@ -450,9 +450,9 @@ describe("Managed Runtime Manager", () => {
     const sysDir = join(root, "sysbin");
     mkdirSync(bundledDir, { recursive: true });
 
-    // Bundled binary sleeps briefly so an early AbortSignal interrupts it; system binary is instant and healthy.
+    // The probe inherits only sysDir on PATH. Exec sleep directly so cancellation also stops the sleeper.
     const slowBundled = join(bundledDir, "rg");
-    writeFileSync(slowBundled, "#!/bin/sh\nsleep 2\necho 'ripgrep 15.0.0'\n", { mode: 0o755 });
+    writeFileSync(slowBundled, "#!/bin/sh\nexec /bin/sleep 2\n", { mode: 0o755 });
     chmodSync(slowBundled, 0o755);
     const fastSys = writeFakeBinary(sysDir, "rg", "ripgrep 15.2.0");
 

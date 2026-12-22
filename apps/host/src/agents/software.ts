@@ -870,6 +870,9 @@ export class AgentSoftware {
         timeoutMs: 20_000,
         signal,
       });
+      if (process.platform === "win32" && verRes.failure) {
+        throw new Error(`Windows launcher verification failed: ${verRes.failure}`);
+      }
       const verifiedVersion =
         (verRes.ok ? parseVersion(verRes.stdout || verRes.stderr) : null) ??
         (await detectInstalledVersionFromPath(after.path, {
@@ -944,6 +947,7 @@ export class AgentSoftware {
           );
           setPhase("resolving", `Retrying ${manifest.name} install via ${candidate}…`, null);
         }
+        let installerStarted = false;
         try {
           if (candidate === "ramulus_managed") {
             const pinnedRelease = idx === 0 ? (checkedSnapshot?.release ?? null) : null;
@@ -965,18 +969,28 @@ export class AgentSoftware {
               ...(op.version ? { version: op.version } : {}),
               signal,
               callbacks: {
+                onSpawn: () => {
+                  installerStarted = true;
+                },
                 onPhase: (p, label, pct) => setPhase(p, label, pct),
                 onProgress: applyProgress,
                 onLog: (line) => this.appendLog(id, state, line),
               },
             });
+            installerStarted = true;
             await verifyNativeBinary("install", null, op.version ?? checkedSnapshot?.version ?? null);
             this.markActivated(id);
           }
           succeeded = true;
           break;
         } catch (err) {
-          if (signal.aborted) throw err;
+          // A Windows wrapper may have installed the CLI before verification failed.
+          if (
+            signal.aborted ||
+            (process.platform === "win32" &&
+              (installerStarted || (err instanceof Error && ["TimeoutError", "AbortError"].includes(err.name))))
+          )
+            throw err;
           failures.push({ strategy: candidate, error: err });
         }
       }

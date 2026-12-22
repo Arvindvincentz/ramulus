@@ -1,9 +1,10 @@
-import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { type ModelOption, normalizeCanonicalEfforts, splitFastEffortToken } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
+import { linkDirIfPresent, linkFileIfPresent, stageInputs } from "./isolation-links.ts";
 import { arr, type JsonObject, obj, str } from "./json.ts";
 import { clampCanonicalEffort } from "./model-match.ts";
 
@@ -539,20 +540,6 @@ async function readOptional(path: string): Promise<string | null> {
   });
 }
 
-async function linkIfPresent(source: string, destination: string): Promise<void> {
-  let isDir = false;
-  try {
-    isDir = (await stat(source)).isDirectory();
-  } catch {
-    return;
-  }
-  try {
-    await symlink(source, destination, isDir && process.platform === "win32" ? "junction" : undefined);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-}
-
 async function buildOpenCodeDiscoveryEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   const baseEnv: NodeJS.ProcessEnv = { ...env, OPENCODE_DISABLE_AUTOUPDATE: "true" };
   const home = env.HOME || env.USERPROFILE || homedir();
@@ -605,35 +592,46 @@ export async function acpCatalogEnvironment(
   // Gemini has no session/delete in ACP. Its disposable 0o700 home owns session and login-cache writes.
   // Security invariant: NEVER copy plaintext credential files (oauth_creds.json, .env) into temp directories;
   // symlink them directly to the user's own config directory so secrets are never duplicated on disk.
-  const sourceHome = env.GEMINI_CLI_HOME || env.HOME || homedir();
+  const sourceHome = env.GEMINI_CLI_HOME || env.HOME || env.USERPROFILE || homedir();
   const source = join(sourceHome, ".gemini");
   const target = join(directory, ".gemini");
-  const [raw] = await Promise.all([
+  const [raw] = await stageInputs([
     readOptional(join(source, "settings.json")),
     mkdir(target, { recursive: true, mode: 0o700 }),
   ]);
   const settings = raw ? obj(JSON.parse(stripJsonComments(raw))) : {};
-  await Promise.all([
+  const selectedType = str(obj(obj(settings.security).auth).selectedType);
+  const model = str(obj(settings.model).name);
+  await stageInputs([
     writeFile(
       join(target, "settings.json"),
       JSON.stringify({
-        ...settings,
-        hooksConfig: { ...obj(settings.hooksConfig), enabled: false },
+        ...(selectedType ? { security: { auth: { selectedType } } } : {}),
+        ...(model ? { model: { name: model } } : {}),
+        hooksConfig: { enabled: false },
         mcpServers: {},
       }),
       { mode: 0o600 },
     ),
     ...[".env", "google_accounts.json", "oauth_creds.json"].map((name) =>
-      linkIfPresent(join(source, name), join(target, name)),
+      linkFileIfPresent(join(source, name), join(target, name)),
     ),
     ...(purpose === "commands"
       ? [
-          ...["commands", "skills", "extensions"].map((name) => linkIfPresent(join(source, name), join(target, name))),
-          linkIfPresent(join(sourceHome, ".agents"), join(directory, ".agents")),
+          ...["commands", "skills", "extensions"].map((name) =>
+            linkDirIfPresent(join(source, name), join(target, name)),
+          ),
+          linkDirIfPresent(join(sourceHome, ".agents"), join(directory, ".agents")),
         ]
       : purpose === "history"
-        ? ["tmp", "history"].map((name) => linkIfPresent(join(source, name), join(target, name)))
+        ? ["tmp", "history"].map((name) => linkDirIfPresent(join(source, name), join(target, name)))
         : []),
   ]);
-  return { ...env, GEMINI_CLI_HOME: directory, GEMINI_TELEMETRY_ENABLED: "false" };
+  return {
+    ...env,
+    HOME: directory,
+    USERPROFILE: directory,
+    GEMINI_CLI_HOME: directory,
+    GEMINI_TELEMETRY_ENABLED: "false",
+  };
 }

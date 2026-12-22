@@ -4,12 +4,13 @@ import { createAcpAdapter, geminiConfig, opencodeConfig } from "./acp.ts";
 import { additionalAcpAgents } from "./acp-agents.ts";
 import { createClaudeAdapter } from "./claude.ts";
 import { createCodexAdapter } from "./codex.ts";
+import { captureInstallationDirs } from "./internal/process.ts";
 import { createPiAdapter } from "./pi.ts";
 import type { AdapterOptions } from "./types.ts";
 
 /** External Agents in the canonical order shown in the executor picker. */
 export function createAgentAdapters(options: Partial<AdapterOptions> = {}): AgentAdapter[] {
-  const resolved = { ...options, env: options.env ?? process.env };
+  const resolved = captureInstallationDirs({ ...options, env: options.env ?? process.env });
   return sortByExecutorOrder([
     createCodexAdapter(resolved),
     createClaudeAdapter(resolved),
@@ -99,6 +100,7 @@ export {
   binaryOverrideVar,
   findAgentBinary,
   invalidateBinaryCache,
+  prepareAgentSpawn,
   runCommand,
   setAgentSessionLauncher,
   withDiscoveryPriority,
@@ -125,6 +127,7 @@ export {
   stripScopeSuffix,
 } from "./internal/slash-commands.ts";
 export { renderSubagentFile, type SubagentSpec } from "./internal/subagents.ts";
+export { isWindowsLauncher, windowsCandidates, windowsDirectories, windowsEnv } from "./internal/windows-launch.ts";
 export {
   listManagedVersions,
   type ManagedReleaseRecord,

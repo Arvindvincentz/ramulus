@@ -15,6 +15,21 @@ import type { AdapterOptions } from "../types.ts";
 import { AgentError, errorMessage } from "./errors.ts";
 import { type JsonObject, parseLine, redact } from "./json.ts";
 
+import {
+  isWindowsLauncher,
+  normalizeWindowsEnv,
+  resolveLaunchCommand,
+  windowsCandidates,
+  windowsDirectories,
+  windowsEnv,
+} from "./windows-launch.ts";
+
+export function captureInstallationDirs(options: AdapterOptions): AdapterOptions {
+  return process.platform === "win32" && !options.installationDirs
+    ? { ...options, installationDirs: collectExtraUserBinDirs(options.env) }
+    : options;
+}
+
 // Scope scheduling hints to discovery. Interactive Agent turns run at their normal priority.
 const discovery = new AsyncLocalStorage<boolean>();
 
@@ -125,20 +140,10 @@ export function binaryOverrideVar(executorId: string): string {
 async function isExecutable(path: string): Promise<boolean> {
   try {
     await access(path, process.platform === "win32" ? constants.R_OK : constants.X_OK);
-    return (await stat(path)).isFile();
+    return (await stat(path)).isFile() && (process.platform !== "win32" || isWindowsLauncher(path));
   } catch {
     return false;
   }
-}
-
-function windowsCandidates(name: string, env: NodeJS.ProcessEnv): string[] {
-  if (process.platform !== "win32") return [name];
-  if (/\.[A-Za-z0-9]+$/.test(name)) return [name];
-  const exts = (env.PATHEXT || ".EXE;.CMD;.BAT;.COM")
-    .split(";")
-    .map((e) => e.trim())
-    .filter(Boolean);
-  return [name, ...exts.map((ext) => `${name}${ext}`), ...exts.map((ext) => `${name}${ext.toLowerCase()}`)];
 }
 
 /** Cached, single-flight async executable lookup over PATH directories (15s TTL). */
@@ -148,7 +153,11 @@ export async function findExecutableOnPath(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | null> {
   if (!wanted) return null;
-  const names = windowsCandidates(wanted, env);
+  const windows = process.platform === "win32";
+  if (windows) wanted = wanted.trim().replace(/^"(.*)"$/, "$1");
+  if (!wanted) return null;
+  const pathext = windows ? (windowsEnv(env, "PATHEXT") ?? "") : "";
+  const names = windows ? windowsCandidates(wanted, pathext) : [wanted];
   if (isAbsolute(wanted) || /[/\\]/.test(wanted)) {
     for (const candidate of names) {
       const path = resolve(candidate);
@@ -156,11 +165,10 @@ export async function findExecutableOnPath(
     }
     return null;
   }
-  const dirs = directories.filter((dir): dir is string => Boolean(dir));
+  const dirs = windows ? windowsDirectories(directories) : directories.filter((dir): dir is string => Boolean(dir));
   if (dirs.length === 0) return null;
 
   const epoch = binaryCacheEpoch;
-  const pathext = process.platform === "win32" ? (env.PATHEXT ?? "") : "";
   const cacheKey = `${epoch}\0${wanted}\0${dirs.join("\0")}\0${pathext}`;
   const now = Date.now();
   const cached = binaryPathCache.get(cacheKey);
@@ -202,7 +210,7 @@ export async function findExecutableOnPath(
 
 /** Read PATH case-insensitively (`PATH`, `Path`, `path`) so plain env copies work reliably on Windows. */
 export function readPathEnv(env: NodeJS.ProcessEnv): string {
-  return env.PATH ?? env.Path ?? env.path ?? "";
+  return windowsEnv(env, "PATH") ?? "";
 }
 
 /**
@@ -210,6 +218,7 @@ export function readPathEnv(env: NodeJS.ProcessEnv): string {
  * scoped to the supplied `env` (preserving hermetic test isolation when `HOME` is synthetic or `PATH` is empty).
  */
 export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
+  if (process.platform === "win32") env = normalizeWindowsEnv(env);
   const dirs: string[] = [];
   const add = (candidate: string | null | undefined) => {
     const trimmed = candidate?.trim();
@@ -231,6 +240,18 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
     add(resolve(env.NVM_DIR.trim(), "current", "bin"));
   }
 
+  if (process.platform === "win32") {
+    for (const [dir, sub] of [
+      [env.APPDATA, "npm"],
+      [env.LOCALAPPDATA, "pnpm"],
+      [env.LOCALAPPDATA, "Microsoft/WinGet/Links"],
+      [env.LOCALAPPDATA, "Programs/nodejs"],
+      [env.PROGRAMFILES, "nodejs"],
+    ] as const) {
+      if (dir && isAbsolute(dir)) add(resolve(dir, sub));
+    }
+    add(env.NVM_SYMLINK);
+  }
   const userHome = env.HOME?.trim() || env.USERPROFILE?.trim();
   if (userHome && isAbsolute(userHome)) {
     if (process.platform === "win32") {
@@ -252,6 +273,16 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
         resolve(userHome, ".goose", "bin"),
         resolve(userHome, ".omp", "bin"),
         resolve(userHome, ".devin", "bin"),
+        resolve(userHome, ".gemini", "antigravity-cli", "bin"),
+        resolve(userHome, ".antigravity", "bin"),
+        resolve(userHome, ".pi", "agent", "bin"),
+        resolve(userHome, ".omp", "agent", "bin"),
+        resolve(userHome, ".codebuddy", "bin"),
+        resolve(userHome, ".claude", "local"),
+        resolve(userHome, ".codex", "bin"),
+        resolve(userHome, ".volta", "bin"),
+        resolve(userHome, "scoop", "shims"),
+        resolve(userHome, "bin"),
         resolve(appData, "npm"),
         resolve(localAppData, "pnpm"),
         resolve(localAppData, "Microsoft", "WinGet", "Links"),
@@ -332,11 +363,18 @@ async function findAgentBinaryImpl(
   env: NodeJS.ProcessEnv,
   managedRoot?: string,
   explicitOverride?: string | null,
+  installationDirs?: readonly string[],
 ): Promise<{ path: string; source: "external" | "managed"; version?: string; overridden?: boolean } | null> {
+  if (process.platform === "win32") env = normalizeWindowsEnv(env);
   const override = explicitOverride?.trim() || env[binaryOverrideVar(id)]?.trim();
   const directories = readPathEnv(env).split(delimiter);
+  const extraUserBins = installationDirs ?? collectExtraUserBinDirs(env);
   if (override) {
-    const path = await findExecutableOnPath(override, directories, env);
+    const path = await findExecutableOnPath(
+      override,
+      process.platform === "win32" ? [...directories, ...extraUserBins] : directories,
+      env,
+    );
     return path ? { path, source: "external", overridden: true } : null;
   }
   if (managedRoot !== undefined) {
@@ -346,7 +384,6 @@ async function findAgentBinaryImpl(
       if (selected) return { ...selected, source: "managed" };
     }
   }
-  const extraUserBins = collectExtraUserBinDirs(env);
   const path = await findExecutableOnPath(command, [...directories, ...extraUserBins], env);
   return path ? { path, source: "external" } : null;
 }
@@ -432,7 +469,7 @@ export function stripHostInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 export async function resolveAgentLaunch(
   id: string,
   command: string,
-  { env, managedRoot, cliShimDir }: AdapterOptions,
+  { env, managedRoot, cliShimDir, installationDirs }: AdapterOptions,
   explicitOverride?: string | null,
 ): Promise<{
   binary: string;
@@ -442,9 +479,11 @@ export async function resolveAgentLaunch(
   overridden?: boolean;
 } | null> {
   try {
-    const selected = await findAgentBinary(id, command, env, managedRoot, explicitOverride);
+    const selected = await findAgentBinaryImpl(id, command, env, managedRoot, explicitOverride, installationDirs);
     if (!selected) return null;
-    let nextEnv: NodeJS.ProcessEnv = stripHostInternalEnv(env);
+    let nextEnv: NodeJS.ProcessEnv = stripHostInternalEnv(
+      process.platform === "win32" ? normalizeWindowsEnv(env) : env,
+    );
     if (selected.source === "managed" && !process.versions.electron && (await usesEnvNode(selected.path))) {
       const nodeDirectory = dirname(process.execPath);
       const currentPath = readPathEnv(nextEnv);
@@ -583,6 +622,24 @@ export function setAgentSessionLauncher(launcher: AgentLauncher | undefined) {
   sessionLauncher = launcher;
 }
 
+/** Prepare both pipe and terminal launches after profile overrides have been applied. */
+export function prepareAgentSpawn(binary: string, args: readonly string[], source: NodeJS.ProcessEnv) {
+  const env = {
+    ...stripHostInternalEnv(sanitizeChildTempEnv(process.platform === "win32" ? normalizeWindowsEnv(source) : source)),
+  };
+  delete env.RAMULUS_MAGPIE_ACP_URL;
+  delete env.RAMULUS_MAGPIE_ACP_BINDING;
+  delete env.RAMULUS_MAGPIE_API_KEY;
+  const launch = resolveLaunchCommand(binary, args, env);
+  if (
+    process.versions.electron &&
+    launch.binary === process.execPath &&
+    (binary !== launch.binary || launch.args[0]?.endsWith("npm-cli.js"))
+  )
+    env.ELECTRON_RUN_AS_NODE = "1";
+  return { ...launch, env };
+}
+
 export function spawnAgentProcess(
   binary: string,
   args: readonly string[],
@@ -602,10 +659,10 @@ export function spawnAgentProcess(
   input: boolean,
 ): AgentCommand {
   // Gateway markers are adapter inputs. Even --version must not inherit a gateway credential.
-  const env = { ...stripHostInternalEnv(sanitizeChildTempEnv(options.env)) };
-  delete env.RAMULUS_MAGPIE_ACP_URL;
-  delete env.RAMULUS_MAGPIE_ACP_BINDING;
-  delete env.RAMULUS_MAGPIE_API_KEY;
+  const launch = prepareAgentSpawn(binary, args, options.env);
+  const { env, windowsVerbatimArguments } = launch;
+  binary = launch.binary;
+  args = launch.args;
   if (sessionLauncher) {
     return sessionLauncher({
       binary,
@@ -616,7 +673,13 @@ export function spawnAgentProcess(
       background: !!discovery.getStore(),
     });
   }
-  const opts = { env, cwd: options.cwd, detached: process.platform !== "win32", windowsHide: true };
+  const opts = {
+    env,
+    windowsVerbatimArguments,
+    cwd: options.cwd,
+    detached: process.platform !== "win32",
+    windowsHide: true,
+  };
   const child = input
     ? spawn(binary, args, { ...opts, stdio: "pipe" })
     : spawn(binary, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });

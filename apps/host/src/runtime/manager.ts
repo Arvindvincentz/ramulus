@@ -22,9 +22,16 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  isWindowsLauncher,
+  prepareAgentSpawn,
+  windowsCandidates,
+  windowsDirectories,
+  windowsEnv,
+} from "@ramulus/agents";
 import {
   MANAGED_RUNTIME_IDS,
   type ManagedRuntimeId,
@@ -160,10 +167,7 @@ function pathDelimiter(platform: NodeJS.Platform): string {
 
 function getEnvPathValue(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
   if (platform === "win32") {
-    const exact = env.PATH ?? env.Path;
-    if (exact !== undefined) return exact;
-    const key = Object.keys(env).find((k) => k.toLowerCase() === "path");
-    return key ? (env[key] ?? "") : "";
+    return windowsEnv(env, "PATH") ?? "";
   }
   return env.PATH ?? "";
 }
@@ -192,7 +196,7 @@ function isRegularFile(p: string): boolean {
 
 function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
   if (!isRegularFile(p)) return false;
-  if (platform === "win32") return true;
+  if (platform === "win32") return isWindowsLauncher(p);
   try {
     accessSync(p, constants.X_OK);
     return true;
@@ -201,23 +205,8 @@ function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
   }
 }
 
-function winPathExts(env: NodeJS.ProcessEnv): string[] {
-  const raw = env.PATHEXT ?? env.PathExt ?? ".COM;.EXE;.BAT;.CMD";
-  const exts = raw
-    .split(";")
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => e.startsWith("."));
-  return exts.length > 0 ? exts : [".com", ".exe", ".bat", ".cmd"];
-}
-
 function candidateFilenames(command: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
-  if (platform !== "win32") return [command];
-  const ext = extname(command).toLowerCase();
-  if (ext) return [command];
-  const exts = winPathExts(env);
-  const preferred = [".exe", ".cmd", ".bat", ".com"];
-  const ordered = [...preferred.filter((e) => exts.includes(e)), ...exts.filter((e) => !preferred.includes(e))];
-  return [...ordered.map((e) => `${command}${e}`), command];
+  return platform === "win32" ? windowsCandidates(command, windowsEnv(env, "PATHEXT")) : [command];
 }
 
 /** Finds all executable matches for `command` on `env.PATH`, aware of Windows `PATHEXT` and excluding specified dirs. */
@@ -234,7 +223,8 @@ export function resolveExecutablesOnPath(
   const found: string[] = [];
   const seen = new Set<string>();
 
-  for (const rawDir of rawPath.split(pathDelimiter(platform))) {
+  const entries = rawPath.split(pathDelimiter(platform));
+  for (const rawDir of platform === "win32" ? windowsDirectories(entries) : entries) {
     const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
     if (!dir) continue;
     const normDir = normalizeComparePath(dir, platform);
@@ -466,13 +456,17 @@ async function probeBinaryVersion(
   id: ManagedRuntimeId,
   binaryPath: string,
   versionArgs: readonly string[],
+  env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<{ ok: true; version: string | null } | { ok: false; error: string; aborted?: boolean }> {
   if (signal?.aborted) {
     return { ok: false, error: "The operation was aborted", aborted: true };
   }
   try {
-    const { stdout, stderr } = await execFileAsync(binaryPath, [...versionArgs], {
+    const launch = prepareAgentSpawn(binaryPath, versionArgs, env);
+    const { stdout, stderr } = await execFileAsync(launch.binary, [...launch.args], {
+      env: launch.env,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
       timeout: PROBE_TIMEOUT_MS,
       maxBuffer: 256 * 1024,
       windowsHide: true,
@@ -927,6 +921,15 @@ export class RuntimeManager {
     }
   }
 
+  private resolveOverride(raw: string) {
+    const path = this.platform === "win32" ? raw.replace(/^"(.*)"$/, "$1") : raw;
+    return (
+      candidateFilenames(path, this.platform, this.#baseEnv)
+        .map((name) => resolve(name))
+        .find((name) => isExecutableFile(name, this.platform)) ?? resolve(path)
+    );
+  }
+
   /** Synchronously locates the highest-precedence override/bundled/managed binary for `id` (no subprocess I/O). */
   private locateManagedCandidate(id: ManagedRuntimeId): {
     source: "override" | "bundled" | "managed" | null;
@@ -941,11 +944,7 @@ export class RuntimeManager {
 
     const overrideRaw = this.#baseEnv[spec.envOverride]?.trim();
     if (overrideRaw) {
-      const resolvedOverride = resolve(overrideRaw);
-      if (isExecutableFile(resolvedOverride, this.platform)) {
-        return { source: "override", path: resolvedOverride, bundledAvailable };
-      }
-      return { source: "override", path: resolvedOverride, bundledAvailable };
+      return { source: "override", path: this.resolveOverride(overrideRaw), bundledAvailable };
     }
 
     if (bundledPath && !this.#getKnownUnhealthyBundledReason(id, bundledPath)) {
@@ -1124,7 +1123,7 @@ export class RuntimeManager {
     // 1. Explicit env override
     const overrideRaw = this.#baseEnv[spec.envOverride]?.trim();
     if (overrideRaw) {
-      const overridePath = resolve(overrideRaw);
+      const overridePath = this.resolveOverride(overrideRaw);
       if (!isExecutableFile(overridePath, this.platform)) {
         return save({
           id,
@@ -1158,7 +1157,7 @@ export class RuntimeManager {
           error: overrideShimErr,
         });
       }
-      const probe = await probeBinaryVersion(id, overridePath, spec.versionArgs, options.signal);
+      const probe = await probeBinaryVersion(id, overridePath, spec.versionArgs, this.#baseEnv, options.signal);
       if (probe.ok) {
         return save({
           id,
@@ -1207,7 +1206,7 @@ export class RuntimeManager {
         }
         firstError = { source: "bundled", path: bundledPath, error: knownUnhealthy };
       } else {
-        const probe = await probeBinaryVersion(id, bundledPath, spec.versionArgs, options.signal);
+        const probe = await probeBinaryVersion(id, bundledPath, spec.versionArgs, this.#baseEnv, options.signal);
         if (probe.ok) {
           if (this.#unhealthyBundled.delete(id)) {
             this.syncShims();
@@ -1242,7 +1241,7 @@ export class RuntimeManager {
         this.#markManagedUnhealthy(id, managedPath, managedShimErr);
         firstError ??= { source: "managed", path: managedPath, error: managedShimErr };
       } else {
-        const probe = await probeBinaryVersion(id, managedPath, spec.versionArgs, options.signal);
+        const probe = await probeBinaryVersion(id, managedPath, spec.versionArgs, this.#baseEnv, options.signal);
         if (probe.ok) {
           if (this.#unhealthyManaged.delete(id)) {
             this.syncShims();
@@ -1282,7 +1281,7 @@ export class RuntimeManager {
       if (detectUnusableRuntimeShim(candidate, this.managedBinDir, this.platform)) {
         continue;
       }
-      const probe = await probeBinaryVersion(id, candidate, spec.versionArgs, options.signal);
+      const probe = await probeBinaryVersion(id, candidate, spec.versionArgs, this.#baseEnv, options.signal);
       if (probe.ok) {
         return save({
           id,
@@ -1480,7 +1479,7 @@ export class RuntimeManager {
       }
 
       // Verify staged executable runs cleanly before atomic swap!
-      const verified = await probeBinaryVersion(id, stagedBinary, spec.versionArgs, signal);
+      const verified = await probeBinaryVersion(id, stagedBinary, spec.versionArgs, this.#baseEnv, signal);
       if (!verified.ok) {
         throw new Error(`Verification failed for "${id}": ${verified.error}`);
       }

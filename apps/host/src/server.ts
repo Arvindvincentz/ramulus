@@ -179,7 +179,7 @@ import { z } from "zod";
 import { AccountPoolError } from "./agents/account-pools.ts";
 import { CustomAgentError } from "./agents/custom-agents.ts";
 import { discoverLocalServices } from "./agents/local-services.ts";
-import { ProfileError, profileLaunchConfig } from "./agents/profiles.ts";
+import { accountCommandEnv, ProfileError, profileLaunchConfig } from "./agents/profiles.ts";
 import { AgentSoftwareError } from "./agents/software.ts";
 import { type AgentPrincipal, visibleReports } from "./application/agents/access.ts";
 import { AuthSessionError } from "./application/agents/auth-service.ts";
@@ -8311,7 +8311,7 @@ export function createApp(
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "bad_request", "Specify a target account");
-    let env: NodeJS.ProcessEnv = host.executors.runtimeEnv();
+    let env: NodeJS.ProcessEnv = accountCommandEnv(host.repo, execId.data, host.executors.runtimeEnv());
     let extraArgs: string[] | undefined;
     const profileId = body.data.profileId ?? null;
     if (profileId) {
@@ -8349,7 +8349,7 @@ export function createApp(
         profileId: z.string().min(1).nullable().optional(),
       })
       .safeParse(await c.req.json().catch(() => ({})));
-    let env: NodeJS.ProcessEnv = host.executors.runtimeEnv();
+    let env: NodeJS.ProcessEnv = accountCommandEnv(host.repo, execId.data, host.executors.runtimeEnv());
     let extraArgs: string[] | undefined;
     if (!body.success) return fail(c, 400, "bad_request", "Invalid sign-out target");
     const profileId = body.data.profileId ?? null;

@@ -40,7 +40,7 @@ import {
   normalizeMagpieProviderExecutor,
   normalizePlanLabel,
 } from "../agents/magpie-quotas.ts";
-import { profileLaunchConfig } from "../agents/profiles.ts";
+import { accountCommandEnv, profileLaunchConfig } from "../agents/profiles.ts";
 import type { SecretVault } from "../security/vault.ts";
 import type { Db } from "../storage/db.ts";
 import type { Repo } from "../storage/repo.ts";
@@ -718,7 +718,7 @@ export class UsageAnalyticsService {
           (async () => {
             const timeoutSig = AbortSignal.timeout(LIVE_QUOTA_PROBE_TIMEOUT_MS);
             try {
-              const rl = await reader(runtimeEnv, undefined, timeoutSig);
+              const rl = await reader(accountCommandEnv(this.#repo, ex.id, runtimeEnv), undefined, timeoutSig);
               if (rl) byExecutor.set(ex.id, rl);
             } catch {
               // keep cached / fallback info cleanly
@@ -757,7 +757,7 @@ export class UsageAnalyticsService {
         }
         probedProfileCount += 1;
         const launchCfg = profileLaunchConfig(profile, this.#vault);
-        const mergedEnv = { ...runtimeEnv, ...launchCfg.env };
+        const mergedEnv = accountCommandEnv(this.#repo, profile.executor, { ...runtimeEnv, ...launchCfg.env });
         tasks.push(
           (async () => {
             const timeoutSig = AbortSignal.timeout(LIVE_QUOTA_PROBE_TIMEOUT_MS);

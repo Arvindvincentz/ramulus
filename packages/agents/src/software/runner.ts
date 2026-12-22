@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { ExecutorId, InstallProvenance, InstallStrategy } from "@ramulus/core";
 import { npmRegistry } from "../distribution/npm.ts";
 import { redact } from "../internal/json.ts";
-import { resolveSafeTempDir } from "../internal/process.ts";
+import { prepareAgentSpawn, resolveSafeTempDir } from "../internal/process.ts";
 import { type AgentManifestEntry, getAgentManifest } from "../registry.ts";
 import {
   createNpmCacheByteMonitor,
@@ -21,6 +21,8 @@ import {
 import { type DetectedToolchains, detectToolchains, preferredGlobalNodeManager } from "./recipes.ts";
 
 export interface SoftwareRunCallbacks {
+  /** Report creation of a real installer process, independently of progress messages. */
+  onSpawn?: () => void;
   onPhase?: (
     phase: "resolving" | "downloading" | "installing" | "verifying" | "activating",
     stepLabel: string,
@@ -39,12 +41,22 @@ interface StreamedCommandResult {
 }
 
 const PERMISSION_ERROR_RE = /\b(EACCES|EPERM|EROFS)\b|permission denied|access is denied/i;
+// A failed Windows wrapper can leave an installer running. Only retry a
+// completed process with a known permission or registry failure.
+function mayRetry(result: StreamedCommandResult) {
+  if (process.platform !== "win32") return true;
+  return (
+    result.code !== null &&
+    (PERMISSION_ERROR_RE.test(result.outputTail) ||
+      /\b(?:EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|E404|ERR_PNPM_FETCH_404)\b/i.test(result.outputTail))
+  );
+}
+
 const BREW_INDEX_OR_TYPE_ERROR_RE =
   /no available formula|no cask with this name|is not installed|use --cask|is a cask/i;
 
 const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 const NPM_VERSION_SPEC_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
-const UNSAFE_WINDOWS_CMD_CHARS_RE = /[\r\n\0"%]/;
 
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -96,41 +108,7 @@ function resetTransferProgress(callbacks: SoftwareRunCallbacks, stepLabel: strin
   });
 }
 
-function quoteWindowsCmdToken(token: string): string {
-  if (!token) return '""';
-  // cmd.exe /d /s /c treats `"` and `%` (plus CR/LF/NUL) specially even inside quotes; reject them explicitly.
-  if (UNSAFE_WINDOWS_CMD_CHARS_RE.test(token)) {
-    throw new Error("Unsafe character in Windows command argument");
-  }
-  if (!/[\s&|<>^()!]/.test(token)) return token;
-  return `"${token}"`;
-}
-
-/**
- * Resolves spawn binary & args for streaming software commands. On Windows, Node 20+ rejects
- * direct `.cmd`/`.bat` spawns with `EINVAL`, so wrap them via `%ComSpec% /d /s /c`.
- */
-export function resolveStreamingSpawn(
-  binary: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): { binary: string; args: readonly string[]; windowsVerbatimArguments: boolean } {
-  if (platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
-    if (UNSAFE_WINDOWS_CMD_CHARS_RE.test(binary)) {
-      throw new Error("Unsafe character in Windows batch binary path");
-    }
-    const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || "cmd.exe";
-    const quotedBinary = `"${binary}"`;
-    const commandLine = [quotedBinary, ...args.map(quoteWindowsCmdToken)].join(" ");
-    return {
-      binary: comspec,
-      args: ["/d", "/s", "/c", `"${commandLine}"`],
-      windowsVerbatimArguments: true,
-    };
-  }
-  return { binary, args, windowsVerbatimArguments: false };
-}
+export { resolveLaunchCommand as resolveStreamingSpawn } from "../internal/windows-launch.ts";
 
 /** Resolves the shell executable for official vendor installer scripts across platforms. */
 export function resolveInstallerShell(
@@ -151,6 +129,7 @@ function runStreamingCommand(
     cwd?: string;
     signal: AbortSignal;
     timeoutMs?: number;
+    onSpawn?: (() => void) | undefined;
     onLog?: ((line: string) => void) | undefined;
     onProgress?: ((update: SoftwareProgressUpdate) => void) | undefined;
   },
@@ -159,16 +138,17 @@ function runStreamingCommand(
     return Promise.resolve({ ok: false, code: null, signal: null, error: "Operation cancelled", outputTail: "" });
   }
   return new Promise((done) => {
-    const resolved = resolveStreamingSpawn(binary, args, options.env);
+    const resolved = prepareAgentSpawn(binary, args, options.env);
     const child = spawn(resolved.binary, resolved.args, {
       cwd: options.cwd ?? homedir(),
-      env: options.env,
+      env: resolved.env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
       ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
 
+    child.once("spawn", () => options.onSpawn?.());
     let settled = false;
     const speedTracker = new SpeedTracker();
     let lastProgressAt = 0;
@@ -319,6 +299,7 @@ async function runVendorInstallerScript(
   const scriptUrl = process.platform === "win32" ? inst?.windowsPsUrl : inst?.unixScriptUrl;
   if (!scriptUrl) throw new Error(`${manifest.name} does not configure an official native installer script`);
 
+  if (process.platform === "win32" && !toolchains.bash) throw new Error("PowerShell was not found on PATH");
   // Strictly require HTTPS for downloaded vendor scripts.
   const parsedUrl = new URL(scriptUrl);
   if (parsedUrl.protocol !== "https:") {
@@ -395,6 +376,7 @@ async function runVendorInstallerScript(
             {
               env,
               signal,
+              onSpawn: callbacks.onSpawn,
               onLog: callbacks.onLog,
               onProgress: callbacks.onProgress,
             },
@@ -402,6 +384,7 @@ async function runVendorInstallerScript(
         : await runStreamingCommand(shellBinary, [scriptPath, ...unixArgs], {
             env,
             signal,
+            onSpawn: callbacks.onSpawn,
             onLog: callbacks.onLog,
             onProgress: callbacks.onProgress,
           });
@@ -556,6 +539,7 @@ async function runNpmWithByteProgress(
       env: effectiveEnv,
       ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
       signal: options.signal,
+      onSpawn: options.callbacks.onSpawn,
       onLog: options.callbacks.onLog,
       onProgress: options.callbacks.onProgress,
     });
@@ -580,7 +564,7 @@ async function runNpmWithResilientFallbacks(
   },
 ): Promise<StreamedCommandResult> {
   let result = await runNpmWithByteProgress(packageName, version, toolchains, options);
-  if (result.ok || options.signal.aborted) return result;
+  if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
 
   // Fallback 1: If global npm install failed due to permissions (e.g. root-owned `/usr/local`),
   // automatically retry into the user-writable `~/.local` prefix (already on Ramulus's bin search path).
@@ -602,7 +586,7 @@ async function runNpmWithResilientFallbacks(
         prefix: userPrefix,
         stepLabel: `Installing ${packageName} into ${userPrefix}…`,
       });
-      if (result.ok || options.signal.aborted) return result;
+      if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
     }
   }
 
@@ -643,10 +627,11 @@ async function runBrewCommandWithFallback(
   let result = await runStreamingCommand(brewBinary, primaryArgs, {
     env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
     signal: options.signal,
+    onSpawn: options.callbacks.onSpawn,
     onLog: options.callbacks.onLog,
     onProgress: options.callbacks.onProgress,
   });
-  if (result.ok || options.signal.aborted) return result;
+  if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
 
   const diagnostic = `${result.error ?? ""}\n${result.outputTail}`;
   if (BREW_INDEX_OR_TYPE_ERROR_RE.test(diagnostic)) {
@@ -658,6 +643,7 @@ async function runBrewCommandWithFallback(
       const altRes = await runStreamingCommand(brewBinary, altArgs, {
         env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
         signal: options.signal,
+        onSpawn: options.callbacks.onSpawn,
         onLog: options.callbacks.onLog,
         onProgress: options.callbacks.onProgress,
       });
@@ -673,6 +659,7 @@ async function runBrewCommandWithFallback(
     result = await runStreamingCommand(brewBinary, primaryArgs, {
       env: refreshedEnv,
       signal: options.signal,
+      onSpawn: options.callbacks.onSpawn,
       onLog: options.callbacks.onLog,
       onProgress: options.callbacks.onProgress,
     });
@@ -762,7 +749,7 @@ export async function runNativeInstall(
         });
         if (result.ok) return;
         lastError = result.error ?? "npm global installation failed";
-        if (options.signal.aborted) throw new Error(lastError);
+        if (options.signal.aborted || !mayRetry(result)) throw new Error(lastError);
         continue;
       }
       const cmd = packageManagerInstallCommand(manager, spec, toolchains);
@@ -771,23 +758,25 @@ export async function runNativeInstall(
       let result = await runStreamingCommand(cmd.binary, cmd.args, {
         env: options.env,
         signal: options.signal,
+        onSpawn: callbacks.onSpawn,
         onLog: callbacks.onLog,
         onProgress: callbacks.onProgress,
       });
-      if (!result.ok && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
+      if (!result.ok && mayRetry(result) && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
         callbacks.onLog?.(`Custom registry failed with ${manager}; retrying against official registry.npmjs.org…`);
         resetTransferProgress(callbacks, `Retrying ${spec} via ${manager} (official registry)…`);
         const officialCmd = packageManagerInstallCommand(manager, spec, toolchains, { registry: npmRegistry });
         result = await runStreamingCommand(officialCmd.binary, officialCmd.args, {
           env: withOfficialNpmRegistry(options.env),
           signal: options.signal,
+          onSpawn: callbacks.onSpawn,
           onLog: callbacks.onLog,
           onProgress: callbacks.onProgress,
         });
       }
       if (result.ok) return;
       lastError = result.error ?? `${manager} global installation failed`;
-      if (options.signal.aborted) throw new Error(lastError);
+      if (options.signal.aborted || !mayRetry(result)) throw new Error(lastError);
     }
     throw new Error(lastError);
   }
@@ -853,11 +842,18 @@ export async function runNativeUpdate(
     const result = await runStreamingCommand(binaryPath, args, {
       env: options.env,
       signal: options.signal,
+      onSpawn: callbacks.onSpawn,
       onLog: callbacks.onLog,
       onProgress: callbacks.onProgress,
     });
     if (result.ok) return;
-    if (!options.signal.aborted && provenance.kind === "native_self_managed" && nativeScriptUrl && toolchains.bash) {
+    if (
+      mayRetry(result) &&
+      !options.signal.aborted &&
+      provenance.kind === "native_self_managed" &&
+      nativeScriptUrl &&
+      toolchains.bash
+    ) {
       callbacks.onLog?.(
         `Native self-update failed (${result.error ?? "error"}); falling back to official ${manifest.name} installer script…`,
       );
@@ -891,6 +887,7 @@ export async function runNativeUpdate(
           callbacks,
         });
         if (result.ok) return;
+        if (!mayRetry(result)) throw new Error(result.error ?? "npm update failed");
         pmError = result.error ?? "npm update failed";
       } else {
         try {
@@ -904,10 +901,11 @@ export async function runNativeUpdate(
             env: options.env,
             ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
             signal: options.signal,
+            onSpawn: callbacks.onSpawn,
             onLog: callbacks.onLog,
             onProgress: callbacks.onProgress,
           });
-          if (!result.ok && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
+          if (!result.ok && mayRetry(result) && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
             callbacks.onLog?.(
               `Custom registry failed with ${provenance.manager}; retrying update against official registry.npmjs.org…`,
             );
@@ -921,13 +919,16 @@ export async function runNativeUpdate(
               env: withOfficialNpmRegistry(options.env),
               ...(officialCmd.cwd ? { cwd: officialCmd.cwd } : {}),
               signal: options.signal,
+              onSpawn: callbacks.onSpawn,
               onLog: callbacks.onLog,
               onProgress: callbacks.onProgress,
             });
           }
           if (result.ok) return;
+          if (!mayRetry(result)) throw new Error(result.error ?? "Package manager update failed");
           pmError = result.error ?? `${provenance.manager} update failed`;
         } catch (err) {
+          if (process.platform === "win32") throw err;
           pmError = err instanceof Error ? err.message : `${provenance.manager} update failed`;
         }
       }
@@ -942,6 +943,7 @@ export async function runNativeUpdate(
         const selfRes = await runStreamingCommand(binaryPath, inst.selfUpdateArgs, {
           env: options.env,
           signal: options.signal,
+          onSpawn: callbacks.onSpawn,
           onLog: callbacks.onLog,
           onProgress: callbacks.onProgress,
         });
@@ -954,6 +956,7 @@ export async function runNativeUpdate(
       const result = await runStreamingCommand(binaryPath, inst.selfUpdateArgs, {
         env: options.env,
         signal: options.signal,
+        onSpawn: callbacks.onSpawn,
         onLog: callbacks.onLog,
         onProgress: callbacks.onProgress,
       });
@@ -1010,6 +1013,7 @@ export async function runNativeUninstall(
     const result = await runStreamingCommand(toolchains.brew, args, {
       env: options.env,
       signal: options.signal,
+      onSpawn: callbacks.onSpawn,
       onLog: callbacks.onLog,
       onProgress: callbacks.onProgress,
     });
@@ -1036,6 +1040,7 @@ export async function runNativeUninstall(
         env: options.env,
         ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
         signal: options.signal,
+        onSpawn: callbacks.onSpawn,
         onLog: callbacks.onLog,
         onProgress: callbacks.onProgress,
       });
@@ -1050,6 +1055,7 @@ export async function runNativeUninstall(
     const result = await runStreamingCommand(binaryPath, inst.uninstallArgs, {
       env: options.env,
       signal: options.signal,
+      onSpawn: callbacks.onSpawn,
       onLog: callbacks.onLog,
       onProgress: callbacks.onProgress,
     });

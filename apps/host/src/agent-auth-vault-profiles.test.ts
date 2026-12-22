@@ -1389,13 +1389,22 @@ describe("SecretVault, Isolated Profiles, AuthResolver, and AuthService", () => 
   });
 
   it("runs real node-pty cli_device_code flow against fake CLI, detects device code & URL, and settles via verifying -> succeeded", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "ramulus-pty-auth-"));
+    const tmpDir = mkdtempSync(join(tmpdir(), "ramulus-pty 登录 "));
     cleanup.push(() => rmSync(tmpDir, { recursive: true, force: true }));
     const fakeCopilot = join(tmpDir, "fake-copilot.mjs");
+    const launcher = join(tmpDir, "copilot");
+    if (process.platform === "win32") {
+      writeFileSync(launcher, "#!/bin/sh\nexit 1");
+      writeFileSync(
+        `${launcher}.cmd`,
+        '@echo off\r\nSET "PTY_SETUP=ok"\r\n"%NODE_FIXTURE%" "%~dp0fake-copilot.mjs" %*\r\n',
+      );
+    }
     writeFileSync(
       fakeCopilot,
       `#!/usr/bin/env node
 const args = process.argv.slice(2);
+if (process.platform === "win32" && process.env.PTY_SETUP !== "ok") process.exit(9);
 if (args[0] === "login" && args.includes("--device-code")) {
   // Emit a wrapped URL and a real one-time device code plus a date that must NOT be misparsed as a code.
   process.stdout.write("Build date 2026-1206\\n");
@@ -1463,7 +1472,9 @@ if (args[0] === "login" && args.includes("--device-code")) {
       adapter,
       env: {
         PATH: process.env.PATH,
-        RAMULUS_AGENT_COPILOT_BIN: fakeCopilot,
+        RAMULUS_AGENT_COPILOT_BIN: process.platform === "win32" ? launcher : fakeCopilot,
+        NODE_FIXTURE: process.execPath,
+        SystemRoot: process.env.SystemRoot,
       },
     });
 

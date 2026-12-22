@@ -12,6 +12,7 @@ import {
   getAgentManifest,
   isAnonymousMagpieKey,
   isLocalMagpieEndpoint,
+  prepareAgentSpawn,
   redact,
 } from "@ramulus/agents";
 import type {
@@ -25,7 +26,7 @@ import type {
   ExecutorId,
 } from "@ramulus/core";
 import * as pty from "node-pty";
-import { type ProfileService, profileLaunchConfig } from "../../agents/profiles.ts";
+import { accountCommandEnv, type ProfileService, profileLaunchConfig } from "../../agents/profiles.ts";
 import { agentSoftwareRoot } from "../../agents/software.ts";
 import type { SecretVault } from "../../security/vault.ts";
 import type { Repo } from "../../storage/repo.ts";
@@ -320,8 +321,8 @@ export class AgentAuthService {
     this.#onAuthCompleted = options.onAuthCompleted ?? null;
   }
 
-  private baseEnv(): NodeJS.ProcessEnv {
-    return stripHostInternalChildEnv(this.#getBaseEnv());
+  private baseEnv(executor: ExecutorId): NodeJS.ProcessEnv {
+    return accountCommandEnv(this.#repo, executor, stripHostInternalChildEnv(this.#getBaseEnv()));
   }
 
   private viewOf(s: LiveSession): AuthSessionView {
@@ -737,11 +738,13 @@ export class AgentAuthService {
     let persistedNatively = false;
     if (req.executor === "codex" && !baseUrl && apiKey && adapter?.auth?.startProtocolLogin) {
       const profile = session.profileId ? this.#profiles.get(session.profileId) : null;
+      if (session.profileId && (!profile || profile.executor !== req.executor))
+        throw new AuthSessionError(404, "not_found", "Isolated account profile not found");
       const pCfg = profile ? profileLaunchConfig(profile, this.#vault) : { env: {}, extraArgs: [] };
       const handle = await adapter.auth.startProtocolLogin({
         methodId: "api_key",
         inputs: { apiKey },
-        env: { ...this.baseEnv(), ...pCfg.env },
+        env: { ...this.baseEnv(req.executor), ...pCfg.env },
         extraArgs: pCfg.extraArgs,
       });
       const done = await handle.completed;
@@ -863,7 +866,7 @@ export class AgentAuthService {
     const handle = await adapter.auth.startProtocolLogin({
       methodId: req.methodId,
       inputs,
-      env: { ...this.baseEnv(), ...profileEnv },
+      env: { ...this.baseEnv(req.executor), ...profileEnv },
       extraArgs: profileArgs,
     });
     if (TERMINAL_STATES.has(session.state)) {
@@ -941,14 +944,15 @@ export class AgentAuthService {
       args = buildAllowlistedPtyArgs(req.executor, req.methodId, inputs, profileArgs);
     }
 
-    const baseEnv = this.baseEnv();
+    const baseEnv = this.baseEnv(req.executor);
     const found = await findAgentBinary(req.executor, command, baseEnv, agentSoftwareRoot(this.#dataDir));
     if (TERMINAL_STATES.has(session.state)) return;
     if (!found) {
       throw new AuthSessionError(400, "not_installed", `${displayName} executable not found; install it first`);
     }
+    const launch = prepareAgentSpawn(found.path, args, { ...baseEnv, ...profileEnv });
     const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...baseEnv, ...profileEnv })) {
+    for (const [k, v] of Object.entries(launch.env)) {
       if (typeof v === "string") env[k] = v;
     }
     env.TERM = "xterm-256color";
@@ -958,7 +962,8 @@ export class AgentAuthService {
     }
 
     ensureSpawnHelper();
-    const proc = pty.spawn(found.path, args, {
+    // node-pty accepts a verbatim Windows command line only through its string overload.
+    const proc = pty.spawn(launch.binary, launch.windowsVerbatimArguments ? launch.args.join(" ") : [...launch.args], {
       name: "xterm-256color",
       cols: 110,
       rows: 34,

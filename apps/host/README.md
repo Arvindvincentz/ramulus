@@ -266,6 +266,8 @@ Schedule revisions, run records and their events commit through the same SQLite 
 
 ## Agent software, accounts, SecretVault and extensions
 
+On Windows the Host identifies installation directories before applying account isolation. Version checks, PTY and protocol sign-in, quota checks, sessions and resume share the [Agent launch rules](../../packages/agents/README.md). Account operations take only the custom executable path from the executor's default binding. An isolated home redirects HOME, USERPROFILE, APPDATA and LOCALAPPDATA together. Failed discovery setup waits for concurrent writes before cleanup and reports the stage in the readiness message. Windows CI exercises launch, isolation and ConPTY sign-in.
+
 On macOS, discovery records the login session that produced each result. After a login change, the Host rechecks failed probes, sign-in requests and empty catalogs without waiting for the previous cooldown. It keeps verified model lists within their existing account scope, cancels outdated probes and retires idle native sessions. Active turns keep running.
 
 `GET /api/usage/quotas` returns individual account quotas under the same read authorization as the usage summary. Both reads combine native accounts, isolated profiles, gateway subscriptions, Vault metadata and recent native quota snapshots. The quota-only read skips the turn, cost and budget aggregations.

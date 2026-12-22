@@ -595,7 +595,7 @@ exec sleep 30
   });
 
   it("hardens Windows spawning, shell resolution, package-manager priority, yarn uninstall, TOML MCP count, and native provenance dirs", async () => {
-    // 1. Windows .cmd/.bat wrapping via ComSpec /d /s /c
+    // 1. Windows .cmd/.bat wrapping via the system interpreter
     const winCmd = resolveStreamingSpawn(
       "C:\\Program Files\\nodejs\\npm.cmd",
       ["install", "-g", "--prefix", "C:\\My Tools", "@openai/codex@latest"],
@@ -603,9 +603,9 @@ exec sleep 30
       "win32",
     );
     expect(winCmd.binary).toBe("C:\\Windows\\System32\\cmd.exe");
-    expect(winCmd.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
-    expect(winCmd.args[3]).toContain('"C:\\Program Files\\nodejs\\npm.cmd"');
-    expect(winCmd.args[3]).toContain('"C:\\My Tools"');
+    expect(winCmd.args.slice(0, 4)).toEqual(["/d", "/v:off", "/s", "/c"]);
+    expect(winCmd.args[4]).toContain('"C:\\Program Files\\nodejs\\npm.cmd"');
+    expect(winCmd.args[4]).toContain('"C:\\My Tools"');
     expect(winCmd.windowsVerbatimArguments).toBe(true);
 
     // Reject cmd.exe metacharacters that cannot be safely quoted inside `cmd.exe /d /s /c`.
@@ -711,7 +711,7 @@ exec sleep 30
     await writeFile(join(winNpmPrefix, "package.json"), JSON.stringify({ name: "global-prefix" }));
     await writeFile(winCodexJs, "// codex\n", { mode: 0o700 });
     const winCodexCmd = join(winNpmPrefix, "codex.cmd");
-    await writeFile(winCodexCmd, '@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+    await writeFile(winCodexCmd, '@ECHO off\r\nnode "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
 
     const winProvDirect = await detectInstallProvenance("codex", winCodexJs);
     expect(winProvDirect).toMatchObject({

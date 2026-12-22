@@ -15,7 +15,7 @@ const rustWindowsOnly = /^native\/computer\/crates\/(ramulus-computer-windows|ra
 const macosRunnerInputs = new Set([".github/workflows/ci-macos-runner.yml", "scripts/ci/macos-runner.mjs"]);
 const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\/ci\/smoke-platform\.mjs)$/;
 const windowsRuntimeInputs =
-  /^(packages\/host-service\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
+  /^(packages\/(?:host-service|agents)\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(agents\/|(?:agent-auth-vault-profiles|agent-software)\.test\.ts$|application\/(?:agents\/|usage\.ts$)|runtime\/manager\.ts$|storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
 const crossPlatformRiskInputs = /^(apps\/host\/src\/storage\/|pnpm-lock\.yaml$)/;
 const dependencyLockfiles = /^(pnpm-lock\.yaml|native\/computer\/Cargo\.lock)$/;
 const prodH5Inputs =

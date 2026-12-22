@@ -15,6 +15,7 @@ import type { SecretVault } from "../security/vault.ts";
 import type { Repo } from "../storage/repo.ts";
 import { newId } from "../util/ids.ts";
 import type { ProfileService } from "./profiles.ts";
+import { accountCommandEnv } from "./profiles.ts";
 
 export class AccountPoolError extends Error {
   readonly status: 400 | 404 | 409;
@@ -577,7 +578,7 @@ export class AccountPoolService {
             } else if (member.target.kind === "native_default" && this.#executors) {
               try {
                 const adapter = this.#executors.adapter(pool.executor);
-                const runtimeEnv = this.#executors.runtimeEnv();
+                const runtimeEnv = accountCommandEnv(this.#repo, pool.executor, this.#executors.runtimeEnv());
                 if (adapter?.auth?.probeProfile) {
                   const res = await adapter.auth.probeProfile(runtimeEnv, undefined, signal);
                   probedNative = true;

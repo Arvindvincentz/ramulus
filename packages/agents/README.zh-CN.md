@@ -222,6 +222,14 @@ Codex 声明 `skipPolicy: "individual"`。跳过的 RPC 问题按原标识返回
 
 未知的服务端请求一律回复 JSON-RPC “method not found” 错误，绝不自动批准。
 
+## Windows 启动与隔离
+
+每个 Agent 依次检查显式路径或命令、已选托管版本、PATH、原始用户的安装目录（包括 npm 前缀、APPDATA 下的 npm、pnpm、WinGet 和用户级 bin）。显式覆盖无效时停止，并跳过 PATH 中单个不可访问的候选项。每个目录内先找 .exe 和 .com，再找 .cmd 和 .bat，最后检查无扩展入口。PATHEXT 只调整同类顺序。就绪结果的 binary 保留选中的启动器路径。
+
+原生程序、显式 JS 文件、Node 脚本和可完整识别的 npm 转发模板直接接收参数数组。Node 转发优先使用同目录的 node.exe，其次使用 Host 运行时。Electron 先查 PATH 中的 node.exe，最后才以 Node 模式运行自身。带额外初始化的批处理交给系统 cmd.exe，关闭自动运行和延迟展开。参数包含引号、展开符、控制换行、重定向或管道等不安全字符时拒绝执行，请改选原生程序或 JS 入口。未知 POSIX 脚本无法在 Windows 直接运行。启动器不会在子进程失败后换一种方式重放命令。
+
+Windows 目录先尝试联接，再尝试目录符号链接。内置 Skill 可从原始内容重新生成。文件符号链接受限时，Antigravity 设置只提取允许的提供方和主题。其他需要链接的临时普通文件可尝试同卷硬链接并核对文件标识。硬链接共享原文件，原地写入会影响源文件，原子替换后不会跟随，因此持久化 Library 禁用此回退。无法安全链接时停止，保留阶段和系统错误码。请检查权限、启用符号链接或将 TEMP 指向档案同卷的可写 NTFS 目录。不会复制凭据或退回默认账号。
+
 ## 发现探测（`probe()`）
 
 Codex 将受管偏好设置同步失败归类为启动失败，并保留原始 RPC 错误码。ACP 刷新令牌时如有明确的网络故障，会报告网络错误。Pi 在无法读取默认模型或部分提供商检查未完成时保留已获取的模型列表。Host 为 Hermes 和 Qoder 预留更长的启动时间，每次探测仍有明确的时间上限。
@@ -230,7 +238,7 @@ Codex 将受管偏好设置同步失败归类为启动失败，并保留原始 R
 
 登录握手失败时，探测结果记录失败环节。登录和初始化成功但模型目录读取失败时，适配器报告部分就绪并保留已确认的账号。Hermes 探测在切换到临时主目录之前，将 `HERMES_RUNTIME_DIR` 解析为持久化工具目录的实际路径，避免已安装的启动器保存临时解释器路径。模型目录探测仅将模型元数据放入独立缓存，并跳过用户插件。清理时先核对独立网关的主目录、进程标识和空闲退出参数，再停止网关。
 
-Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。Antigravity（`agy`）隔离 Profile 额度探测会将 `<profileDir>` 挂载到临时隔离 `HOME/.gemini/antigravity-cli`，确保 `agy usage --json` 仅读取对应隔离账号而不污染宿主登录态；Claude Code 回合会将原生 `rate_limit_event` 流事件转发为 `status.notice`（`code: "rate_limited"`、`retryDelayMs`），供 Host 被动记录账号限流冷却。
+Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。Antigravity（`agy`）隔离 Profile 额度探测会将指定账号的凭据文件链接到临时 Gemini 目录，确保 `agy usage --json` 仅读取对应隔离账号而不污染宿主登录态；Claude Code 回合会将原生 `rate_limit_event` 流事件转发为 `status.notice`（`code: "rate_limited"`、`retryDelayMs`），供 Host 被动记录账号限流冷却。
 
 对于 Antigravity 隔离账号，Host 通过 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` 请求使用文件存储。登录、探测、额度查询与对话共用该档案的 Gemini 目录。此时适配器不会仅凭 `user_settings.pb` 判定登录成功。请将挂载的档案目录视为私密账号数据。
 

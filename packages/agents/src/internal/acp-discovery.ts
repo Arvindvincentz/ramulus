@@ -1,7 +1,20 @@
+import { randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -14,6 +27,7 @@ import stripJsonComments from "strip-json-comments";
 import { parse as parseYaml } from "yaml";
 import { normalizeCwdKey } from "../native-history.ts";
 import { readBoundedJsonlTurns, readJsonlHead } from "./bounded-jsonl.ts";
+import { linkDirIfPresent, linkFileIfPresent, linkInput, stageInputs } from "./isolation-links.ts";
 import { obj, parseLine, str } from "./json.ts";
 
 /** Internal Host-to-adapter marker requesting `agy` API-key mode (`modelProvider: "gemini"`). Never leaked to child. */
@@ -50,23 +64,8 @@ async function copyInput(source: string, target: string): Promise<boolean> {
   }
 }
 
-async function linkFileIfPresent(source: string, target: string): Promise<boolean> {
-  try {
-    if ((await stat(source)).isFile()) {
-      await symlink(source, target);
-      return true;
-    }
-    return false;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") return true;
-    if (!isMissing(error)) throw error;
-    return false;
-  }
-}
-
 async function linkFiles(source: string, target: string, files: readonly string[]): Promise<void> {
-  await Promise.all(files.map((name) => linkFileIfPresent(join(source, name), join(target, name))));
+  await stageInputs(files.map((name) => linkFileIfPresent(join(source, name), join(target, name))));
 }
 
 async function mirrorDirExcluding(
@@ -82,33 +81,14 @@ async function mirrorDirExcluding(
     throw error;
   }
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
-  await Promise.all(
+  await stageInputs(
     entries.map(async (entry) => {
       if (excludeLowerNames.has(entry.name.toLowerCase())) return;
       const src = join(sourceDir, entry.name);
       const dst = join(targetDir, entry.name);
-      try {
-        const info = await stat(src);
-        if (info.isDirectory()) {
-          await symlink(src, dst, process.platform === "win32" ? "junction" : "dir");
-        } else if (info.isFile()) {
-          await symlink(src, dst);
-        }
-      } catch (error) {
-        if (!isMissing(error) && (error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
+      await linkInput(src, dst, { disposable: true });
     }),
   );
-}
-
-async function linkDirIfPresent(source: string, target: string): Promise<void> {
-  try {
-    if ((await stat(source)).isDirectory()) {
-      await symlink(source, target, process.platform === "win32" ? "junction" : "dir");
-    }
-  } catch (error) {
-    if (!isMissing(error) && (error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
 }
 
 async function linkSkills(source: string, target: string): Promise<void> {
@@ -139,6 +119,7 @@ export function parseAgyDirArgs(
   const retained: string[] = [];
   const defaultGemini = join(env.HOME || env.USERPROFILE || homedir(), ".gemini");
   let geminiHome = defaultGemini;
+  let explicitGemini = false;
   let appData = env.ANTIGRAVITY_APP_DATA_DIR?.trim() || "";
   let hasExplicitArgs = false;
   const input = flags.values();
@@ -151,10 +132,22 @@ export function parseAgyDirArgs(
     hasExplicitArgs = true;
     const value = match[2] ?? input.next().value;
     if (!value) throw new Error(`Missing path for ${flag}`);
-    if (match[1]?.startsWith("gemini")) geminiHome = resolve(cwd, value);
-    else appData = value;
+    if (match[1]?.startsWith("gemini")) {
+      explicitGemini = true;
+      geminiHome = resolve(cwd, value);
+    } else appData = value;
   }
   const appDataName = appData || "antigravity-cli";
+  // An explicit absolute application directory must never pick up legacy
+  // credentials or settings from the default Gemini home.
+  if (
+    !explicitGemini &&
+    isAbsolute(appDataName) &&
+    resolve(appDataName) !== resolve(defaultGemini, "antigravity-cli")
+  ) {
+    // No authority to read siblings in an arbitrary parent directory.
+    geminiHome = resolve(appDataName);
+  }
   return {
     geminiHome,
     appData: appDataName,
@@ -182,21 +175,35 @@ export function sanitizeAgyChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
-async function writeApiKeySettings(sourceSettingsPath: string, targetSettingsPath: string): Promise<void> {
-  let existing: Record<string, unknown> = {};
+// Never clone arbitrary settings into a private home. A model provider
+// selects the login mode. Everything else can contain credentials or hooks.
+async function writeAgySettings(source: string, target: string, apiKey: boolean) {
+  const raw = await readFile(source, "utf8").catch((error: unknown) => {
+    if (!apiKey && !isMissing(error)) throw error;
+    return "{}";
+  });
+  const settings = obj(parseLine(stripJsonComments(raw)));
+  const safe = {
+    ...(apiKey || settings.modelProvider === "gemini" ? { modelProvider: "gemini" } : {}),
+    ...(typeof settings.theme === "string" && ["warm", "system", "light", "dark"].includes(settings.theme)
+      ? { theme: settings.theme }
+      : {}),
+  };
+  if (!apiKey) return writeFile(target, JSON.stringify(safe), { mode: 0o600, flag: "wx" });
+  // On resume replace the private file atomically. Never write through an existing link.
+  const staging = `${target}.${randomUUID()}.tmp`;
   try {
-    const raw = await readFile(sourceSettingsPath, "utf8");
-    const parsed = JSON.parse(stripJsonComments(raw)) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      existing = { ...(parsed as Record<string, unknown>) };
-    }
-  } catch (error) {
-    if (!isMissing(error)) {
-      // Malformed or unreadable user settings: fall back to clean API-key config.
-    }
+    await writeFile(staging, JSON.stringify(safe), { mode: 0o600, flag: "wx" });
+    await rename(staging, target);
+  } finally {
+    await unlink(staging).catch(() => {});
   }
-  existing.modelProvider = "gemini";
-  await writeFile(targetSettingsPath, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
+}
+
+async function linkAgySettings(sourceDir: string, targetDir: string) {
+  const source = join(sourceDir, "settings.json");
+  const target = join(targetDir, "settings.json");
+  return linkInput(source, target, { kind: "file", projectSettings: () => writeAgySettings(source, target, false) });
 }
 
 /**
@@ -213,12 +220,12 @@ export async function stageAgyApiKeyHome(
   const appDataName = "antigravity-cli";
   const gemini = join(rootDir, ".gemini");
   const target = join(gemini, appDataName);
-  await Promise.all([
+  await stageInputs([
     mkdir(join(target, "cache"), { recursive: true, mode: 0o700 }),
     mkdir(join(gemini, "config"), { recursive: true, mode: 0o700 }),
   ]);
-  await Promise.all([
-    writeApiKeySettings(join(parsed.appDataPath, "settings.json"), join(target, "settings.json")),
+  await stageInputs([
+    writeAgySettings(join(parsed.appDataPath, "settings.json"), join(target, "settings.json"), true),
     linkSkills(parsed.geminiHome, gemini),
     linkSkills(join(parsed.geminiHome, "config"), join(gemini, "config")),
     linkSkills(parsed.appDataPath, target),
@@ -227,7 +234,7 @@ export async function stageAgyApiKeyHome(
     copyInput(join(parsed.geminiHome, "GEMINI.md"), join(gemini, "GEMINI.md")),
   ]);
   return {
-    env: { ...sanitizeAgyChildEnv(env), ANTIGRAVITY_APP_DATA_DIR: target },
+    env: { ...sanitizeAgyChildEnv(env), HOME: rootDir, USERPROFILE: rootDir, ANTIGRAVITY_APP_DATA_DIR: target },
     extraArgs: [...parsed.retained, "--gemini-dir", gemini, "--app-data-dir", appDataName, ...parsed.trailing],
   };
 }
@@ -240,24 +247,21 @@ export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
   const source = parsed.appDataPath;
   const gemini = join(directory, ".gemini");
   const target = join(gemini, appDataName);
-  await Promise.all([
+  await stageInputs([
     mkdir(join(target, "cache"), { recursive: true, mode: 0o700 }),
     mkdir(join(gemini, "config"), { recursive: true, mode: 0o700 }),
   ]);
   if (useApiKey) {
-    await writeApiKeySettings(join(source, "settings.json"), join(target, "settings.json"));
+    await writeAgySettings(join(source, "settings.json"), join(target, "settings.json"), true);
   } else {
     const token = "antigravity-oauth-token";
     // Security invariant: NEVER copy plaintext OAuth tokens/credentials into temp directories;
     // symlink them directly to the user's own config directory.
-    await Promise.all([
-      linkFiles(parsed.geminiHome, gemini, ["settings.json", "jetski-standalone-oauth-token", "oauth_creds.json"]),
-      linkFiles(source, target, [
-        "settings.json",
-        "auth.json",
-        "user_settings.pb",
-        "cache/antigravity-keyring-unavailable",
-      ]),
+    await stageInputs([
+      linkAgySettings(parsed.geminiHome, gemini),
+      linkAgySettings(source, target),
+      linkFiles(parsed.geminiHome, gemini, ["jetski-standalone-oauth-token", "oauth_creds.json"]),
+      linkFiles(source, target, ["auth.json", "user_settings.pb", "cache/antigravity-keyring-unavailable"]),
       (async () => {
         if (
           !(await linkFileIfPresent(join(source, token), join(target, token))) &&
@@ -271,7 +275,7 @@ export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
     ]);
   }
   if (purpose === "commands") {
-    await Promise.all([
+    await stageInputs([
       linkSkills(parsed.geminiHome, gemini),
       linkSkills(join(parsed.geminiHome, "config"), join(gemini, "config")),
       linkSkills(source, target),
@@ -280,7 +284,16 @@ export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
     await linkDirIfPresent(join(source, "brain"), join(target, "brain"));
   }
   return {
-    env: { ...sanitizeAgyChildEnv(env), ANTIGRAVITY_APP_DATA_DIR: target },
+    env: {
+      ...sanitizeAgyChildEnv(env),
+      HOME: directory,
+      USERPROFILE: directory,
+      ANTIGRAVITY_APP_DATA_DIR: target,
+      ...(parsed.hasExplicitArgs ||
+      parsed.appDataPath !== resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli")
+        ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" }
+        : {}),
+    },
     // agy joins the application directory to --gemini-dir and rejects absolute application paths.
     extraArgs: [...parsed.retained, "--gemini-dir", gemini, "--app-data-dir", appDataName, ...parsed.trailing],
   };
@@ -292,7 +305,7 @@ export const isolateDshDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
   const patch = join(directory, "discovery.patch.yml");
   // Security invariant: NEVER copy plaintext credentials (.credentials.yaml, .env, auth.json) into temp directories;
   // symlink config and credential files directly.
-  await Promise.all([
+  await stageInputs([
     linkFiles(source, directory, [
       "settings.yaml",
       "settings.yml",
@@ -354,7 +367,7 @@ export const isolateOmpDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
   const agentDir = join(directory, "agent");
   const sessionsDir = join(directory, "sessions");
   const exclude = purpose === "history" ? new Set(["mcp.json", "logs"]) : new Set(["mcp.json", "sessions", "logs"]);
-  await Promise.all([
+  await stageInputs([
     mkdir(agentDir, { recursive: true, mode: 0o700 }),
     ...(purpose === "history" ? [] : [mkdir(sessionsDir, { recursive: true, mode: 0o700 })]),
   ]);
@@ -376,7 +389,7 @@ export const isolateOmpDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
 export const isolateGrokDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
   const source = resolve(cwd, env.GROK_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".grok"));
   // Never duplicate auth.json secrets into temp directories: symlink config and credentials directly.
-  await Promise.all([
+  await stageInputs([
     linkFileIfPresent(join(source, "auth.json"), join(directory, "auth.json")),
     linkFileIfPresent(join(source, "config.toml"), join(directory, "config.toml")),
     linkFileIfPresent(join(source, "trusted_folders.toml"), join(directory, "trusted_folders.toml")),
@@ -395,7 +408,7 @@ export const isolateGrokDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
 export const isolateKiroDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
   const source = resolve(cwd, env.KIRO_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".kiro"));
   // Mirror `settings/` without `mcp.json` so discovery probes never boot user MCP servers.
-  await Promise.all([
+  await stageInputs([
     linkFileIfPresent(join(source, "settings.json"), join(directory, "settings.json")),
     mirrorDirExcluding(join(source, "settings"), join(directory, "settings"), new Set(["mcp.json"])),
     linkDirIfPresent(join(source, "auth"), join(directory, "auth")),
@@ -435,7 +448,7 @@ export const isolateKimiDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
   }
   // Symlink config & OAuth/credential dirs (omitting mcp.json so discovery never boots user MCP servers)
   // so discovery sessions never pollute `~/.kimi-code/sessions` or duplicate secrets.
-  await Promise.all([
+  await stageInputs([
     linkFileIfPresent(join(source, "config.toml"), join(directory, "config.toml")),
     linkFileIfPresent(join(source, "region"), join(directory, "region")),
     linkDirIfPresent(join(source, "credentials"), join(directory, "credentials")),
@@ -461,7 +474,7 @@ export const isolateCodebuddyDiscovery: IsolateAcpDiscovery = async (directory, 
     env.CODEBUDDY_CONFIG_DIR?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".codebuddy"),
   );
   // Omit `mcp.json` so discovery probes never boot user MCP servers.
-  await Promise.all([
+  await stageInputs([
     ...["settings.json", "models.json", "auth.json", "credentials.json", ".credentials.json", "token.json"].map(
       (name) => linkFileIfPresent(join(source, name), join(directory, name)),
     ),
@@ -493,10 +506,10 @@ export const isolateKiloDiscovery: IsolateAcpDiscovery = async (directory, _cwd,
   const source = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "kilo");
   const data = join(directory, "data", "kilo");
   const settings = join(directory, "config", "kilo");
-  await Promise.all([mkdir(data, { recursive: true, mode: 0o700 }), mkdir(settings, { recursive: true, mode: 0o700 })]);
+  await stageInputs([mkdir(data, { recursive: true, mode: 0o700 }), mkdir(settings, { recursive: true, mode: 0o700 })]);
   const providers: Record<string, unknown> = Object.create(null);
   const candidates = [join(config, "kilo.json"), join(config, "kilo.jsonc"), env.KILO_CONFIG];
-  const raw = await Promise.all(candidates.map((p) => (p ? readFile(p, "utf8").catch(() => null) : null)));
+  const raw = await stageInputs(candidates.map((p) => (p ? readFile(p, "utf8").catch(() => null) : null)));
   const opts: Record<string, unknown> = {};
   for (const content of [...raw, env.KILO_CONFIG_CONTENT]) {
     if (!content?.trim()) continue;
@@ -510,7 +523,7 @@ export const isolateKiloDiscovery: IsolateAcpDiscovery = async (directory, _cwd,
   }
   const auth = env.KILO_AUTH_CONTENT || (await readFile(join(source, "auth.json"), "utf8").catch(() => ""));
   if (purpose === "commands")
-    await Promise.all([
+    await stageInputs([
       linkSkills(config, settings),
       linkDirIfPresent(join(config, "commands"), join(settings, "commands")),
     ]);
@@ -603,7 +616,7 @@ export const isolateMiniMaxDiscovery: IsolateAcpDiscovery = async (directory, _c
   const source = miniMaxConfigDir(env.HOME || env.USERPROFILE || homedir(), env);
   // mcode 0.8.8 reserves the ACP session in memory until the first real operation.
   // Its OAuth store rejects symlinked paths. Keep it with its owner and close the reservation.
-  const [oauth, runtimeAuth, scope] = await Promise.all([
+  const [oauth, runtimeAuth, scope] = await stageInputs([
     hasMiniMaxAuthStore(join(source, "auth")),
     lstat(join(source, "local-runtime.auth.json")).catch(() => null),
     lstat(join(source, "cli-auth.scope.json")).catch(() => null),
@@ -787,7 +800,7 @@ export const isolateHermesDiscovery: IsolateAcpDiscovery = async (directory, cwd
       if (!isMissing(error)) throw error;
     }
   };
-  await Promise.all([
+  await stageInputs([
     writeSanitizedConfig("config.yaml"),
     writeSanitizedConfig("config.yml"),
     ...[
@@ -853,7 +866,8 @@ function extractDirFlag(
   return { dir, retained, trailing: [...trailing] };
 }
 
-const QODER_SECRET_KEY_RE = /(?:api[_-]?key|token|secret|password|auth[_-]?header)/i;
+const QODER_SECRET_KEY_RE =
+  /(?:api[_-]?key|token|secret|password|auth[_-]?header|authorization|cookie|private[_-]?key)/i;
 
 function redactProviderSecrets(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactProviderSecrets);
@@ -888,12 +902,9 @@ export const isolateQoderDiscovery: IsolateAcpDiscovery = async (directory, cwd,
       const raw = await readFile(join(source, "settings.json"), "utf8");
       const data = JSON.parse(stripJsonComments(raw)) as unknown;
       if (!data || typeof data !== "object" || Array.isArray(data)) return;
-      const sanitized: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+      const sanitized = redactProviderSecrets(data) as Record<string, unknown>;
       delete sanitized.mcpServers;
       delete sanitized.hooks;
-      if (sanitized.providers && typeof sanitized.providers === "object") {
-        sanitized.providers = redactProviderSecrets(sanitized.providers);
-      }
       await writeFile(join(directory, "settings.json"), `${JSON.stringify(sanitized, null, 2)}\n`, { mode: 0o600 });
     } catch (error) {
       if (!isMissing(error)) {
@@ -901,7 +912,7 @@ export const isolateQoderDiscovery: IsolateAcpDiscovery = async (directory, cwd,
       }
     }
   };
-  await Promise.all([
+  await stageInputs([
     writeSanitizedSettings(),
     linkDirIfPresent(join(source, ".auth"), join(directory, ".auth")),
     linkFiles(source, directory, ["auth.json", "token.json", "umid-cache.json", "installation_id"]),
@@ -938,7 +949,7 @@ export const isolateGooseDiscovery: IsolateAcpDiscovery = async (directory, cwd,
   const targetConfigRoot = join(directory, "config");
   const targetGoose = join(targetConfigRoot, "goose");
   const targetDataRoot = join(directory, "data");
-  await Promise.all([
+  await stageInputs([
     mkdir(targetGoose, { recursive: true, mode: 0o700 }),
     mkdir(targetDataRoot, { recursive: true, mode: 0o700 }),
   ]);
@@ -951,7 +962,7 @@ export const isolateGooseDiscovery: IsolateAcpDiscovery = async (directory, cwd,
     }
   };
   const sourceDataRoot = resolve(cwd, env.XDG_DATA_HOME?.trim() || join(home, ".local", "share"));
-  await Promise.all([
+  await stageInputs([
     writeSanitizedConfig(),
     linkFileIfPresent(join(source, "secrets.yaml"), join(targetGoose, "secrets.yaml")),
     linkDirIfPresent(join(source, "custom_providers"), join(targetGoose, "custom_providers")),
@@ -985,7 +996,7 @@ export const isolateDevinDiscovery: IsolateAcpDiscovery = async (directory, cwd,
   const targetDataRoot = join(directory, "data");
   const targetData = join(targetDataRoot, "devin");
   const targetCli = join(targetData, "cli");
-  await Promise.all([
+  await stageInputs([
     mkdir(targetConfig, { recursive: true, mode: 0o700 }),
     mkdir(targetCli, { recursive: true, mode: 0o700 }),
   ]);
@@ -1000,7 +1011,7 @@ export const isolateDevinDiscovery: IsolateAcpDiscovery = async (directory, cwd,
     }
     await linkFileIfPresent(join(sourceConfig, "config.json"), join(targetConfig, "config.json"));
   };
-  await Promise.all([
+  await stageInputs([
     linkDevinConfig(),
     linkFileIfPresent(join(sourceData, "credentials.toml"), join(targetData, "credentials.toml")),
     linkDirIfPresent(join(sourceData, "cli", "_versions"), join(targetCli, "_versions")),
@@ -1047,13 +1058,11 @@ export const isolateCopilotDiscovery: IsolateAcpDiscovery = async (directory, cw
   const targetHome = join(directory, "copilot");
   const targetXdg = join(directory, "xdg-config");
   const targetGh = join(targetXdg, "github-copilot");
-  await Promise.all([
+  await stageInputs([
     mkdir(targetHome, { recursive: true, mode: 0o700 }),
     mkdir(targetGh, { recursive: true, mode: 0o700 }),
   ]);
-  await symlink(targetHome, join(targetXdg, "copilot"), process.platform === "win32" ? "junction" : "dir").catch(
-    () => {},
-  );
+  await linkDirIfPresent(targetHome, join(targetXdg, "copilot"));
   // Link first matching file per candidate dir (never duplicating credentials, never linking mcp-config/hooks/session-state).
   for (const name of ["config.json", "providers.json", "hosts.json", "oauth.json", "settings.json"]) {
     for (const dir of candidateDirs) {
@@ -1064,16 +1073,14 @@ export const isolateCopilotDiscovery: IsolateAcpDiscovery = async (directory, cw
     if (await linkFileIfPresent(ghHosts, join(targetGh, "hosts.json"))) break;
   }
   if (purpose === "commands") {
-    for (const dir of candidateDirs) {
-      await Promise.all([
-        linkSkills(dir, targetHome),
-        linkDirIfPresent(join(dir, "agents"), join(targetHome, "agents")),
-        linkDirIfPresent(join(dir, "installed-plugins"), join(targetHome, "installed-plugins")),
-      ]);
+    for (const name of ["skills", "agents", "installed-plugins"]) {
+      for (const dir of candidateDirs) {
+        if (await linkDirIfPresent(join(dir, name), join(targetHome, name))) break;
+      }
     }
   } else if (purpose === "history") {
     for (const dir of candidateDirs) {
-      await linkDirIfPresent(join(dir, "session-state"), join(targetHome, "session-state"));
+      if (await linkDirIfPresent(join(dir, "session-state"), join(targetHome, "session-state"))) break;
     }
   }
   return {
@@ -1133,7 +1140,7 @@ export const isolateClineDiscovery: IsolateAcpDiscovery = async (
     await mkdir(settings, { recursive: true, mode: 0o700 });
     await linkFileIfPresent(providerStore, join(settings, "providers.json"));
   }
-  await Promise.all([
+  await stageInputs([
     linkFiles(source, directory, ["secrets.json", "cli-node-extra-ca-certs.pem"]),
     linkFiles(join(source, "data"), targetData, ["secrets.json", "globalState.json"]),
     ...(purpose === "commands"
@@ -1352,7 +1359,7 @@ async function mapBounded<T, R>(
       results[idx] = await worker(items[idx] as T);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run));
+  await stageInputs(Array.from({ length: Math.min(concurrency, items.length) }, run));
   return results;
 }
 

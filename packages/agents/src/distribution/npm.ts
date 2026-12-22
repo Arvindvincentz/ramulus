@@ -4,7 +4,14 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import stripJsonComments from "strip-json-comments";
 import { z } from "zod";
-import { AgentProcess, BINARY_CACHE_TTL_MS, getBinaryCacheEpoch } from "../internal/process.ts";
+import { stageInputs } from "../internal/isolation-links.ts";
+import {
+  AgentProcess,
+  BINARY_CACHE_TTL_MS,
+  collectExtraUserBinDirs,
+  getBinaryCacheEpoch,
+} from "../internal/process.ts";
+import { isWindowsLauncher, windowsCandidates, windowsEnv } from "../internal/windows-launch.ts";
 import { createNpmCacheByteMonitor, probeContentLength, type SoftwareProgressUpdate } from "../software/progress.ts";
 import { verifyAcp } from "./verify-acp.ts";
 import { compareAgentVersions } from "./version.ts";
@@ -45,7 +52,7 @@ const npmInFlight = new Map<string, Promise<NpmTool | undefined>>();
 
 function pathValue(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
   if (platform === "win32") {
-    return env.PATH ?? env.Path ?? env.path ?? "";
+    return windowsEnv(env, "PATH") ?? "";
   }
   return env.PATH ?? "";
 }
@@ -65,6 +72,7 @@ function pathDirectories(
     ...pathValue(env, platform)
       .split(pathSep)
       .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1")),
+    ...(platform === "win32" && process.platform === "win32" ? collectExtraUserBinDirs(env) : []),
   ];
   const seen = new Set<string>();
   const dirs: string[] = [];
@@ -92,22 +100,7 @@ function bunSearchDirectories(env: NodeJS.ProcessEnv, platform: NodeJS.Platform,
 
 function toolCandidateNames(name: string, platform: NodeJS.Platform, pathext: string | undefined): string[] {
   if (platform !== "win32") return [name];
-  const rawExts = (pathext?.trim() || DEFAULT_WIN32_PATHEXT)
-    .split(";")
-    .map((ext) => ext.trim())
-    .filter(Boolean)
-    .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`));
-  const seen = new Set<string>();
-  const names: string[] = [];
-  for (const ext of rawExts) {
-    for (const variant of [ext.toLowerCase(), ext]) {
-      const candidate = `${name}${variant}`;
-      if (seen.has(candidate)) continue;
-      seen.add(candidate);
-      names.push(candidate);
-    }
-  }
-  return names;
+  return windowsCandidates(name, pathext);
 }
 
 function bundledNpmCliPaths(execPath: string, platform: NodeJS.Platform): string[] {
@@ -122,7 +115,7 @@ function bundledNpmCliPaths(execPath: string, platform: NodeJS.Platform): string
 }
 
 function npmCacheKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, execPath: string, pathext: string): string {
-  return `${platform}\0${execPath}\0${pathValue(env, platform)}\0${env.RAMULUS_BUNDLED_RUNTIMES_DIR ?? ""}\0${pathext}`;
+  return `${platform}\0${execPath}\0${pathDirectories(env, platform, execPath).join("\0")}\0${env.RAMULUS_BUNDLED_RUNTIMES_DIR ?? ""}\0${pathext}`;
 }
 
 function readCachedNpm(key: string): { hit: true; value: NpmTool | undefined } | { hit: false } {
@@ -169,7 +162,7 @@ export async function findNpmAsync(
 ): Promise<NpmTool | undefined> {
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
-  const pathext = platform === "win32" ? (options.pathext ?? env.PATHEXT ?? env.Pathext ?? DEFAULT_WIN32_PATHEXT) : "";
+  const pathext = platform === "win32" ? (options.pathext ?? windowsEnv(env, "PATHEXT") ?? DEFAULT_WIN32_PATHEXT) : "";
   const key = npmCacheKey(env, platform, execPath, pathext);
   const cached = readCachedNpm(key);
   if (cached.hit) return cached.value;
@@ -190,7 +183,7 @@ export async function findNpmAsync(
     for (const directory of pathDirectories(env, platform, execPath)) {
       for (const name of npmNames) {
         const binary = join(directory, name);
-        if (await accessibleFileAsync(binary, execMode)) {
+        if ((await accessibleFileAsync(binary, execMode)) && (platform !== "win32" || isWindowsLauncher(binary))) {
           return { kind: "npm", binary, args: [] };
         }
       }
@@ -199,7 +192,7 @@ export async function findNpmAsync(
     for (const directory of bunSearchDirectories(env, platform, execPath)) {
       for (const name of bunNames) {
         const binary = join(directory, name);
-        if (await accessibleFileAsync(binary, execMode)) {
+        if ((await accessibleFileAsync(binary, execMode)) && (platform !== "win32" || isWindowsLauncher(binary))) {
           return { kind: "bun", binary, args: [] };
         }
       }
@@ -219,7 +212,7 @@ export async function findNpmAsync(
 export function findNpm(env: NodeJS.ProcessEnv = process.env, options: FindNpmOptions = {}): NpmTool | undefined {
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
-  const pathext = platform === "win32" ? (options.pathext ?? env.PATHEXT ?? env.Pathext ?? DEFAULT_WIN32_PATHEXT) : "";
+  const pathext = platform === "win32" ? (options.pathext ?? windowsEnv(env, "PATHEXT") ?? DEFAULT_WIN32_PATHEXT) : "";
   const key = npmCacheKey(env, platform, execPath, pathext);
   const cached = readCachedNpm(key);
   if (cached.hit) return cached.value;
@@ -237,7 +230,7 @@ export function findNpm(env: NodeJS.ProcessEnv = process.env, options: FindNpmOp
   for (const directory of pathDirectories(env, platform, execPath)) {
     for (const name of npmNames) {
       const binary = join(directory, name);
-      if (accessibleFileSync(binary, execMode)) {
+      if (accessibleFileSync(binary, execMode) && (platform !== "win32" || isWindowsLauncher(binary))) {
         const tool: NpmTool = { kind: "npm", binary, args: [] };
         writeCachedNpm(key, epoch, tool);
         return tool;
@@ -248,7 +241,7 @@ export function findNpm(env: NodeJS.ProcessEnv = process.env, options: FindNpmOp
   for (const directory of bunSearchDirectories(env, platform, execPath)) {
     for (const name of bunNames) {
       const binary = join(directory, name);
-      if (accessibleFileSync(binary, execMode)) {
+      if (accessibleFileSync(binary, execMode) && (platform !== "win32" || isWindowsLauncher(binary))) {
         const tool: NpmTool = { kind: "bun", binary, args: [] };
         writeCachedNpm(key, epoch, tool);
         return tool;
@@ -263,13 +256,13 @@ export function findNpm(env: NodeJS.ProcessEnv = process.env, options: FindNpmOp
 export function findBun(env: NodeJS.ProcessEnv = process.env, options: FindNpmOptions = {}): NpmTool | undefined {
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
-  const pathext = platform === "win32" ? (options.pathext ?? env.PATHEXT ?? env.Pathext ?? DEFAULT_WIN32_PATHEXT) : "";
+  const pathext = platform === "win32" ? (options.pathext ?? windowsEnv(env, "PATHEXT") ?? DEFAULT_WIN32_PATHEXT) : "";
   const execMode = platform === "win32" ? constants.R_OK : constants.X_OK;
   const bunNames = toolCandidateNames("bun", platform, pathext);
   for (const directory of bunSearchDirectories(env, platform, execPath)) {
     for (const name of bunNames) {
       const binary = join(directory, name);
-      if (accessibleFileSync(binary, execMode)) {
+      if (accessibleFileSync(binary, execMode) && (platform !== "win32" || isWindowsLauncher(binary))) {
         return { kind: "bun", binary, args: [] };
       }
     }
@@ -279,16 +272,7 @@ export function findBun(env: NodeJS.ProcessEnv = process.env, options: FindNpmOp
 
 async function run(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   signal.throwIfAborted();
-  let spawnBinary = binary;
-  let spawnArgs = args;
-  let spawnEnv = env;
-  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
-    spawnBinary = process.env.ComSpec || "cmd.exe";
-    spawnArgs = ["/d", "/c", binary, ...args];
-  } else if (process.versions.electron && binary === process.execPath) {
-    spawnEnv = { ...env, ELECTRON_RUN_AS_NODE: "1" };
-  }
-  const command = new AgentProcess(spawnBinary, spawnArgs, { cwd, env: spawnEnv });
+  const command = new AgentProcess(binary, args, { cwd, env });
   const abort = () => command.kill("SIGKILL");
   signal.addEventListener("abort", abort, { once: true });
   command.child.stdin.end();
@@ -442,21 +426,6 @@ async function executable(project: string, pinned: PinnedPackage): Promise<strin
   return target;
 }
 
-function resolveVerificationLaunch(
-  binary: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
-  if (process.platform === "win32" && /\.[cm]?js$/i.test(binary)) {
-    return {
-      command: process.execPath,
-      args: [binary, ...args],
-      env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env,
-    };
-  }
-  return { command: binary, args: [...args], env };
-}
-
 export async function stageNpmRelease(
   npm: NpmTool,
   release: PinnedRelease,
@@ -474,7 +443,7 @@ export async function stageNpmRelease(
   try {
     const home = join(scratch, "home");
     const tmp = join(scratch, "tmp");
-    await Promise.all([mkdir(home), mkdir(tmp)]);
+    await stageInputs([mkdir(home), mkdir(tmp)]);
     const { main, companion } = release;
     await writeFile(
       join(project, "package.json"),
@@ -502,6 +471,13 @@ export async function stageNpmRelease(
       ...networkEnv,
       HOME: home,
       USERPROFILE: home,
+      ...(process.platform === "win32"
+        ? {
+            APPDATA: join(home, "AppData", "Roaming"),
+            LOCALAPPDATA: join(home, "AppData", "Local"),
+            SystemRoot: process.env.SystemRoot,
+          }
+        : {}),
       TMPDIR: tmp,
       TEMP: tmp,
       TMP: tmp,
@@ -634,15 +610,13 @@ export async function stageNpmRelease(
     await verifyInstalledPackageVersion(project, main);
     binary = await executable(project, main);
     const verify = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-    const versionLaunch = resolveVerificationLaunch(binary, ["--version"], env);
-    const { stdout, stderr } = await run(versionLaunch.command, versionLaunch.args, project, versionLaunch.env, verify);
+    const { stdout, stderr } = await run(binary, ["--version"], project, env, verify);
     if (compareAgentVersions(stdout.trim() || stderr, main.version) !== 0) {
       throw new Error("Staged Agent did not report the resolved version");
     }
     if (release.acp) {
       const acpDeadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-      const acpLaunch = resolveVerificationLaunch(binary, release.acp.args, { ...env, ...release.acp.env });
-      await verifyAcp(acpLaunch.command, acpLaunch.args, scratch, acpLaunch.env, acpDeadline);
+      await verifyAcp(binary, release.acp.args, scratch, { ...env, ...release.acp.env }, acpDeadline);
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });

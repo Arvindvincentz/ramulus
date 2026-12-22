@@ -1,17 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  readlink,
-  rename,
-  rm,
-  stat,
-  symlink,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -23,6 +11,7 @@ import {
 import stripJsonComments from "strip-json-comments";
 import { parseAgyDirArgs } from "./acp-discovery.ts";
 import { AgentError } from "./errors.ts";
+import { linkDirectory, linkInput, stageInputs } from "./isolation-links.ts";
 import { libraryJsonHooks } from "./library-hooks.ts";
 import {
   cleanupClaudeCommandStubs,
@@ -90,9 +79,13 @@ async function exposeNativeSkill(root: string, skill: LibraryLaunch["skills"][nu
   if (destination === target) return;
   await rm(entry, { recursive: true, force: true });
   try {
-    await symlink(target, entry, process.platform === "win32" ? "junction" : "dir");
+    await linkDirectory(target, entry);
   } catch (error) {
-    if (!["EPERM", "EACCES", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"].includes((error as NodeJS.ErrnoException).code ?? ""))
+    if (
+      !["EPERM", "EACCES", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EINVAL"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
       throw error;
     await writeSkillDir(entry, skill);
   }
@@ -113,7 +106,7 @@ export async function stageLibrary(
   const preserveTopLevel = new Set([SYSTEM_SKILL_ROUTER_NAME, ...direct.map((s) => s.name)]);
   // A user override can replace a native link on resume. Never write a user guide or
   // slash stub through that link into a shared system cache (including dangling links).
-  await Promise.all(
+  await stageInputs(
     userSkills.map(async (s) => {
       const entry = join(skillsRoot, s.name);
       const info = await lstat(entry).catch((error: NodeJS.ErrnoException) => {
@@ -132,12 +125,12 @@ export async function stageLibrary(
     sharedCacheRoot,
     nativeDiscovery: scanRoot || options.executor === "pi" || options.executor === "omp",
   }).then(async (router) => {
-    await Promise.all(direct.map((skill) => exposeNativeSkill(skillsRoot, skill)));
+    await stageInputs(direct.map((skill) => exposeNativeSkill(skillsRoot, skill)));
     return router;
   });
 
   if (library.skillRouter?.enabled && userSkills.length > 0) {
-    const [, systemRouter, userRouter] = await Promise.all([
+    const [, systemRouter, userRouter] = await stageInputs([
       instructionsTask,
       systemTask,
       stageSkillsWithRouter({
@@ -160,14 +153,14 @@ export async function stageLibrary(
   // Clean stale skill subdirectories from prior turns/revisions inside the Host-owned staging root,
   // preserving `ramulus-env` when built-in skills are staged alongside direct user skills.
   const activeNames = new Set([...preserveTopLevel, ...userSkills.map((s) => s.name)]);
-  const [, systemRouter] = await Promise.all([
+  const [, systemRouter] = await stageInputs([
     instructionsTask,
     systemTask,
     options.claudeCommandsDir ? cleanupClaudeCommandStubs(options.claudeCommandsDir) : Promise.resolve(),
     (async () => {
       const existing = await readdir(skillsRoot).catch(() => [] as string[]);
       const stale = existing.filter((name) => !activeNames.has(name));
-      await Promise.all([
+      await stageInputs([
         ...stale.map((name) => rm(join(skillsRoot, name), { recursive: true, force: true })),
         ...userSkills.map((skill) => writeSkillDir(join(skillsRoot, skill.name), skill)),
       ]);
@@ -238,7 +231,7 @@ export async function stageCodexSubagents(
   if (!library.subagents?.length) return [];
   const agentsDir = join(library.directory, "agents");
   await mkdir(agentsDir, { recursive: true, mode: 0o700 });
-  return Promise.all(
+  return stageInputs(
     library.subagents.map(async (sub) => {
       const configFile = join(agentsDir, `${sub.name}.toml`);
       await writeOwnedIfChanged(configFile, renderSubagentFile("codex-toml", sub));
@@ -257,7 +250,7 @@ async function stageAndPruneSubagents(
   const existing = await readdir(agentsDir).catch(() => [] as string[]);
   const stale = existing.filter((name) => !activeSubFiles.has(name));
   if (subagents.length > 0) await mkdir(agentsDir, { recursive: true, mode: 0o700 });
-  await Promise.all([
+  await stageInputs([
     ...stale.map((name) => rm(join(agentsDir, name), { recursive: true, force: true })),
     ...subagents.map((sub) =>
       writeOwnedIfChanged(join(agentsDir, `${sub.name}${extension}`), renderSubagentFile(format, sub)),
@@ -301,7 +294,7 @@ export async function stageClaudeLibrary(library: LibraryLaunch) {
     tasks.push(writeOwnedIfChanged(path, JSON.stringify({ mcpServers })));
     args.push("--mcp-config", path);
   }
-  await Promise.all(tasks);
+  await stageInputs(tasks);
   return args;
 }
 
@@ -541,7 +534,7 @@ export async function stageOpenCodeLibrary(
         ? { ...(overrides.agent as Record<string, unknown>) }
         : {};
     await mkdir(agentsDir, { recursive: true, mode: 0o700 });
-    await Promise.all(
+    await stageInputs(
       library.subagents.map((sub) => {
         if (!Object.hasOwn(existingAgents, sub.name)) {
           existingAgents[sub.name] = {
@@ -582,14 +575,6 @@ export async function stageOpenCodeLibrary(
   };
 }
 
-async function link(source: string, destination: string) {
-  try {
-    await symlink(source, destination);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-}
-
 async function mirrorChildren(source: string, destination: string, except: readonly string[] = []) {
   let names: string[];
   try {
@@ -598,8 +583,15 @@ async function mirrorChildren(source: string, destination: string, except: reado
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  await Promise.all(
-    names.filter((name) => !except.includes(name)).map((name) => link(join(source, name), join(destination, name))),
+  await stageInputs(
+    names
+      .filter(
+        (name) =>
+          !except.some((excluded) =>
+            process.platform === "win32" ? excluded.toLowerCase() === name.toLowerCase() : excluded === name,
+          ),
+      )
+      .map((name) => linkInput(join(source, name), join(destination, name))),
   );
 }
 
@@ -625,7 +617,7 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
   }
   // ACP does not accept instructions, skill roots or hook definitions. Gemini
   // discovers them through extensions in the Agent-owned view of its home.
-  const original = resolve(env.GEMINI_CLI_HOME || env.HOME || homedir());
+  const original = resolve(env.GEMINI_CLI_HOME || env.HOME || env.USERPROFILE || homedir());
   const originalConfig = join(original, ".gemini");
   const config = join(home, ".gemini");
   const name = `ramulus-library-${basename(library.directory)
@@ -643,13 +635,13 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  await Promise.all([
+  await stageInputs([
     mkdir(extension, { recursive: true, mode: 0o700 }),
     mkdir(agentsDir, { recursive: true, mode: 0o700 }),
   ]);
   const activeSubFiles = new Set(stagedSubagentFiles);
   const existingAgentEntries = await readdir(agentsDir).catch(() => [] as string[]);
-  await Promise.all(
+  await stageInputs(
     existingAgentEntries.map(async (entryName) => {
       if (activeSubFiles.has(entryName)) return;
       const full = join(agentsDir, entryName);
@@ -663,7 +655,7 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
     mirrorChildren(originalConfig, config, ["extensions", "agents"]),
     mirrorChildren(join(originalConfig, "extensions"), extensions, [name]),
     mirrorChildren(join(originalConfig, "agents"), agentsDir, stagedSubagentFiles),
-    link(join(original, ".agents"), join(home, ".agents")),
+    linkInput(join(original, ".agents"), join(home, ".agents")),
     stageLibrary(library, join(extension, "GEMINI.md"), join(extension, "skills"), { executor: "gemini" }),
     writeOwnedIfChanged(
       join(extension, "hooks", "hooks.json"),
@@ -681,14 +673,14 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
   ];
   if (library.subagents?.length) {
     tasks.push(
-      Promise.all(
+      stageInputs(
         library.subagents.map((sub) =>
           writeOwnedIfChanged(join(agentsDir, `${sub.name}.md`), renderSubagentFile("gemini-md", sub)),
         ),
       ),
     );
   }
-  await Promise.all(tasks);
+  await stageInputs(tasks);
   return {
     ...env,
     GEMINI_CLI_HOME: home,
@@ -716,7 +708,7 @@ export async function stageCopilotLibrary(
     return { env, args: [] };
   }
 
-  await Promise.all([
+  await stageInputs([
     stageLibrary(library, instructions, skillsDir, { executor: "copilot" }),
     stageAndPruneSubagents(agentsDir, subagents, "copilot-md", ".agent.md"),
   ]);
@@ -846,7 +838,7 @@ export async function stageClaudePluginAcpLibrary(
     tasks.push(rm(settingsPath, { force: true }).catch(() => {}));
   }
 
-  await Promise.all(tasks);
+  await stageInputs(tasks);
   return {
     env: {
       ...env,
@@ -913,7 +905,7 @@ export async function stageGrokLibrary(
     stageAndPruneSubagents(agentsDir, subagents, "grok-md"),
   ];
 
-  await Promise.all(tasks);
+  await stageInputs(tasks);
   return { env: stagedEnv, pluginDir };
 }
 
@@ -976,13 +968,16 @@ export async function stageAgyHooksOverlay(
   cwd: string,
 ): Promise<{ extraArgs: string[]; hooksPath: string }> {
   const parsed = parseAgyDirArgs(env, extraArgs, cwd);
+  if (/[/\\:]/.test(parsed.appData) || [".", "..", "config"].includes(parsed.appData.toLowerCase())) {
+    throw new AgentError("library_configuration", "Antigravity isolation requires a single application directory name");
+  }
   const overlayGemini = join(library.directory, "agy-hooks", ".gemini");
   const overlayConfig = join(overlayGemini, "config");
   await mkdir(overlayConfig, { recursive: true, mode: 0o700 });
 
-  // Clean stale symlinks inside overlay before mirroring so revoked entries never linger.
-  await Promise.all([
-    mirrorChildren(parsed.geminiHome, overlayGemini, ["config"]),
+  // Exclude the application directory here so only the explicitly resolved profile is linked.
+  await stageInputs([
+    mirrorChildren(parsed.geminiHome, overlayGemini, ["config", parsed.appData]),
     mirrorChildren(join(parsed.geminiHome, "config"), overlayConfig, ["hooks.json"]),
   ]);
   // Ensure `<overlayGemini>/<appData>` links to the resolved appDataPath if it exists on disk.
@@ -990,7 +985,7 @@ export async function stageAgyHooksOverlay(
     .then(() => true)
     .catch(() => false);
   if (appDataExists) {
-    await link(parsed.appDataPath, join(overlayGemini, parsed.appData));
+    await linkInput(parsed.appDataPath, join(overlayGemini, parsed.appData));
   }
   const hooksPath = await writeAgyHooksJson(parsed.geminiHome, overlayConfig, library.hooks);
   return {

@@ -1,6 +1,6 @@
 // Additional ACP v1 Agents with native login probes,
 // accurate auth methods, and zero fake-ready states.
-import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -2444,17 +2444,12 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       }
       // `agy usage` accepts only `--json` / `--output-format` (rejects `--gemini-dir` / `--app-data-dir`
       // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). For isolated profiles
-      // that actually hold stored OAuth files, isolate via a disposable shim HOME with `.gemini` linked
-      // strictly to the profile's `geminiHome` so `agy usage --json` never reads host credentials.
+      // with stored OAuth files, use the same private view as discovery.
       const effectiveHomeAppData = resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli");
-      const hostHomeAppData = resolve(homedir(), ".gemini", "antigravity-cli");
-      const resolvedAppData = resolve(parsedDirs.appDataPath);
       const isIsolatedDir =
-        (parsedDirs.hasExplicitArgs && resolvedAppData !== effectiveHomeAppData) ||
-        (Boolean(env.ANTIGRAVITY_APP_DATA_DIR?.trim()) &&
-          resolvedAppData !== effectiveHomeAppData &&
-          resolvedAppData !== hostHomeAppData);
-
+        parsedDirs.hasExplicitArgs ||
+        env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "true" ||
+        resolve(parsedDirs.appDataPath) !== effectiveHomeAppData;
       if (isIsolatedDir) {
         const hasIsolatedFiles =
           (await nonEmptyFileExists(join(parsedDirs.appDataPath, "antigravity-oauth-token"))) ||
@@ -2468,16 +2463,13 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         let shimHome: string | null = null;
         try {
           shimHome = await mkdtemp(join(tmpdir(), "ramulus-agy-usage-"));
-          await symlink(
-            parsedDirs.geminiHome,
-            join(shimHome, ".gemini"),
-            process.platform === "win32" ? "junction" : "dir",
+          const view = await isolateAgyDiscovery(
+            shimHome,
+            process.cwd(),
+            { env, extraArgs: extraArgs ?? [] },
+            "catalog",
           );
-          const isolatedEnv: NodeJS.ProcessEnv = {
-            ...sanitizeAgyChildEnv(env),
-            HOME: shimHome,
-            USERPROFILE: shimHome,
-          };
+          const isolatedEnv: NodeJS.ProcessEnv = { ...view.env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" };
           delete isolatedEnv.ANTIGRAVITY_APP_DATA_DIR;
           const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
             env: isolatedEnv,
@@ -2488,7 +2480,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         } catch {
           return null;
         } finally {
-          if (shimHome) await rm(shimHome, { recursive: true, force: true }).catch(() => {});
+          if (shimHome) await rm(shimHome, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
         }
       }
       const res = await runJsonStatusCommand(binary, ["usage", "--json"], {

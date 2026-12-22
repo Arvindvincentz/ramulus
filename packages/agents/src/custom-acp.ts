@@ -263,18 +263,18 @@ export async function testCustomAcpConnection(
     };
   }
 
-  const proc = new AgentProcess(launch.binary, [...req.args], {
-    cwd: req.cwd?.trim() || process.cwd(),
-    env: launch.env,
-  });
-
+  let proc: AgentProcess | undefined;
   const onParentAbort = () => {
-    void proc.terminate();
+    void proc?.terminate();
   };
-  options.signal?.addEventListener("abort", onParentAbort, { once: true });
-
   let conn: ReturnType<ReturnType<typeof client>["connect"]> | null = null;
   try {
+    options.signal?.throwIfAborted();
+    proc = new AgentProcess(launch.binary, [...req.args], {
+      cwd: req.cwd?.trim() || process.cwd(),
+      env: launch.env,
+    });
+    options.signal?.addEventListener("abort", onParentAbort, { once: true });
     const stream = ndJsonStream(
       Writable.toWeb(proc.child.stdin) as WritableStream<Uint8Array>,
       Readable.toWeb(proc.child.stdout) as ReadableStream<Uint8Array>,
@@ -384,7 +384,7 @@ export async function testCustomAcpConnection(
       durationMs: Date.now() - startedAt,
     };
   } catch (err) {
-    const stderr = proc.stderrTail() ? redact(proc.stderrTail()) : null;
+    const stderr = proc?.stderrTail() ? redact(proc.stderrTail()) : null;
     return {
       ok: false,
       resolvedBinary: launch.binary,
@@ -405,6 +405,6 @@ export async function testCustomAcpConnection(
     } catch {
       // ignore close errors
     }
-    await proc.terminate(200);
+    await proc?.terminate(200);
   }
 }

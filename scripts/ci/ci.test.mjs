@@ -139,6 +139,10 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
 test("PR Windows guard selects windows-latest on platform-sensitive paths and both OSes on opt-in labels or workflow edits", () => {
   for (const file of [
     "packages/host-service/src/client.ts",
+    "packages/agents/src/internal/windows-launch.ts",
+    "apps/host/src/agents/profiles.ts",
+    "apps/host/src/application/agents/auth-service.ts",
+    "apps/host/src/runtime/manager.ts",
     "apps/cli/src/main.ts",
     "apps/desktop/src/main/bridge.ts",
     "apps/desktop/scripts/prepare-bundle.ts",
@@ -743,6 +747,11 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
   const platform = read("ci-platform");
   assert.match(platform, /runs-on: windows-latest/);
+  assert.match(
+    platform,
+    /@ramulus\/agents test src\/internal\/windows-launch\.test\.ts src\/internal\/isolation-links\.test\.ts/,
+  );
+  assert.match(platform, /agent-auth-vault-profiles\.test\.ts .*runs real node-pty/);
   assert.match(platform, /macos-runner:\s+if: inputs\.macos/);
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);

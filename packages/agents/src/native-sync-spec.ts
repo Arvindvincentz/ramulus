@@ -1,10 +1,12 @@
 // Declarative Host Native Sync specifications for all supported external Agents.
 // Used both by read-only Native Inventory scanning and Opt-in Host Native Sync.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import type { ExecutorId, LibrarySyncKind } from "@ramulus/core";
 import { miniMaxConfigDir } from "./internal/acp-discovery.ts";
+import { collectExtraUserBinDirs, readPathEnv } from "./internal/process.ts";
+import { isWindowsLauncher, windowsCandidates, windowsDirectories, windowsEnv } from "./internal/windows-launch.ts";
 
 export type NativeMcpFormat =
   "claude" | "codex-toml" | "grok-toml" | "opencode" | "gemini" | "standard" | "agy" | "goose-yaml" | "hermes-yaml";
@@ -1039,14 +1041,17 @@ export function resolveNativeSyncPaths(
 
 function binaryExistsOnPath(names: readonly string[] | undefined, env: NodeJS.ProcessEnv): boolean {
   if (!names?.length) return false;
-  const rawPath = env.PATH ?? env.Path ?? env.path ?? "";
-  if (!rawPath) return false;
-  const dirs = rawPath.split(delimiter).filter(Boolean);
-  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  const windows = process.platform === "win32";
+  const path = readPathEnv(env).split(delimiter).filter(Boolean);
+  const dirs = windows ? windowsDirectories([...path, ...collectExtraUserBinDirs(env)]) : path;
   for (const dir of dirs) {
     for (const name of names) {
-      for (const ext of exts) {
-        if (existsSync(join(dir, `${name}${ext}`))) return true;
+      for (const candidate of windows ? windowsCandidates(name, windowsEnv(env, "PATHEXT")) : [name]) {
+        const binary = join(dir, candidate);
+        try {
+          if (statSync(binary, { throwIfNoEntry: false })?.isFile() && (!windows || isWindowsLauncher(binary)))
+            return true;
+        } catch {}
       }
     }
   }

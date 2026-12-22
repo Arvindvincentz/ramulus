@@ -222,6 +222,14 @@ Codex advertises `skipPolicy: "individual"`. Each skipped RPC question returns `
 
 Unknown server requests are answered with a JSON-RPC "method not found" error, never with an approval.
 
+## Windows launch and isolation
+
+Each Agent checks an explicit path or command, the selected managed release, PATH and the original user's installation directories, including npm prefixes, npm under APPDATA, pnpm, WinGet and user bin directories. An invalid override stops lookup. Inaccessible PATH candidates are skipped individually. Each directory prefers .exe and .com, then .cmd and .bat, then recognized extensionless entries. PATHEXT orders candidates within each group. The readiness binary field retains the selected launcher path.
+
+Native programs, explicit JS files, Node scripts and fully recognized npm forwarding templates receive an argument array directly. Node forwarding prefers a sibling node.exe and then the Host runtime. Electron checks PATH for node.exe before using its own Node mode. Batch scripts with additional setup run through the system cmd.exe with AutoRun and delayed expansion disabled. For arguments containing quotes, expansion characters, line breaks, redirection or other unsafe operators, select a native or JS entry instead. Unknown POSIX scripts cannot run directly on Windows. The launcher never replays a failed child through another interpreter.
+
+Windows directory links try a junction followed by a directory symlink. Built-in Skills can be regenerated from their source. When file symlinks are unavailable, Antigravity settings retain only allowlisted provider and theme values. Other linked regular files in disposable views can use a verified same-volume hard link. In-place writes affect the original and atomic replacements break tracking, so persistent Library views never use this fallback. Unsafe setup stops with the stage and OS error code. Check permissions, allow symbolic links or point TEMP at a writable NTFS directory on the profile volume. No credential copy or default account fallback is attempted.
+
 ## Discovery (`probe()`)
 
 Codex reports a managed preferences synchronization failure as a startup failure and retains the original RPC code. ACP token refreshes with explicit transport failures report a network error. Pi retains a successful model list when the default model or provider checks are unavailable. The Host allows extra startup time for Hermes and Qoder while keeping a hard ceiling on each discovery attempt.
@@ -230,7 +238,7 @@ Each probe has a deadline and returns a readiness report. Login state comes from
 
 If a login handshake fails, discovery reports the failed stage. When authentication and initialization succeed but model discovery fails, the adapter reports partial readiness and keeps the confirmed account. Hermes discovery resolves `HERMES_RUNTIME_DIR` to the persistent tool directory before switching to a disposable home so startup cannot save a temporary interpreter path in the installed launchers. The catalog probe seeds a private cache with model metadata and omits user plugins. Cleanup checks the detached gateway’s home, process identity and idle-exit arguments before stopping it.
 
-Codex readiness reads its account and model catalog over one app-server connection. An isolated-profile check uses the account and quota RPCs and skips the model catalog. Antigravity (`agy`) isolated-profile quota probing links `<profileDir>` into a temporary shim `HOME/.gemini/antigravity-cli` so `agy usage --json` inspects only the isolated account without reading the host login; Claude Code turns forward native `rate_limit_event` stream notices as `status.notice` (`code: "rate_limited"`, `retryDelayMs`) for passive profile cooldown tracking.
+Codex readiness reads its account and model catalog over one app-server connection. An isolated-profile check uses the account and quota RPCs and skips the model catalog. Antigravity (`agy`) isolated-profile quota probing links the selected credential files into a disposable Gemini home so `agy usage --json` inspects only the isolated account without reading the host login; Claude Code turns forward native `rate_limit_event` stream notices as `status.notice` (`code: "rate_limited"`, `retryDelayMs`) for passive profile cooldown tracking.
 
 For isolated Antigravity accounts the Host requests file storage with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`. Sign-in, discovery, usage and turns share the profile’s Gemini directory. The adapter ignores `user_settings.pb` alone as login evidence in this mode. Treat a mounted profile directory as private account data.
 

@@ -13,6 +13,7 @@ import {
   readPathEnv,
   runCommand,
 } from "../internal/process.ts";
+import { windowsEnv } from "../internal/windows-launch.ts";
 import { type AgentManifestEntry, getAgentManifest } from "../registry.ts";
 
 export interface DetectedToolchains {
@@ -32,10 +33,11 @@ const toolchainInFlight = new Map<string, Promise<DetectedToolchains>>();
 export async function detectToolchains(env: NodeJS.ProcessEnv): Promise<DetectedToolchains> {
   const epoch = getBinaryCacheEpoch();
   const pathEnv = readPathEnv(env);
-  const pathext = process.platform === "win32" ? (env.PATHEXT ?? "") : "";
+  const pathext = process.platform === "win32" ? (windowsEnv(env, "PATHEXT") ?? "") : "";
   const extraDirs = collectExtraUserBinDirs(env);
   const key = [
     pathEnv,
+    ...extraDirs,
     pathext,
     env.HOME ?? "",
     env.USERPROFILE ?? "",

@@ -5,9 +5,11 @@
 //   while optionally generating `disable-model-invocation: true` slash/picker stubs for Claude Code,
 //   Codex, Pi, and DeepSeek Harness.
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { builtinSkillRoutingSteps, type LibrarySkill } from "@ramulus/core";
+
+import { linkDirectory, stageInputs } from "./isolation-links.ts";
 
 const MAX_ROUTER_DESC_BYTES = 1024;
 export const SKILL_ROUTER_NAME = "ramulus-skills";
@@ -136,9 +138,9 @@ export async function writeSkillDir(skillDir: string, skill: LibrarySkill): Prom
   for (const [rel] of validRefs) {
     dirsToCreate.add(dirname(join(skillDir, "references", rel)));
   }
-  await Promise.all([...dirsToCreate].map((dir) => mkdir(dir, { recursive: true, mode: 0o700 })));
+  await stageInputs([...dirsToCreate].map((dir) => mkdir(dir, { recursive: true, mode: 0o700 })));
 
-  await Promise.all([
+  await stageInputs([
     writeOwned(join(skillDir, "SKILL.md"), `---\n${frontLines.join("\n")}\n---\n\n${skill.text}\n`, false),
     ...validRefs.map(([rel, body]) => writeOwned(join(skillDir, "references", rel), `${body.trim()}\n`, false)),
     writeOwned(
@@ -205,7 +207,7 @@ async function ensureSharedSystemSkillsDir(
     const stagingDir = join(cacheRoot, `.tmp-${contentDigest}-${randomUUID()}`);
     await mkdir(stagingDir, { recursive: true, mode: 0o700 });
     try {
-      await Promise.all(builtins.map((s) => writeSkillDir(join(stagingDir, s.name), s)));
+      await stageInputs(builtins.map((s) => writeSkillDir(join(stagingDir, s.name), s)));
       await writeOwned(join(stagingDir, ".ready"), `${contentDigest}\n`, false);
       try {
         await rename(stagingDir, targetDir);
@@ -288,7 +290,7 @@ export async function stageSystemSkillRouter(
   if (options.sharedCacheRoot) {
     try {
       const sharedDir = await ensureSharedSystemSkillsDir(options.sharedCacheRoot, contentDigest, builtins);
-      await symlink(sharedDir, hiddenSkillsRoot, "dir");
+      await linkDirectory(sharedDir, hiddenSkillsRoot);
       linkedShared = true;
     } catch {
       await rm(hiddenSkillsRoot, { recursive: true, force: true }).catch(() => undefined);
@@ -315,7 +317,7 @@ export async function stageSystemSkillRouter(
   });
   const decisionSteps = builtinSkillRoutingSteps(builtins);
   const decisionTree = ["## Capability Routing Decision Tree", ...decisionSteps].join("\n");
-  await Promise.all([
+  await stageInputs([
     ...(linkedShared ? [] : builtins.map((s) => writeSkillDir(join(hiddenSkillsRoot, s.name), s))),
     writeOwned(
       routerSkillPath,
@@ -368,7 +370,7 @@ export async function cleanupClaudeCommandStubs(
   const existing = await readdir(claudeCommandsDir).catch(() => [] as string[]);
   const candidates = existing.filter((name) => name.endsWith(".md") && !keepFileNames.has(name));
   if (candidates.length === 0) return;
-  await Promise.all(
+  await stageInputs(
     candidates.map(async (name) => {
       const full = join(claudeCommandsDir, name);
       const body = await readFile(full, "utf8").catch(() => null);
@@ -410,17 +412,15 @@ export async function stageSkillsWithRouter(options: StageSkillRouterOptions): P
   // Clean stale skill folders inside Host-owned skillsRoot and stale Ramulus command stubs in parallel
   const existing = await readdir(skillsRoot).catch(() => [] as string[]);
   const stale = existing.filter((name) => !keepTopLevel.has(name));
-  await Promise.all([
+  await stageInputs([
     ...stale.map((name) => rm(join(skillsRoot, name), { recursive: true, force: true })),
     ...(claudeCommandsDir ? [cleanupClaudeCommandStubs(claudeCommandsDir, keepClaudeCommands)] : []),
   ]);
 
-  const directTask =
-    direct.length > 0 ? Promise.all(direct.map((s) => writeSkillDir(join(skillsRoot, s.name), s))) : null;
+  await stageInputs(direct.map((s) => writeSkillDir(join(skillsRoot, s.name), s)));
 
   const stubPaths: string[] = [];
   if (routed.length === 0) {
-    await directTask;
     return { routedNames: [], directNames: direct.map((s) => s.name), routerSkillPath: null, stubPaths };
   }
 
@@ -459,7 +459,6 @@ export async function stageSkillsWithRouter(options: StageSkillRouterOptions): P
   }
 
   if ((await readStageStamp(stampPath)) === digest && (await fileExists(routerSkillPath))) {
-    await directTask;
     return {
       routedNames: routed.map((s) => s.name),
       directNames: direct.map((s) => s.name),
@@ -521,8 +520,7 @@ export async function stageSkillsWithRouter(options: StageSkillRouterOptions): P
     }
   }
 
-  await Promise.all([
-    ...(directTask ? [directTask] : []),
+  await stageInputs([
     ...routed.map((s) => writeSkillDir(join(hiddenSkillsRoot, s.name), s)),
     writeOwned(
       routerSkillPath,

@@ -777,3 +777,45 @@ it("automatically falls back across install strategies when primary fails withou
     await sw.close();
   }
 });
+
+it.each(["preparation", "started", "verification", "timeout"] as const)(
+  "Windows installation fallback after %s",
+  async (stage) => {
+    const dir = await mkdtemp(join(tmpdir(), "agent-install-"));
+    disposers.push(() => rm(dir, { recursive: true, force: true }));
+    for (const tool of ["brew.cmd", "npm.cmd"]) await writeFile(join(dir, tool), "@echo off");
+    if (process.platform !== "win32")
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    const attempts: string[] = [];
+    const sw = new AgentSoftware(
+      join(dir, "executors"),
+      {
+        env: { PATH: dir, HOME: dir },
+        tools: {
+          supported: () => false,
+          resolve: async () => {
+            attempts.push("managed");
+            throw new Error("unexpected managed fallback");
+          },
+          nativeInstall: async (_, strategy, { callbacks }) => {
+            attempts.push(strategy);
+            if (stage === "verification") return;
+            if (stage === "timeout" || strategy === "npm_global") throw new DOMException("timeout", "TimeoutError");
+            if (stage === "started") callbacks?.onSpawn?.();
+            throw new Error("installer unavailable");
+          },
+        },
+      },
+      () => null,
+      () => {},
+    );
+    try {
+      await sw.request("codex", { action: "install" });
+      await vi.waitFor(async () => expect((await sw.status("codex"))?.phase).toBe("failed"), { timeout: 5000 });
+      expect(attempts).toEqual(stage === "preparation" ? ["homebrew", "npm_global"] : ["homebrew"]);
+    } finally {
+      vi.unstubAllGlobals();
+      await sw.close();
+    }
+  },
+);

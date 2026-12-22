@@ -54,6 +54,7 @@ import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
 import {
   AgentProcess,
   binaryOverrideVar,
+  captureInstallationDirs,
   resolveAgentLaunch,
   resolveSafeTempDir,
   runCommand,
@@ -2786,7 +2787,8 @@ class PiSession implements AgentSession {
   }
 }
 
-export function createPiAdapter(options: AdapterOptions): AgentAdapter {
+export function createPiAdapter(base: AdapterOptions): AgentAdapter {
+  const options = captureInstallationDirs(base);
   const CATALOG_CACHE_TTL_MS = 5 * 60_000;
   const catalogCache = new Map<string, { models: JsonObject[]; expiresAt: number }>();
   const cacheKeyFor = (binary: string, env: NodeJS.ProcessEnv): string =>

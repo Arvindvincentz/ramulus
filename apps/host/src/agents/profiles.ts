@@ -5,7 +5,7 @@ import { cp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/prom
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { getAgentManifest, stripJsonProviderSecrets, stripYamlInlineApiKeys } from "@ramulus/agents";
+import { binaryOverrideVar, getAgentManifest, stripJsonProviderSecrets, stripYamlInlineApiKeys } from "@ramulus/agents";
 import type { AgentProfile, AgentProfileCreateInput, AgentProfileUpdateInput, ProfileProbeResult } from "@ramulus/core";
 import type { Executors } from "../application/agents/executors.ts";
 import type { SecretVault } from "../security/vault.ts";
@@ -32,6 +32,16 @@ function isWithin(parent: string, child: string): boolean {
   return Boolean(rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** Account operations use the same executable as readiness, without importing another account's credentials. */
+export function accountCommandEnv(
+  repo: Repo,
+  executor: AgentProfile["executor"],
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const override = repo.executorBindings(executor).find((b) => b.scope.kind === "executor_default")?.customBinary;
+  return override ? { ...env, [binaryOverrideVar(executor)]: override } : env;
+}
+
 export interface ProfileLaunchConfig {
   env: Record<string, string>;
   extraArgs: string[];
@@ -44,6 +54,10 @@ export function profileLaunchConfig(profile: AgentProfile, vault?: SecretVault |
   if (profile.isolatedHome) {
     env.HOME = profile.directory;
     env.USERPROFILE = profile.directory;
+    if (process.platform === "win32") {
+      env.APPDATA = join(profile.directory, "AppData", "Roaming");
+      env.LOCALAPPDATA = join(profile.directory, "AppData", "Local");
+    }
     env.XDG_CONFIG_HOME = join(profile.directory, "config");
     env.XDG_DATA_HOME = join(profile.directory, "data");
     env.XDG_STATE_HOME = join(profile.directory, "state");
@@ -375,7 +389,7 @@ export class ProfileService {
         const launch = profileLaunchConfig(profile, this.#vault);
         const result = await probeProfile.call(
           auth,
-          { ...this.#getBaseEnv(), ...launch.env },
+          accountCommandEnv(this.#repo, profile.executor, { ...this.#getBaseEnv(), ...launch.env }),
           launch.extraArgs,
           probeSignal,
         );

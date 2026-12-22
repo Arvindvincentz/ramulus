@@ -60,6 +60,7 @@ import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
 import {
   AgentProcess,
   binaryOverrideVar,
+  captureInstallationDirs,
   resolveAgentLaunch,
   resolveSafeTempDir,
   runCommand,
@@ -4053,7 +4054,8 @@ class CodexSession implements AgentSession {
   }
 }
 
-export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
+export function createCodexAdapter(base: AdapterOptions): AgentAdapter {
+  const options = captureInstallationDirs(base);
   const CATALOG_CACHE_TTL_MS = 5 * 60_000;
   const catalogCache = new Map<string, { models: ModelOption[]; expiresAt: number }>();
   const cacheKeyFor = (binary: string, env: NodeJS.ProcessEnv): string =>
