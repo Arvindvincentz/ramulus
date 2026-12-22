@@ -206,7 +206,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
       [".companion-msg-user-bubble", "--companion-user-bg"],
       [".companion-msg-bubble", "--companion-reply-bg"],
     ] as const) {
-      const rule = companion.split(`${selector} {`)[1]?.split("}")[0];
+      const rule = companion.split(`\n${selector} {`)[1]?.split("}")[0];
       expect(rule).toContain(`var(${tone}) var(--message-density)`);
       expect(rule).not.toMatch(/backdrop-filter:|\bopacity:/);
     }
