@@ -6,6 +6,7 @@ export interface DesktopRuntimeIdentity {
   distribution: DesktopDistribution;
   appId: string;
   appName: string;
+  bonjourService: "_ramulus._tcp" | "_ramulus-nightly._tcp";
   protocolScheme: string;
   cliCommand: string;
   homeName: string;
@@ -41,6 +42,7 @@ export function desktopRuntimeIdentity(distribution: DesktopDistribution): Deskt
       distribution,
       appId: NIGHTLY_APP_ID,
       appName: "Ramulus Nightly",
+      bonjourService: "_ramulus-nightly._tcp",
       protocolScheme: "ramulus-nightly",
       cliCommand: "ramulus-nightly",
       homeName: ".ramulus-nightly",
@@ -50,6 +52,7 @@ export function desktopRuntimeIdentity(distribution: DesktopDistribution): Deskt
     distribution,
     appId: OFFICIAL_APP_ID,
     appName: "Ramulus",
+    bonjourService: "_ramulus._tcp",
     protocolScheme: "ramulus",
     cliCommand: "ramulus",
     homeName: ".ramulus",

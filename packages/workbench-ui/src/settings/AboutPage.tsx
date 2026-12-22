@@ -555,7 +555,14 @@ export function AboutPage({
         </Row>
 
         {api.platform.kind !== "mobile" ? (
-          <Row setting="about.cliTitle" title={t("about.cliTitle")} sub={t("about.cliSub")}>
+          <Row
+            setting="about.cliTitle"
+            title={t("about.cliTitle")}
+            sub={t("about.cliSub", {
+              cli: isNightly ? "ramulus-nightly" : "ramulus",
+              computer: isNightly ? "ramulus-computer-nightly" : "ramulus-computer",
+            })}
+          >
             <button type="button" className="btn sm" onClick={() => onNavigate?.("system", "sys.cli.section")}>
               <Icon name="term" cls="xs" />
               {t("about.cliOpen")}
@@ -638,7 +645,7 @@ export function AboutPage({
                   <b>{t("about.webAppTitle")}</b>
                   <span className="about-resource-host">{new URL(webAppUrl).hostname}</span>
                 </span>
-                <small>{t("about.webAppSub")}</small>
+                <small>{t("about.webAppSub", { host: new URL(webAppUrl).hostname })}</small>
               </span>
               <Icon name="externalLink" cls="xs about-resource-ext" />
             </button>

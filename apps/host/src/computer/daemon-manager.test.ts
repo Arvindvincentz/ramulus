@@ -154,6 +154,7 @@ if (!sock) process.exit(1);
 fs.appendFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
   pid: process.pid,
   tag: process.env.SESSION_TAG ?? "direct",
+  hostBundleId: process.env.RAMULUS_COMPUTER_HOST_BUNDLE_ID ?? null,
   electronAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null,
   nodeChannelFd: process.env.NODE_CHANNEL_FD ?? null,
 }) + "\\n");
@@ -179,6 +180,7 @@ process.on("SIGTERM", shutdown);
       desktopDir,
       env: {
         RAMULUS_COMPUTER_BIN: envAwareBinary,
+        RAMULUS_COMPUTER_HOST_BUNDLE_ID: "stale.bundle",
         ELECTRON_RUN_AS_NODE: "1",
         NODE_CHANNEL_FD: "3",
       },
@@ -212,11 +214,13 @@ process.on("SIGTERM", shutdown);
             JSON.parse(line) as {
               pid: number;
               tag: string;
+              hostBundleId: string | null;
               electronAsNode: string | null;
               nodeChannelFd: string | null;
             },
         );
       expect(records).toHaveLength(2);
+      expect(records.map((record) => record.hostBundleId)).toEqual([null, null]);
       expect(records[0]).toMatchObject({ tag: "direct", electronAsNode: null, nodeChannelFd: null });
       expect(records[1]).toMatchObject({ tag: "aqua-18abf", electronAsNode: null, nodeChannelFd: null });
       expect(records[1]?.pid).not.toBe(records[0]?.pid);

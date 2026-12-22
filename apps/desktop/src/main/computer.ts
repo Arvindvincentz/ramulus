@@ -1,6 +1,6 @@
 // Desktop-owned embedded Ramulus Computer daemon lifecycle.
 // Spawning directly as a child of Electron keeps macOS TCC permissions
-// (Accessibility and Screen Recording) bound to Ramulus.app with one prompt.
+// (Accessibility and Screen Recording) in the launching app's responsibility chain.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { createComputerWarningForwarder } from "@ramulus/host-service/computer-stdio";
 import { reclaimDeadUnixSocket } from "@ramulus/host-service/ipc-endpoint";
+import { ramulusComputerCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
 
 const OWNER_PID_FILE = "computer-owner.pid";
 const DEFAULT_RESTART_BASE_DELAY_MS = 500;
@@ -22,7 +23,7 @@ export interface EmbeddedComputerOptions {
   isPackaged: boolean;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
-  hostBundleId?: string;
+  hostBundleId: string;
   binaryCandidates?: readonly string[];
   autoRestart?: boolean;
   restartBaseDelayMs?: number;
@@ -103,11 +104,13 @@ export function resolveDesktopComputerBinary({
   const newestLocal = pickNewestExecutable(workspaceBuilds, platform);
   if (newestLocal) return newestLocal;
 
-  const pathCandidates = [join(homedir(), ".local", "bin", exe)];
+  const command = ramulusComputerCliName(resolveRamulusDistribution(env));
+  const installed = platform === "win32" ? `${command}.exe` : command;
+  const pathCandidates = [join(homedir(), ".local", "bin", installed)];
   const pathValue = env.PATH ?? env.Path ?? "";
   for (const dir of pathValue.split(delimiter)) {
     const trimmed = dir.trim();
-    if (trimmed) pathCandidates.push(join(trimmed, exe));
+    if (trimmed) pathCandidates.push(join(trimmed, installed));
   }
   for (const candidate of pathCandidates) {
     if (isExecutable(candidate, platform)) return candidate;
@@ -133,7 +136,7 @@ function resolveUnixSocketPaths(desktopData: string): { socketPath: string; medi
 export function createEmbeddedComputerController(options: EmbeddedComputerOptions): EmbeddedComputerController {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
-  const hostBundleId = options.hostBundleId ?? "dev.ramulus.desktop";
+  const { hostBundleId } = options;
   const defaultPaths =
     platform === "win32"
       ? (() => {

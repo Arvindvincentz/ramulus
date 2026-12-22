@@ -272,6 +272,8 @@ const renderers = new WeakMap<WebContents, number>();
 const shutdown = new AbortController();
 const embeddedComputer = createEmbeddedComputerController({
   desktopData,
+  // The development runner launches stock Electron.app, even with Nightly data paths.
+  hostBundleId: process.platform === "darwin" && !app.isPackaged ? "com.github.Electron" : DESKTOP_APP_ID,
   appPath: app.getAppPath(),
   resourcesPath: process.resourcesPath,
   isPackaged: app.isPackaged,
@@ -995,7 +997,7 @@ const systemPermissionsController = createSystemPermissionsController({
   canRelaunch: typeof app.relaunch === "function",
   isPackaged: Boolean(app.isPackaged),
   appVersion: typeof app.getVersion === "function" ? app.getVersion() : undefined,
-  bundleId: DESKTOP_APP_ID,
+  identity: DESKTOP_IDENTITY,
   execPath: process.execPath,
   probeLiveTcc,
   ...(process.platform === "darwin" && app.isPackaged
@@ -2792,7 +2794,7 @@ function kickLocalHostBootstrap(mode: "startup" | "session" = "startup") {
 }
 
 if (gotSingleInstanceLock) {
-  const webAuthnReady = configureBrowserWebAuthn(app);
+  const webAuthnReady = configureBrowserWebAuthn(app, DESKTOP_APP_ID);
   app.whenReady().then(async () => {
     await webAuthnReady;
     if (quitting) return;

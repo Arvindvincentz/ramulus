@@ -16,7 +16,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalizeNodeExecutable, isVersionedNodePath } from "@ramulus/host-service/node-path";
-import { type RamulusDistribution, ramulusCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
+import {
+  type RamulusDistribution,
+  ramulusCliName,
+  ramulusProductName,
+  resolveRamulusDistribution,
+} from "@ramulus/host-service/paths";
 
 export function resolveCliEntry(env: NodeJS.ProcessEnv = process.env): string {
   const envOverride = env.RAMULUS_CLI_ENTRY?.trim();
@@ -99,10 +104,10 @@ function resolveStableFallbackNode(nodeBin: string | undefined, platform: NodeJS
   return canonical;
 }
 
-function packagedMacElectronBinaryForCli(cliEntry: string): string | null {
+function packagedMacElectronBinaryForCli(cliEntry: string, distribution: RamulusDistribution): string | null {
   const m = /^(.+\.app)\/Contents\/Resources\/cli\/main\.mjs$/.exec(cliEntry);
   if (!m?.[1]) return null;
-  return `${m[1]}/Contents/MacOS/Ramulus`;
+  return `${m[1]}/Contents/MacOS/${ramulusProductName(distribution)}`;
 }
 
 /**
@@ -245,7 +250,8 @@ export function renderHostCliShim(options: {
 
   const fallbackPosix = resolveStableFallbackNode(options.nodeBin, options.platform);
   const posixCandidates = [...BUILTIN_POSIX_NODE_CANDIDATES, ...(fallbackPosix ? [shellQuote(fallbackPosix)] : [])];
-  const macElectronFallback = options.platform === "darwin" ? packagedMacElectronBinaryForCli(options.cliEntry) : null;
+  const macElectronFallback =
+    options.platform === "darwin" ? packagedMacElectronBinaryForCli(options.cliEntry, distribution) : null;
 
   const lines = [
     "#!/bin/sh",

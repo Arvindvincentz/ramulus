@@ -26,7 +26,13 @@ import type {
   CliInstallInput,
   CliInstallStatus,
 } from "@ramulus/core";
-import { type RamulusDistribution, ramulusCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
+import {
+  type RamulusDistribution,
+  ramulusCliName,
+  ramulusComputerCliName,
+  ramulusProductName,
+  resolveRamulusDistribution,
+} from "@ramulus/host-service/paths";
 import { loadHelpTopics, type ProfileCatalog } from "@ramulus/profile";
 import { defaultBinaryCandidates } from "../extensions/computer.ts";
 import { detectHardcodedNodeShim, isElectronAsNode, renderHostCliShim, resolveCliEntry } from "../util/cli-shim.ts";
@@ -40,12 +46,8 @@ function computerShimChannel(distribution: RamulusDistribution): ComputerShimCha
   return distribution === "nightly" ? "nightly" : "official";
 }
 
-function computerCommandName(distribution: RamulusDistribution): "ramulus-computer" | "ramulus-computer-nightly" {
-  return distribution === "nightly" ? "ramulus-computer-nightly" : "ramulus-computer";
-}
-
 function computerCommandFilename(distribution: RamulusDistribution, platform: NodeJS.Platform): string {
-  const command = computerCommandName(distribution);
+  const command = ramulusComputerCliName(distribution);
   return platform === "win32" ? `${command}.cmd` : command;
 }
 
@@ -101,7 +103,7 @@ function defaultCliInstallDir(
   if (override) return resolve(override);
   if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
-    const productDir = distribution === "nightly" ? "Ramulus Nightly" : "Ramulus";
+    const productDir = ramulusProductName(distribution);
     return join(localAppData, productDir, "bin");
   }
   return join(home, ".local", "bin");
@@ -255,9 +257,11 @@ function packagedComputerChannel(filePath: string): ComputerShimChannel | null {
   ) {
     return null;
   }
-  const appParts = parts.slice(0, resourceIndex);
-  if (appParts.includes("ramulus nightly") || appParts.includes("ramulus nightly.app")) return "nightly";
-  if (appParts.includes("ramulus") || appParts.includes("ramulus.app")) return "official";
+  // A source checkout may itself live under ~/Ramulus/Worktrees.
+  const parent = parts[resourceIndex - 1];
+  const app = parent === "contents" ? parts[resourceIndex - 2] : parent;
+  if (app === "ramulus nightly" || app === "ramulus nightly.app") return "nightly";
+  if (app === "ramulus" || app === "ramulus.app") return "official";
   return null;
 }
 
@@ -361,19 +365,22 @@ function resolveComputerSourceBinary(
   const cliDir = dirname(cliEntry);
   candidates.push(join(resolve(cliDir, ".."), "bin", exe));
   if (platform === "darwin") {
-    const appName = distribution === "nightly" ? "Ramulus Nightly" : "Ramulus";
+    const appName = ramulusProductName(distribution);
     candidates.push(`/Applications/${appName}.app/Contents/Resources/bin/ramulus-computer`);
   }
-  candidates.push(...defaultBinaryCandidates(platform));
+  candidates.push(...defaultBinaryCandidates(platform, env));
 
   const seen = new Set<string>();
   for (const candidate of candidates) {
     const resolved = resolve(candidate);
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    if (existsSync(resolved) && isExecutable(resolved, platform)) {
-      return resolved;
-    }
+    if (!existsSync(resolved) || !isExecutable(resolved, platform)) continue;
+    const source = safeRealpath(resolved);
+    const channel = packagedComputerChannel(source);
+    if (channel && channel !== computerShimChannel(distribution)) continue;
+    // An explicit override can be the very shim being repaired.
+    return lstatSync(resolved).isSymbolicLink() ? source : resolved;
   }
   return null;
 }
@@ -599,7 +606,7 @@ export function inspectCliInstallStatus(options: CliInstallServiceOptions): CliI
 
   // 2. Inspect the channel-specific Computer command. The bundled executable keeps its
   // `ramulus-computer` name; only the user-installed shim is channel-specific.
-  const computerCommand = computerCommandName(distribution);
+  const computerCommand = ramulusComputerCliName(distribution);
   const computerSource = resolveComputerSourceBinary(env, platform, cliEntry, options.computerCandidates, distribution);
   const computerTarget = join(installDir, computerCommandFilename(distribution, platform));
   const computerResolved = findCommandOnPath(computerCommand, env, platform, home, pathExcludeDirs);

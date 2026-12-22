@@ -8,79 +8,39 @@ use std::path::Path;
 
 use ramulus_computer_core::paths::{AppPaths, LOCAL_NAMESPACE, RELEASE_NAMESPACE};
 
-pub const RELEASE_CLI_NAME: &str = "ramulus-computer";
-pub const LOCAL_CLI_NAME: &str = "ramulus-computer-local";
-
-#[cfg(target_os = "macos")]
-pub const RELEASE_APP_NAME: &str = "Ramulus";
-#[cfg(target_os = "macos")]
-pub const LOCAL_APP_NAME: &str = "RamulusLocal";
-#[cfg(target_os = "macos")]
-pub const RELEASE_BUNDLE_ID: &str = "dev.ramulus.desktop";
-#[cfg(target_os = "macos")]
-pub const LOCAL_BUNDLE_ID: &str = "dev.ramulus.desktop.local";
+const NIGHTLY_NAMESPACE: &str = "ramulus-computer-nightly";
 
 pub(crate) fn path_is_local(path: &Path) -> bool {
     let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    file_name == LOCAL_CLI_NAME
-        || file_name == format!("{LOCAL_CLI_NAME}.exe")
+    file_name == LOCAL_NAMESPACE
+        || file_name == format!("{LOCAL_NAMESPACE}.exe")
         || path
             .components()
             .any(|component| component.as_os_str().to_str() == Some("RamulusLocal.app"))
 }
 
-pub fn is_local_installation() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .is_some_and(|path| path_is_local(&path))
-}
-
-#[allow(dead_code)]
-pub fn cli_name() -> &'static str {
-    if is_local_installation() {
-        LOCAL_CLI_NAME
-    } else {
-        RELEASE_CLI_NAME
+// Desktop and Host pass explicit endpoints. Standalone commands must also
+// resolve the same default endpoint for serve, status, permissions and stop.
+// Prefer the build stamp over the caller's environment. Source installations
+// may invoke an unstamped binary through the channel-specific global symlink.
+fn state_namespace(executable: &Path, invocation: &Path, distribution: Option<&str>) -> &'static str {
+    if path_is_local(executable) {
+        return LOCAL_NAMESPACE;
     }
-}
-
-pub fn state_namespace() -> &'static str {
-    if is_local_installation() {
-        LOCAL_NAMESPACE
-    } else {
-        RELEASE_NAMESPACE
+    let command = invocation.file_stem().and_then(|name| name.to_str());
+    if distribution == Some("nightly") || (distribution.is_none() && command == Some(NIGHTLY_NAMESPACE)) {
+        return NIGHTLY_NAMESPACE;
     }
+    RELEASE_NAMESPACE
 }
 
 pub fn app_paths() -> AppPaths {
-    AppPaths::from_env(state_namespace(), &crate::env_vars::var_os)
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn app_name() -> &'static str {
-    if is_local_installation() {
-        LOCAL_APP_NAME
-    } else {
-        RELEASE_APP_NAME
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn app_bundle_path() -> String {
-    format!("/Applications/{}.app", app_name())
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn bundle_id() -> &'static str {
-    if is_local_installation() {
-        LOCAL_BUNDLE_ID
-    } else {
-        RELEASE_BUNDLE_ID
-    }
+    let executable = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .unwrap_or_default();
+    let invocation = std::env::args_os().next().unwrap_or_default();
+    let namespace = state_namespace(&executable, Path::new(&invocation), option_env!("RAMULUS_DISTRIBUTION"));
+    AppPaths::from_env(namespace, &crate::env_vars::var_os)
 }
 
 /// Whether this executable runs inside a signed macOS app bundle whose own
@@ -99,6 +59,31 @@ pub fn is_executable_inside_cuadriver_app() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_endpoints_follow_the_build_stamp_or_unstamped_nightly_shim() {
+        let binary = Path::new("ramulus-computer");
+        let shim = Path::new("ramulus-computer-nightly");
+        let nightly = state_namespace(binary, binary, Some("nightly"));
+        assert_eq!(nightly, NIGHTLY_NAMESPACE);
+        assert_eq!(state_namespace(binary, shim, None), nightly);
+        assert_eq!(
+            state_namespace(binary, Path::new("ramulus-computer-nightly.exe"), None),
+            nightly
+        );
+        assert_eq!(state_namespace(binary, binary, None), RELEASE_NAMESPACE);
+        for channel in ["stable", "beta"] {
+            assert_eq!(state_namespace(binary, shim, Some(channel)), RELEASE_NAMESPACE);
+        }
+        assert_eq!(
+            state_namespace(Path::new("ramulus-computer-local"), shim, Some("nightly")),
+            LOCAL_NAMESPACE
+        );
+        let official = AppPaths::from_env(RELEASE_NAMESPACE, &|_| None);
+        let preview = AppPaths::from_env(nightly, &|_| None);
+        assert_ne!(official.socket, preview.socket);
+        assert_ne!(official.pid_file, preview.pid_file);
+    }
 
     #[test]
     fn local_identity_requires_the_explicit_local_product_name() {

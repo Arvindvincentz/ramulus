@@ -404,6 +404,33 @@ describe("RemoteAccessCard, StepUpUnlockCard & WebLanQrPairCard", () => {
     expect(await screen.findByText(/Admin unlocked/i)).toBeTruthy();
   });
 
+  it("offers the connected Nightly Host's command until browser pairing succeeds", async () => {
+    const fixture = createFixtureClient({ latencyMs: 0, script: false });
+    const snapshot = await fixture.snapshot();
+    fixture.dispose();
+    const createPairCode = vi
+      .fn(async () => ({ code: "NEW-CODE", expiresAt: Date.now() + 600_000 }))
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    render(
+      <Harness
+        clientPatch={{
+          snapshot: async () => ({ ...snapshot, host: { ...snapshot.host, version: "1.2.3-nightly.4" } }),
+          createPairCode,
+          getRemoteAccess: async () => makeRemoteStatus(),
+        }}
+      >
+        <WebLanQrPairCard />
+      </Harness>,
+    );
+    const generate = await screen.findByRole("button", { name: "Generate pairing QR" });
+    await waitFor(() => expect(generate.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(generate);
+    expect(await screen.findByText("ramulus-nightly host pair")).toBeTruthy();
+    fireEvent.click(generate);
+    expect(await screen.findByText("NEW-CODE")).toBeTruthy();
+    expect(screen.queryByText("ramulus-nightly host pair")).toBeNull();
+  });
+
   it("renders One-Click Web/LAN QR Pairing Card with filtered selectable URLs, live QR code, single Regenerate action, and resilient clipboard fallback", async () => {
     const createPairSpy = vi.fn(async () => ({
       code: "PAIR-998877",

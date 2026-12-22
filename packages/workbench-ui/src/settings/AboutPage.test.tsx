@@ -320,6 +320,8 @@ describe("AboutPage official cross-links", () => {
     expect(await screen.findByText(/v0\.1\.3-nightly\.8/)).toBeTruthy();
     expect(screen.getByText("a".repeat(40))).toBeTruthy();
     expect(screen.getByText("Improve Nightly pairing")).toBeTruthy();
+    expect(screen.getByText(/Install ramulus-nightly & ramulus-computer-nightly/)).toBeTruthy();
+    expect(screen.getByText(/from any browser at nightly\.ramulus\.app/)).toBeTruthy();
     expect(screen.getByText(/UTC/)).toBeTruthy();
     expect(screen.getByText(/This Host does not report compatibility details yet/)).toBeTruthy();
     const nightlyInstaller = await screen.findByRole("button", { name: "Ramulus Nightly" });

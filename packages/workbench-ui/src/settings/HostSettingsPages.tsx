@@ -162,6 +162,8 @@ export function Peers() {
   const api = useShell();
   const t = useT();
   const [showBrowserQr, setShowBrowserQr] = useState(false);
+  const webAppUrl = api.platform.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
+  const webAppHost = new URL(webAppUrl).hostname;
   const canCreateInvite = Boolean(api.host.client.deviceAccess);
 
   return (
@@ -229,16 +231,11 @@ export function Peers() {
               <button
                 type="button"
                 className="btn sm ghost"
-                title={t("about.webAppSub")}
-                onClick={() =>
-                  openExternalUrl(
-                    api.platform.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp,
-                    api.platform,
-                  )
-                }
+                title={t("about.webAppSub", { host: webAppHost })}
+                onClick={() => openExternalUrl(webAppUrl, api.platform)}
               >
                 <Icon name="globe" cls="xs" />
-                <span>{t("about.webAppOpen")}</span>
+                <span>{t("about.webAppOpen", { host: webAppHost })}</span>
               </button>
             ) : null}
           </div>

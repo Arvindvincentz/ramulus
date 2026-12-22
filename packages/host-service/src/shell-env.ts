@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, win32 as win32Path } from "node:path";
-import { DEFAULT_RAMULUS_HOME_DIR_NAME } from "./paths.ts";
+import { resolveRamulusHome } from "./paths.ts";
 
 const START_MARKER = "__RAMULUS_ENV_START__";
 const END_MARKER = "__RAMULUS_ENV_END__";
@@ -403,11 +403,7 @@ function cacheKeysMatch(a: ShellEnvCacheKey, b: ShellEnvCacheKey): boolean {
 
 function resolveCachePath(baseEnv: NodeJS.ProcessEnv, home: string, explicitPath?: string): string {
   if (explicitPath) return explicitPath;
-  const configuredHome = baseEnv.RAMULUS_HOME?.trim();
-  if (configuredHome && isAbsolute(configuredHome)) {
-    return join(configuredHome, "cache", "shell-env.json");
-  }
-  return join(home, DEFAULT_RAMULUS_HOME_DIR_NAME, "cache", "shell-env.json");
+  return join(resolveRamulusHome(baseEnv, home), "cache", "shell-env.json");
 }
 
 function extractCacheableEnv(shellEnv: Record<string, string>): Record<string, string> {
@@ -504,7 +500,7 @@ function shouldUseDiskCache(baseEnv: NodeJS.ProcessEnv, options: ResolveShellEnv
 export interface ResolveShellEnvOptions {
   timeoutMs?: number;
   platform?: NodeJS.Platform;
-  /** Override disk cache file path (defaults to `<RAMULUS_HOME>/cache/shell-env.json`, i.e. `~/.ramulus/cache/shell-env.json`). */
+  /** Override disk cache file path (defaults to `<RAMULUS_HOME>/cache/shell-env.json` for this distribution). */
   cachePath?: string;
   /** Explicitly enable or disable the shell-env disk cache. */
   useCache?: boolean;

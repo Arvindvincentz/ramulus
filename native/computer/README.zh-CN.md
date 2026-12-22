@@ -4,6 +4,10 @@
 
 基于 **MIT 许可证**的 Ramulus 跨平台原生桌面观测与后台输入守护进程。
 
+## 独立运行的连接端点
+
+`ramulus-computer-nightly` 的默认套接字和 PID 文件使用独立的 `ramulus-computer-nightly` 命名空间。Stable 和 Beta 沿用 `ramulus-computer`。旧版独立运行的 Nightly 守护进程使用共享的默认端点。如需重新连接，请通过 `--socket` 指定核实过的路径。停止前请确认进程归属。Desktop 和 Host 仍会显式传入各自用户配置对应的端点。
+
 ## 浏览器输入和快照
 
 原生 CDP 适配器使用 CSS 像素比较 `semantic_v2` 的布局边界和视口。文档宽度和 CSS 内容宽度均可用时，以两者的比例换算坐标。快照选中节点数包含没有可操作引用的节点。

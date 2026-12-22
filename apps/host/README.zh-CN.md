@@ -284,7 +284,7 @@ Claude Code 登录使用原生 `claude auth login` 命令。仅明确选择订�
 
 Computer 媒体通道消费一次性 WebRTC 升级票据前核验当前设备授权和会话。打洞直连和仅用 TURN 的托管中继各自需要 Host 与观看端同意。TURN 还需要 Host 请求签名和有效账号权益。详见 [Viewer 串流](../../docs/zh-CN/architecture/viewer-streaming.md)。
 
-Host 在组合根中注册带版本的 Agent 与 Computer 扩展。在 macOS、Windows 与 Linux 上，内置的 Ramulus Computer 扩展（`id: "computer"`）连接到桌面端内嵌的 `ramulus-computer` 守护进程套接字（`RAMULUS_COMPUTER_SOCKET`），或按顺序解析 `RAMULUS_COMPUTER_BIN` / 仓库构建的 `native/computer` 二进制 / PATH 上的 `ramulus-computer`，并向已认证的本机操作者提供窗口查看器服务。详见 [Host 扩展](../../docs/zh-CN/architecture/host-extensions.md) 与 [Ramulus Computer 电脑控制体系](../../docs/zh-CN/architecture/computer-control.md)。
+Host 在组合根中注册带版本的 Agent 与 Computer 扩展。在 macOS、Windows 与 Linux 上，内置的 Ramulus Computer 扩展（`id: "computer"`）连接到桌面端内嵌的 `ramulus-computer` 守护进程套接字（`RAMULUS_COMPUTER_SOCKET`），或按顺序解析 `RAMULUS_COMPUTER_BIN` / 仓库构建的 `native/computer` 二进制 / PATH 上对应渠道的命令（Nightly 使用 `ramulus-computer-nightly`，Stable 和 Beta 使用 `ramulus-computer`），并向已认证的本机操作者提供窗口查看器服务。详见 [Host 扩展](../../docs/zh-CN/architecture/host-extensions.md) 与 [Ramulus Computer 电脑控制体系](../../docs/zh-CN/architecture/computer-control.md)。
 
 底层 Computer 输入仅接受当前持有该会话控制租约的操作方。人类控制者需传入显式接管后获得的租约 ID；经授权的 Agent 在未传租约 ID 时，Host 会按既定策略自动代为申请。
 

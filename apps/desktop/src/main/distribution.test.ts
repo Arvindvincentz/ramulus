@@ -35,6 +35,7 @@ describe("Desktop distribution identity", () => {
       distribution: "nightly",
       appId: "dev.ramulus.desktop.nightly",
       appName: "Ramulus Nightly",
+      bonjourService: "_ramulus-nightly._tcp",
       protocolScheme: "ramulus-nightly",
       cliCommand: "ramulus-nightly",
       homeName: ".ramulus-nightly",

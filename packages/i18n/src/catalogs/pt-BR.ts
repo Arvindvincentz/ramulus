@@ -8588,7 +8588,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "about.websiteTitle": "Site oficial",
   "about.websiteSub": "Visão geral do produto, downloads e Ramulus Cloud em ramulus.dev.",
   "about.webAppTitle": "Workbench web",
-  "about.webAppSub": "Acesso remoto sem instalação em qualquer navegador via ramulus.app.",
+  "about.webAppSub": "Acesso remoto sem instalação em qualquer navegador via {host}.",
   "about.sourceTitle": "Código-fonte e feedback",
   "about.sourceSub": "Código aberto Apache-2.0 no GitHub — navegue no código ou reporte um problema.",
   "about.githubOpen": "GitHub",
@@ -8938,12 +8938,12 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.inAppDesc":
     "Agentes no app, Worktrees e a automação de Computador funcionam automaticamente. Adicione ambos os comandos ao PATH global apenas para terminais externos ou Agentes independentes (sem editar a configuração do shell).",
   "sys.cli.banner.inAppDescRamulusOnly":
-    "Agentes no app e Worktrees funcionam automaticamente. Adicione o comando ramulus ao PATH global apenas para terminais externos ou Agentes independentes (sem editar a configuração do shell).",
+    "Agentes no app e Worktrees funcionam automaticamente. Adicione o comando {cli} ao PATH global apenas para terminais externos ou Agentes independentes (sem editar a configuração do shell).",
   "sys.cli.banner.pathReadyTitle": "Comandos globais de terminal prontos",
   "sys.cli.banner.pathReadyDesc":
-    "Execute ramulus e ramulus-computer diretamente de qualquer terminal do sistema ou Agente externo.",
+    "Execute {cli} e {computer} diretamente de qualquer terminal do sistema ou Agente externo.",
   "sys.cli.banner.pathReadyDescRamulusOnly":
-    "Execute ramulus diretamente de qualquer terminal do sistema ou Agente externo.",
+    "Execute {cli} diretamente de qualquer terminal do sistema ou Agente externo.",
   "sys.cli.banner.pathStepTitle": "Etapa 1 concluída — adicione a pasta ao PATH do seu shell",
   "sys.cli.banner.pathStepDesc":
     "Os atalhos estão em {dir}. O Ramulus não altera os arquivos do shell — adicione esta linha ao perfil do seu shell ou cole-a no terminal:",
@@ -8956,9 +8956,9 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.shadowedTitle": "Outro comando tem prioridade no PATH",
   "sys.cli.banner.shadowedDesc":
     "Os recursos no app não são afetados. Remova o executável mostrado abaixo ou coloque {dir} antes no seu PATH:",
-  "sys.cli.banner.syncComputerTitle": "ramulus está pronto — sincronize ramulus-computer com o PATH",
+  "sys.cli.banner.syncComputerTitle": "{cli} está pronto — sincronize {computer} com o PATH",
   "sys.cli.banner.syncComputerDesc":
-    "A automação de Computador no app funciona normalmente; sincronize para também vincular o driver nativo ramulus-computer em {dir}.",
+    "A automação de Computador no app funciona normalmente; sincronize para também vincular o driver nativo {computer} em {dir}.",
   "sys.cli.badge.builtinReady": "Integrado e pronto",
   "sys.cli.badge.autoLoaded": "Carregado automaticamente no app",
   "sys.cli.tag.optionalTerminal": "Opcional para terminal",
@@ -8970,14 +8970,14 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.action.install": "Instalar no PATH",
   "sys.cli.action.repair": "Reparar CLI",
   "sys.cli.action.replace": "Substituir arquivo",
-  "sys.cli.action.syncComputer": "Sincronizar ramulus-computer",
+  "sys.cli.action.syncComputer": "Sincronizar {computer}",
   "sys.cli.action.openComputer": "Configurações de Computador",
   "sys.cli.action.remove": "Remover",
   "sys.cli.action.installing": "Instalando…",
-  "sys.cli.action.copyDoctor": "Copiar ramulus doctor",
+  "sys.cli.action.copyDoctor": "Copiar {cli} doctor",
   "sys.cli.action.copied": "Copiado para a área de transferência",
-  "sys.cli.feedback.installedBoth": "ramulus e ramulus-computer instalados em {dir}",
-  "sys.cli.feedback.installedRamulus": "ramulus instalado em {dir}",
+  "sys.cli.feedback.installedBoth": "{cli} e {computer} instalados em {dir}",
+  "sys.cli.feedback.installedRamulus": "{cli} instalado em {dir}",
   "sys.cli.feedback.removed": "Atalhos de CLI gerenciados pelo Ramulus removidos de {dir}",
   "sys.cli.feedback.nothingRemoved": "Nenhum atalho de CLI gerenciado pelo Ramulus encontrado em {dir}",
   "sys.cli.replaceConfirmTitle": "Substituir o arquivo existente?",
@@ -8991,7 +8991,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.openSkills": "Explorar Skills",
   "sys.cli.syncExternal": "Sincronizar com Agentes externos",
   "about.cliTitle": "Linha de comando (CLI)",
-  "about.cliSub": "Instale ramulus e ramulus-computer no PATH e inspecione as Skills integradas.",
+  "about.cliSub": "Instale {cli} e {computer} no PATH e inspecione as Skills integradas.",
   "about.cliOpen": "Gerenciar CLI",
   "library.builtin.guideTitle": "Como funcionam as Skills integradas",
   "library.builtin.guideDesc":
@@ -11920,7 +11920,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "about.websiteCta": "Site oficial",
   "about.websiteBadge": "ramulus.dev",
   "about.quickstartOpen": "Guia rápido",
-  "about.webAppOpen": "Abrir Workbench web (ramulus.app)",
+  "about.webAppOpen": "Abrir Workbench web ({host})",
   "cloudAccount.signInShort": "Entrar",
   "cloudAccount.emailShort": "E-mail",
   "cloudAccount.localOnlyTag": "Modo local",

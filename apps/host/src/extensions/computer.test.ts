@@ -11,6 +11,7 @@ import {
   computerPermissionsGuidance,
   createComputerExtension,
   defaultBinaryCandidates,
+  resolveExecutableComputerBinary,
 } from "./computer.ts";
 
 const STATUS_OPEN = JSON.stringify({
@@ -167,6 +168,23 @@ esac
     expect(defaultBinaryCandidates("win32", {}, fakeHostUrl)[0]).toMatch(
       /Resources[/\\]bin[/\\]ramulus-computer\.exe$/,
     );
+  });
+
+  it("only uses the selected distribution's Computer command on PATH", async () => {
+    const env = { PATH: directory, RAMULUS_DISTRIBUTION: "nightly" };
+    expect(resolveExecutableComputerBinary(env, "darwin", [])).toBeNull();
+    const probe = extension({}, { env });
+    expect((await probe.probe(new AbortController().signal)).status).toBe("not-installed");
+    expect(await calls()).toEqual([]);
+
+    const nightly = join(directory, "ramulus-computer-nightly");
+    await writeFile(nightly, await readFile(binary), { mode: 0o700 });
+    expect(resolveExecutableComputerBinary(env, "darwin", [])).toBe(nightly);
+    expect((await probe.probe(new AbortController().signal)).status).toBe("ready");
+    for (const channel of ["stable", "beta"]) {
+      expect(resolveExecutableComputerBinary({ ...env, RAMULUS_DISTRIBUTION: channel }, "darwin", [])).toBe(binary);
+    }
+    expect(resolveExecutableComputerBinary({ ...env, RAMULUS_COMPUTER_BIN: binary }, "darwin", [])).toBe(binary);
   });
 
   it("honors RAMULUS_COMPUTER_BIN override precedence over PATH", async () => {

@@ -4,8 +4,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listenAtomicIpcServer, probeUnixSocketLiveness } from "@ramulus/host-service/ipc-endpoint";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmbeddedComputerController, resolveDesktopComputerBinary } from "./computer.ts";
+import { desktopRuntimeIdentity, resolveDesktopDistribution } from "./distribution.ts";
 
 describe.skipIf(process.platform === "win32")("Desktop embedded Ramulus Computer controller", () => {
   let dir: string;
@@ -37,15 +38,23 @@ esac
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
-  it("spawns the embedded daemon directly and exposes RAMULUS_COMPUTER_SOCKET to the local Host", async () => {
+  it.each([
+    ["1.2.3", "dev.ramulus.desktop"],
+    ["1.2.3-beta.1", "dev.ramulus.desktop"],
+    ["1.2.3-nightly.1", "dev.ramulus.desktop.nightly"],
+  ])("passes the %s bundle ID and exposes the socket", async (version, expectedId) => {
+    const distribution = resolveDesktopDistribution({ isPackaged: true, version });
     const controller = createEmbeddedComputerController({
       desktopData: dir,
+      hostBundleId: desktopRuntimeIdentity(distribution).appId,
       appPath: dir,
-      isPackaged: false,
+      isPackaged: true,
       env: {
+        RAMULUS_COMPUTER_HOST_BUNDLE_ID: "stale.bundle",
         PATH: process.env.PATH,
         RAMULUS_COMPUTER_BIN: binary,
         RAMULUS_TEST_DESKTOP_COMPUTER_LOG: log,
@@ -90,9 +99,9 @@ esac
     }
     expect(lines[0]).toContain("serve --embedded --socket");
     expect(lines[0]).toContain(`--media-socket ${controller.mediaSocketPath}`);
-    expect(lines[0]).toContain("--host-bundle-id dev.ramulus.desktop");
+    expect(lines[0]).toContain(`--host-bundle-id ${expectedId} `);
     expect(lines[0]).toContain("--no-permissions-gate");
-    expect(lines.some((line) => line === "ENV:1:dev.ramulus.desktop:1")).toBe(true);
+    expect(lines).toContain(`ENV:1:${expectedId}:1`);
     expect(lines.some((line) => line.startsWith(`stop --socket ${controller.socketPath} --pid `))).toBe(true);
     await rm(controller.socketPath, { force: true });
     await rm(controller.mediaSocketPath, { force: true });
@@ -101,6 +110,7 @@ esac
   it("stops stale socket owners before spawning and restarts the embedded daemon cleanly", async () => {
     const controller = createEmbeddedComputerController({
       desktopData: dir,
+      hostBundleId: desktopRuntimeIdentity("nightly").appId,
       appPath: dir,
       isPackaged: false,
       env: {
@@ -127,7 +137,8 @@ esac
     await controller.stop(2_000);
     expect(controller.isRunning()).toBe(false);
     lines = (await readFile(log, "utf8")).trim().split("\n").filter(Boolean);
-    expect(lines.filter((line) => line.startsWith("serve --embedded --socket")).length).toBe(2);
+    expect(lines.filter((line) => line.includes("--host-bundle-id dev.ramulus.desktop.nightly "))).toHaveLength(2);
+    expect(lines.filter((line) => line === "ENV:1:dev.ramulus.desktop.nightly:1")).toHaveLength(2);
     await rm(controller.socketPath, { force: true });
     await rm(controller.mediaSocketPath, { force: true });
   });
@@ -135,6 +146,7 @@ esac
   it("leaves Host env untouched when no native binary is installed", () => {
     const controller = createEmbeddedComputerController({
       desktopData: dir,
+      hostBundleId: desktopRuntimeIdentity("stable").appId,
       appPath: dir,
       isPackaged: false,
       binaryCandidates: [],
@@ -142,6 +154,25 @@ esac
     });
     expect(controller.binaryPath).toBeNull();
     expect(controller.hostEnv()).toEqual({});
+  });
+
+  it("keeps the bundled filename and uses only the Nightly shim for a development PATH fallback", async () => {
+    vi.stubEnv("HOME", dir);
+    const options = {
+      appPath: join(dir, "apps", "desktop"),
+      env: { PATH: dir, RAMULUS_DISTRIBUTION: "nightly" },
+      isPackaged: false,
+    };
+    expect(resolveDesktopComputerBinary(options)).toBeNull();
+    const shim = join(dir, "ramulus-computer-nightly");
+    await writeFile(shim, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    expect(resolveDesktopComputerBinary(options)).toBe(shim);
+    const packaged = { ...options, isPackaged: true, resourcesPath: join(dir, "resources") };
+    expect(resolveDesktopComputerBinary(packaged)).toBeNull();
+    await mkdir(join(packaged.resourcesPath, "bin"), { recursive: true });
+    const bundled = join(packaged.resourcesPath, "bin", "ramulus-computer");
+    await writeFile(bundled, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    expect(resolveDesktopComputerBinary(packaged)).toBe(bundled);
   });
 
   it("discovers staged resources/bin/ramulus-computer during unpackaged dev runs", async () => {
@@ -183,6 +214,7 @@ esac
 
     const controller = createEmbeddedComputerController({
       desktopData: dir,
+      hostBundleId: desktopRuntimeIdentity("stable").appId,
       appPath: dir,
       isPackaged: false,
       restartBaseDelayMs: 40,
@@ -220,6 +252,7 @@ esac
   it("refuses to unlink a live control socket before spawn", async () => {
     const controller = createEmbeddedComputerController({
       desktopData: dir,
+      hostBundleId: desktopRuntimeIdentity("stable").appId,
       appPath: dir,
       isPackaged: false,
       env: {

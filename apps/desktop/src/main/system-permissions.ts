@@ -31,6 +31,7 @@ import type {
   SystemPermissionsCodeSignature,
   SystemPermissionsSnapshot,
 } from "@ramulus/workbench-ui";
+import type { DesktopRuntimeIdentity } from "./distribution.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 
 const SYSTEM_PERMISSION_IDS: readonly SystemPermissionId[] = [
@@ -133,46 +134,14 @@ const TCCUTIL_TIMEOUT_MS = 5_000;
 const MDNS_ADDR = "224.0.0.251";
 const MDNS_PORT = 5353;
 
-// Standard DNS-SD PTR query packet for `_ramulus._tcp.local` (prompt trigger).
-const MDNS_PROMPT_PACKET = Buffer.from([
-  0x00,
-  0x00, // Transaction ID
-  0x00,
-  0x00, // Flags (standard query)
-  0x00,
-  0x01, // QDCOUNT = 1
-  0x00,
-  0x00, // ANCOUNT = 0
-  0x00,
-  0x00, // NSCOUNT = 0
-  0x00,
-  0x00, // ARCOUNT = 0
-  0x08,
-  0x5f,
-  0x72,
-  0x61,
-  0x6d,
-  0x75,
-  0x6c,
-  0x75,
-  0x73, // _ramulus
-  0x04,
-  0x5f,
-  0x74,
-  0x63,
-  0x70, // _tcp
-  0x05,
-  0x6c,
-  0x6f,
-  0x63,
-  0x61,
-  0x6c, // local
-  0x00, // root
-  0x00,
-  0x0c, // QTYPE = PTR
-  0x00,
-  0x01, // QCLASS = IN
-]);
+// Use the service declared in this distribution's NSBonjourServices.
+export function localNetworkPromptPacket(service: DesktopRuntimeIdentity["bonjourService"]): Buffer {
+  const labels = [...service.split("."), "local"];
+  const header = Buffer.alloc(12);
+  header.writeUInt16BE(1, 4); // QDCOUNT
+  const name = labels.flatMap((label) => [label.length, ...Buffer.from(label, "ascii")]);
+  return Buffer.concat([header, Buffer.from(name), Buffer.from([0, 0, 12, 0, 1])]); // Root, PTR, IN
+}
 
 // RFC 6762 unicast-response (QU bit = 0x8001) PTR query for `_services._dns-sd._udp.local`.
 // Responders on the local LAN answer directly to our ephemeral UDP socket, letting us
@@ -300,8 +269,7 @@ export interface SystemPermissionsDeps {
   isPackaged?: boolean | undefined;
   /** Current Desktop version string (used to detect post-update permission drift). */
   appVersion?: string | undefined;
-  /** macOS bundle identifier (e.g. `dev.ramulus.desktop`). */
-  bundleId?: string | undefined;
+  identity: DesktopRuntimeIdentity;
   /** Path to the running executable or `.app` bundle (used by default `inspectCodeSignature`). */
   execPath?: string | undefined;
   resolveAppBundle?: () => ResolvedMacAppBundle | null;
@@ -852,7 +820,7 @@ function collectLocalIpv4Addresses(): Set<string> {
  * Sends a single mDNS multicast query solely to trigger macOS's native Local Network prompt.
  * Does NOT claim LAN reachability.
  */
-function defaultTriggerLocalNetworkPrompt(): Promise<{
+function defaultTriggerLocalNetworkPrompt(service: DesktopRuntimeIdentity["bonjourService"]): Promise<{
   ok: boolean;
   latencyMs: number | null;
   message?: string | null;
@@ -892,7 +860,7 @@ function defaultTriggerLocalNetworkPrompt(): Promise<{
       } catch {
         // Ignore multicast TTL failures on restricted stacks.
       }
-      socket.send(MDNS_PROMPT_PACKET, MDNS_PORT, MDNS_ADDR, (err) => {
+      socket.send(localNetworkPromptPacket(service), MDNS_PORT, MDNS_ADDR, (err) => {
         if (err) {
           const code = (err as NodeJS.ErrnoException).code;
           finish({
@@ -1130,11 +1098,12 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
   const triggerAutomation = deps.triggerAutomationPrompt ?? defaultTriggerAutomationPrompt;
   const probeMdns = deps.probeMdns ?? defaultProbeMdns;
   const triggerLanPrompt =
-    deps.triggerLocalNetworkPrompt ?? (deps.probeMdns ? deps.probeMdns : defaultTriggerLocalNetworkPrompt);
+    deps.triggerLocalNetworkPrompt ??
+    deps.probeMdns ??
+    (() => defaultTriggerLocalNetworkPrompt(deps.identity.bonjourService));
   const probeLanTcp = deps.probeLanTcp ?? defaultProbeLanTcp;
   const resetTcc = deps.resetTccService ?? defaultResetTccService;
   const currentAppVersion = deps.appVersion?.trim() || null;
-  const configuredBundleId = deps.bundleId?.trim() || null;
 
   const resolveBundle =
     deps.resolveAppBundle ??
@@ -1200,10 +1169,10 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
   }
 
   function resolveOwnBundleId(sig: RawAppCodeSignature | null): string | null {
-    if (deps.isPackaged === false) return null;
-    if (sig?.kind === "dev_runtime") return null;
-    const candidate = sig?.identifier ?? configuredBundleId;
-    return isValidBundleId(candidate) ? candidate : null;
+    if (!deps.isPackaged || sig?.kind === "dev_runtime") return null;
+    const { appId } = deps.identity;
+    if (sig?.identifier && sig.identifier !== appId) return null;
+    return isValidBundleId(appId) ? appId : null;
   }
 
   async function readLiveTccSafe(): Promise<LiveTccProbeResult | null> {
@@ -1589,7 +1558,7 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
           return { id, action: "request", triggered: false, status: "unsupported", message: null };
         }
         const locale = normalizeDesktopLocale(deps.getLocale?.());
-        const title = "Ramulus";
+        const title = deps.identity.appName;
         const body = DESKTOP_MISC_COPY[locale].testNotificationBody;
         const shown = Boolean(deps.notification?.showTest(title, body));
         return { id, action: "request", triggered: shown, status: "managed_by_os", message: null };

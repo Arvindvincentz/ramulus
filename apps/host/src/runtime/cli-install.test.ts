@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -492,6 +493,11 @@ describe("CLI PATH installation service", () => {
           expect(installed.status.computer.command).toBe(commandFor(channel));
           expect(installed.status.computer.targetPath).toBe(targets[channel]);
           expect(readlinkSync(targets[channel])).toBe(sources[channel]);
+          const viaShim = inspectCliInstallStatus({
+            ...options[channel],
+            env: { ...options[channel].env, RAMULUS_COMPUTER_BIN: targets[channel] },
+          });
+          expect(viaShim.computer.sourcePath).toBe(realpathSync(sources[channel]));
         }
 
         for (const channel of ["stable", "nightly"] as const) {
@@ -634,6 +640,12 @@ describe("CLI PATH installation service", () => {
 
     const computerTarget = join(installDir, "ramulus-computer");
     symlinkSync(nightlyComputer, computerTarget);
+    const foreignSource = inspectCliInstallStatus({
+      ...stableOptions,
+      env: { ...stableOptions.env, RAMULUS_COMPUTER_BIN: computerTarget },
+    });
+    expect(foreignSource.computer.sourcePath).toBe(stableComputer);
+    expect(foreignSource.computer.status).toBe("conflict");
     const legacyStatus = inspectCliInstallStatus(stableOptions);
     expect(legacyStatus.computer.status).toBe("conflict");
     expect(legacyStatus.computer.managedByRamulus).toBe(false);

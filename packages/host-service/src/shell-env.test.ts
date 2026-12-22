@@ -166,6 +166,13 @@ describe("resolveUserShellEnv", () => {
     );
     expect(probes).toBe(1);
     expect(second.PATH).toContain("/opt/homebrew/bin");
+
+    const nightly = await resolveUserShellEnv(
+      { HOME: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin", RAMULUS_RELEASE_VERSION: "1.2.3-nightly.4" },
+      { platform: "darwin", useCache: true, probe: async () => ({ PATH: "/nightly/bin" }) },
+    );
+    expect(nightly.PATH).toContain("/nightly/bin");
+    expect(existsSync(join(home, ".ramulus-nightly", "cache", "shell-env.json"))).toBe(true);
   });
 
   it("strips or repairs deleted TMPDIR/TMP/TEMP directories in sanitizeTempDirEnv and resolveUserShellEnv", async () => {

@@ -68,6 +68,18 @@ describe("CLI discovery and compatible output", () => {
     expect(Array.isArray(JSON.parse(expanded.stdout).data)).toBe(true);
   });
 
+  it.each([
+    [{}, 4317],
+    [{ RAMULUS_DISTRIBUTION: "beta" }, 4317],
+    [{ RAMULUS_RELEASE_VERSION: "1.2.3-nightly.4" }, 24784],
+    [{ RAMULUS_DISTRIBUTION: "nightly", RAMULUS_HOST_PORT: "12345" }, 12345],
+    [{ RAMULUS_HOST_PORT: "12345", RAMULUS_HOST_URL: "http://127.0.0.1:23456" }, 23456],
+  ] as const)("reports the environment's Host in offline context for %o", async (env, port) => {
+    const result = await runCli(["context", "--offline", "--json"], env);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).data.hostUrl).toBe(`http://127.0.0.1:${port}`);
+  });
+
   it("uses the selected distribution in short and expanded help, follow-ups and completion", async () => {
     const env = { RAMULUS_DISTRIBUTION: "nightly", RAMULUS_RELEASE_VERSION: "1.2.3-nightly.4" };
     for (const path of [[], ["agent"], ["agent", "delegate"]]) {

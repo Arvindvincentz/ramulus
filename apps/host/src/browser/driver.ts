@@ -23,6 +23,7 @@ import {
   type BrowserWaitInput,
   probeImageDimensionsFromBytes,
 } from "@ramulus/core";
+import { resolveRamulusHome } from "@ramulus/host-service/paths";
 import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { buildBrowserActScript, buildBrowserSnapshotScript, buildBrowserWaitCheckScript } from "./snapshot-script.ts";
 
@@ -210,7 +211,7 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
     if (explicitHome) {
       dirs.push(join(explicitHome, "desktop", DESKTOP_BROWSER_BRIDGE_FILE));
     } else if (!options.desktopDataDir && !options.dataDir) {
-      dirs.push(join(homedir(), ".ramulus", "desktop", DESKTOP_BROWSER_BRIDGE_FILE));
+      dirs.push(join(resolveRamulusHome(this.env), "desktop", DESKTOP_BROWSER_BRIDGE_FILE));
     }
     this.markerPaths = [...new Set(dirs)];
   }

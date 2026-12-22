@@ -16,9 +16,9 @@ Ramulus Desktop runs on Electron.
 
 The embedded browser uses [Electron WebAuthn](https://www.electronjs.org/docs/latest/api/app/#appconfigurewebauthnoptions-macos). When Electron requests an account or authenticator choice, the main process shows a native dialog for the focused browser tab and checks its frame again before returning the choice. Cancel is the default. Credential IDs stay out of the Workbench.
 
-On macOS, development runs and ordinary local builds leave platform authenticators disabled. For a provisioned build, embed the matching profile at `Contents/embedded.provisionprofile` and sign the main app with `com.apple.application-identifier` set to `<TEAM_ID>.dev.ramulus.desktop`. The main process reads the signed entitlements before opening the first window.
+On macOS, development runs and ordinary local builds leave platform authenticators disabled. For a provisioned build, embed the matching profile at `Contents/embedded.provisionprofile` and sign the main app with `com.apple.application-identifier` set to `<TEAM_ID>.<APP_ID>`. Use `dev.ramulus.desktop` for Stable and Beta or `dev.ramulus.desktop.nightly` for Nightly. The main process reads the signed entitlements before opening the first window.
 
-- For device-bound Touch ID, authorize `<TEAM_ID>.dev.ramulus.desktop.webauthn` in `keychain-access-groups`. Each Electron partition has its own credentials.
+- For device-bound Touch ID, authorize `<TEAM_ID>.<APP_ID>.webauthn` in `keychain-access-groups`. Each Electron partition has its own credentials.
 - For system passkeys, provision `webcredentials:<domain>` in Associated Domains and list the app ID in that site's Apple App Site Association file. This covers associated relying parties only. Access as a browser for other sites requires separate [Apple authorization](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential). System credential providers can share passkeys across partitions.
 
 On secure pages on macOS, an isolated listener can recognize a trusted click on a labeled passkey control. Only the guest ID reaches the Workbench. The listener leaves the site's credential calls and form values alone. Use **Browser menu → Passkey sign-in** for unrecognized controls or embedded frames. [Sign-in options](../../docs/en/architecture/browser.md#passkey-sign-in)
@@ -142,6 +142,8 @@ Build with `pnpm --filter @ramulus/desktop package:local`, then run `pnpm --filt
 If you need a local signing certificate, run `pnpm --filter @ramulus/desktop setup:mac-cert` once. Packaging honors `APPLE_SIGNING_IDENTITY` or `CSC_NAME` first and supports an explicit `APPLE_TEAM_ID`. Otherwise a rebuild keeps the previous output's exact trusted `Ramulus Local` certificate when available. For a new output it prefers the installed app's matching Developer ID Application certificate with Hardened Runtime, then `Ramulus Local`, then ad hoc. Ad hoc signatures can change with every build.
 
 macOS decides whether an existing grant applies to the app’s [signing identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/). Keep one identity when switching between the installed app and previews. If Live reports missing permissions, grant them to the intended app in System Settings → Privacy & Security, then return to Live for an automatic recheck. The launcher never resets permissions.
+
+Computer checks the configured bundle ID against its parent app. A mismatch in `health_report` indicates a launch configuration error. It does not establish which app holds a macOS permission. Check the running app's own permissions before making changes. The development runner uses `com.github.Electron` on macOS.
 
 The `systemPermissions` bridge uses short-lived probes for Accessibility, Screen Recording and Full Disk Access. It tracks signing and version changes, checks for mDNS replies from LAN peers and offers an explicit reset for supported permissions on the packaged app.
 

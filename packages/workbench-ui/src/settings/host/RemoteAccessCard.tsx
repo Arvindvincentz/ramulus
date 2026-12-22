@@ -12,6 +12,7 @@ import type {
 import { formatCountdown as formatLocalizedCountdown, type Locale } from "@ramulus/i18n/runtime";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatRelayRuntimeError, formatUserError } from "../../errors.ts";
+import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
@@ -554,6 +555,8 @@ export function WebLanQrPairCard() {
   const [copiedField, setCopiedField] = useState<"link" | "code" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [showCliFallback, setShowCliFallback] = useState(false);
+  const hostVersion = useHostTree((state) => state.host?.version);
+  const nightlyHost = hostVersion ? hostVersion.includes("-nightly.") : api.platform.distribution === "nightly";
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -600,6 +603,7 @@ export function WebLanQrPairCard() {
     try {
       const next = await client.createPairCode();
       if (!mountedRef.current) return;
+      setShowCliFallback(false);
       setPairCode(next);
       setNow(Date.now());
       triggerHaptic(api.platform, api.ui, "success");
@@ -839,7 +843,7 @@ export function WebLanQrPairCard() {
         {showCliFallback ? (
           <div className="remote-cli-fallback">
             <span className="set-sub">{t("pair.qr.cliHint")}</span>
-            <CommandLine command="ramulus host pair" />
+            <CommandLine command={`${nightlyHost ? "ramulus-nightly" : "ramulus"} host pair`} />
           </div>
         ) : null}
       </div>

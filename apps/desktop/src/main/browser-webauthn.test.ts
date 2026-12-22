@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { createContext, runInContext } from "node:vm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { attachWebAuthnPicker, watchPasskeyClick, webAuthnOptions } from "./browser-webauthn.ts";
+import { desktopRuntimeIdentity } from "./distribution.ts";
 
 const mocks = vi.hoisted(() => ({ fromFrame: vi.fn(), showMessageBox: vi.fn() }));
 vi.mock("electron", () => ({
@@ -10,34 +11,60 @@ vi.mock("electron", () => ({
 }));
 
 describe("macOS WebAuthn signing", () => {
+  const stable = desktopRuntimeIdentity("stable").appId;
+  const nightly = desktopRuntimeIdentity("nightly").appId;
   const id = "A123456789.dev.ramulus.desktop";
   const app = { "com.apple.application-identifier": id };
   it("does not claim a platform authenticator for missing, foreign or unrelated entitlements", () => {
-    expect(webAuthnOptions({})).toEqual({});
+    expect(webAuthnOptions({}, stable)).toEqual({});
     expect(
-      webAuthnOptions({
-        ...app,
-        "com.apple.developer.associated-domains": ["applinks:example.test"],
-        "keychain-access-groups": ["other"],
-      }),
+      webAuthnOptions(
+        {
+          ...app,
+          "com.apple.developer.associated-domains": ["applinks:example.test"],
+          "keychain-access-groups": ["other"],
+        },
+        stable,
+      ),
     ).toEqual({});
     expect(
-      webAuthnOptions({
-        "com.apple.application-identifier": "A123456789.example",
-        "com.apple.developer.web-browser.public-key-credential": true,
-      }),
+      webAuthnOptions(
+        {
+          "com.apple.application-identifier": "A123456789.example",
+          "com.apple.developer.web-browser.public-key-credential": true,
+        },
+        stable,
+      ),
     ).toEqual({});
+  });
+  it("matches the signed app and Touch ID group to the running distribution", () => {
+    const nightlyId = `${id}.nightly`;
+    const entitlements = {
+      "com.apple.application-identifier": nightlyId,
+      "com.apple.developer.web-browser.public-key-credential": true,
+      "keychain-access-groups": [`${id}.webauthn`],
+    };
+    expect(webAuthnOptions(entitlements, nightly)).toEqual({ platformPasskeys: true });
+    expect(webAuthnOptions(entitlements, stable)).toEqual({});
+    expect(webAuthnOptions({ ...entitlements, ...app }, nightly)).toEqual({});
+    expect(webAuthnOptions({ ...entitlements, "keychain-access-groups": [`${nightlyId}.webauthn`] }, nightly)).toEqual({
+      platformPasskeys: true,
+      touchID: { keychainAccessGroup: `${nightlyId}.webauthn` },
+    });
   });
   it("enables only the provisioned platform and device-bound mechanisms", () => {
     expect(
-      webAuthnOptions({ ...app, "com.apple.developer.associated-domains": ["webcredentials:example.test"] }),
+      webAuthnOptions({ ...app, "com.apple.developer.associated-domains": ["webcredentials:example.test"] }, stable),
     ).toEqual({ platformPasskeys: true });
     expect(
-      webAuthnOptions({
-        ...app,
-        "com.apple.developer.web-browser.public-key-credential": true,
-        "keychain-access-groups": [`${id}.webauthn`],
-      }),
+      webAuthnOptions(
+        {
+          ...app,
+          "com.apple.developer.web-browser.public-key-credential": true,
+          "keychain-access-groups": [`${id}.webauthn`],
+        },
+        stable,
+      ),
     ).toEqual({ platformPasskeys: true, touchID: { keychainAccessGroup: `${id}.webauthn` } });
   });
 });

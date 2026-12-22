@@ -11,6 +11,7 @@ import {
   parseSessionIdentifier,
   splitHostScope,
 } from "@ramulus/core";
+import { ramulusHostPort, resolveRamulusDistribution } from "@ramulus/host-service/paths";
 import { flagBool, flagStr } from "../framework/args.ts";
 import { CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
 import { outputMode } from "../framework/output.ts";
@@ -141,7 +142,9 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
         const offline = {
           offline: true,
           agentMode: Boolean(env.RAMULUS_AGENT_TOKEN?.trim()),
-          hostUrl: env.RAMULUS_HOST_URL ?? "http://127.0.0.1:4317",
+          hostUrl:
+            env.RAMULUS_HOST_URL?.trim() ||
+            `http://127.0.0.1:${env.RAMULUS_HOST_PORT?.trim() || ramulusHostPort(resolveRamulusDistribution(env))}`,
           agentId: env.RAMULUS_AGENT_ID ?? null,
           workspaceId: env.RAMULUS_WORKSPACE_ID ?? null,
           projectId: env.RAMULUS_PROJECT_ID ?? null,

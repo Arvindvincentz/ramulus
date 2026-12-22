@@ -6,6 +6,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionReadiness } from "@ramulus/core";
 import { type ComputerEndpointInfo, type ComputerExtension, EXTENSION_CONTRACT_VERSION } from "@ramulus/extensions";
+import { ramulusComputerCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
 import { z } from "zod";
 import { defaultMediaSocketPath, type PersistentIpcClient } from "../computer/ipc-client.ts";
 import { stripHostInternalChildEnv } from "../util/child-env.ts";
@@ -89,6 +90,8 @@ function pickNewestExecutable(candidates: readonly string[]): string | null {
   return bestPath;
 }
 
+// Only bundled and workspace binaries can be installation sources. A global shim
+// is a fallback for execution and must never be installed as a link to itself.
 export function defaultBinaryCandidates(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
@@ -105,8 +108,12 @@ export function defaultBinaryCandidates(
     join(repoRoot, "native", "computer", "target", "release", exe),
     join(repoRoot, "native", "computer", "target", "debug", exe),
     join(repoRoot, "apps", "desktop", "resources", "bin", exe),
-    join(homedir(), ".local", "bin", exe),
   ];
+}
+
+function installedComputerExecutable(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  const command = ramulusComputerCliName(resolveRamulusDistribution(env));
+  return platform === "win32" ? `${command}.exe` : command;
 }
 
 export function resolveExecutableComputerBinary(
@@ -116,34 +123,24 @@ export function resolveExecutableComputerBinary(
 ): string | null {
   const explicit = env.RAMULUS_COMPUTER_BIN?.trim();
   if (explicit) return isExecutable(explicit) ? explicit : null;
+  const installed = installedComputerExecutable(env, platform);
   if (candidates !== undefined) {
     for (const candidate of candidates) {
       if (isExecutable(candidate)) return candidate;
     }
   } else {
-    const exe = platform === "win32" ? "ramulus-computer.exe" : "ramulus-computer";
-    const here = dirname(fileURLToPath(import.meta.url));
-    const bundledSibling = resolve(here, "..", "bin", exe);
-    if (isExecutable(bundledSibling)) return bundledSibling;
-    const repoRoot = resolve(here, "../../../..");
-    const cargoTargetDir = env.CARGO_TARGET_DIR?.trim();
-    const workspaceBuilds = [
-      ...(cargoTargetDir ? [join(cargoTargetDir, "release", exe), join(cargoTargetDir, "debug", exe)] : []),
-      join(repoRoot, "native", "computer", "target", "release", exe),
-      join(repoRoot, "native", "computer", "target", "debug", exe),
-      join(repoRoot, "apps", "desktop", "resources", "bin", exe),
-    ];
+    const [bundledSibling, ...workspaceBuilds] = defaultBinaryCandidates(platform, env);
+    if (bundledSibling && isExecutable(bundledSibling)) return bundledSibling;
     const newestLocal = pickNewestExecutable(workspaceBuilds);
     if (newestLocal) return newestLocal;
-    const localBin = join(homedir(), ".local", "bin", exe);
+    const localBin = join(homedir(), ".local", "bin", installed);
     if (isExecutable(localBin)) return localBin;
   }
-  const exe = platform === "win32" ? "ramulus-computer.exe" : "ramulus-computer";
   const pathValue = env.PATH ?? env.Path ?? "";
   for (const dir of pathValue.split(delimiter)) {
     const trimmed = dir.trim();
     if (!trimmed) continue;
-    const candidate = join(trimmed, exe);
+    const candidate = join(trimmed, installed);
     if (isExecutable(candidate)) return candidate;
   }
   return null;
@@ -158,7 +155,7 @@ function resolveComputerBinary(
   if (explicit) return explicit;
   const resolved = resolveExecutableComputerBinary(env, platform, candidates);
   if (resolved) return resolved;
-  return platform === "win32" ? "ramulus-computer.exe" : "ramulus-computer";
+  return installedComputerExecutable(env, platform);
 }
 
 function runCli(

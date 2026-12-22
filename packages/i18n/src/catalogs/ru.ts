@@ -8414,7 +8414,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "about.websiteTitle": "Официальный сайт",
   "about.websiteSub": "Обзор продукта, загрузки и Ramulus Cloud на ramulus.dev.",
   "about.webAppTitle": "Веб-версия Workbench",
-  "about.webAppSub": "Удалённый доступ без установки из любого браузера на ramulus.app.",
+  "about.webAppSub": "Удалённый доступ без установки из любого браузера на {host}.",
   "about.sourceTitle": "Исходный код и обратная связь",
   "about.sourceSub": "Открытый исходный код Apache-2.0 на GitHub — код и баг-репорты.",
   "about.githubOpen": "GitHub",
@@ -8760,12 +8760,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.inAppDesc":
     "Встроенные Агенты, Worktree и управление Компьютером работают автоматически. Добавляйте обе команды в глобальный PATH только для внешних терминалов или отдельных Агентов (без правки конфигурации оболочки).",
   "sys.cli.banner.inAppDescRamulusOnly":
-    "Встроенные Агенты и Worktree работают автоматически. Добавляйте ramulus в глобальный PATH только для внешних терминалов или отдельных Агентов (без правки конфигурации оболочки).",
+    "Встроенные Агенты и Worktree работают автоматически. Добавляйте {cli} в глобальный PATH только для внешних терминалов или отдельных Агентов (без правки конфигурации оболочки).",
   "sys.cli.banner.pathReadyTitle": "Глобальные команды терминала готовы",
   "sys.cli.banner.pathReadyDesc":
-    "Запускайте ramulus и ramulus-computer напрямую из любого системного терминала или внешнего Агента.",
+    "Запускайте {cli} и {computer} напрямую из любого системного терминала или внешнего Агента.",
   "sys.cli.banner.pathReadyDescRamulusOnly":
-    "Запускайте ramulus напрямую из любого системного терминала или внешнего Агента.",
+    "Запускайте {cli} напрямую из любого системного терминала или внешнего Агента.",
   "sys.cli.banner.pathStepTitle": "Шаг 1 выполнен — добавьте папку в PATH вашей оболочки",
   "sys.cli.banner.pathStepDesc":
     "Адаптеры находятся в {dir}. Ramulus не изменяет файлы оболочки — добавьте эту строку в профиль оболочки или вставьте в терминал:",
@@ -8778,9 +8778,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.shadowedTitle": "Другая команда имеет приоритет в PATH",
   "sys.cli.banner.shadowedDesc":
     "Встроенные функции не затронуты. Удалите перекрывающий файл ниже или поставьте {dir} раньше в PATH:",
-  "sys.cli.banner.syncComputerTitle": "ramulus готов — добавьте ramulus-computer в PATH",
+  "sys.cli.banner.syncComputerTitle": "{cli} готов — добавьте {computer} в PATH",
   "sys.cli.banner.syncComputerDesc":
-    "Управление Компьютером внутри приложения работает как обычно; синхронизируйте, чтобы также добавить ссылку на нативный драйвер ramulus-computer в {dir}.",
+    "Управление Компьютером внутри приложения работает как обычно; синхронизируйте, чтобы также добавить ссылку на нативный драйвер {computer} в {dir}.",
   "sys.cli.badge.builtinReady": "Встроено и готово",
   "sys.cli.badge.autoLoaded": "Автозагрузка в приложении",
   "sys.cli.tag.optionalTerminal": "Необязательно для терминала",
@@ -8792,14 +8792,14 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.action.install": "Установить в PATH",
   "sys.cli.action.repair": "Исправить CLI",
   "sys.cli.action.replace": "Заменить файл",
-  "sys.cli.action.syncComputer": "Синхронизировать ramulus-computer",
+  "sys.cli.action.syncComputer": "Синхронизировать {computer}",
   "sys.cli.action.openComputer": "Настройки Компьютера",
   "sys.cli.action.remove": "Удалить",
   "sys.cli.action.installing": "Установка…",
-  "sys.cli.action.copyDoctor": "Копировать ramulus doctor",
+  "sys.cli.action.copyDoctor": "Копировать {cli} doctor",
   "sys.cli.action.copied": "Скопировано в буфер обмена",
-  "sys.cli.feedback.installedBoth": "Команды ramulus и ramulus-computer установлены в {dir}",
-  "sys.cli.feedback.installedRamulus": "Команда ramulus установлена в {dir}",
+  "sys.cli.feedback.installedBoth": "Команды {cli} и {computer} установлены в {dir}",
+  "sys.cli.feedback.installedRamulus": "Команда {cli} установлена в {dir}",
   "sys.cli.feedback.removed": "Управляемые Ramulus адаптеры CLI удалены из {dir}",
   "sys.cli.feedback.nothingRemoved": "Управляемые Ramulus адаптеры CLI не найдены в {dir}",
   "sys.cli.replaceConfirmTitle": "Заменить существующий файл?",
@@ -8813,7 +8813,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.openSkills": "Обзор Skill",
   "sys.cli.syncExternal": "Синхронизировать с внешними Агентами",
   "about.cliTitle": "Командная строка (CLI)",
-  "about.cliSub": "Установите ramulus и ramulus-computer в PATH и просмотрите встроенные Skill.",
+  "about.cliSub": "Установите {cli} и {computer} в PATH и просмотрите встроенные Skill.",
   "about.cliOpen": "Управление CLI",
   "library.builtin.guideTitle": "Как работают встроенные Skill",
   "library.builtin.guideDesc":
@@ -11769,7 +11769,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "about.websiteCta": "Официальный сайт",
   "about.websiteBadge": "ramulus.dev",
   "about.quickstartOpen": "Быстрый старт",
-  "about.webAppOpen": "Открыть веб-Workbench (ramulus.app)",
+  "about.webAppOpen": "Открыть веб-Workbench ({host})",
   "cloudAccount.signInShort": "Войти",
   "cloudAccount.emailShort": "Почта",
   "cloudAccount.localOnlyTag": "Локальный режим",

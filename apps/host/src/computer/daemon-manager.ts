@@ -411,7 +411,8 @@ export function createHostComputerDaemonManager(
       "--no-permissions-gate",
     ];
     const spawnEnv: NodeJS.ProcessEnv = {
-      ...stripHostInternalChildEnv(env),
+      // The standalone Host is the parent. A Desktop bundle ID from the launcher is stale.
+      ...stripHostInternalChildEnv(env, ["RAMULUS_COMPUTER_HOST_BUNDLE_ID"]),
       RAMULUS_COMPUTER_EMBEDDED: "1",
       RAMULUS_COMPUTER_PARENT_LIVENESS_STDIN: "1",
     };

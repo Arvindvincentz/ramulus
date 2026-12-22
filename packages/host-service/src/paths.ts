@@ -41,6 +41,13 @@ export function ramulusCliName(distribution: RamulusDistribution): "ramulus" | "
   return distribution === "nightly" ? "ramulus-nightly" : "ramulus";
 }
 
+/** Global command only. Both distributions bundle the native binary as ramulus-computer. */
+export function ramulusComputerCliName(
+  distribution: RamulusDistribution,
+): "ramulus-computer" | "ramulus-computer-nightly" {
+  return distribution === "nightly" ? "ramulus-computer-nightly" : "ramulus-computer";
+}
+
 export function ramulusHostPort(distribution: RamulusDistribution): number {
   return distribution === "nightly" ? NIGHTLY_HOST_PORT : DEFAULT_HOST_PORT;
 }

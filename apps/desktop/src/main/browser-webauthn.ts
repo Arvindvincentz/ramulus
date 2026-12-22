@@ -10,9 +10,12 @@ const run = promisify(execFile);
 
 // Electron's platformPasskeys switch alone makes availability probes return true even
 // when macOS would reject every request. Only advertise services in the app signature.
-export function webAuthnOptions(entitlements: Record<string, unknown>): Electron.ConfigureWebAuthnOptions {
+export function webAuthnOptions(
+  entitlements: Record<string, unknown>,
+  appId: string,
+): Electron.ConfigureWebAuthnOptions {
   const id = entitlements["com.apple.application-identifier"];
-  if (typeof id !== "string" || !/^[A-Z0-9]+\.dev\.ramulus\.desktop$/.test(id)) return {};
+  if (typeof id !== "string" || !/^[A-Z0-9]+\./.test(id) || id.slice(id.indexOf(".") + 1) !== appId) return {};
   const domains = entitlements["com.apple.developer.associated-domains"];
   const groups = entitlements["keychain-access-groups"];
   const options: Electron.ConfigureWebAuthnOptions = {};
@@ -29,7 +32,7 @@ export function webAuthnOptions(entitlements: Record<string, unknown>): Electron
   return options;
 }
 
-export async function configureBrowserWebAuthn(app: Electron.App) {
+export async function configureBrowserWebAuthn(app: Electron.App, appId: string) {
   if (
     process.platform !== "darwin" ||
     !app.isPackaged ||
@@ -43,7 +46,7 @@ export async function configureBrowserWebAuthn(app: Electron.App) {
     });
     const convert = run("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], { timeout: 2000 });
     convert.child.stdin?.on("error", () => {}).end(stdout);
-    const options = webAuthnOptions(JSON.parse((await convert).stdout));
+    const options = webAuthnOptions(JSON.parse((await convert).stdout), appId);
     if (options.platformPasskeys || options.touchID) app.configureWebAuthn(options);
   } catch {
     // Do not log entitlements, account details or raw system errors.

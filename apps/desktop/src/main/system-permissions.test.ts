@@ -2,9 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { desktopRuntimeIdentity } from "./distribution.ts";
 import {
   createComputerBinaryTccProbe,
   createSystemPermissionsController,
+  localNetworkPromptPacket,
   MACOS_DRAG_SUPPORTED_PERMISSIONS,
   MACOS_SYSTEM_PRIVACY_URLS,
   parseCodesignInfo,
@@ -26,6 +28,48 @@ afterEach(() => {
     const dir = tempDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("Desktop permission identity", () => {
+  it.each([
+    ["stable", "_ramulus"],
+    ["beta", "_ramulus"],
+    ["nightly", "_ramulus-nightly"],
+  ] as const)("uses the %s Bonjour service in the local network prompt", (channel, label) => {
+    const packet = localNetworkPromptPacket(desktopRuntimeIdentity(channel).bonjourService);
+    expect(packet.subarray(12)).toEqual(
+      Buffer.concat([
+        Buffer.from([label.length]),
+        Buffer.from(`${label}\x04_tcp\x05local\x00\x00\x0c\x00\x01`, "ascii"),
+      ]),
+    );
+  });
+
+  it("targets Nightly for test notifications and refuses a reset if the signed app ID disagrees", async () => {
+    const resetTccService = vi.fn(async () => ({ ok: true }));
+    const showTest = vi.fn(() => true);
+    const options = {
+      identity: desktopRuntimeIdentity("nightly"),
+      desktopData: makeTempDir(),
+      platform: "darwin" as const,
+      isPackaged: true,
+      resetTccService,
+      shell: { openExternal: vi.fn() },
+      notification: { isSupported: () => true, showTest },
+    };
+    const nightly = createSystemPermissionsController({ ...options, inspectCodeSignature: async () => null });
+    await nightly.request("notifications");
+    expect(showTest).toHaveBeenCalledWith("Ramulus Nightly", expect.any(String));
+    await nightly.resetPermission("accessibility");
+    expect(resetTccService).toHaveBeenCalledExactlyOnceWith("Accessibility", "dev.ramulus.desktop.nightly");
+
+    const mismatch = createSystemPermissionsController({
+      ...options,
+      inspectCodeSignature: async () => parseCodesignInfo("Identifier=dev.ramulus.desktop\nSignature=adhoc\n", ""),
+    });
+    expect((await mismatch.resetPermission("screen_recording")).ok).toBe(false);
+    expect(resetTccService).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("parseLocalNetworkTarget", () => {
@@ -115,6 +159,7 @@ describe("createSystemPermissionsController", () => {
     >(async (_host, _port) => ({ ok: true, latencyMs: 12, message: null }));
 
     const ctrl = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       canRelaunch: true,
@@ -222,6 +267,7 @@ describe("createSystemPermissionsController", () => {
     // Re-instantiate controller on same desktopData -> persisted test survives
     fdaStatus = "granted";
     const reloaded = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       shell: { openExternal },
@@ -236,6 +282,7 @@ describe("createSystemPermissionsController", () => {
     const desktopData = makeTempDir();
     const openExternal = vi.fn(async () => {});
     const winCtrl = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "win32",
       shell: { openExternal },
@@ -264,10 +311,10 @@ describe("createSystemPermissionsController", () => {
     const isTrustedAccessibilityClient = vi.fn(() => false);
 
     const ctrl = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       isPackaged: true,
-      bundleId: "dev.ramulus.desktop",
       canRelaunch: true,
       systemPreferences: { getMediaAccessStatus, isTrustedAccessibilityClient },
       shell: { openExternal: vi.fn(async () => {}) },
@@ -325,6 +372,7 @@ describe("createSystemPermissionsController", () => {
     const desktopData = makeTempDir();
     let autoOutcome: { ok: boolean; message?: string | null } = { ok: true, message: "system_events_ok" };
     const ctrl = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       systemPreferences: {
@@ -364,11 +412,11 @@ describe("createSystemPermissionsController", () => {
 
     // Launch 1: v0.1.0 signed with "Ramulus Local", accessibility + screen_recording granted, LAN test saved.
     const launch1 = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       isPackaged: true,
       appVersion: "0.1.0",
-      bundleId: "dev.ramulus.desktop",
       now: () => 1_700_000_000_000,
       systemPreferences: { getMediaAccessStatus: () => "granted", isTrustedAccessibilityClient: () => true },
       shell: { openExternal: vi.fn(async () => {}) },
@@ -388,11 +436,11 @@ describe("createSystemPermissionsController", () => {
 
     // Launch 2: updated to v0.1.1 Developer ID, TCC rejected old csreq -> accessibility + screen_recording lost.
     const launch2 = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData,
       platform: "darwin",
       isPackaged: true,
       appVersion: "0.1.1",
-      bundleId: "dev.ramulus.desktop",
       now: () => 1_700_000_100_000,
       systemPreferences: { getMediaAccessStatus: () => "granted", isTrustedAccessibilityClient: () => false },
       shell: { openExternal: vi.fn(async () => {}) },
@@ -503,6 +551,7 @@ describe("createSystemPermissionsController", () => {
 
     const showItemInFolder = vi.fn();
     const ctrl = createSystemPermissionsController({
+      identity: desktopRuntimeIdentity("stable"),
       desktopData: makeTempDir(),
       platform: "darwin",
       isPackaged: true,

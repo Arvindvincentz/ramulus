@@ -4,6 +4,10 @@
 
 Cross-platform native desktop observation and background input daemon for Ramulus, licensed under the **MIT License**.
 
+## Standalone endpoints
+
+`ramulus-computer-nightly` uses a separate `ramulus-computer-nightly` socket and PID file namespace. Stable and Beta keep `ramulus-computer`. Older standalone Nightly daemons used the shared default. To reconnect to one, pass its verified path with `--socket`. Check the owning process before stopping it. Desktop and Host continue to pass explicit per-profile endpoints.
+
 ## Browser input and snapshots
 
 The native CDP adapter compares `semantic_v2` layout bounds with the viewport in CSS pixels. It derives the scale from the document and CSS content widths when both are available. Snapshot selection counts include nodes without actionable references.

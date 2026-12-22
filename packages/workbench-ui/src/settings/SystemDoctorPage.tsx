@@ -91,6 +91,10 @@ const CHECK_CODE_KEYS: Readonly<Record<string, MessageKey>> = {
   cli_conflict: "sys.checkCode.cli_conflict",
 };
 
+function cliCommandLabels(cli: CliInstallStatus) {
+  return { cli: cli.ramulus.command, computer: cli.computer.command };
+}
+
 function cliStatusTone(status: CliBinaryState, onPath: boolean): string {
   switch (status) {
     case "installed":
@@ -545,7 +549,7 @@ export function SystemDoctorPage({
             res.status.computer.status === "installed"
               ? "sys.cli.feedback.installedBoth"
               : "sys.cli.feedback.installedRamulus",
-            { dir: res.status.installDir },
+            { dir: res.status.installDir, ...cliCommandLabels(res.status) },
           )
         : res.message;
       setCliFeedback({ ok: res.ok, message: feedbackMsg });
@@ -677,6 +681,8 @@ export function SystemDoctorPage({
   const issueChecks = useMemo(() => (report?.checks ?? []).filter((c) => c.status !== "ok"), [report?.checks]);
   const okChecks = useMemo(() => (report?.checks ?? []).filter((c) => c.status === "ok"), [report?.checks]);
   const showCliDiag = env.formFactor === "desktop";
+  const hostCommand =
+    report?.cli?.ramulus.command ?? (local && api.platform.distribution === "nightly" ? "ramulus-nightly" : "ramulus");
 
   const renderCheckRow = (check: DoctorCheckItem) => {
     const codeKey = CHECK_CODE_KEYS[check.code] ?? CHECK_CODE_KEYS[check.code.replaceAll(".", "_")];
@@ -886,6 +892,7 @@ export function SystemDoctorPage({
             ? (() => {
                 const cli = report.cli;
                 const pres = resolveCliSectionPresentation(cli);
+                const commands = cliCommandLabels(cli);
                 const hasBuiltins =
                   cli.builtins.skills + cli.builtins.profiles + cli.builtins.suites + cli.builtins.topics > 0;
                 const renderCliBinaryRow = (
@@ -894,7 +901,7 @@ export function SystemDoctorPage({
                   descKey: MessageKey,
                   trailing?: ReactNode,
                 ) => {
-                  const bundled = binary.command === "ramulus" || Boolean(binary.sourcePath);
+                  const bundled = binary === cli.ramulus || Boolean(binary.sourcePath);
                   const tone = cliStatusTone(binary.status, cli.installDirOnPath);
                   const tileTone = cliTileTone(binary.status, cli.installDirOnPath, bundled);
                   const showOptionalTag = binary.status === "missing" && bundled;
@@ -986,8 +993,8 @@ export function SystemDoctorPage({
                           <Icon name={pres.bannerIcon} cls="sm" />
                         </span>
                         <div className="sys-cli-banner-copy">
-                          <b>{t(pres.bannerTitleKey)}</b>
-                          <p>{t(pres.bannerDescKey, { dir: cli.installDir })}</p>
+                          <b>{t(pres.bannerTitleKey, commands)}</b>
+                          <p>{t(pres.bannerDescKey, { dir: cli.installDir, ...commands })}</p>
                         </div>
                         {targetClient.installCliToPath ? (
                           <div className="sys-cli-ctl">
@@ -1012,14 +1019,20 @@ export function SystemDoctorPage({
                                   />
                                 )}
                                 <span>
-                                  {cliBusy === "install" ? t("sys.cli.action.installing") : t(primaryBtnLabel)}
+                                  {cliBusy === "install"
+                                    ? t("sys.cli.action.installing")
+                                    : t(primaryBtnLabel, commands)}
                                 </span>
                               </button>
                             ) : null}
                             {pres.showCopyDoctor ? (
-                              <button type="button" className="btn sm ghost" onClick={() => copyText("ramulus doctor")}>
+                              <button
+                                type="button"
+                                className="btn sm ghost"
+                                onClick={() => copyText(`${commands.cli} doctor`)}
+                              >
                                 <Icon name="copy" cls="xs" />
-                                <span>{t("sys.cli.action.copyDoctor")}</span>
+                                <span>{t("sys.cli.action.copyDoctor", commands)}</span>
                               </button>
                             ) : null}
                             {pres.showRemove && targetClient.uninstallCliFromPath ? (
@@ -1304,7 +1317,7 @@ export function SystemDoctorPage({
               setting="set.host.diagCmd"
               title={t("set.host.diagCmd")}
               sub={local ? t("set.host.diagSub") : `${t("set.host.diagSub")} · ${t("set.remoteOnlyCliHint")}`}
-              extra={<CommandLine command="ramulus host status --json" />}
+              extra={<CommandLine command={`${hostCommand} host status --json`} />}
             />
           ) : null}
         </SetSection>

@@ -83,6 +83,14 @@ describe("cli-shim", () => {
     expect(posix.filename).toBe("ramulus-nightly");
     expect(posix.content).toContain("RAMULUS_DISTRIBUTION='nightly'");
 
+    const mac = renderHostCliShim({
+      cliEntry: "/Applications/Ramulus Nightly.app/Contents/Resources/cli/main.mjs",
+      platform: "darwin",
+      electronAsNode: false,
+      distribution: "nightly",
+    });
+    expect(mac.content).toContain("exec '/Applications/Ramulus Nightly.app/Contents/MacOS/Ramulus Nightly'");
+
     const windows = renderHostCliShim({
       cliEntry: "C:\\Ramulus Nightly\\cli\\main.mjs",
       platform: "win32",

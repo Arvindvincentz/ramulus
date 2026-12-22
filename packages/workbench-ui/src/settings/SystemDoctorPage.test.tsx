@@ -259,7 +259,8 @@ describe("SystemDoctorPage & Settings › System", () => {
     }
   });
 
-  it("shows the Nightly Computer shim command in System settings", async () => {
+  it("uses the selected Host's Nightly commands for diagnostics and clipboard actions", async () => {
+    const writeClipboardText = vi.fn(async () => {});
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const client: HostClient = {
       ...fixture,
@@ -270,7 +271,7 @@ describe("SystemDoctorPage & Settings › System", () => {
           ...base,
           cli: {
             ...base.cli,
-            ramulus: { ...base.cli.ramulus, command: "ramulus-nightly" },
+            ramulus: { ...base.cli.ramulus, status: "installed", command: "ramulus-nightly" },
             computer: {
               ...base.cli.computer,
               command: "ramulus-computer-nightly",
@@ -285,7 +286,7 @@ describe("SystemDoctorPage & Settings › System", () => {
       },
     };
 
-    const app = mountWithClient(client);
+    const app = mountWithClient(client, { device: { writeClipboardText } });
     try {
       const dlg = await openSystemSettings();
       const nightlyComputer = await waitFor(() => {
@@ -294,6 +295,10 @@ describe("SystemDoctorPage & Settings › System", () => {
         return row;
       });
       expect(nightlyComputer.textContent).toContain("ramulus-computer-nightly");
+      expect(dlg.querySelector(".sys-cli-banner-copy")?.textContent).toContain("ramulus-computer-nightly");
+      expect(dlg.textContent).toContain("ramulus-nightly host status --json");
+      fireEvent.click(within(dlg).getByRole("button", { name: "复制 ramulus-nightly doctor" }));
+      expect(writeClipboardText).toHaveBeenCalledWith("ramulus-nightly doctor");
       expect(dlg.querySelector('[data-cli="ramulus-computer"]')).toBeNull();
     } finally {
       app.dispose();

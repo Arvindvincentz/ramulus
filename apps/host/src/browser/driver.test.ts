@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchInSession, listenForSessionLaunches } from "@ramulus/host-service/runtime";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "../host.ts";
 import {
   DESKTOP_BROWSER_BRIDGE_FILE,
@@ -128,6 +128,41 @@ process.on("SIGTERM", () => {
 });
 `;
 }
+
+it("discovers the default Desktop bridge only in the selected product home", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ramulus-browser-home-"));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", home);
+  cleanups.push(() => {
+    vi.unstubAllEnvs();
+  });
+  const fetch = vi.fn(async () => new Response(null, { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  cleanups.push(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const writeMarker = (profile: string) => {
+    const directory = join(home, profile, "desktop");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      join(directory, DESKTOP_BROWSER_BRIDGE_FILE),
+      JSON.stringify({ url: "http://127.0.0.1:12345", token: profile }),
+    );
+  };
+  writeMarker(".ramulus");
+  const nightly = new DesktopBrowserBridgeDriver({ env: { RAMULUS_DISTRIBUTION: "nightly" } });
+  expect(await nightly.isAvailable()).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+  writeMarker(".ramulus-nightly");
+  expect(await nightly.isAvailable()).toBe(true);
+  expect(fetch).toHaveBeenCalledWith(
+    "http://127.0.0.1:12345/health",
+    expect.objectContaining({
+      headers: { authorization: "Bearer .ramulus-nightly" },
+    }),
+  );
+});
 
 describe.skipIf(process.platform === "win32")("HeadlessCdpDriver & macOS session launcher", { timeout: 15_000 }, () => {
   it("launches headless Chrome through an installed macOS session launcher, strips internal env, and shuts down cleanly", async () => {

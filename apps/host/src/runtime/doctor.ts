@@ -173,7 +173,7 @@ export async function buildDoctorReport(options: BuildDoctorReportOptions): Prom
       category: "cli",
       status: "ok",
       code: "cli_installed",
-      detail: `${cli.ramulus.targetPath}${cli.computer.status === "installed" ? " · ramulus-computer ready" : ""}`,
+      detail: `${cli.ramulus.targetPath}${cli.computer.status === "installed" ? ` · ${cli.computer.command} ready` : ""}`,
       action: null,
       runtimeId: null,
     });
