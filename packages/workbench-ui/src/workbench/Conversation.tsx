@@ -2788,8 +2788,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [openConvAuthMenu],
   );
 
-  const isolatedProfileId =
-    agent?.authBindingOverride?.kind === "isolated_profile" ? agent.authBindingOverride.profileId : null;
+  const isolatedProfileId = convAuth.loginProfileId;
   const reauthAndRetry = useCallback(
     (turnId: string) => {
       const curExec = execRef.current;
@@ -5660,6 +5659,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           builtinSkills={composerBuiltinSkills}
           contextUsage={agent.lastContextUsage ?? null}
           isolatedProfileName={isolatedProfileName}
+          accountProfile={hostProfiles.find((p) => p.id === isolatedProfileId)}
           onCompact={onCompact}
           nativeGoal={agent.nativeGoal ?? null}
           nativeId={agent.nativeRef?.nativeId ?? null}

@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import { Workbench } from "../../Workbench.tsx";
+import { quotaProfile } from "./account-quotas.ts";
 
 afterEach(() => {
   cleanup();
@@ -109,6 +110,18 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       },
     ];
 
+    const second = { ...profiles[0]!, id: "prof-second" };
+    const duplicateNames = [...profiles, second];
+    const quota = {
+      profileId: "prof-second",
+      profileName: second.name,
+      executor: "codex",
+      source: "live_probe" as const,
+    };
+    expect(quotaProfile(quota, duplicateNames)?.id).toBe("prof-second");
+    expect(quotaProfile({ ...quota, profileId: null }, duplicateNames)).toBeNull();
+    expect(quotaProfile({ ...quota, profileId: "removed" }, profiles)).toBeNull();
+    expect(quotaProfile({ ...quota, profileId: null }, profiles)?.id).toBe("prof-work");
     const listeners = new Set<(ev: HostEvent) => void>();
     let seq = 1000;
     const emitEvent = (
@@ -456,6 +469,10 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       fireEvent.click(screen.getByRole("button", { name: "新建隔离档案" }));
       const profileDlg = await screen.findByRole("dialog", { name: "新建隔离档案" });
       expect(within(profileDlg).getByText("克隆基础设置与 MCP，仅隔离账号与会话")).toBeTruthy();
+      const name = within(profileDlg).getByLabelText("名称");
+      fireEvent.change(name, { target: { value: "公司工作号" } });
+      expect(within(profileDlg).getByRole("button", { name: "创建并立即登录" }).hasAttribute("disabled")).toBe(true);
+      fireEvent.change(name, { target: { value: "个人账号" } });
       await act(async () => fireEvent.click(within(profileDlg).getByRole("button", { name: "创建并立即登录" })));
       expect(profilesClient.create).toHaveBeenCalledWith(
         expect.objectContaining({ mode: "managed", cloneBaseConfig: true }),
@@ -713,7 +730,7 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       fireEvent.click(within(discWiz).getByRole("button", { name: "取消" }));
 
       // Open Import Credential wizard and preview Claude sk-ant-oat… setup-token
-      fireEvent.click(screen.getByRole("button", { name: "导入凭据 / RT" }));
+      fireEvent.click(screen.getByRole("button", { name: "导入凭据" }));
       const impWiz = await screen.findByRole("dialog", { name: "导入 OAuth 凭据 / 刷新令牌" });
       fireEvent.click(within(impWiz).getByRole("radio", { name: /Claude Code/i }));
       fireEvent.change(within(impWiz).getByLabelText("凭据 JSON 或令牌文本"), {

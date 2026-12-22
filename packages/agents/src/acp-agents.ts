@@ -2461,7 +2461,8 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           (await nonEmptyFileExists(join(parsedDirs.geminiHome, "jetski-standalone-oauth-token"))) ||
           (await nonEmptyFileExists(join(parsedDirs.appDataPath, "auth.json"))) ||
           (await nonEmptyFileExists(join(parsedDirs.geminiHome, "oauth_creds.json"))) ||
-          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "user_settings.pb")));
+          (env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "true" &&
+            (await nonEmptyFileExists(join(parsedDirs.appDataPath, "user_settings.pb"))));
         if (!hasIsolatedFiles) return null;
 
         let shimHome: string | null = null;
@@ -2522,10 +2523,16 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         (await nonEmptyFileExists(join(geminiHome, "jetski-standalone-oauth-token"))) ||
         (await nonEmptyFileExists(join(agyDir, "auth.json"))) ||
         (await nonEmptyFileExists(join(geminiHome, "oauth_creds.json"))) ||
-        (await nonEmptyFileExists(join(agyDir, "user_settings.pb")));
+        (env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "true" &&
+          (await nonEmptyFileExists(join(agyDir, "user_settings.pb"))));
 
       const forcesFileStore = Boolean(
-        env.SSH_TTY || env.SSH_CLIENT || env.SSH_CONNECTION || env.WSL_DISTRO_NAME || env.WSL_INTEROP,
+        env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "true" ||
+          env.SSH_TTY ||
+          env.SSH_CLIENT ||
+          env.SSH_CONNECTION ||
+          env.WSL_DISTRO_NAME ||
+          env.WSL_INTEROP,
       );
       let keychainPresence: "present" | "absent" | "unknown" = "absent";
       if (!usesApiKey && !hasStoredFiles && !isCustomHome && !forcesFileStore) {

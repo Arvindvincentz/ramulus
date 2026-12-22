@@ -15,12 +15,14 @@ import {
 } from "@ramulus/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../../errors.ts";
+import { sourceDisplayName } from "../../host/use-connection-state.ts";
 import { type T, useT } from "../../i18n.tsx";
-import { Icon, type IconName, ProviderLogo } from "../../icons.tsx";
+import { ExecLogo, Icon, type IconName, ProviderLogo } from "../../icons.tsx";
 import type { PlatformKind } from "../../platform.ts";
-import { copyClientText, openExternalUrl } from "../../platform-io.ts";
+import { openExternalUrl } from "../../platform-io.ts";
 import type { ShellApi } from "../../shell/api.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
+import { useDelayedPending } from "../../ui/use-delayed-pending.ts";
 import {
   WizardDone,
   WizardFooter,
@@ -34,7 +36,8 @@ import {
 } from "../../ui/Wizard.tsx";
 import { ImportCredentialWizardBody, isImportSupportedExecutor } from "../accounts/ProfileImportWizards.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
-import { AuthPtyView } from "./AuthPtyView.tsx";
+import { AuthDeviceCode } from "./AuthDeviceCode.tsx";
+import { AuthCallbackRelay, AuthPtyView } from "./AuthPtyView.tsx";
 import { useWebStepUpStatus } from "./use-step-up.ts";
 
 function isRemoteClientOrigin(platformKind: PlatformKind): boolean {
@@ -50,20 +53,26 @@ export interface OpenAuthWizardOptions {
   executor: ExecutorInfo;
   hostKey?: string;
   profileId?: string | null;
+  profileName?: string | undefined;
+  profileMode?: "managed" | "external" | undefined;
   remoteHost?: boolean;
   onSuccess?: () => void;
   donePrimaryLabel?: string;
   onDonePrimary?: () => void;
 }
 
-function methodIcon(channel: AuthMethodDescriptor["channel"]): IconName {
+function methodIcon({ channel, id }: AuthMethodDescriptor): IconName {
+  if (id === "claudeai_oauth") return "user";
+  if (id === "console_oauth") return "globe";
+  if (id === "sso_oauth") return "shield";
+  if (id === "magpie_gateway") return "server";
   switch (channel) {
     case "protocol_oauth":
     case "acp_authenticate":
       return "globe";
     case "protocol_device_code":
     case "cli_device_code":
-      return "sparkles";
+      return "phone";
     case "api_key":
       return "key";
     case "auth_pty":
@@ -120,12 +129,11 @@ function methodPriorityScore(m: AuthMethodDescriptor, effectiveRemote: boolean):
   const isEnterprise = ENTERPRISE_METHOD_RE.test(m.id);
   const isDevice = m.channel === "protocol_device_code" || m.channel === "cli_device_code";
   if (effectiveRemote) {
+    if (!m.remoteCompatible) return 10;
     if (m.recommendedForRemote) return 100;
     if (m.channel === "api_key") return 88;
     if (isDevice) return 82;
-    if (m.remoteCompatible && !isEnterprise) return 60;
-    if (m.remoteCompatible) return 40;
-    return 10;
+    return isEnterprise ? 40 : 60;
   }
   if (m.recommendedForLocal) return 100;
   if (m.channel === "protocol_oauth") return 90;
@@ -160,12 +168,6 @@ function localizeAuthMethod(
   if (KNOWN_METHOD_I18N_IDS.has(method.id)) {
     const titleBase = t(`auth.method.${method.id}.label` as Parameters<T>[0]);
     const descBase = t(`auth.method.${method.id}.desc` as Parameters<T>[0]);
-    if (method.id === "auth_pty" && executor.auth?.manualCommand) {
-      return {
-        title: `${titleBase} (${executor.auth.manualCommand})`,
-        description: descBase,
-      };
-    }
     return { title: titleBase, description: descBase };
   }
   if (method.channel === "acp_authenticate") {
@@ -256,43 +258,6 @@ function initFieldValues(method: AuthMethodDescriptor | undefined): Record<strin
   return values;
 }
 
-function formatDeviceCode(code: string): string {
-  const clean = code.trim();
-  if (clean.includes("-") || clean.includes(" ")) return clean;
-  if (clean.length === 8) return `${clean.slice(0, 4)} · ${clean.slice(4)}`;
-  return clean;
-}
-
-function formatCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-}
-
-function DeviceCodeCountdown({ expiresAt, createdAt }: { expiresAt: number; createdAt: number }) {
-  const t = useT();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const remaining = Math.max(0, expiresAt - now);
-  const total = Math.max(1, expiresAt - createdAt);
-  const pct = Math.min(100, Math.max(0, (remaining / total) * 100));
-  const expired = remaining <= 0;
-  return (
-    <div className={`auth-code-countdown${expired ? " is-expired" : pct <= 20 ? " is-low" : ""}`}>
-      <div className="auth-code-bar">
-        <div className="auth-code-bar-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <small>
-        {expired ? t("auth.deviceCodeExpired") : t("auth.deviceCodeExpires", { time: formatCountdown(remaining) })}
-      </small>
-    </div>
-  );
-}
-
 const activeAuthWizards = new WeakMap<ShellApi["overlays"], Set<string>>();
 
 export function openAuthWizard(api: ShellApi, options: OpenAuthWizardOptions): void {
@@ -330,6 +295,8 @@ export function openAuthWizard(api: ShellApi, options: OpenAuthWizardOptions): v
         executor={options.executor}
         rawExecutorId={rawExecutorId}
         profileId={options.profileId ?? null}
+        profileName={options.profileName}
+        profileMode={options.profileMode}
         remoteHost={effectiveRemote}
         onSuccess={options.onSuccess}
         donePrimaryLabel={options.donePrimaryLabel}
@@ -484,6 +451,31 @@ function AuthFieldsRenderer({
   );
 }
 
+function authEnded(session: AuthSessionView) {
+  return ["succeeded", "failed", "cancelled", "expired"].includes(session.state);
+}
+
+function AuthProgress({
+  executor,
+  icon,
+  title,
+  sub,
+}: {
+  executor: string;
+  icon?: string | null | undefined;
+  title: string;
+  sub?: string | undefined;
+}) {
+  return (
+    <div className="auth-progress" role="status">
+      <span className="auth-mark is-busy" aria-hidden="true">
+        <ExecLogo executor={executor} icon={icon} />
+      </span>
+      <WizardHead title={title} sub={sub} />
+    </div>
+  );
+}
+
 function AuthWizardBody({
   api,
   client,
@@ -492,6 +484,8 @@ function AuthWizardBody({
   executor,
   rawExecutorId,
   profileId,
+  profileName,
+  profileMode,
   remoteHost,
   onSuccess,
   donePrimaryLabel,
@@ -506,6 +500,8 @@ function AuthWizardBody({
   executor: ExecutorInfo;
   rawExecutorId: string;
   profileId: string | null;
+  profileName?: string | undefined;
+  profileMode?: "managed" | "external" | undefined;
   remoteHost: boolean;
   onSuccess?: (() => void) | undefined;
   donePrimaryLabel?: string | undefined;
@@ -521,9 +517,12 @@ function AuthWizardBody({
   const methods = useMemo(() => {
     let raw = fallbackMethods(executor, t);
     // Isolated profiles hold native sign-in directories; only Codex supports native profile-local API keys.
-    if (profileId && rawExecutorId !== "codex") {
-      const filtered = raw.filter((m) => m.channel !== "api_key");
-      if (filtered.length > 0) raw = filtered;
+    if (profileId && rawExecutorId === "codex") {
+      raw = raw.map((m) =>
+        m.channel === "api_key" ? { ...m, fields: effectiveApiKeyFields(m, t).filter((f) => f.key !== "baseUrl") } : m,
+      );
+    } else if (profileId) {
+      raw = raw.filter((m) => m.channel !== "api_key");
     }
     return [...raw].sort((a, b) => methodPriorityScore(b, effectiveRemote) - methodPriorityScore(a, effectiveRemote));
   }, [executor, effectiveRemote, profileId, rawExecutorId, t]);
@@ -583,20 +582,35 @@ function AuthWizardBody({
     [methods],
   );
   const singleMethod = methods.length === 1;
-  const singleMethodNeedsInput = singleMethod && Boolean(methods[0]?.fields.some((f) => f.required));
-  const [step, setStep] = useState<0 | 1 | 2>(() => (singleMethod && !singleMethodNeedsInput ? 1 : 0));
+
+  const target = api.host.getState().hostSources?.find((source) => source.key === hostKey);
+  const hostState = api.host.directory?.hostState?.(hostKey) ?? (hostKey === "local" ? api.host.getState() : undefined);
+  const hostLabel = sourceDisplayName(target) || (target?.host ?? hostState?.host)?.name;
+  const profile = profileId ? hostState?.agentProfiles?.find((p) => p.id === profileId) : null;
+  const supportsImport = Boolean(
+    client.profiles &&
+      isImportSupportedExecutor(rawExecutorId) &&
+      (!profileId || (profileMode ?? profile?.mode) === "managed"),
+  );
+  const skipChoice =
+    !profileId &&
+    singleMethod &&
+    ((!supportsImport && selectedMethod?.channel === "api_key") || !selectedMethod?.fields.length);
+  const profileLabel = profileName ?? profile?.name ?? profileId;
+  const [step, setStep] = useState<0 | 1 | 2>(() => (skipChoice ? 1 : 0));
   const [importMode, setImportMode] = useState(false);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => initFieldValues(methods[0]));
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
   const [vaultLabel, setVaultLabel] = useState(`${executor.name} API Key`);
   const [vaultLabelTouched, setVaultLabelTouched] = useState(false);
-  const [saveToVault, setSaveToVault] = useState(true);
+  const [saveToVault, setSaveToVault] = useState(!profileId);
   const [allowSaveUnverified, setAllowSaveUnverified] = useState(false);
   const [showCliDeviceTerminal, setShowCliDeviceTerminal] = useState(false);
   const autoStartedRef = useRef(false);
 
   const selectMethod = useCallback(
     (next: AuthMethodDescriptor) => {
+      if (methodId === next.id) return;
       setMethodId(next.id);
       setFieldValues(initFieldValues(next));
       setSecretVisible({});
@@ -605,21 +619,19 @@ function AuthWizardBody({
       setVaultLabelTouched(false);
       setVaultLabel(next.provider ? `${executor.name} (${next.provider})` : `${executor.name} API Key`);
     },
-    [executor.name],
+    [executor.name, methodId],
   );
 
   // Active auth session state
   const [session, setSession] = useState<AuthSessionView | null>(null);
   const [busy, setBusy] = useState(false);
+  const showBusy = useDelayedPending(busy);
   const [error, setError] = useState<string | null>(null);
+  const [interruptedSession, setInterruptedSession] = useState<string | null>(null);
   const gatewayErrorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (error) gatewayErrorRef.current?.scrollIntoView?.({ block: "center" });
   }, [error]);
-  const [relayUrl, setRelayUrl] = useState("");
-  const [relayBusy, setRelayBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionRef = useRef<AuthSessionView | null>(null);
   sessionRef.current = session;
   const succeededNotified = useRef(false);
@@ -634,14 +646,21 @@ function AuthWizardBody({
   const handleSessionUpdate = useCallback(
     (next: AuthSessionView) => {
       setSession(next);
+      setInterruptedSession(null);
       if (next.state === "succeeded") {
         setStep(2);
         if (!succeededNotified.current) {
           succeededNotified.current = true;
           onSuccessRef.current?.();
         }
-      } else if (next.state === "failed" || next.state === "expired") {
-        setError(next.error ?? t("auth.incompleteRetry"));
+      } else if (authEnded(next)) {
+        setError(
+          next.profileId && next.requiresLogin
+            ? t("accounts.profileMissing")
+            : next.error === "Could not verify the isolated profile after sign-in."
+              ? t("accounts.profileUnconfirmed")
+              : next.error,
+        );
       }
     },
     [t],
@@ -649,25 +668,33 @@ function AuthWizardBody({
 
   const sessionId = session?.id ?? null;
   const sessionChannel = session?.channel ?? null;
-  const isTerminalState = Boolean(session && ["succeeded", "failed", "cancelled", "expired"].includes(session.state));
+  const isTerminalState = Boolean(session && authEnded(session));
+  const terminalVisible =
+    !needsStepUp &&
+    session?.state !== "verifying" &&
+    (sessionChannel === "auth_pty" || (sessionChannel === "cli_device_code" && showCliDeviceTerminal));
+  const interrupted = !!sessionId && interruptedSession === sessionId && !isTerminalState;
 
-  // Subscribe to SSE state changes for non-PTY sessions (and cli_device_code while terminal drawer is closed).
+  // The terminal owns its stream only while mounted. The Host sends the current snapshot
+  // on subscribe, including when verification finished during a view change or disconnect.
   useEffect(() => {
-    if (!sessionId || sessionChannel === "auth_pty" || isTerminalState) return;
-    if (sessionChannel === "cli_device_code" && showCliDeviceTerminal) return;
+    if (!sessionId || terminalVisible || isTerminalState || interrupted) return;
     const ctrl = new AbortController();
     void (async () => {
       try {
         for await (const ev of authClient.events(sessionId, ctrl.signal)) {
-          if (ctrl.signal.aborted) break;
-          if (ev.type === "auth.state") handleSessionUpdate(ev.session);
+          if (ctrl.signal.aborted) return;
+          if (ev.type !== "auth.state") continue;
+          handleSessionUpdate(ev.session);
+          if (authEnded(ev.session)) return;
         }
       } catch {
-        // stream ended
+        // A broken stream and an early EOF both leave the original sign-in pending.
       }
+      if (!ctrl.signal.aborted) setInterruptedSession(sessionId);
     })();
     return () => ctrl.abort();
-  }, [authClient, sessionId, sessionChannel, isTerminalState, showCliDeviceTerminal, handleSessionUpdate]);
+  }, [authClient, sessionId, terminalVisible, isTerminalState, interrupted, handleSessionUpdate]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -675,12 +702,8 @@ function AuthWizardBody({
     return () => {
       mountedRef.current = false;
       onActiveChange(false);
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
       const live = sessionRef.current;
-      if (live && !["succeeded", "failed", "cancelled", "expired"].includes(live.state)) {
+      if (live && !authEnded(live)) {
         void authClient.cancel(live.id).catch(() => {});
       }
     };
@@ -728,14 +751,14 @@ function AuthWizardBody({
           },
         });
         if (!mountedRef.current) {
-          if (!["succeeded", "failed", "cancelled", "expired"].includes(created.state)) {
+          if (!authEnded(created)) {
             void authClient.cancel(created.id).catch(() => {});
           }
           return;
         }
         handleSessionUpdate(created);
         if (created.state !== "succeeded") setStep(1);
-        if (created.browserUrl && !effectiveRemote) {
+        if (created.browserUrl && created.state === "awaiting_browser" && !effectiveRemote) {
           openExternal(created.browserUrl);
         }
       } catch (err) {
@@ -768,7 +791,7 @@ function AuthWizardBody({
 
   const cancelLiveSession = useCallback(async () => {
     const live = sessionRef.current;
-    if (live && !["succeeded", "failed", "cancelled", "expired"].includes(live.state)) {
+    if (live && !authEnded(live)) {
       await authClient.cancel(live.id).catch(() => {});
     }
   }, [authClient]);
@@ -778,6 +801,7 @@ function AuthWizardBody({
     await cancelLiveSession();
     if (!mountedRef.current) return;
     setSession(null);
+    setSecretVisible({});
     setError(null);
     setAllowSaveUnverified(false);
     setShowCliDeviceTerminal(false);
@@ -799,14 +823,17 @@ function AuthWizardBody({
     if (!mountedRef.current) return;
     setSession(null);
     selectMethod(deviceCodeMethod);
+    if (deviceCodeMethod.fields.length) {
+      setStep(0);
+      return;
+    }
     await startMethod(deviceCodeMethod, initFieldValues(deviceCodeMethod));
   }, [cancelLiveSession, deviceCodeMethod, selectMethod, startMethod]);
 
   // Auto-start immediately when there is only a single zero-input non-API-key login method.
   useEffect(() => {
     if (
-      !singleMethod ||
-      singleMethodNeedsInput ||
+      !skipChoice ||
       autoStartedRef.current ||
       !selectedMethod ||
       selectedMethod.channel === "api_key" ||
@@ -816,7 +843,7 @@ function AuthWizardBody({
     }
     autoStartedRef.current = true;
     void startSelectedMethod();
-  }, [needsStepUp, selectedMethod, singleMethod, singleMethodNeedsInput, startSelectedMethod]);
+  }, [needsStepUp, selectedMethod, skipChoice, startSelectedMethod]);
 
   const apiKeyFields = useMemo(() => effectiveApiKeyFields(selectedMethod, t), [selectedMethod, t]);
   const isLoopbackBaseUrl = LOOPBACK_URL_RE.test(fieldValues.baseUrl?.trim() ?? "");
@@ -995,46 +1022,19 @@ function AuthWizardBody({
     }
   };
 
-  const submitRelay = async () => {
-    if (!session || !relayUrl.trim() || relayBusy) return;
-    setRelayBusy(true);
-    setError(null);
-    try {
-      await authClient.callbackRelay(session.id, relayUrl.trim());
-      setRelayUrl("");
-      api.overlays.toast(t("auth.relaySuccess"), { kind: "ok" });
-    } catch (err) {
-      setError(formatUserError(err, t));
-    } finally {
-      setRelayBusy(false);
-    }
-  };
-
-  const cancelAndClose = () => {
-    void cancelLiveSession();
-    close();
-  };
-
-  const steps =
-    singleMethod && !singleMethodNeedsInput
-      ? [
-          {
-            id: "execute",
-            label: selectedMethod?.channel === "api_key" ? t("auth.stepCredential") : t("auth.stepAuthorize"),
-          },
-          { id: "done", label: t("auth.stepDone") },
-        ]
-      : [
-          { id: "choose", label: t("auth.stepChoose") },
-          {
-            id: "execute",
-            label: selectedMethod?.channel === "api_key" ? t("auth.stepCredential") : t("auth.stepAuthorize"),
-          },
-          { id: "done", label: t("auth.stepDone") },
-        ];
-  const railCurrent = singleMethod && !singleMethodNeedsInput ? Math.max(0, step - 1) : step;
+  const steps = [
+    ...(skipChoice ? [] : [{ id: "choose", label: t("auth.stepChoose") }]),
+    {
+      id: "execute",
+      label: selectedMethod?.channel === "api_key" ? t("auth.stepCredential") : t("auth.stepAuthorize"),
+    },
+    { id: "done", label: t("auth.stepDone") },
+  ];
+  const onBack = skipChoice ? undefined : () => void returnToChoose();
+  const railCurrent = skipChoice ? Math.max(0, step - 1) : step;
   const nonApiStep0Fields = selectedMethod && selectedMethod.channel !== "api_key" ? selectedMethod.fields : [];
-  const step0CanProceed = nonApiStep0Fields.every((f) => !f.required || Boolean(fieldValues[f.key]?.trim()));
+  const step0CanProceed =
+    !!selectedMethod && nonApiStep0Fields.every((f) => !f.required || Boolean(fieldValues[f.key]?.trim()));
 
   const selectedMethodLocalized = selectedMethod
     ? localizeAuthMethod(selectedMethod, executor, t)
@@ -1044,13 +1044,68 @@ function AuthWizardBody({
     rawExecutorId === "factory-droid" &&
     (session?.requiresLogin ||
       (session?.account?.provider === "magpie" && executor.readiness.status === "needs-login"));
-  const isFailedOrExpired = session?.state === "failed" || session?.state === "expired";
-  const supportsImport = Boolean(client.profiles && isImportSupportedExecutor(rawExecutorId));
+  const isFailedOrExpired =
+    session?.state === "failed" ||
+    session?.state === "expired" ||
+    session?.state === "cancelled" ||
+    (!session && !!error && !busy);
+
+  const checkProfile = async () => {
+    if (!session || !profileId || !client.profiles || busy) return;
+    setBusy(true);
+    try {
+      const result = await client.profiles.probe(profileId);
+      if (!mountedRef.current) return;
+      if (
+        result.state === "authenticated" &&
+        result.account?.status !== "expired" &&
+        result.account?.status !== "invalid"
+      ) {
+        handleSessionUpdate({
+          ...session,
+          state: "succeeded",
+          account: result.account,
+          requiresLogin: false,
+          error: null,
+        });
+      } else {
+        setError(t(result.state === "unauthenticated" ? "accounts.profileMissing" : "accounts.profileUnconfirmed"));
+      }
+    } catch (err) {
+      setError(formatUserError(err, t));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const methodCard = (method: AuthMethodDescriptor) => {
+    const { title, description } = localizeAuthMethod(method, executor, t);
+    const googleLogin = rawExecutorId === "agy" && method.id === "auth_pty";
+    const localOnly = effectiveRemote && !method.remoteCompatible;
+    const recommended = method === methods[0] && !localOnly;
+    return (
+      <WizardOptionCard
+        key={method.id}
+        icon={googleLogin ? "globe" : methodIcon(method)}
+        title={
+          googleLogin
+            ? t("auth.googleSignIn")
+            : profileId && method.channel === "api_key"
+              ? t("auth.field.apiKey")
+              : title
+        }
+        description={profileId && method.channel === "api_key" ? undefined : description}
+        badge={localOnly ? t("auth.localOnly") : recommended ? t("auth.recommended") : undefined}
+        selected={methodId === method.id}
+        disabled={busy}
+        onSelect={() => selectMethod(method)}
+      />
+    );
+  };
+  const secondarySelected = secondaryMethods.some((method) => method.id === methodId);
 
   if (importMode && client.profiles && isImportSupportedExecutor(rawExecutorId)) {
-    const rootState = api.host.getState();
-    const hostState = api.host.directory?.hostState?.(hostKey) ?? rootState;
-    const existingProfiles = hostState.agentProfiles ?? rootState.agentProfiles ?? [];
+    const existingProfiles = hostState?.agentProfiles ?? [];
     return (
       <div className="wiz-shell">
         <ImportCredentialWizardBody
@@ -1058,8 +1113,10 @@ function AuthWizardBody({
           existingProfiles={existingProfiles}
           initialExecutor={rawExecutorId}
           initialTargetProfileId={profileId}
-          onImported={() => {
-            onSuccess?.();
+          initialTargetName={profileName}
+          onBack={() => setImportMode(false)}
+          onImported={(result) => {
+            if (result.probe.state === "authenticated") onSuccess?.();
           }}
           close={() => {
             setImportMode(false);
@@ -1077,12 +1134,18 @@ function AuthWizardBody({
         current={railCurrent}
         disabled={busy || step === 2}
         onSelect={(idx) => {
-          if (!singleMethod && idx === 0 && step === 1) {
+          if (!skipChoice && idx === 0 && step === 1) {
             void returnToChoose();
           }
         }}
       />
 
+      {profileLabel ? (
+        <div className="auth-profile-label">
+          <Icon name="shield" cls="sm" />
+          <span>{t("flow.isolatedBadge", { name: profileLabel })}</span>
+        </div>
+      ) : null}
       {needsStepUp ? (
         <>
           <WizardStep stepKey="stepup">
@@ -1091,71 +1154,66 @@ function AuthWizardBody({
               title={t("auth.stepUpRequiredTitle")}
               description={t("auth.stepUpRequiredDesc")}
               onUnlocked={() => {
+                if (stepUpGateTriggered && skipChoice && !session) autoStartedRef.current = false;
                 setStepUpGateTriggered(false);
                 setError(null);
               }}
             />
           </WizardStep>
-          <WizardFooter onCancel={cancelAndClose} cancelLabel={t("common.cancel")} />
+          <WizardFooter onCancel={close} cancelLabel={t("common.cancel")} />
         </>
       ) : step === 0 ? (
         <>
-          <WizardStep stepKey="choose">
-            <WizardHead
-              title={t("auth.chooseMethod")}
-              sub={effectiveRemote ? t("auth.chooseMethodDescRemote") : t("auth.chooseMethodDesc")}
-            />
-            <WizardOptionGroup mode="radio" label={t("auth.chooseMethod")}>
-              {primaryMethods.map((m, idx) => {
-                const loc = localizeAuthMethod(m, executor, t);
-                return (
-                  <WizardOptionCard
-                    key={m.id}
-                    icon={methodIcon(m.channel)}
-                    title={loc.title}
-                    description={loc.description}
-                    badge={idx === 0 ? t("auth.recommended") : undefined}
-                    meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
-                    selected={methodId === m.id}
-                    onSelect={() => selectMethod(m)}
-                  />
-                );
-              })}
-              {supportsImport ? (
-                <WizardOptionCard
-                  key="credential_import"
-                  icon="key"
-                  title={t("auth.method.credential_import.label")}
-                  description={t("auth.method.credential_import.desc")}
-                  selected={false}
-                  onSelect={() => setImportMode(true)}
-                />
-              ) : null}
-            </WizardOptionGroup>
-            {secondaryMethods.length > 0 ? (
-              <Disclosure
-                variant="pill"
-                className="auth-more-methods"
-                summary={t("auth.moreMethods", { n: secondaryMethods.length })}
-                open={secondaryMethods.some((m) => m.id === methodId) ? true : undefined}
-              >
-                <WizardOptionGroup mode="radio" label={t("auth.moreMethods", { n: secondaryMethods.length })}>
-                  {secondaryMethods.map((m) => {
-                    const loc = localizeAuthMethod(m, executor, t);
-                    return (
-                      <WizardOptionCard
-                        key={m.id}
-                        icon={methodIcon(m.channel)}
-                        title={loc.title}
-                        description={loc.description}
-                        meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
-                        selected={methodId === m.id}
-                        onSelect={() => selectMethod(m)}
-                      />
-                    );
-                  })}
-                </WizardOptionGroup>
-              </Disclosure>
+          <WizardStep stepKey="choose" cls="auth-choose">
+            <div className="auth-identity">
+              <span className="auth-mark" aria-hidden="true">
+                <ExecLogo executor={rawExecutorId} icon={executor.manifest?.icon} />
+              </span>
+              <WizardHead
+                title={t("auth.chooseMethod")}
+                sub={
+                  <span className="auth-target">
+                    <Icon name={effectiveRemote ? "server" : "monitor"} cls="xs" />
+                    <span>{t(effectiveRemote ? "create.ws.hostRemote" : "host.localService")}</span>
+                    {hostLabel ? <span>{hostLabel}</span> : null}
+                  </span>
+                }
+              />
+            </div>
+            {profileId && rawExecutorId === "agy" ? (
+              <p className="auth-profile-help">{t("accounts.profileGoogle")}</p>
+            ) : null}
+            {methods.length ? (
+              <WizardOptionGroup label={t("auth.chooseMethod")}>{primaryMethods.map(methodCard)}</WizardOptionGroup>
+            ) : (
+              <div className="notice att" role="status">
+                {t("auth.unsupported")}
+              </div>
+            )}
+            {secondaryMethods.length > 0 || supportsImport ? (
+              <div className="auth-method-tools">
+                {secondaryMethods.length > 0 ? (
+                  <Disclosure
+                    className="auth-more-methods"
+                    summary={
+                      secondarySelected
+                        ? selectedMethodLocalized.title
+                        : t("auth.moreMethods", { n: secondaryMethods.length })
+                    }
+                    open={secondarySelected || undefined}
+                  >
+                    <WizardOptionGroup label={t("auth.moreMethods", { n: secondaryMethods.length })}>
+                      {secondaryMethods.map(methodCard)}
+                    </WizardOptionGroup>
+                  </Disclosure>
+                ) : null}
+                {supportsImport ? (
+                  <button type="button" className="auth-import" disabled={busy} onClick={() => setImportMode(true)}>
+                    <Icon name="importData" cls="sm" />
+                    <span>{t("auth.method.credential_import.label")}</span>
+                  </button>
+                ) : null}
+              </div>
             ) : null}
             {nonApiStep0Fields.length > 0 ? (
               <div className="auth-inline-fields">
@@ -1177,9 +1235,11 @@ function AuthWizardBody({
             ) : null}
           </WizardStep>
           <WizardFooter
-            onCancel={cancelAndClose}
+            onCancel={close}
             primaryType="button"
-            primaryLabel={t("auth.continue")}
+            primaryLabel={showBusy ? t("auth.starting") : t("auth.continue")}
+            primaryArrow
+            primaryBusy={showBusy}
             primaryDisabled={busy || !step0CanProceed}
             onPrimary={() => void startSelectedMethod()}
           />
@@ -1189,7 +1249,7 @@ function AuthWizardBody({
           {selectedMethod?.channel === "api_key" && !session ? (
             <>
               <WizardHead
-                title={selectedMethodLocalized.title}
+                title={profileId ? t("auth.field.apiKey") : selectedMethodLocalized.title}
                 sub={selectedMethod.id === "magpie_gateway" ? t("auth.magpieLocal") : t("accounts.vaultSecretNote")}
               />
               {!profileId && (compatibleVaultCreds.length > 0 || unlinkedLocalServices.length > 0) ? (
@@ -1304,45 +1364,76 @@ function AuthWizardBody({
                 </div>
               ) : null}
               <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
+                onBack={onBack}
+                onCancel={close}
                 primaryType="button"
                 primaryLabel={
-                  busy
+                  showBusy
                     ? t("auth.testingAndSaving")
                     : showVaultSaveToggle && !saveToVault
                       ? t("auth.saveAndConnectDirect")
                       : t("auth.saveAndConnect")
                 }
+                primaryBusy={showBusy}
+                backDisabled={busy}
                 primaryDisabled={busy || !apiKeyCanSubmit}
                 onPrimary={() => void submitApiKey(!showVaultSaveToggle || saveToVault)}
               />
             </>
+          ) : !session && !error ? (
+            <>
+              <AuthProgress
+                executor={rawExecutorId}
+                icon={executor.manifest?.icon}
+                title={t("auth.starting")}
+                sub={selectedMethodLocalized.title}
+              />
+              <WizardFooter onCancel={close} />
+            </>
+          ) : interrupted ? (
+            <>
+              <div className="auth-wait-box" role="alert">
+                <Icon name="info" cls="md" />
+                <WizardHead title={t("auth.interrupted")} sub={t("auth.interruptedHint")} />
+                <button type="button" className="btn primary" onClick={() => setInterruptedSession(null)}>
+                  <Icon name="reload" cls="xs" />
+                  {t("common.retry")}
+                </button>
+              </div>
+              <WizardFooter onBack={onBack} onCancel={close} />
+            </>
           ) : session?.state === "verifying" ? (
             <>
-              <WizardHead title={t("auth.verifyingTitle")} sub={t("auth.verifyingDesc")} />
-              <div className="auth-wait-box">
-                <div className="auth-wait-ring" aria-hidden="true" />
-              </div>
-              <WizardFooter onCancel={cancelAndClose} cancelLabel={t("common.cancel")} />
+              <AuthProgress
+                executor={rawExecutorId}
+                icon={executor.manifest?.icon}
+                title={t("auth.verifyingTitle")}
+                sub={t("auth.verifyingDesc")}
+              />
+              <WizardFooter onCancel={close} cancelLabel={t("common.cancel")} />
             </>
           ) : isFailedOrExpired ? (
             <>
-              <WizardHead
-                title={session?.state === "expired" ? t("auth.expiredTitle") : t("auth.failedTitle")}
-                sub={selectedMethodLocalized.title}
-              />
               <div className="auth-wait-box is-failed">
                 <span className="auth-status-ic is-err" aria-hidden="true">
                   <Icon name="info" cls="md" />
                 </span>
-                <p className="auth-fail-msg">{error ?? session?.error ?? t("auth.incompleteRetry")}</p>
+                <WizardHead title={session?.state === "expired" ? t("auth.expiredTitle") : t("auth.failedTitle")} />
+                <p className="auth-fail-msg" role="alert">
+                  {error || selectedMethodLocalized.title}
+                </p>
                 <div className="auth-fail-acts">
+                  {profileId && session && client.profiles ? (
+                    <button type="button" className="btn sm" disabled={busy} onClick={() => void checkProfile()}>
+                      {showBusy ? <span className="spin" aria-hidden="true" /> : <Icon name="reload" cls="xs" />}
+                      {t("accounts.profileProbe")}
+                    </button>
+                  ) : null}
                   <button type="button" className="btn sm primary" disabled={busy} onClick={() => void retryMethod()}>
                     <Icon name="reload" cls="xs" />
                     {t("auth.retry")}
                   </button>
-                  {!singleMethod ? (
+                  {!skipChoice ? (
                     <button type="button" className="btn sm" disabled={busy} onClick={() => void returnToChoose()}>
                       {t("auth.switchMethod")}
                     </button>
@@ -1361,117 +1452,55 @@ function AuthWizardBody({
                   ) : null}
                 </div>
               </div>
-              <WizardFooter onCancel={cancelAndClose} cancelLabel={t("common.close")} />
+              <WizardFooter onCancel={close} cancelLabel={t("common.close")} />
             </>
-          ) : session?.channel === "cli_device_code" ? (
+          ) : session &&
+            (session.channel === "cli_device_code" ||
+              session.channel === "protocol_device_code" ||
+              session.state === "awaiting_device_code") ? (
             <>
               {session.deviceCode ? (
+                <AuthDeviceCode
+                  key={session.id + session.deviceCode.userCode}
+                  code={session.deviceCode}
+                  createdAt={session.createdAt}
+                  platform={api.platform}
+                  busy={busy}
+                  onRetry={() => void retryMethod()}
+                />
+              ) : (
+                <AuthProgress
+                  executor={rawExecutorId}
+                  icon={executor.manifest?.icon}
+                  title={t("auth.deviceCodeFetchingTitle")}
+                  sub={session.channel === "cli_device_code" ? t("auth.deviceCodeFetchingDesc") : undefined}
+                />
+              )}
+              {session.channel === "cli_device_code" ? (
                 <>
-                  <WizardHead title={t("auth.deviceCodeTitle")} sub={session.deviceCode.verificationUrl} />
-                  <div className="auth-code-hero">
-                    <div className="auth-code-value">{formatDeviceCode(session.deviceCode.userCode)}</div>
-                    {session.deviceCode.expiresAt ? (
-                      <DeviceCodeCountdown expiresAt={session.deviceCode.expiresAt} createdAt={session.createdAt} />
-                    ) : null}
+                  <div className="auth-term-toggle">
                     <button
                       type="button"
-                      className="btn primary"
-                      onClick={async () => {
-                        const dc = session.deviceCode;
-                        if (!dc) return;
-                        const ok = await copyClientText(dc.userCode, api.platform);
-                        if (ok) {
-                          setCopied(true);
-                          if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-                          copyTimerRef.current = setTimeout(() => {
-                            copyTimerRef.current = null;
-                            setCopied(false);
-                          }, 1800);
-                        }
-                        openExternal(dc.verificationUrl);
-                      }}
+                      className="btn sm ghost"
+                      aria-expanded={showCliDeviceTerminal}
+                      onClick={() => setShowCliDeviceTerminal((v) => !v)}
                     >
-                      <Icon name={copied ? "check" : "externalLink"} cls="sm" />
-                      {copied ? t("auth.deviceCodeCopied") : t("auth.deviceCodeCopyOpen")}
+                      <Icon name="term" cls="xs" />
+                      {showCliDeviceTerminal ? t("auth.hideTerminal") : t("auth.showTerminal")}
                     </button>
                   </div>
+                  {showCliDeviceTerminal ? (
+                    <AuthPtyView
+                      authClient={authClient}
+                      session={session}
+                      remoteHost={effectiveRemote}
+                      commandLabel={executor.auth?.manualCommand ?? null}
+                      onSessionUpdate={handleSessionUpdate}
+                    />
+                  ) : null}
                 </>
-              ) : (
-                <>
-                  <WizardHead title={t("auth.deviceCodeFetchingTitle")} sub={t("auth.deviceCodeFetchingDesc")} />
-                  <div className="auth-wait-box">
-                    <div className="auth-wait-ring" aria-hidden="true" />
-                  </div>
-                </>
-              )}
-              <div className="auth-term-toggle">
-                <button type="button" className="btn xs ghost" onClick={() => setShowCliDeviceTerminal((v) => !v)}>
-                  <Icon name="term" cls="xs" />
-                  {showCliDeviceTerminal ? t("auth.hideTerminal") : t("auth.showTerminal")}
-                </button>
-              </div>
-              {showCliDeviceTerminal ? (
-                <AuthPtyView
-                  authClient={authClient}
-                  session={session}
-                  remoteHost={effectiveRemote}
-                  commandLabel={executor.auth?.manualCommand ?? null}
-                  onSessionUpdate={handleSessionUpdate}
-                />
               ) : null}
-              {error ? (
-                <div className="notice err" role="alert">
-                  <Icon name="info" cls="sm" />
-                  <span>{error}</span>
-                </div>
-              ) : null}
-              <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
-                cancelLabel={t("common.cancel")}
-              />
-            </>
-          ) : session?.state === "awaiting_device_code" && session.deviceCode ? (
-            <>
-              <WizardHead title={t("auth.deviceCodeTitle")} sub={session.deviceCode.verificationUrl} />
-              <div className="auth-code-hero">
-                <div className="auth-code-value">{formatDeviceCode(session.deviceCode.userCode)}</div>
-                {session.deviceCode.expiresAt ? (
-                  <DeviceCodeCountdown expiresAt={session.deviceCode.expiresAt} createdAt={session.createdAt} />
-                ) : null}
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={async () => {
-                    const dc = session.deviceCode;
-                    if (!dc) return;
-                    const ok = await copyClientText(dc.userCode, api.platform);
-                    if (ok) {
-                      setCopied(true);
-                      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-                      copyTimerRef.current = setTimeout(() => {
-                        copyTimerRef.current = null;
-                        setCopied(false);
-                      }, 1800);
-                    }
-                    openExternal(dc.verificationUrl);
-                  }}
-                >
-                  <Icon name={copied ? "check" : "externalLink"} cls="sm" />
-                  {copied ? t("auth.deviceCodeCopied") : t("auth.deviceCodeCopyOpen")}
-                </button>
-              </div>
-              {error ? (
-                <div className="notice err" role="alert">
-                  <Icon name="info" cls="sm" />
-                  <span>{error}</span>
-                </div>
-              ) : null}
-              <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
-                cancelLabel={t("common.cancel")}
-              />
+              <WizardFooter onBack={onBack} onCancel={close} />
             </>
           ) : session?.channel === "auth_pty" ? (
             <>
@@ -1489,48 +1518,38 @@ function AuthWizardBody({
                   <span>{error}</span>
                 </div>
               ) : null}
-              <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
-                cancelLabel={t("common.cancel")}
-              />
+              <WizardFooter onBack={onBack} onCancel={close} />
             </>
           ) : session?.channel === "acp_authenticate" && !session.browserUrl ? (
             <>
-              <WizardHead title={t("auth.acpWaitingTitle")} sub={t("auth.acpWaitingDesc")} />
-              <div className="auth-wait-box">
-                <div className="auth-wait-ring" aria-hidden="true" />
-              </div>
+              <AuthProgress
+                executor={rawExecutorId}
+                icon={executor.manifest?.icon}
+                title={t("auth.acpWaitingTitle")}
+                sub={t("auth.acpWaitingDesc")}
+              />
               {error ? (
                 <div className="notice err" role="alert">
                   <Icon name="info" cls="sm" />
                   <span>{error}</span>
                 </div>
               ) : null}
-              <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
-                cancelLabel={t("common.cancel")}
-              />
+              <WizardFooter onBack={onBack} onCancel={close} />
             </>
           ) : (
             <>
-              <WizardHead
-                title={t("auth.browserWaitingTitle")}
-                sub={effectiveRemote ? t("auth.browserWaitingRemoteDesc") : t("auth.browserWaitingDesc")}
-              />
-              {effectiveRemote ? (
-                <div className="notice att" role="status">
-                  <Icon name="info" cls="sm" />
-                  <span>{t("auth.remote.loopbackWarning")}</span>
-                </div>
-              ) : null}
-              <div className="auth-wait-box">
-                <div className="auth-wait-ring" aria-hidden="true" />
-                {session?.browserUrl ? (
+              {session?.browserUrl ? (
+                <div className="auth-progress is-browser">
+                  <span className="auth-mark" aria-hidden="true">
+                    <Icon name="globe" cls="lg" />
+                  </span>
+                  <WizardHead
+                    title={t("auth.browserWaitingTitle")}
+                    sub={effectiveRemote ? t("auth.browserWaitingRemoteDesc") : t("auth.browserWaitingDesc")}
+                  />
                   <button
                     type="button"
-                    className="btn sm primary"
+                    className="btn primary"
                     onClick={() => {
                       if (session.browserUrl) openExternal(session.browserUrl);
                     }}
@@ -1538,35 +1557,34 @@ function AuthWizardBody({
                     <Icon name="externalLink" cls="xs" />
                     {effectiveRemote ? t("auth.openBrowser") : t("auth.openBrowserAgain")}
                   </button>
-                ) : null}
-                {effectiveRemote && deviceCodeMethod ? (
-                  <button type="button" className="btn sm" disabled={busy} onClick={() => void switchToDeviceCode()}>
-                    <Icon name="sparkles" cls="xs" />
-                    {t("auth.remote.useDeviceCode")}
-                  </button>
-                ) : null}
-              </div>
-              {session && (effectiveRemote || session.detectedAssist?.expectsLoopbackCallback) ? (
-                <div className="auth-relay-box">
-                  <b>{t("auth.relayTitle")}</b>
-                  <p>{t("auth.relayDesc")}</p>
-                  <div className="auth-relay-row">
-                    <input
-                      className="input mono"
-                      value={relayUrl}
-                      placeholder={t("auth.relayPlaceholder")}
-                      onChange={(e) => setRelayUrl(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn sm primary"
-                      disabled={!relayUrl.trim() || relayBusy}
-                      onClick={() => void submitRelay()}
-                    >
-                      {t("auth.relaySubmit")}
-                    </button>
-                  </div>
                 </div>
+              ) : (
+                <AuthProgress
+                  executor={rawExecutorId}
+                  icon={executor.manifest?.icon}
+                  title={t("auth.starting")}
+                  sub={selectedMethodLocalized.title}
+                />
+              )}
+              {effectiveRemote ? (
+                <div className="notice att" role="status">
+                  <Icon name="info" cls="sm" />
+                  <span>{t("auth.remote.loopbackWarning")}</span>
+                </div>
+              ) : null}
+              {deviceCodeMethod ? (
+                <button
+                  type="button"
+                  className="btn ghost auth-switch-code"
+                  disabled={busy}
+                  onClick={() => void switchToDeviceCode()}
+                >
+                  <Icon name="phone" cls="xs" />
+                  {t("auth.remote.useDeviceCode")}
+                </button>
+              ) : null}
+              {session && (effectiveRemote || session.detectedAssist?.expectsLoopbackCallback) ? (
+                <AuthCallbackRelay key={session.id} authClient={authClient} sessionId={session.id} />
               ) : null}
               {error ? (
                 <div className="notice err" role="alert">
@@ -1574,11 +1592,7 @@ function AuthWizardBody({
                   <span>{error}</span>
                 </div>
               ) : null}
-              <WizardFooter
-                onBack={singleMethod ? undefined : () => void returnToChoose()}
-                onCancel={cancelAndClose}
-                cancelLabel={t("common.cancel")}
-              />
+              <WizardFooter onBack={onBack} onCancel={close} />
             </>
           )}
         </WizardStep>
@@ -1622,11 +1636,13 @@ function AuthWizardBody({
             ) : null}
           </WizardStep>
           <WizardFooter
-            onCancel={close}
+            onCancel={onDonePrimary || needsFactorySignIn ? close : undefined}
             cancelLabel={t("common.close")}
             primaryType="button"
             primaryLabel={
-              needsFactorySignIn ? t("agents.store.pill.signIn") : (donePrimaryLabel ?? t("auth.startChat"))
+              needsFactorySignIn
+                ? t("agents.store.pill.signIn")
+                : (donePrimaryLabel ?? t(onDonePrimary ? "auth.startChat" : "wizard.done"))
             }
             onPrimary={() => {
               if (needsFactorySignIn) {
@@ -1636,11 +1652,7 @@ function AuthWizardBody({
                 return;
               }
               close();
-              if (onDonePrimary) {
-                onDonePrimary();
-              } else {
-                api.ui.getState().set(() => ({ settings: null }));
-              }
+              onDonePrimary?.();
             }}
           />
         </>

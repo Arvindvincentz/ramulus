@@ -105,6 +105,19 @@ describe("resolveAgentAuth", () => {
       t,
     });
 
+    expect(resolved.loginProfileId).toBeNull();
+    const inherited = resolveAgentAuth({
+      agent: scopedAgent,
+      workspace: scopedWs,
+      exec: scopedExec,
+      profiles,
+      credentials,
+      bindings: bindings.slice(0, 1),
+      hostKey: "remote",
+      canRun: true,
+      t,
+    });
+    expect(inherited.loginProfileId).toBe("prof-work");
     expect(resolved.hasExplicitOverride).toBe(false);
     expect(resolved.canSwitch).toBe(true);
     expect(resolved.defaultDetail).toBe("Magpie Gateway");
@@ -121,6 +134,7 @@ describe("resolveAgentAuth", () => {
       canRun: true,
       t,
     });
+    expect(explicit.loginProfileId).toBe("prof-work");
     expect(explicit.hasExplicitOverride).toBe(true);
     expect(explicit.isolatedProfileName).toBe("Work Profile");
     expect(explicit.menuSummary).toBe("Work Profile");

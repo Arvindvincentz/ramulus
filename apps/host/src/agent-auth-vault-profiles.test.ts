@@ -28,6 +28,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { profileLaunchConfig } from "./agents/profiles.ts";
 import { buildAllowlistedPtyArgs, validateTerminalAuthArgs } from "./application/agents/auth-service.ts";
+import { prepareWork } from "./application/agents/dispatch.ts";
 import { executeCommand } from "./application/commands.ts";
 import { createHost } from "./host.ts";
 import { createApp } from "./server.ts";
@@ -314,6 +315,120 @@ describe("SecretVault, Isolated Profiles, AuthResolver, and AuthService", () => 
     });
     expect(delManaged.status).toBe(200);
     expect(existsSync(managed.directory)).toBe(false);
+  });
+
+  it("separates Antigravity profiles from each other, inherited API keys and the native keyring", async () => {
+    const { host, home } = await startFixture({ adapter: createControlledAdapter("agy") });
+    const native = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(native, { recursive: true });
+    const original = JSON.stringify({ modelProvider: "gemini", theme: "system", apiKey: "synthetic" });
+    writeFileSync(join(native, "settings.json"), original);
+    for (const name of ["Work", "Personal"]) {
+      const profile = await host.profiles.create({ mode: "managed", executor: "agy", name, cloneBaseConfig: true });
+      const launch = profileLaunchConfig(profile);
+      const dataDir = join(profile.directory, "antigravity-cli");
+      expect(launch.env).toMatchObject({
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true",
+        ANTIGRAVITY_APP_DATA_DIR: dataDir,
+        GEMINI_API_KEY: "",
+        GOOGLE_API_KEY: "",
+      });
+      expect(launch.extraArgs).toEqual(["--gemini-dir", profile.directory, "--app-data-dir", "antigravity-cli"]);
+      expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"))).toEqual({ theme: "system" });
+    }
+    expect(new Set(host.profiles.list("agy").map((p) => p.directory)).size).toBe(2);
+    expect(readFileSync(join(native, "settings.json"), "utf8")).toBe(original);
+  });
+
+  it("checks the exact signed-in profile after CLI success, including a concurrent older probe and an empty second profile", async () => {
+    const adapter = createControlledAdapter("codex");
+    let release!: () => void;
+    const firstRead = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    let firstPath = "";
+    let secondState: "unknown" | "unauthenticated" = "unauthenticated";
+    adapter.auth = {
+      startProtocolLogin: async () => ({
+        browserUrl: null,
+        deviceCode: null,
+        completed: Promise.resolve({ success: true, error: null }),
+        cancel: async () => {},
+      }),
+      async probeProfile(env) {
+        if (++calls === 1) {
+          await firstRead;
+          return { state: "unauthenticated", account: null };
+        }
+        if (env.CODEX_HOME !== firstPath) return { state: secondState, account: null };
+        return {
+          state: "authenticated",
+          account: {
+            id: "alice",
+            provider: "openai",
+            source: "native_store",
+            authKind: "subscription_oauth",
+            status: "active",
+            email: "alice@example.org",
+            displayName: null,
+            orgOrWorkspace: null,
+            plan: null,
+            endpoint: null,
+            expiresAt: null,
+            rateLimits: null,
+            isActive: true,
+          },
+        };
+      },
+    };
+    const nativeProbe = adapter.probe.bind(adapter);
+    adapter.probe = async (...args) => ({ ...(await nativeProbe(...args)), status: "needs-login" });
+    const { host, origin, wsId } = await startFixture({ adapter });
+    const client = createHostClient({ baseUrl: origin, token: host.token });
+    const input = { executor: "codex", mode: "managed" as const, cloneBaseConfig: false, name: "Work" };
+    const first = await client.profiles!.create(input);
+    const second = await client.profiles!.create(input);
+    firstPath = first.directory;
+    const previous = host.profiles.probe(first.id);
+    const login = async (profileId: string) => {
+      const auth = client.agentAuth!;
+      const session = await auth.start({ executor: "codex", methodId: "chatgpt_oauth", profileId });
+      const signal = AbortSignal.timeout(5000);
+      for await (const ev of auth.events(session.id, signal)) {
+        if (ev.type === "auth.state" && ["succeeded", "failed"].includes(ev.session.state)) return ev.session;
+      }
+      throw new Error("missing auth session result");
+    };
+    await expect(login(first.id)).resolves.toMatchObject({
+      state: "succeeded",
+      account: { email: "alice@example.org" },
+    });
+    release();
+    await expect(previous).rejects.toMatchObject({ code: "profile_changed" });
+    await expect(login(second.id)).resolves.toMatchObject({ state: "failed", profileId: second.id, account: null });
+    secondState = "unknown";
+    await expect(login(second.id)).resolves.toMatchObject({ state: "failed", profileId: second.id, account: null });
+    const send = (profileId?: string) =>
+      prepareWork(host, {
+        type: "agent.create",
+        workspaceId: wsId,
+        executor: "codex",
+        permissionMode: "ask",
+        text: "test",
+        mentions: [],
+        parentId: null,
+        model: null,
+        effort: null,
+        commandId: "qa-verified-login",
+        ...(profileId ? { authBindingOverride: { kind: "isolated_profile" as const, profileId } } : {}),
+      });
+    expect(() => send()).toThrow(/unavailable/);
+    expect(() => send(second.id)).toThrow(/unavailable/);
+    expect(() => send(first.id)).not.toThrow();
+    expect(host.profiles.get(first.id)?.lastAccountSummary?.email).toBe("alice@example.org");
+    expect(host.profiles.get(second.id)?.lastAccountSummary).toBeNull();
+    expect(host.repo.executorBindings("codex")).toEqual([]);
   });
 
   it("shares an isolated profile probe across callers and rejects results for a removed profile", async () => {
