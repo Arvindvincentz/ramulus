@@ -48,6 +48,8 @@ export interface ResolvedAgentAuth {
   exec: ExecutorInfo | null;
   isolatedProfile: AgentProfile | null;
   isolatedProfileName: string | null;
+  /** Login must use the same profile as the current turn, including inherited scopes. */
+  loginProfileId: string | null;
   customCredential: HostCredential | null;
   customCredentialLabel: string | null;
   effectivePool: AccountPool | null;
@@ -142,6 +144,12 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
           ? agent.poolLease.poolId
           : null;
   const effectivePool = effectivePoolId ? (pools.find((p) => p.id === effectivePoolId) ?? null) : null;
+  const leasedTarget =
+    effectivePool?.id === agent?.poolLease?.poolId
+      ? effectivePool?.members.find((member) => member.id === agent?.poolLease?.memberId)?.target
+      : null;
+  const loginTarget = leasedTarget ?? override ?? effBinding?.target;
+  const loginProfileId = loginTarget?.kind === "isolated_profile" ? loginTarget.profileId : null;
   const activePoolMemberLabel =
     effectivePool && agent?.poolLease?.poolId === effectivePool.id
       ? (agent.poolLease.label ?? effectivePool.members.find((m) => m.id === agent.poolLease?.memberId)?.label ?? null)
@@ -192,6 +200,7 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
     exec: exec ?? null,
     isolatedProfile,
     isolatedProfileName,
+    loginProfileId,
     customCredential,
     customCredentialLabel,
     effectivePool,

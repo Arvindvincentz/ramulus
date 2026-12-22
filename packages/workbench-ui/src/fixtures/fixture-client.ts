@@ -8693,7 +8693,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         if (!s) throw new HostRequestError(404, "not_found", "找不到登录会话");
         return clone(s);
       },
-      async *events(id) {
+      async *events(id, signal) {
         const s = authSessions.get(id);
         if (!s) return;
         const ev: AuthSessionEvent = { type: "auth.state", session: clone(s) };
@@ -8703,6 +8703,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             type: "auth.pty.data",
             data: "Opening browser login...\r\nhttps://auth.example.invalid/oauth/start\r\n(Synthetic Auth PTY)\r\n",
           };
+        }
+        // Pending sessions stay subscribed just like a live Host. EOF indicates a lost stream.
+        if (!["succeeded", "failed", "cancelled", "expired"].includes(s.state)) {
+          yield* drain<AuthSessionEvent>({ queue: [], wake: null, closed: false }, signal);
         }
       },
       async input() {},

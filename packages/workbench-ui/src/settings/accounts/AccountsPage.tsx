@@ -29,8 +29,10 @@ import { useHostResource } from "../../model/use-host-resource.ts";
 import { openExternalUrl } from "../../platform-io.ts";
 import { draftKey, type ShellApi } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
+import { findExecutorByRawKey, resolvePreferredModelConfig } from "../../state/composer-memory.ts";
 import { composerOf } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
+import { formDialog } from "../../ui/form-dialog.tsx";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { RemoteDirBrowser } from "../../ui/RemoteDirBrowser.tsx";
 import { useDelayedPending } from "../../ui/use-delayed-pending.ts";
@@ -51,7 +53,7 @@ import { HostPicker, PageHead, SetSection } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AccountPoolsSection } from "./AccountPoolsSection.tsx";
 import { AccountQuotaList } from "./AccountQuotaList.tsx";
-import { accountQuotaResource } from "./account-quotas.ts";
+import { accountQuotaResource, quotaProfile } from "./account-quotas.ts";
 import { openDiscoverAccountsWizard, openImportCredentialWizard } from "./ProfileImportWizards.tsx";
 
 const MAX_INLINE_MODELS = 18;
@@ -375,6 +377,7 @@ export function AccountsPage({
   );
 
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [profileSearch, setProfileSearch] = useState("");
   const [probingProfileId, setProbingProfileId] = useState<string | null>(null);
   const [adoptingId, setAdoptingId] = useState<string | null>(null);
   const [justAdopted, setJustAdopted] = useState<JustAdoptedNotice | null>(null);
@@ -711,30 +714,95 @@ export function AccountsPage({
     });
   };
 
-  const openAddProfileWizard = () => {
+  const needle = profileSearch.trim().toLocaleLowerCase(locale);
+  const visibleProfiles = !needle
+    ? profiles
+    : profiles.filter((p) =>
+        [
+          p.name,
+          p.executor,
+          executors.find((e) => rawExecId(e.id) === p.executor)?.name,
+          p.lastAccountSummary?.email,
+          p.lastAccountSummary?.displayName,
+        ].some((value) => value?.toLocaleLowerCase(locale).includes(needle)),
+      );
+  const chatWorkspace = () => {
+    const ws = currentWs(api);
+    if (!api.host.directory) return ws;
+    const matches = (id: string) => api.host.directory?.sourceForWorkspace(id)?.key === effectiveKey;
+    if (ws && matches(ws)) return ws;
+    return api.host.getState().workspaces.find((w) => !w.archived && !w.unavailable && matches(w.id))?.id;
+  };
+  const canOpenChat = !!chatWorkspace();
+  const startChat = (executor: ExecutorInfo, profile?: AgentProfile) => {
+    const ws = chatWorkspace();
+    if (!ws) return;
+    const key = draftKey(ws);
+    const exec =
+      findExecutorByRawKey(api.host.executorsForWorkspace?.(ws) ?? api.host.getState().executors, executor.id) ??
+      executor;
+    const preferred = resolvePreferredModelConfig({ prefs: api.ui.getState().prefs.composer, exec, workspaceId: ws });
+    api.ui.getState().set((s) => ({
+      settings: null,
+      settingsTarget: null,
+      comp: {
+        ...s.comp,
+        [key]: {
+          ...composerOf(s, key),
+          executor: exec.id,
+          executorTouched: true,
+          workspaceId: ws,
+          model: preferred.model,
+          effort: preferred.effort,
+          fast: preferred.fast,
+        },
+      },
+      draftAccountRequest: { key, executor: rawExecId(exec.id), profileId: profile?.id ?? null, hostKey: effectiveKey },
+    }));
+    api.openTab(key, { dest: "workbench" });
+  };
+  const signInProfile = (executor: ExecutorInfo, profile: AgentProfile) => {
+    openAuthWizard(api, {
+      executor,
+      hostKey: effectiveKey,
+      remoteHost: !local,
+      profileId: profile.id,
+      profileName: profile.name,
+      profileMode: profile.mode,
+      onSuccess: () => void quotas.refresh(),
+      ...(canOpenChat ? { onDonePrimary: () => startChat(executor, profile) } : {}),
+    });
+  };
+  const openAddProfileWizard = (initialExecutor?: string) => {
     if (!targetClient.profiles) return;
     const profilesClient = targetClient.profiles;
-    const availableExecs =
-      installedExternal.length > 0 ? installedExternal : executors.filter((e) => e.kind === "external");
+    const installed = installedExternal.length > 0 ? installedExternal : executors.filter((e) => e.kind === "external");
+    const availableExecs = initialExecutor
+      ? [...installed].sort(
+          (a, b) => Number(rawExecId(b.id) === initialExecutor) - Number(rawExecId(a.id) === initialExecutor),
+        )
+      : installed;
     api.overlays.dialog(
       (close) => (
         <AddProfileWizardBody
           executors={availableExecs}
+          existing={profiles}
+          initialExecutor={initialExecutor}
           targetClient={targetClient}
           pickFolder={local ? api.platform.pickFolder : undefined}
           onCreate={async (input) => {
             const created = await profilesClient.create(input);
-            api.overlays.toast(t("set.saved"), { kind: "ok" });
+            setProfileSearch("");
             close();
             const exec = executors.find((e) => rawExecId(e.id) === created.executor);
             if (exec && canAuth) {
-              openAuthWizard(api, { executor: exec, hostKey: effectiveKey, profileId: created.id, remoteHost: !local });
+              signInProfile(exec, created);
             }
           }}
           close={close}
         />
       ),
-      { title: t("accounts.profilesAdd"), cls: "wiz", sticky: true },
+      { title: t("accounts.profilesAdd"), cls: "wiz profile-setup", sticky: true },
     );
   };
 
@@ -1785,7 +1853,7 @@ export function AccountsPage({
                   <Icon name="key" cls="xs" />
                   {t("accounts.importBtn")}
                 </button>
-                <button type="button" className="btn xs" onClick={openAddProfileWizard}>
+                <button type="button" className="btn sm primary" onClick={() => openAddProfileWizard()}>
                   <Icon name="plus" cls="xs" />
                   {t("accounts.profilesAdd")}
                 </button>
@@ -1818,7 +1886,32 @@ export function AccountsPage({
               <span className="set-sub">{t("accounts.profilesEmpty")}</span>
             </div>
           ) : null}
-          {profiles.map((prof) => {
+          {profiles.length > 3 || profileSearch ? (
+            <div className="acct-profile-search">
+              <input
+                className="input"
+                type="search"
+                aria-label={t("accounts.profileSearch")}
+                placeholder={t("accounts.profileSearch")}
+                value={profileSearch}
+                onChange={(e) => setProfileSearch(e.target.value)}
+              />
+              <span className="num">
+                {visibleProfiles.length} / {profiles.length}
+              </span>
+              {profileSearch ? (
+                <button
+                  type="button"
+                  className="ibtn"
+                  aria-label={t("common.clear")}
+                  onClick={() => setProfileSearch("")}
+                >
+                  <Icon name="x" cls="xs" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {visibleProfiles.map((prof) => {
             const isDefault = bindings.some(
               (b) =>
                 b.executor === prof.executor &&
@@ -1839,7 +1932,7 @@ export function AccountsPage({
                     ? { cls: "att", label: t("accounts.statusRateLimited") }
                     : profSignedIn
                       ? { cls: "ok", label: t("set.agents.ready") }
-                      : null;
+                      : { cls: "att", label: t("accounts.vaultUnverified") };
             const profileScopedBindings = bindings.filter(
               (b) =>
                 b.executor === prof.executor &&
@@ -1847,8 +1940,40 @@ export function AccountsPage({
                 b.target.kind === "isolated_profile" &&
                 b.target.profileId === prof.id,
             );
+            const rename = () =>
+              formDialog(api.overlays, {
+                title: t("common.rename"),
+                sub: exec?.name ?? prof.executor,
+                ok: t("common.save"),
+                fields: [{ id: "name", label: t("common.name"), value: prof.name }],
+                submit: async (values) => {
+                  const name = values.name?.trim();
+                  if (!name) return { field: "name", message: t("common.nameRequired") };
+                  if (profiles.some((p) => p.executor === prof.executor && p.id !== prof.id && p.name === name))
+                    return { field: "name", message: t("accounts.profileDuplicate") };
+                  await targetClient.profiles?.update(prof.id, { name });
+                  setProfileSearch("");
+                  void quotas.refresh();
+                  return null;
+                },
+              });
             const openProfileMenu = (anchor: HTMLElement) => {
               const items: MenuItem[] = [];
+              if (targetClient.profiles) {
+                items.push({
+                  label: t("common.rename"),
+                  icon: "edit",
+                  run: () => {
+                    rename();
+                  },
+                });
+                if (execInstalled)
+                  items.push({
+                    label: t("accounts.profileAddAnother"),
+                    icon: "plus",
+                    run: () => openAddProfileWizard(prof.executor),
+                  });
+              }
               if (targetClient.bindings && (projects.length > 0 || workspaces.length > 0)) {
                 items.push({
                   label: t("accounts.profileScopeAssign"),
@@ -1939,16 +2064,17 @@ export function AccountsPage({
               api.overlays.menu(anchor, items, { align: "end" });
             };
             return (
-              <div className="set-row" key={prof.id} data-od-id={`profile.${prof.id}`}>
+              <div className="set-row acct-profile-row" key={prof.id} data-od-id={`profile.${prof.id}`}>
                 <span className="set-logo" style={{ width: 26, height: 26 }}>
                   <ExecLogo executor={prof.executor} />
                 </span>
                 <div className="rt">
                   <div className="rt-title">
                     <b>{prof.name}</b>
-                    {profStatusBadge ? (
-                      <span className={`set-status ${profStatusBadge.cls}`}>{profStatusBadge.label}</span>
+                    {profiles.some((p) => p.id !== prof.id && p.executor === prof.executor && p.name === prof.name) ? (
+                      <span className="set-sub mono">{prof.id.slice(-6)}</span>
                     ) : null}
+                    <span className={`set-status ${profStatusBadge.cls}`}>{profStatusBadge.label}</span>
                     <span className={`ag-prov-badge${prof.mode === "managed" ? " is-native" : ""}`}>
                       {prof.mode === "managed" ? t("accounts.profileManaged") : t("accounts.profileExternal")}
                     </span>
@@ -1957,12 +2083,14 @@ export function AccountsPage({
                     ) : null}
                     {isDefault ? <span className="set-status ok">{t("accounts.scopeDefault")}</span> : null}
                   </div>
-                  <span className="set-sub mono" style={{ overflowWrap: "anywhere" }}>
-                    {prof.lastAccountSummary?.displayName ??
-                      prof.lastAccountSummary?.email ??
-                      prof.authCredentialHint ??
-                      prof.sourceHint ??
-                      prof.directory}
+                  <span className="set-sub acct-profile-id">
+                    {[
+                      exec?.name ?? prof.executor,
+                      profAcct?.email ?? prof.authCredentialHint ?? profAcct?.displayName ?? prof.sourceHint,
+                      profAcct?.plan,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                   {profileScopedBindings.length > 0 ? (
                     <div className="acct-scope-chips" style={{ marginTop: 6 }}>
@@ -1994,19 +2122,24 @@ export function AccountsPage({
                 </div>
                 {canAuth ? (
                   <div className="ctl">
+                    {exec && execInstalled && profSignedIn && canOpenChat ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={!connected}
+                        onClick={() => startChat(exec, prof)}
+                      >
+                        {t("accounts.quotaActionChat")}
+                      </button>
+                    ) : null}
                     {exec && execInstalled ? (
                       <button
                         type="button"
-                        className={`btn xs${profSignedIn || prof.vaultSecretBacked ? "" : " primary"}`}
-                        onClick={() =>
-                          openAuthWizard(api, {
-                            executor: exec,
-                            hostKey: effectiveKey,
-                            profileId: prof.id,
-                            remoteHost: !local,
-                          })
-                        }
+                        className={profSignedIn || prof.vaultSecretBacked ? "btn sm ghost" : "btn sm primary"}
+                        disabled={!connected || probingProfileId === prof.id}
+                        onClick={() => signInProfile(exec, prof)}
                       >
+                        {probingProfileId === prof.id ? <span className="spin" aria-hidden="true" /> : null}
                         {profSignedIn ? t("accounts.relogin") : t("accounts.profileLogin")}
                       </button>
                     ) : null}
@@ -2034,7 +2167,7 @@ export function AccountsPage({
               </div>
               {canAuth && targetClient.profiles ? (
                 <div className="ctl">
-                  <button type="button" className="btn xs" onClick={openAddProfileWizard}>
+                  <button type="button" className="btn sm primary" onClick={() => openAddProfileWizard()}>
                     <Icon name="plus" cls="xs" />
                     {t("accounts.profilesAdd")}
                   </button>
@@ -2096,23 +2229,29 @@ export function AccountsPage({
                 canRelogin: (q) =>
                   canAuth &&
                   q.source !== "gateway_live" &&
-                  Boolean(executors.find((e) => rawExecId(e.id) === q.executor)),
+                  quotaProfile(q, profiles) !== null &&
+                  executors.some((e) => rawExecId(e.id) === q.executor && e.readiness.status !== "not-installed"),
                 onRelogin: (q) => {
-                  const exec = executors.find((e) => rawExecId(e.id) === q.executor);
-                  if (!exec) return;
-                  const matchedProfile = q.profileName
-                    ? profiles.find((p) => p.executor === q.executor && p.name === q.profileName)
-                    : undefined;
-                  openAuthWizard(api, {
-                    executor: exec,
-                    hostKey: effectiveKey,
-                    remoteHost: !local,
-                    ...(matchedProfile ? { profileId: matchedProfile.id } : {}),
-                    onSuccess: () => void quotas.refresh(),
-                  });
+                  const executor = executors.find((e) => rawExecId(e.id) === q.executor);
+                  const profile = quotaProfile(q, profiles);
+                  if (!executor || profile === null) return;
+                  if (profile) signInProfile(executor, profile);
+                  else
+                    openAuthWizard(api, {
+                      executor,
+                      hostKey: effectiveKey,
+                      remoteHost: !local,
+                      onSuccess: () => void quotas.refresh(),
+                    });
                 },
                 canSwitch: (q) => {
-                  if (!canAuth || !targetClient.agentAuth || q.source === "gateway_live") return false;
+                  if (
+                    !canAuth ||
+                    !targetClient.agentAuth ||
+                    q.source === "gateway_live" ||
+                    quotaProfile(q, profiles) !== undefined
+                  )
+                    return false;
                   const exec = executors.find((e) => rawExecId(e.id) === q.executor);
                   if (!exec?.auth?.canSwitchAccount || exec.auth.accounts.length <= 1) return false;
                   const match = exec.auth.accounts.find(
@@ -2148,24 +2287,13 @@ export function AccountsPage({
                 },
                 canStartChat: (q) =>
                   q.source !== "gateway_live" &&
-                  Boolean(
-                    executors.find((e) => rawExecId(e.id) === q.executor && e.readiness.status !== "not-installed"),
-                  ),
+                  quotaProfile(q, profiles) !== null &&
+                  canOpenChat &&
+                  executors.some((e) => rawExecId(e.id) === q.executor && e.readiness.status !== "not-installed"),
                 onStartChat: (q) => {
-                  const exec = executors.find((e) => rawExecId(e.id) === q.executor);
-                  if (!exec) return;
-                  const ws = currentWs(api);
-                  if (!ws) return;
-                  const key = draftKey(ws);
-                  api.ui.getState().set((s) => ({
-                    settings: null,
-                    settingsTarget: null,
-                    comp: {
-                      ...s.comp,
-                      [key]: { ...composerOf(s, key), executor: exec.id },
-                    },
-                  }));
-                  api.openTab(key, { dest: "workbench" });
+                  const executor = executors.find((e) => rawExecId(e.id) === q.executor);
+                  const profile = quotaProfile(q, profiles);
+                  if (executor && profile !== null) startChat(executor, profile);
                 },
               }}
             />
@@ -2794,12 +2922,16 @@ function EditCredentialDialogBody({
 
 function AddProfileWizardBody({
   executors,
+  existing,
+  initialExecutor,
   targetClient,
   pickFolder,
   onCreate,
   close,
 }: {
   executors: ExecutorInfo[];
+  existing: readonly AgentProfile[];
+  initialExecutor?: string | undefined;
   targetClient: HostClient;
   pickFolder?: (() => Promise<string | null>) | undefined;
   onCreate: (
@@ -2810,16 +2942,40 @@ function AddProfileWizardBody({
   close: () => void;
 }) {
   const t = useT();
-  const [executor, setExecutor] = useState(rawExecId(executors[0]?.id ?? "codex"));
+  const [executor, setExecutor] = useState(
+    initialExecutor ??
+      rawExecId(
+        executors.find(
+          (e) => e.auth?.supportsIsolatedProfiles !== false && e.manifest?.supportsIsolatedProfiles !== false,
+        )?.id ?? "",
+      ),
+  );
+  const [search, setSearch] = useState("");
+  const matches = executors.filter((e) =>
+    [e.name, rawExecId(e.id)].some((v) => v.toLowerCase().includes(search.trim().toLowerCase())),
+  );
+  const selected = executors.find((e) => rawExecId(e.id) === executor);
+  const available =
+    !!selected &&
+    selected.auth?.supportsIsolatedProfiles !== false &&
+    selected.manifest?.supportsIsolatedProfiles !== false &&
+    selected.readiness.status !== "not-installed";
+  const [customName, setCustomName] = useState<string | null>(null);
+  const names = new Set(existing.filter((p) => p.executor === executor).map((p) => p.name));
+  const base = t("accounts.profileDefaultName");
+  let suggestion = base;
+  for (let i = 2; names.has(suggestion); i++) suggestion = `${base} ${i}`;
+  const name = customName ?? suggestion;
+  const duplicate = names.has(name.trim());
   const [mode, setMode] = useState<"managed" | "external">("managed");
-  const [name, setName] = useState(() => t("accounts.profileDefaultName"));
+
   const [cloneBaseConfig, setCloneBaseConfig] = useState(true);
   const [directory, setDirectory] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
-    if (busy || !name.trim() || (mode === "external" && !directory.trim())) return;
+    if (!available || duplicate || busy || !name.trim() || (mode === "external" && !directory.trim())) return;
     setBusy(true);
     setError(null);
     try {
@@ -2838,31 +2994,58 @@ function AddProfileWizardBody({
   return (
     <div className="wiz-shell">
       <WizardStep stepKey="profile">
-        <WizardHead title={t("accounts.profilesAdd")} sub={t("accounts.profilesSubtitle")} />
+        <WizardHead title={selected?.name ?? t("set.agents")} sub={t("accounts.profilesSubtitle")} />
+        {executors.length > 6 ? (
+          <input
+            type="search"
+            className="input"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label={t("set.agents.search")}
+            placeholder={t("set.agents.search")}
+          />
+        ) : null}
+        <fieldset className="acct-profile-options" aria-label={t("set.agents")}>
+          {matches.map((e) => {
+            const id = rawExecId(e.id);
+            const supported =
+              e.auth?.supportsIsolatedProfiles !== false && e.manifest?.supportsIsolatedProfiles !== false;
+            return (
+              <button
+                type="button"
+                className="btn"
+                key={id}
+                disabled={busy || !supported || e.readiness.status === "not-installed"}
+                aria-pressed={id === executor}
+                onClick={() => {
+                  setExecutor(id);
+                  setSearch("");
+                  setError(null);
+                }}
+              >
+                <ExecLogo executor={id} />
+                <span className="ell">{e.name}</span>
+                {id === executor ? <Icon name="check" cls="xs" /> : null}
+              </button>
+            );
+          })}
+          {!matches.length ? <span className="set-sub">{t("set.agents.noMatch", { q: search })}</span> : null}
+        </fieldset>
         <div className="field">
-          <span className="field-l" style={{ display: "block", marginBottom: 6, fontSize: 12.5, fontWeight: 500 }}>
-            {t("set.agents")}
-          </span>
-          <fieldset className="ag-cats" aria-label={t("set.agents")} style={{ marginTop: 0 }}>
-            {executors.map((e) => {
-              const id = rawExecId(e.id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className="ag-cat"
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 32, padding: "0 12px" }}
-                  aria-pressed={executor === id}
-                  onClick={() => setExecutor(id)}
-                >
-                  <span className="set-logo" style={{ width: 16, height: 16, flex: "none" }}>
-                    <ExecLogo executor={e.id} />
-                  </span>
-                  {e.name}
-                </button>
-              );
-            })}
-          </fieldset>
+          <label htmlFor="prof-name">{t("common.name")}</label>
+          <input
+            id="prof-name"
+            className="input"
+            maxLength={80}
+            value={name}
+            aria-invalid={duplicate}
+            onChange={(e) => setCustomName(e.target.value)}
+          />
+          {duplicate ? (
+            <span className="set-sub" role="alert">
+              {t("accounts.profileDuplicate")}
+            </span>
+          ) : null}
         </div>
         <WizardOptionGroup mode="radio" layout="grid" label={t("accounts.profilesAdd")}>
           <WizardOptionCard
@@ -2882,10 +3065,6 @@ function AddProfileWizardBody({
             onSelect={() => setMode("external")}
           />
         </WizardOptionGroup>
-        <div className="field">
-          <label htmlFor="prof-name">{t("common.name")}</label>
-          <input id="prof-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-        </div>
         {mode === "managed" ? (
           <WizardToggleList>
             <WizardToggleRow
@@ -2905,7 +3084,6 @@ function AddProfileWizardBody({
                   id="prof-dir"
                   className="input mono"
                   style={{ flex: 1 }}
-                  placeholder="/Users/.../.codex-work"
                   value={directory}
                   onChange={(e) => setDirectory(e.target.value)}
                 />
@@ -2921,12 +3099,7 @@ function AddProfileWizardBody({
                 </button>
               </div>
             ) : (
-              <RemoteDirBrowser
-                client={targetClient}
-                value={directory}
-                onChange={setDirectory}
-                placeholder="/Users/.../.codex-work"
-              />
+              <RemoteDirBrowser client={targetClient} value={directory} onChange={setDirectory} />
             )}
           </div>
         )}
@@ -2936,26 +3109,26 @@ function AddProfileWizardBody({
             <span>{error}</span>
           </div>
         ) : null}
-        {(() => {
-          const selectedExec = executors.find((e) => rawExecId(e.id) === executor);
-          const supportsProfiles = selectedExec?.auth?.supportsIsolatedProfiles !== false;
-          return !supportsProfiles ? (
-            <div className="notice info" role="status">
-              <Icon name="info" cls="sm" />
-              <span>{t("accounts.profileUnsupportedHint")}</span>
-            </div>
-          ) : null;
-        })()}
+        {!available ? (
+          <div className="notice att" role="status">
+            {t("accounts.profileUnsupportedHint")}
+          </div>
+        ) : null}
       </WizardStep>
       <WizardFooter
         onCancel={close}
+        cancelDisabled={busy}
         primaryType="button"
+        primaryBusy={busy}
         primaryLabel={t("accounts.profileCreateAndLogin")}
         primaryDisabled={
+          !available ||
           busy ||
+          duplicate ||
           !name.trim() ||
           (mode === "external" && !directory.trim()) ||
-          executors.find((e) => rawExecId(e.id) === executor)?.auth?.supportsIsolatedProfiles === false
+          !selected ||
+          !matches.includes(selected)
         }
         onPrimary={() => void submit()}
       />

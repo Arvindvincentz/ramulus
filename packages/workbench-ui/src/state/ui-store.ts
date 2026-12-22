@@ -1044,6 +1044,8 @@ export interface UiState {
   settings: string | null;
   /** Session-only: optional target `data-setting` anchor to scroll & highlight inside Settings. */
   settingsTarget: string | null;
+  /** One-shot request from Accounts. Scoped to a draft and never persisted. */
+  draftAccountRequest: { key: string; executor: string; hostKey: string; profileId: string | null } | null;
   /** Session-only: open command palette mode. */
   palette: "command" | "file" | "content" | null;
   /** Session-only: explicit target pane when the palette was opened from a pane's `+` or empty-split surface. */
@@ -1839,6 +1841,7 @@ type ExcludedUiKeys =
   | "mobileScopeAll"
   | "settings"
   | "settingsTarget"
+  | "draftAccountRequest"
   | "palette"
   | "palettePaneId"
   | "cheatsheet"
@@ -2212,6 +2215,7 @@ export function createUiStore(
     planSubmissions: {},
     workspaceRegistration: null,
     comp: {},
+    draftAccountRequest: null,
     fileSrc: {},
     terms: {},
     browsers: {},

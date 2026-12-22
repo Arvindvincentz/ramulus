@@ -27,6 +27,16 @@ describe("AuthResolver credential binding priority", () => {
     const vault = new SecretVault(dir, "host_test", repo, { RAMULUS_VAULT_FILE_ONLY: "1" });
     cleanups.push(() => vault.close());
     const resolver = new AuthResolver(repo, vault);
+    expect(() =>
+      resolver.resolveForTarget(
+        {
+          workspaceId: "ws_1",
+          executor: "codex",
+          authBindingOverride: { kind: "isolated_profile", profileId: "deleted-profile" },
+        },
+        null,
+      ),
+    ).toThrow(/isolated account/);
 
     const now = Date.now();
     repo.write(() => {

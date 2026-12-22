@@ -6032,6 +6032,13 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "accounts.vaultBaseUrl": "Base URL（任意）",
   "accounts.vaultSecretNote":
     "シークレットは選択した Host 上で暗号化して保存され、平文の返送やログ記録は一切行われません。",
+  "accounts.profileDuplicate": "このエージェントには同名のプロファイルがあります。",
+  "accounts.profileUnconfirmed": "ログイン未確認です。プロファイルの状態を確認してください。",
+  "accounts.profileMissing": "このプロファイルで再ログインするか、認証情報をインポートしてください。",
+  "accounts.profileGoogle":
+    "追加する Google アカウントを選んでください。認証情報はこのプロファイルのディレクトリに保存されます。",
+  "accounts.profileSearch": "プロファイル、エージェント、メールを検索",
+  "accounts.profileAddAnother": "別のアカウントを追加",
   "accounts.profilesSection": "分離マルチアカウント Profile（任意）",
   "accounts.profilesSubtitle":
     "同じ Agent 向けに仕事用・個人用などの別々の Profile を作成し、プロジェクト、ワークスペース、または単一の会話ごとに割り当てられます。",
@@ -6052,6 +6059,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "accounts.profileBindDefault": "デフォルトに設定",
   "accounts.profileUnbind": "ネイティブデフォルトに戻す",
   "accounts.profileExternalDeleteSafe": "マウント解除のみ行われ、ディスク上のファイルはそのまま残ります。",
+  "auth.interrupted": "ログイン状態の更新が中断されました",
+  "auth.interruptedHint": "再試行すると、同じログインの状態を確認できます。",
+  "auth.googleSignIn": "Google でログイン",
+  "auth.starting": "ログインを開始しています…",
   "auth.wizardTitle": "{name} にサインイン",
   "auth.chooseMethod": "サインイン方法を選択",
   "auth.recommended": "推奨",
@@ -6294,7 +6305,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "auth.showSecret": "シークレットを表示",
   "auth.hideSecret": "シークレットを非表示",
   "auth.deviceCodeExpires": "残り有効時間 {time}",
-  "auth.deviceCodeExpired": "コードの有効期限が切れました — キャンセルしてやり直してください",
+  "auth.deviceCodeExpired": "コードの有効期限が切れました",
   "auth.returnAndResend": "戻って再送信",
   "flow.reloginExec": "{name} にサインイン",
   "flow.switchAccountOrVault": "アカウント / 保管庫を切り替え",
@@ -12237,7 +12248,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "プロファイル「{name}」を保存しましたが、接続検証がタイムアウトしました（オンライン時に再確認してください）。",
   "accounts.importDoneVerified": "プロファイル「{name}」（{account}）を保存・検証しました。",
   "accounts.profileVaultBadge": "Vault トークン",
-  "auth.method.credential_import.label": "既存の認証情報 / RT をインポート",
+  "auth.method.credential_import.label": "認証情報をインポート",
   "auth.method.credential_import.desc":
     "auth.json、リフレッシュトークン、cswap エクスポート、または Claude sk-ant-oat… setup-token を分離プロファイルへ取り込みます。",
   "accounts.poolsSection": "アカウントプールと自動フェイルオーバー",

@@ -232,6 +232,8 @@ Codex 将受管偏好设置同步失败归类为启动失败，并保留原始 R
 
 Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。Antigravity（`agy`）隔离 Profile 额度探测会将 `<profileDir>` 挂载到临时隔离 `HOME/.gemini/antigravity-cli`，确保 `agy usage --json` 仅读取对应隔离账号而不污染宿主登录态；Claude Code 回合会将原生 `rate_limit_event` 流事件转发为 `status.notice`（`code: "rate_limited"`、`retryDelayMs`），供 Host 被动记录账号限流冷却。
 
+对于 Antigravity 隔离账号，Host 通过 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` 请求使用文件存储。登录、探测、额度查询与对话共用该档案的 Gemini 目录。此时适配器不会仅凭 `user_settings.pb` 判定登录成功。请将挂载的档案目录视为私密账号数据。
+
 ACP 可以在初始化时直接返回模型。如果列举模型必须新建会话，而适配器既不能隔离也不能删除该会话，就会将模型选择和推理档位探测标为不可用。Agent 仍可使用原生默认配置。
 
 ACP 模型发现使用空工作目录且不发送任何提示词。命令发现使用所请求的 Workspace，以便 Agent 扫描项目级命令。OpenCode 会在发现后删除临时会话。Gemini、Copilot、Cline、Grok Build、Qoder、Goose、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy 与 Hermes Agent 使用临时 Agent 数据目录（Qoder 会生成一份剥离 `mcpServers`/`hooks` 且脱敏 Provider API Key 的私有 `settings.json` 副本，确保持久化模型切换绝不触碰 `~/.qoder/settings.json`）。Oh My Pi 保留所选 Profile，并通过 `--session-dir` 重定向会话文件。ACP 推理深度选项对应当前选中的原生模型。
