@@ -188,15 +188,16 @@ function useSeats(keyboardAware = false): Seats {
   const dockPriority = useUi((s) => s.dockPriority);
   const destId = useUi((s) => s.dest);
   const dest = api.dests[destId];
-  const split = useUi((s) => s.groups[api.scope(s)]?.root.kind === "split");
   const hasSidebar = !!dest.SidebarBody;
   const hasRight = !!dest.right;
   const prevTier = useRef<FormTier | undefined>(undefined);
   const kbOpen = needsStableHeight && stableHeight > h;
   const kbStableH = kbOpen ? stableHeight / cssZoom : undefined;
-  return useMemo(() => {
-    if (floating)
-      return {
+  // Subscribe to the effect of a split on the docks. When both layouts fit,
+  // the stage can merge without rendering the rest of the shell again.
+  const { single, split } = useMemo(() => {
+    if (floating) {
+      const seats = {
         w: effW,
         h: effH,
         tier: effW >= 1040 ? "wide" : "medium-sheet",
@@ -208,8 +209,9 @@ function useSeats(keyboardAware = false): Seats {
         leftDocked: false,
         rightDocked: false,
       } satisfies Seats;
-    const next = computeSeats(effW, effH, {
-      split,
+      return { single: seats, split: seats };
+    }
+    const input = {
       sbw,
       rbw,
       left,
@@ -221,25 +223,13 @@ function useSeats(keyboardAware = false): Seats {
       keyboardOpen: kbOpen,
       ...(kbStableH !== undefined ? { stableHeight: kbStableH } : {}),
       ...(prevTier.current ? { prevTier: prevTier.current } : {}),
-    });
-    prevTier.current = next.tier;
-    return next;
-  }, [
-    floating,
-    effW,
-    effH,
-    sbw,
-    rbw,
-    left,
-    right,
-    split,
-    hasSidebar,
-    hasRight,
-    railVisible,
-    dockPriority,
-    kbOpen,
-    kbStableH,
-  ]);
+    };
+    const single = computeSeats(effW, effH, input);
+    prevTier.current = single.tier;
+    const split = computeSeats(effW, effH, { ...input, split: true });
+    return { single, split: split.leftW === single.leftW && split.rightW === single.rightW ? single : split };
+  }, [floating, effW, effH, sbw, rbw, left, right, hasSidebar, hasRight, railVisible, dockPriority, kbOpen, kbStableH]);
+  return useUi((s) => (single !== split && s.groups[api.scope(s)]?.root.kind === "split" ? split : single));
 }
 
 function useActiveKey(): string | null {
@@ -330,7 +320,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const keyboardAware = env.keyboardAware || initialKeyboardAware;
   useSyncShellFormTier(api, seats.tier);
   const key = useActiveKey();
-  const isMobileSplit = useUi((s) => (api.dests[s.dest].Single ? false : panes(api.group(s).root).length > 1));
+  const isMobileSplit = useUi((s) => seats.compact && !api.dests[s.dest].Single && api.group(s).root.kind === "split");
   const companionTalk =
     seats.compact && isMobileCompanionTalk({ dest: destId, mobileTab, mobileView }, key, isMobileSplit);
   const hasLeftSheet = seats.left === "sheet";

@@ -408,6 +408,39 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(unmounts.get("browser:b1") ?? 0).toBe(0);
       expect(seenPaneByKey.get("browser:b1")).toEqual(["p1", p2Id]);
 
+      // Mouse release at the edge joins both strips. Cancelling the gesture leaves them intact.
+      const handle = document.querySelector<HTMLElement>(".divider")!;
+      mockRect(handle.parentElement!, { left: 0, top: 0, width: 1000, height: 700 });
+      mockRect(handle, { left: 497, top: 0, width: 6, height: 700 });
+      const layer = handle.closest(".grp-stage")!.querySelector<HTMLElement>(".grp-panes")!;
+      const ratioVar = `--sr-${handle.parentElement!.dataset.split}`;
+      expect(handle.closest<HTMLElement>(".grp")!.style.getPropertyValue(ratioVar)).toBe("");
+      const mouse = { pointerId: 18, pointerType: "mouse", button: 0, buttons: 1, clientY: 300 };
+      for (const cancel of [true, false]) {
+        fireEvent.pointerDown(handle, { ...mouse, clientX: 500 });
+        fireEvent.pointerMove(window, { ...mouse, clientX: 960 });
+        expect(handle.dataset.snapClose).toBe("b");
+        act(flushRaf);
+        expect(layer.style.getPropertyValue(ratioVar)).not.toBe("");
+        if (cancel) {
+          fireEvent.keyDown(window, { key: "Escape" });
+          expect(panes(api.group().root)).toHaveLength(2);
+        } else fireEvent.pointerUp(window, { ...mouse, clientX: 960, buttons: 0 });
+        expect(layer.style.getPropertyValue(ratioVar)).toBe("");
+      }
+      expect(panes(api.group().root)).toHaveLength(1);
+      expect(origBrowserHost.isConnected).toBe(true);
+      expect(origBrowserHost.dataset.inactive).toBe("true");
+      expect(document.querySelector(".pane-body > [data-tab-panel]:not([data-inactive])")).toBeTruthy();
+      fireEvent.click(document.querySelector('.tab[data-key="browser:b1"]')!);
+      expect(origBrowserHost.dataset.inactive).toBeUndefined();
+      expect(unmounts.get("browser:b1") ?? 0).toBe(0);
+      act(() => {
+        api.updateGroup((g) =>
+          splitWith(g, "browser:b1", "right", "p1", (prefix) => (prefix === "p" ? p2Id : "s-again")),
+        );
+      });
+
       // Move term:t1 and computer:c1 into p2 via layout dropKey -> both preserve DOM and zero unmounts!
       act(() => {
         api.updateGroup((g) => ({
@@ -421,6 +454,16 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
         ),
       ).toBe(origTermNode);
       expect(mounts.get("term:t1")).toBe(1);
+      expect(unmounts.get("term:t1") ?? 0).toBe(0);
+
+      // Even a temporary flex child here can hold half of the Electron stage after commit.
+      const parked = new MutationObserver(() => {});
+      parked.observe(origTermNode.closest(".grp")!, { childList: true });
+      fireEvent.click(document.querySelector(`[data-pane="${termPane.id}"] [data-act="merge-panes"]`)!);
+      expect(parked.takeRecords().flatMap((record) => Array.from(record.addedNodes))).toEqual([]);
+      parked.disconnect();
+      expect(origTermNode.isConnected).toBe(true);
+      expect(origTermNode.closest("[data-tab-panel]")?.getAttribute("data-inactive")).toBe("true");
       expect(unmounts.get("term:t1") ?? 0).toBe(0);
 
       // Open an explicit second copy of `agent:a1` in another pane -> gets its own independent instance!
@@ -462,6 +505,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       fireEvent.pointerUp(window, { pointerId: 19, pointerType: "mouse", clientX: 650, clientY: 300 });
       expect(isShellResizing()).toBe(false);
       expect(splitEl.style.getPropertyValue("--a")).toBe(`${0.5 + (650 - 492) / 994}fr`);
+      expect(layer.style.getPropertyValue(`--sr-${splitEl.dataset.split}`)).toBe("");
     } finally {
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
@@ -979,7 +1023,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(wv.isConnected).toBe(true);
       const leftPane = panes(api.group().root).find((p) => p.tabs.includes("file:w:left.ts"))!;
       const leftHost = document.querySelector<HTMLElement>(`.pane-host[data-pane-host="${leftPane.id}"]`)!;
-      expect(leftHost.style.getPropertyValue("--p-l")).toBe("0px");
+      expect(leftHost.style.left).toBe("0px");
 
       // 3. Swap split children.
       const rootSplit = api.group().root;
