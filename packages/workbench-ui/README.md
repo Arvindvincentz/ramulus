@@ -14,7 +14,7 @@ In **Settings → Accounts & models → Isolated accounts**, add a profile for e
 
 `QuestionDock` shows one question at a time. Blocking prompts take priority over non-blocking requests and message questions. Each request keeps its own unsent drafts in memory across interruptions, collapse and temporary disconnects. The header shows the current question and, for a group, its position. A queue count indicates other pending requests. Search, direct navigation and read-only views keep their inline question entries.
 
-Submitting an answer or skipping the request folds the form into one status line. The draft stays in memory. A rejection restores the current step with the error. A successful receipt closes the form even if the conversation stream is delayed.
+Submitting an answer or skipping the request immediately frees the dock for the next question. The draft stays in memory while the reply is in flight. If the Host has already closed the request, the form stays hidden. Other failures restore the current step, draft and error. The Host determines what appears in conversation history.
 
 **Previous** and **Next** move within the group. For message questions with multiple single-choice suggestions, the first suggestion is selected when that question appears. **Skip** sets aside one question when the adapter allows it. Go back and choose **Undo skip** to recover its draft. The last step sends the group only on explicit submission. The **×** button cancels the current request immediately without sending any drafts. It appears only when the adapter supports cancellation. The Host decides how to deliver a reply. The mobile Hub and delegation shortcuts use the blocking preview’s skip policy. History distinguishes skips from Agent withdrawals.
 

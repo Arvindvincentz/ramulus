@@ -517,6 +517,13 @@ describe("store", () => {
     const other = { ...question, id: "question-2", requestId: "request-2", order: 2 };
     const preview = { kind: question.kind, requestId: question.requestId, questions: question.questions };
     const answered = { ...question, status: "answered", answers: { name: ["Robin"], key: ["••••••"] } } as const;
+    const closed = {
+      commandId: "cmd-answer",
+      status: "rejected",
+      result: null,
+      error: { code: "request_closed", message: "Already handled" },
+      at: 5,
+    };
 
     async function setupQuestion(mode: "blocking" | "message" = "blocking") {
       const stream = eventStream();
@@ -642,6 +649,42 @@ describe("store", () => {
       }
       expect(conversation().items[0]).toMatchObject(question);
       expect(store.getState().pendingPreviews?.[agent.id]).toEqual(preview);
+    });
+
+    it("reconciles request_closed with the Host answer without accepting or repeating our write", async () => {
+      const { store, submit, conversation, ack, detail, reads, write } = await setupQuestion();
+      const sent = submit(true);
+      ack.resolve(Response.json(closed));
+      expect(await sent).toMatchObject(closed);
+      await waitForState(store, (state) => !state.pendingPreviews?.[agent.id]);
+      expect(conversation().items).toEqual([answered, other]);
+      expect(store.getState().pendingPreviews?.[agent.id]).toBeUndefined();
+      expect(conversation().seq).toBe(3);
+      expect(detail).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not manufacture an answer when another submission is still pending", async () => {
+      const { submit, conversation, ack, detail, emit } = await setupQuestion();
+      detail.mockImplementation(() => Response.json(question));
+      const sent = submit();
+      ack.resolve(Response.json(closed));
+      await sent;
+      expect(detail).toHaveBeenCalledTimes(1);
+      expect(conversation().items[0]).toMatchObject(question);
+      await emit(4, { ...question, status: "expired" });
+      expect(conversation().items[0]).toMatchObject({ status: "expired", answers: null });
+    });
+
+    it("skips the request_closed check when a withdrawal has already arrived", async () => {
+      const { submit, conversation, ack, detail, emit } = await setupQuestion();
+      const sent = submit();
+      await emit(4, { ...question, status: "cancelled" });
+      ack.resolve(Response.json(closed));
+      await sent;
+      expect(detail).not.toHaveBeenCalled();
+      expect(conversation().items[0]).toMatchObject({ status: "cancelled", answers: null });
     });
 
     it.each(["pending", "answered"])("checks one item when both response and events stall (%s)", async (status) => {

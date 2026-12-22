@@ -3227,14 +3227,16 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             upgradeApprovalTarget,
             upgradeAndApprovePermission,
             focusQuestion: () => {
-              const requestId = questions[0]?.requestId;
+              // The head of the Host queue may already have yielded the dock to the next question.
+              const dock = document.querySelector<HTMLElement>(`.dock[data-target="${CSS.escape(target)}"] .qdock`);
+              const requestId = dock?.dataset.requestId;
               if (!requestId) return;
               api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}:${requestId}`]: false } }));
               requestAnimationFrame(() => {
-                const dock = document.querySelector(`.dock[data-target="${CSS.escape(target)}"] .qdock`);
+                if (!dock?.isConnected) return;
                 const el =
-                  dock?.querySelector<HTMLElement>('[data-qdock-focus="true"]') ??
-                  dock?.querySelector<HTMLElement>("button, input");
+                  dock.querySelector<HTMLElement>('[data-qdock-focus="true"]') ??
+                  dock.querySelector<HTMLElement>("button, input");
                 el?.focus();
               });
             },
@@ -3503,7 +3505,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       authBillingUrl,
       openRunReview,
       paneId,
-      questions,
       reauthAndRetry,
       reconcileUnknown,
       resendTurn,
@@ -4624,6 +4625,8 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         },
         api.t("question.title"),
       );
+      // The request may have been answered elsewhere. Leave history to the Host.
+      if (result.receipt?.error?.code === "request_closed") return null;
       // An unconfirmed delivery closes its dock, so the error must survive unmount.
       if (result.error && (result.transportUnknown || result.receipt?.error?.code === "outcome_unknown")) {
         api.overlays.toast(result.error, { kind: "err" });
@@ -4805,7 +4808,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       />
     );
 
-  const needsAttentionJump = hasPendingApproval || questions.length > 0;
+  const needsAttentionJump = hasPendingApproval || questions.some((question) => !question.replyPending);
   // The composer also treats pending input and optimistic sends as busy.
   // Only show continuous execution cues for confirmed, connected work.
   const executing = !hidden && live && agent.state === "running" && !needsAttentionJump;

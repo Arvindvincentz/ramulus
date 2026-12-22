@@ -394,6 +394,40 @@ describe("<Workbench> with the fixture client", () => {
     }
   });
 
+  it("quietly dismisses a collapsed question when another client already handled it", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const reply = deferred<Receipt>();
+    const store = createHostStore({
+      ...fixture,
+      command(type, input, id) {
+        if (type === "agent.answer") return reply.promise;
+        return fixture.command(type, input, id);
+      },
+    });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "收起问题卡" }));
+      fireEvent.click(within(document.querySelector<HTMLElement>(".qdock")!).getByRole("button", { name: "取消" }));
+      expect(document.querySelector(".qdock")).toBeNull();
+      const message = "This request has already been handled or closed";
+      await act(async () => {
+        reply.resolve({
+          commandId: "closed-question",
+          status: "rejected",
+          error: { code: "request_closed", message },
+          at: Date.now(),
+          result: null,
+        });
+      });
+      expect(document.querySelector(".qdock")).toBeNull();
+      expect(screen.queryByText(message)).toBeNull();
+    } finally {
+      store.stop();
+      fixture.dispose();
+    }
+  });
+
   it("renders the shell, the project tree and a conversation from the fixture", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });

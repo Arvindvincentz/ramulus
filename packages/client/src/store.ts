@@ -7679,11 +7679,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       );
     };
 
-    // If both the POST response and SSE stall, check just this item once. Never replay the write
-    // or infer that this command succeeded from an answer that could have come from another device.
-    const timer = setTimeout(async () => {
-      if (!client.conversationItem || state.connection !== "live" || !pending()) return;
+    // A stalled write or request_closed can race an answer from another device. Only a terminal
+    // Host item can settle that race. Never infer which answer won or replay the write.
+    let checking = false;
+    const recheck = async () => {
+      if (checking || !client.conversationItem || state.connection !== "live" || !pending()) return;
+      checking = true;
       const item = await client.conversationItem(agentId, original.id, controller.signal).catch(() => null);
+      checking = false;
       if (
         item?.kind === "question" &&
         item.id === original.id &&
@@ -7693,11 +7696,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       ) {
         settle(item);
       }
-    }, QUESTION_RECHECK_MS);
+    };
+    const timer = setTimeout(recheck, QUESTION_RECHECK_MS);
     return {
-      accept: () => settle(resolved),
-      dispose() {
+      finish(receipt: Receipt | undefined) {
         clearTimeout(timer);
+        if (receipt?.error?.code === "request_closed") {
+          void recheck();
+          return;
+        }
+        if (receipt?.status === "accepted") settle(resolved);
         controller.abort();
       },
     };
@@ -8562,9 +8570,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
       };
       const releaseInteractive = enterInteractiveTraffic();
+      let receipt: Receipt | undefined;
       try {
-        const receipt = await client.command(type, input, cid);
-        if (receipt.status === "accepted") question?.accept();
+        receipt = await client.command(type, input, cid);
         if (
           unreadAgent &&
           receipt.status === "accepted" &&
@@ -8666,7 +8674,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
         throw err;
       } finally {
-        question?.dispose();
+        question?.finish(receipt);
         releaseInteractive();
       }
     },

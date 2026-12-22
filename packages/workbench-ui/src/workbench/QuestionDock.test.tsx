@@ -181,7 +181,8 @@ describe("QuestionDock", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Local" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     act(() => vi.advanceTimersByTime(300));
-    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(screen.queryByText("1 / 2")).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("kept");
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(first, null);
     rerender(queue([second]));
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("kept");
@@ -288,7 +289,7 @@ describe("QuestionDock", () => {
     expect(skip.getAttribute("aria-description")).toBe("Skip all");
     fireEvent.click(skip);
     fireEvent.click(skip);
-    expect(screen.getByRole("status").textContent).toContain("Sending");
+    expect(document.querySelector(".qdock")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith(item, null);
@@ -298,7 +299,7 @@ describe("QuestionDock", () => {
     expect(onAnswer).toHaveBeenCalledTimes(2);
   });
 
-  it("folds a slow submission into one status and restores the last draft after a rejection", async () => {
+  it("immediately clears a slow submission and restores the last draft after a rejection", async () => {
     const item = makeQuestionItem([choice, input]);
     item.mode = "message";
     let finish!: (error: string | null) => void;
@@ -312,13 +313,46 @@ describe("QuestionDock", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Notes?" }), { target: { value: "Robin" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(screen.getByRole("status").textContent).toContain("Sending");
+    expect(document.querySelector(".qdock")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(item, { target: ["Staging"], notes: ["Robin"] });
     await act(async () => finish("Please try again"));
     expect(screen.getByRole("alert").textContent).toContain("Please try again");
     expect((screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement).value).toBe("Robin");
+  });
+
+  it("advances before the receipt and rolls back only the failed request, preserving both drafts", async () => {
+    const first = makeQuestionItem([input], "first");
+    const second = makeQuestionItem([{ ...input, prompt: "Next?" }], "second");
+    let rejectAnswer!: (error: string) => void;
+    const reply = new Promise<string>((resolve) => {
+      rejectAnswer = resolve;
+    });
+    const onAnswer = vi.fn().mockReturnValueOnce(reply).mockResolvedValue(null);
+    const queue = (items: ItemOf<"question">[]) => (
+      <ShellHarness locale="en">
+        <QuestionQueue items={items} onAnswer={onAnswer} />
+      </ShellHarness>
+    );
+    const { rerender } = render(queue([first, second]));
+    const field = () => screen.getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(field(), { target: { value: "one" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(screen.getByRole("heading", { name: "Next?" })).toBeTruthy();
+    expect(document.querySelector(".is-queue")).toBeNull();
+    fireEvent.change(field(), { target: { value: "two" } });
+    await act(async () => rejectAnswer("Please try again"));
+    expect(screen.getByRole("alert").textContent).toContain("Please try again");
+    expect(field().value).toBe("one");
+    await act(async () => fireEvent.keyDown(field(), { key: "Enter" }));
+    expect(field().value).toBe("two");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => fireEvent.keyDown(field(), { key: "Enter" }));
+    expect(onAnswer).toHaveBeenCalledTimes(3);
+    expect(document.querySelector(".qdock")).toBeNull();
+    rerender(queue([{ ...first, id: "new-item" }]));
+    expect(field().value).toBe("");
   });
 
   it("disables skipping as soon as the browser goes offline, before the Host connection changes", () => {
@@ -373,7 +407,9 @@ describe("QuestionDock", () => {
     fireEvent.click(skip);
     view.rerender(dock({ ...item, skipPolicy: "request", replyPending: true }, true));
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("Sending");
+    expect(document.querySelector(".qdock")).toBeNull();
+    view.rerender(dock({ ...item, replyPending: false }, true));
+    expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(false);
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
@@ -909,7 +945,7 @@ describe("QuestionDock", () => {
     fireEvent.click(link);
     expect(onLink).toHaveBeenCalledWith("https://example.com/auth");
 
-    // Rejected onAnswer must unlock busy state via try/finally and surface the error.
+    // A rejected answer restores the form and surfaces the error.
     fireEvent.click(screen.getByRole("radio", { name: "Done" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("radio", { name: "US" }));
