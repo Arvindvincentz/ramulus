@@ -10,6 +10,8 @@ The glass frame allows half the viewport width for a dock (each dock is limited 
 
 In Settings → Agents, Kilo, Factory Droid and MiniMax Code offer an explicit local Magpie connection. Factory sign-in can remain pending after models appear. MiniMax Code offers separate global and mainland China logins. Read-only tasks show a warning when they rely on approval prompts. The Custom ACP wizard can isolate HOME and XDG paths.
 
+In **Settings → Accounts & models → Isolated accounts**, add a profile for each account. Sign in or import credentials into a managed profile. Use **Check Status** to recheck a login and **Add another account** to keep the same Agent selected. Starting a conversation from a profile selects it for that draft and preserves the default. A disconnected sign-in can resume status updates for the original session.
+
 `QuestionDock` shows one question at a time. Blocking prompts take priority over non-blocking requests and message questions. Each request keeps its own unsent drafts in memory across interruptions, collapse and temporary disconnects. The header shows the current question and, for a group, its position. A queue count indicates other pending requests. Search, direct navigation and read-only views keep their inline question entries.
 
 Submitting an answer or skipping the request folds the form into one status line. The draft stays in memory. A rejection restores the current step with the error. A successful receipt closes the form even if the conversation stream is delayed.

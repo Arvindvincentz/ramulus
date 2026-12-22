@@ -206,15 +206,43 @@ export function NewAgentDraft({
     const hostKey = permissionHostKey(api.host, { workspaceId: ws?.id ?? wsId });
     return typeof hostKey === "string" ? api.host.directory?.hostState?.(hostKey)?.peerHosts : s.peerHosts;
   });
-  const agentProfiles = useHostTree((s) => s.agentProfiles ?? EMPTY_PROFILES);
-  const vaultCredentials = useHostTree((s) => s.vaultCredentials ?? EMPTY_CREDS);
-  const executorBindings = useHostTree((s) => s.executorBindings ?? EMPTY_BINDINGS);
-  const accountPools = useHostTree((s) => s.accountPools ?? EMPTY_POOLS);
+  const draftHostKey = ws ? (api.host.directory?.sourceForWorkspace(ws.id)?.key ?? "local") : "local";
+  const agentProfiles = useHostTree(
+    (s) => (api.host.directory?.hostState?.(draftHostKey) ?? s).agentProfiles ?? EMPTY_PROFILES,
+  );
+  const vaultCredentials = useHostTree(
+    (s) => (api.host.directory?.hostState?.(draftHostKey) ?? s).vaultCredentials ?? EMPTY_CREDS,
+  );
+  const executorBindings = useHostTree(
+    (s) => (api.host.directory?.hostState?.(draftHostKey) ?? s).executorBindings ?? EMPTY_BINDINGS,
+  );
+  const accountPools = useHostTree(
+    (s) => (api.host.directory?.hostState?.(draftHostKey) ?? s).accountPools ?? EMPTY_POOLS,
+  );
   const [authOverride, setAuthOverride] = useState<{
     executor: string;
     target: Exclude<ExecutorBindingTarget, { kind: "native_default" }>;
     label: string;
+    hostKey: string;
   } | null>(null);
+  const requestedAccount = useUi((s) => s.draftAccountRequest);
+  useLayoutEffect(() => {
+    if (!requestedAccount || requestedAccount.key !== tabKey || !ws || requestedAccount.hostKey !== draftHostKey)
+      return;
+    const { executor, profileId } = requestedAccount;
+    const profile = agentProfiles.find((p) => p.id === profileId && p.executor === executor);
+    setAuthOverride(
+      profileId
+        ? {
+            executor,
+            hostKey: draftHostKey,
+            target: { kind: "isolated_profile", profileId },
+            label: t("newAgent.authOverrideProfile", { name: profile?.name ?? profileId }),
+          }
+        : null,
+    );
+    api.ui.getState().set((s) => (s.draftAccountRequest === requestedAccount ? { draftAccountRequest: null } : {}));
+  }, [agentProfiles, api.ui, draftHostKey, requestedAccount, t, tabKey, ws]);
   const [dispatchScope, setDispatchScope] = useState<{ workspaceId: string; peerIds: string[] } | null>(null);
   const library = useHostTree((s) => s.library);
   const librarySettings = useHostTree((s) => s.librarySettings);
@@ -884,10 +912,29 @@ export function NewAgentDraft({
     api.overlays.toast(t("draft.orch.clearedWorkspaceDefaultToast"), { kind: "ok" });
   };
 
+  const rawExec = rawExecutorKey(prefs.executor);
+  const activeOverride = authOverride?.hostKey === hostKey && authOverride.executor === rawExec ? authOverride : null;
+  const execBindings = executorBindings.filter((b) => b.executor === rawExec);
+  const effBinding =
+    execBindings.find(
+      (b) => b.scope.kind === "workspace" && unscopeIdentifier(b.scope.workspaceId) === unscopeIdentifier(ws.id),
+    ) ??
+    (ws
+      ? execBindings.find(
+          (b) => b.scope.kind === "project" && unscopeIdentifier(b.scope.projectId) === unscopeIdentifier(ws.projectId),
+        )
+      : undefined) ??
+    execBindings.find((b) => b.scope.kind === "executor_default");
+
+  const effectiveTarget = activeOverride?.target ?? effBinding?.target;
+  const accountProfile =
+    effectiveTarget?.kind === "isolated_profile"
+      ? agentProfiles.find((p) => p.executor === rawExec && p.id === effectiveTarget.profileId)
+      : undefined;
+
   const orchBarEl = openingPrompt
     ? null
     : (() => {
-        const rawExec = rawExecutorKey(prefs.executor);
         let authChip: ReactNode = null;
         if (rawExec) {
           const activeExec = executors.find((e) => rawExecutorKey(e.id) === rawExec);
@@ -899,19 +946,12 @@ export function NewAgentDraft({
           const nativeAccounts =
             activeExec?.auth?.canSwitchAccount && activeExec.auth.accounts.length > 1 ? activeExec.auth.accounts : [];
           if (
+            activeOverride ||
             matchingPools.length > 0 ||
             matchingProfiles.length > 0 ||
             matchingCreds.length > 0 ||
             nativeAccounts.length > 0
           ) {
-            const activeOverride = authOverride?.executor === rawExec ? authOverride : null;
-            const execBindings = executorBindings.filter((b) => b.executor === rawExec);
-            const effBinding =
-              execBindings.find((b) => b.scope.kind === "workspace" && b.scope.workspaceId === wsId) ??
-              (ws
-                ? execBindings.find((b) => b.scope.kind === "project" && b.scope.projectId === ws.projectId)
-                : undefined) ??
-              execBindings.find((b) => b.scope.kind === "executor_default");
             const activeNative = activeExec?.auth?.accounts.find((a) => a.isActive) ?? activeExec?.auth?.accounts[0];
             let defaultDetail = activeNative?.email ?? activeNative?.displayName ?? t("newAgent.authEffectiveNative");
             if (effBinding?.target.kind === "host_credential") {
@@ -987,6 +1027,7 @@ export function NewAgentDraft({
                             activeOverride?.target.kind === "account_pool" && activeOverride.target.poolId === pool.id,
                           run: () =>
                             setAuthOverride({
+                              hostKey,
                               executor: rawExec,
                               target: { kind: "account_pool", poolId: pool.id },
                               label,
@@ -1004,6 +1045,7 @@ export function NewAgentDraft({
                             activeOverride.target.profileId === p.id,
                           run: () =>
                             setAuthOverride({
+                              hostKey,
                               executor: rawExec,
                               target: { kind: "isolated_profile", profileId: p.id },
                               label: t("newAgent.authOverrideProfile", { name: p.name }),
@@ -1022,6 +1064,7 @@ export function NewAgentDraft({
                           activeOverride.target.credentialId === c.id,
                         run: () =>
                           setAuthOverride({
+                            hostKey,
                             executor: rawExec,
                             target: { kind: "host_credential", credentialId: c.id },
                             label: t("newAgent.authOverrideCred", { name: c.label }),
@@ -1204,6 +1247,7 @@ export function NewAgentDraft({
   const composerEl = (
     <Composer
       target={tabKey}
+      accountProfile={accountProfile}
       workspaceId={ws.id}
       fixedExecutor={null}
       running={false}
@@ -1310,7 +1354,10 @@ export function NewAgentDraft({
           ...(prefs.browserSessionId ? { browserSessionId: prefs.browserSessionId } : {}),
           ...(prefs.computerSessionId ? { computerSessionId: prefs.computerSessionId } : {}),
           ...(r.prefs.perm !== "read-only" && allowedPeerHostIds.length ? { allowedPeerHostIds } : {}),
-          ...(authOverride && authOverride.executor === rawExecutorKey(r.prefs.executor)
+          ...(authOverride &&
+          authOverride.hostKey ===
+            (api.host.directory?.sourceForWorkspace(r.overrideWorkspaceId ?? ws.id)?.key ?? "local") &&
+          authOverride.executor === rawExecutorKey(r.prefs.executor)
             ? { authBindingOverride: authOverride.target }
             : {}),
         };

@@ -428,6 +428,11 @@ console.log("managed:kimi-code  type=kimi  models=0  source=oauth");
     writeFileSync(join(isoAgy, "antigravity-cli", "settings.json"), JSON.stringify({ modelProvider: "antigravity" }));
     const agyCfg = byId.get("agy")!;
     const agyArgs = ["--gemini-dir", isoAgy, "--app-data-dir", "antigravity-cli"];
+    const isolatedEnv = { HOME: hostHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" };
+    const settings = join(isoAgy, "antigravity-cli", "user_settings.pb");
+    writeFileSync(settings, "preferences only");
+    expect((await agyCfg.probeLogin!("agy", isolatedEnv, undefined, agyArgs)).state).toBe("needs-login");
+    writeFileSync(settings, "");
     expect(
       (await agyCfg.probeLogin!("agy", { HOME: hostHome, GEMINI_API_KEY: "AIza-shell" }, undefined, agyArgs)).state,
     ).toBe("needs-login");

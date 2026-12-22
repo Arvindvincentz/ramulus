@@ -1,11 +1,13 @@
 // Composer capability gating: which controls an executor supports natively. Nothing is assumed:
 // a control the Agent cannot express is disabled with the reason (docs/en/architecture/native-capabilities.md).
 import {
+  type AgentProfile,
   type ExecutorInfo,
   effectivePermissionMode,
   type ModelOption,
   type PermissionMode,
   permissionModeAvailable,
+  rawExecutorKey,
   sortByExecutorOrder,
   splitFastEffortToken,
 } from "@ramulus/core";
@@ -77,8 +79,23 @@ export function executorGate(exec: ExecutorInfo | undefined): Gate {
   return { enabled: false, reason: readinessReason(exec), detail: exec.readiness.message };
 }
 
-export function composerGates(exec: ExecutorInfo | undefined, ctx: { running: boolean }): ComposerGates {
-  const send = executorGate(exec);
+export function composerGates(
+  exec: ExecutorInfo | undefined,
+  ctx: {
+    running: boolean;
+    accountProfile?: Pick<AgentProfile, "executor" | "lastAccountSummary"> | undefined;
+  },
+): ComposerGates {
+  // The executor inventory describes the default login. Only a verified matching profile
+  // can satisfy a missing login, never a missing binary or a capability restriction.
+  const account =
+    exec && ctx.accountProfile?.executor === rawExecutorKey(exec.id) ? ctx.accountProfile.lastAccountSummary : null;
+  const send =
+    exec?.readiness.status === "needs-login" &&
+    account &&
+    (account.status === "active" || account.status === "available")
+      ? { enabled: true, reason: null }
+      : executorGate(exec);
   const caps = exec?.capabilities;
   const permission = Object.fromEntries(
     PERMISSION_MODES.map((m): [PermissionMode, Gate] => [

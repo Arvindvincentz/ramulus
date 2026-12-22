@@ -285,6 +285,8 @@ export function ImportCredentialWizardBody({
   existingProfiles,
   initialExecutor,
   initialTargetProfileId,
+  initialTargetName,
+  onBack,
   onImported,
   close,
 }: {
@@ -292,6 +294,8 @@ export function ImportCredentialWizardBody({
   existingProfiles: readonly AgentProfile[];
   initialExecutor?: ImportSupportedExecutor | undefined;
   initialTargetProfileId?: string | null | undefined;
+  initialTargetName?: string | undefined;
+  onBack?: (() => void) | undefined;
   onImported?: ((result: ProfileImportResult) => void) | undefined;
   close: () => void;
 }) {
@@ -354,12 +358,8 @@ export function ImportCredentialWizardBody({
         return;
       }
       setPreview(res);
-      const matched = res.matchedProfileId ? managedForExecutor.find((p) => p.id === res.matchedProfileId) : null;
-      if (!targetProfileId && matched) {
-        setProfileName(matched.name);
-      } else {
-        setProfileName(res.suggestedName);
-      }
+      const target = managedForExecutor.find((profile) => profile.id === targetProfileId);
+      setProfileName(target?.name ?? initialTargetName ?? res.suggestedName);
       setForceOverwrite(false);
       setStep(1);
     } catch (err) {
@@ -404,6 +404,13 @@ export function ImportCredentialWizardBody({
         value: preview.isSetupToken ? t("accounts.importStorageVault") : t("accounts.importStorageManaged"),
       },
     ];
+    const target = managedForExecutor.find((profile) => profile.id === targetProfileId);
+    items.push({
+      label: t("accounts.importTargetLabel"),
+      value: targetProfileId
+        ? t("accounts.importTargetUpdate", { name: target?.name ?? initialTargetName ?? targetProfileId })
+        : t("accounts.importTargetNew"),
+    });
     if (preview.email || preview.displayName) {
       items.push({ label: t("accounts.importFactAccount"), value: preview.email ?? preview.displayName ?? "" });
     }
@@ -418,7 +425,7 @@ export function ImportCredentialWizardBody({
       });
     }
     return items;
-  }, [locale, preview, t]);
+  }, [initialTargetName, locale, managedForExecutor, preview, t, targetProfileId]);
 
   return (
     <>
@@ -529,6 +536,8 @@ export function ImportCredentialWizardBody({
             onCancel={close}
             cancelDisabled={busy}
             primaryType="button"
+            onBack={onBack}
+            backDisabled={busy}
             primaryLabel={t("accounts.importPreviewBtn")}
             primaryArrow
             primaryDisabled={busy || !rawPayload.trim()}

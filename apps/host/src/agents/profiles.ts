@@ -52,6 +52,15 @@ export function profileLaunchConfig(profile: AgentProfile, vault?: SecretVault |
     if (manifest.profile.envVar && !(manifest.profile.usesXdg && manifest.profile.envVar === "XDG_CONFIG_HOME")) {
       env[manifest.profile.envVar] = profile.directory;
     }
+    if (profile.executor === "agy") {
+      // A different Gemini directory alone still allows silent sign-in via the OS-wide account.
+      // Use the CLI's per-directory store consistently for login, probes, quotas and turns.
+      env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
+      env.ANTIGRAVITY_APP_DATA_DIR = join(profile.directory, "antigravity-cli");
+      env.GEMINI_API_KEY ??= "";
+      env.GOOGLE_API_KEY ??= "";
+      env.AGY_ADC_AUTH ??= "false";
+    }
     if (profile.executor === "factory-droid") {
       env.USERPROFILE = profile.directory;
       env.FACTORY_API_KEY ??= "";
@@ -237,6 +246,17 @@ export class ProfileService {
       const src = join(sourceDir, ...itemParts);
       const dst = join(destBase, ...itemParts);
       try {
+        if (executor === "agy" && normalized === "settings.json") {
+          // A cloned Gemini API key mode prevents a new Google account from signing in.
+          const settings = JSON.parse(stripJsonProviderSecrets(await readFile(src, "utf8")));
+          if (!settings || typeof settings !== "object" || Array.isArray(settings)) continue;
+          delete settings.modelProvider;
+          delete settings.apiKey;
+          delete settings.token;
+          await writeFile(dst, JSON.stringify(settings, null, 2), { mode: 0o600 });
+          copiedAny = true;
+          continue;
+        }
         await stat(src);
         await cp(src, dst, {
           recursive: true,
@@ -275,7 +295,7 @@ export class ProfileService {
     const next: AgentProfile = {
       ...existing,
       ...(patch.envOverrides && !isDeepStrictEqual(existing.envOverrides, patch.envOverrides)
-        ? { configRevision: newId("cfg") }
+        ? { configRevision: newId("cfg"), lastAccountSummary: null }
         : {}),
       name: patch.name ?? existing.name,
       envOverrides: patch.envOverrides ?? existing.envOverrides,
@@ -326,6 +346,21 @@ export class ProfileService {
     return true;
   }
 
+  /** Discard reads started before the CLI finished and invalidate any previous identity. */
+  async probeAfterSignIn(id: string): Promise<ProfileProbeResult> {
+    this.#probes.invalidate(id);
+    const profile = this.get(id);
+    if (!profile) throw new ProfileError(404, "not_found", "Isolated account profile not found");
+    this.#repo.write(() =>
+      this.#repo.saveAgentProfile({
+        ...profile,
+        lastAccountSummary: null,
+        updatedAt: Math.max(Date.now(), profile.updatedAt + 1),
+      }),
+    );
+    return this.probe(id);
+  }
+
   async probe(id: string, signal?: AbortSignal, opts: { emit?: boolean } = {}): Promise<ProfileProbeResult> {
     const profile = this.#repo.agentProfile(id);
     if (!profile) throw new ProfileError(404, "not_found", "Isolated account profile not found");
@@ -345,7 +380,10 @@ export class ProfileService {
           probeSignal,
         );
         probeSignal.throwIfAborted();
-        const account = result.account ? { ...result.account, source: "isolated_profile" as const } : null;
+        const account =
+          result.account && result.state !== "unauthenticated" && result.state !== "unknown"
+            ? { ...result.account, source: "isolated_profile" as const }
+            : null;
         this.#repo.write(() => {
           const current = this.#repo.agentProfile(id);
           if (!current) throw new ProfileError(404, "not_found", "Isolated account profile not found");
@@ -355,7 +393,10 @@ export class ProfileService {
           ) {
             throw new ProfileError(409, "profile_changed", "Isolated account profile changed during the probe");
           }
-          this.#repo.saveAgentProfile({ ...current, lastAccountSummary: account, updatedAt: Date.now() }, opts);
+          this.#repo.saveAgentProfile(
+            { ...current, lastAccountSummary: account, updatedAt: Math.max(Date.now(), current.updatedAt + 1) },
+            opts,
+          );
         });
         return { state: result.state, account };
       },

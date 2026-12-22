@@ -358,6 +358,7 @@ export function WizardFooter({
   primaryLabel,
   primaryType = "submit",
   primaryArrow,
+  primaryBusy,
   primaryDisabled,
   onPrimary,
 }: {
@@ -372,6 +373,7 @@ export function WizardFooter({
   primaryLabel?: string | undefined;
   primaryType?: "submit" | "button" | undefined;
   primaryArrow?: boolean | undefined;
+  primaryBusy?: boolean | undefined;
   primaryDisabled?: boolean | undefined;
   onPrimary?: (() => void) | undefined;
 }) {
@@ -396,11 +398,13 @@ export function WizardFooter({
         <button
           type={primaryType}
           className="btn primary"
-          disabled={primaryDisabled}
+          disabled={primaryDisabled || primaryBusy}
+          aria-busy={primaryBusy || undefined}
           onClick={primaryType === "button" ? onPrimary : undefined}
         >
+          {primaryBusy ? <span className="spin" aria-hidden="true" /> : null}
           {primaryLabel}
-          {primaryArrow ? <Icon name="arrowR" cls="xs" /> : null}
+          {primaryArrow && !primaryBusy ? <Icon name="arrowR" cls="xs" /> : null}
         </button>
       ) : null}
     </div>

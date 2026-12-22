@@ -193,7 +193,208 @@ const piExecutor: ExecutorInfo = {
   },
 };
 
+function authView(overrides: Partial<AuthSessionView>): AuthSessionView {
+  return {
+    id: "test-session",
+    executor: "pi",
+    profileId: null,
+    methodId: "pi_device_code",
+    channel: "cli_device_code",
+    state: "awaiting_device_code",
+    browserUrl: null,
+    deviceCode: null,
+    detectedAssist: null,
+    account: null,
+    modelCount: null,
+    warning: null,
+    error: null,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+function mockAuthClient(start: AgentAuthClient["start"]): AgentAuthClient {
+  return {
+    start,
+    get: vi.fn(),
+    events: async function* (_id, signal) {
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    },
+    input: vi.fn(),
+    resize: vi.fn(),
+    callbackRelay: vi.fn(),
+    cancel: vi.fn().mockResolvedValue(authView({ state: "cancelled" })),
+    switchAccount: vi.fn(),
+    logout: vi.fn(),
+  };
+}
+
 describe("AuthWizard", () => {
+  it("keeps Antigravity sign-in and recovery scoped to the selected profile", async () => {
+    const executor = {
+      ...piExecutor,
+      id: "agy",
+      name: "Antigravity",
+      auth: {
+        ...piExecutor.auth!,
+        methods: [{ ...piExecutor.auth!.methods[0]!, fields: [] }, piExecutor.auth!.methods[2]!],
+      },
+    };
+    const start = vi.fn<AgentAuthClient["start"]>().mockResolvedValue(
+      authView({
+        executor: "agy",
+        methodId: "auth_pty",
+        channel: "auth_pty",
+        profileId: "prof-work",
+        state: "failed",
+        requiresLogin: true,
+      }),
+    );
+    const h = makeHarness({ agentAuth: mockAuthClient(start) });
+    const onSuccess = vi.fn();
+    const view = h.renderWithTrigger((api) =>
+      openAuthWizard(api, {
+        executor,
+        profileId: "prof-work",
+        profileName: "Work",
+        profileMode: "external",
+        onSuccess,
+      }),
+    );
+    try {
+      const dlg = within(await screen.findByRole("dialog", { name: "登录 Antigravity" }));
+      expect(dlg.getByText("独立档案：Work")).toBeTruthy();
+      expect(dlg.getAllByRole("radio")).toHaveLength(1);
+      expect(dlg.queryByText("导入已有凭据")).toBeNull();
+      fireEvent.click(dlg.getByRole("button", { name: "继续" }));
+      expect(await dlg.findByText("登录未能完成")).toBeTruthy();
+      expect(start).toHaveBeenCalledWith(
+        expect.objectContaining({ executor: "agy", profileId: "prof-work", methodId: "auth_pty" }),
+      );
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(dlg.getByRole("button", { name: "检测状态" })).toBeTruthy();
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
+  it("keeps import out of keyboard method selection and returns to the selected method", async () => {
+    const start = vi.fn();
+    const h = makeHarness({ agentAuth: mockAuthClient(start) });
+    const executor = { ...piExecutor, id: "codex", name: "Codex" };
+    const view = h.renderWithTrigger((api) => openAuthWizard(api, { executor }));
+    try {
+      const dlg = within(await screen.findByRole("dialog", { name: "登录 Codex" }));
+      const methods = dlg.getAllByRole("radio");
+      expect(methods).toHaveLength(3);
+      methods.at(-1)?.focus();
+      fireEvent.keyDown(methods.at(-1)!, { key: "ArrowDown" });
+      expect(methods[0]?.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(dlg.getByRole("radio", { name: /API Key/ }));
+      fireEvent.click(dlg.getByRole("button", { name: "导入已有凭据" }));
+      fireEvent.click(dlg.getByRole("button", { name: "上一步" }));
+      expect(dlg.getByRole("radio", { name: /API Key/ }).getAttribute("aria-checked")).toBe("true");
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
+  it("goes straight to credentials for a single API key", async () => {
+    const executor = { ...piExecutor, auth: { ...piExecutor.auth!, methods: [piExecutor.auth!.methods[2]!] } };
+    const start = vi.fn();
+    const h = makeHarness({ agentAuth: mockAuthClient(start) });
+    const view = h.renderWithTrigger((api) => openAuthWizard(api, { executor }));
+    try {
+      const dlg = within(await screen.findByRole("dialog"));
+      expect(dlg.getByLabelText("API Key / 令牌").getAttribute("type")).toBe("password");
+      expect(dlg.queryByRole("radio")).toBeNull();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
+  it("recovers a failed auto-start and resumes the same session after the verification stream breaks", async () => {
+    const method = { ...piExecutor.auth!.methods[0]!, fields: [] };
+    const executor = { ...piExecutor, auth: { ...piExecutor.auth!, methods: [method] } };
+    const base = authView({ channel: "auth_pty", methodId: method.id, state: "verifying" });
+    const start = vi
+      .fn<AgentAuthClient["start"]>()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue(base);
+    const authClient = mockAuthClient(start);
+    let attempts = 0;
+    authClient.events = async function* (id) {
+      expect(id).toBe(base.id);
+      if (++attempts === 1) throw new Error("Disconnected");
+      yield { type: "auth.state", session: { ...base, state: "succeeded" } };
+    };
+    const h = makeHarness({ agentAuth: authClient });
+    const onSuccess = vi.fn();
+    const view = h.renderWithTrigger((api) => openAuthWizard(api, { executor, onSuccess }));
+    try {
+      const dlg = within(await screen.findByRole("dialog"));
+      expect(await dlg.findByText("登录未能完成")).toBeTruthy();
+      fireEvent.click(dlg.getByRole("button", { name: "重试" }));
+      expect(await dlg.findByText("登录状态更新中断")).toBeTruthy();
+      fireEvent.click(dlg.getByRole("button", { name: "重试" }));
+      expect(await dlg.findByText("Pi 已就绪")).toBeTruthy();
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(attempts).toBe(2);
+      expect(authClient.cancel).not.toHaveBeenCalled();
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
+  it("retires expired device codes and lets people copy a fresh code without launching a browser", async () => {
+    const method = { ...piExecutor.auth!.methods[1]!, channel: "protocol_device_code" as const, fields: [] };
+    const executor = { ...piExecutor, auth: { ...piExecutor.auth!, methods: [method] } };
+    const deviceCode = {
+      verificationUrl: "https://example.org/device",
+      userCode: "ABCD1234",
+      expiresAt: Date.now() - 1,
+    };
+    const expired = authView({ deviceCode, channel: method.channel });
+    const fresh = { ...expired, id: "new-session", deviceCode: { ...deviceCode, expiresAt: Date.now() + 90_000 } };
+    const start = vi.fn<AgentAuthClient["start"]>().mockResolvedValueOnce(expired).mockResolvedValueOnce(fresh);
+    const agentAuth = mockAuthClient(start);
+    const openExternal = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+    const h = makeHarness({ agentAuth, platform: { kind: "desktop", openExternal } });
+    const view = h.renderWithTrigger((api) => openAuthWizard(api, { executor }));
+    try {
+      const dlg = within(await screen.findByRole("dialog"));
+      expect(await dlg.findByText("设备码已过期")).toBeTruthy();
+      expect(dlg.queryByText(deviceCode.userCode)).toBeNull();
+      fireEvent.click(dlg.getByRole("button", { name: "重试" }));
+      expect(await dlg.findByText(deviceCode.userCode)).toBeTruthy();
+      expect(agentAuth.cancel).toHaveBeenCalledWith(expired.id);
+      fireEvent.click(dlg.getByRole("button", { name: "复制" }));
+      expect(await dlg.findByText("已复制验证码")).toBeTruthy();
+      expect(clipboard).toHaveBeenCalledWith(deviceCode.userCode);
+      expect(openExternal).not.toHaveBeenCalled();
+      fireEvent.click(dlg.getByRole("button", { name: "复制验证码并打开浏览器" }));
+      expect(openExternal).toHaveBeenCalledWith(deviceCode.verificationUrl);
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
   it("localizes methods, shows at most one Recommended badge, renders dynamic provider fields, and supports API key verify retry + save anyway", async () => {
     const startMock = vi
       .fn<AgentAuthClient["start"]>()
@@ -377,23 +578,7 @@ describe("AuthWizard", () => {
 
   it("handles cli_device_code fetching -> code hero -> failed retry & switch method cleanly", async () => {
     let pushEvent!: (ev: AuthSessionEvent) => void;
-    const baseSession: AuthSessionView = {
-      id: "auth-dev-1",
-      executor: "pi",
-      profileId: null,
-      methodId: "pi_device_code",
-      channel: "cli_device_code",
-      state: "awaiting_device_code",
-      browserUrl: null,
-      deviceCode: null,
-      detectedAssist: null,
-      account: null,
-      modelCount: null,
-      warning: null,
-      error: null,
-      createdAt: 1,
-      updatedAt: 1,
-    };
+    const baseSession = authView({});
 
     const startMock = vi.fn<AgentAuthClient["start"]>().mockResolvedValue(baseSession);
     const cancelMock = vi.fn<AgentAuthClient["cancel"]>().mockResolvedValue({ ...baseSession, state: "cancelled" });

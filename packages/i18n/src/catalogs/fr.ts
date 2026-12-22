@@ -6179,6 +6179,13 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "accounts.vaultBaseUrl": "Base URL (facultatif)",
   "accounts.vaultSecretNote":
     "Les secrets restent chiffrés sur le Host sélectionné et ne sont jamais renvoyés ni journalisés.",
+  "accounts.profileDuplicate": "Cet agent a déjà un profil de ce nom.",
+  "accounts.profileUnconfirmed": "Connexion non confirmée. Vérifiez le profil.",
+  "accounts.profileMissing": "Aucune session valide. Reconnectez-vous ou importez des identifiants.",
+  "accounts.profileGoogle":
+    "Choisissez le compte Google à ajouter. Les identifiants seront enregistrés dans le dossier du profil.",
+  "accounts.profileSearch": "Rechercher un profil, un agent ou un e-mail",
+  "accounts.profileAddAnother": "Ajouter un autre compte",
   "accounts.profilesSection": "Profiles multicomptes isolés (facultatif)",
   "accounts.profilesSubtitle":
     "Créez des Profiles professionnels et personnels distincts pour le même Agent et associez-les par Projet, Espace de travail ou conversation.",
@@ -6200,6 +6207,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "accounts.profileBindDefault": "Définir par défaut",
   "accounts.profileUnbind": "Utiliser le mode natif par défaut",
   "accounts.profileExternalDeleteSafe": "Démontage uniquement — les fichiers sur disque restent intacts.",
+  "auth.interrupted": "Suivi de la connexion interrompu",
+  "auth.interruptedHint": "Réessayez pour vérifier la même session sans recommencer.",
+  "auth.googleSignIn": "Se connecter avec Google",
+  "auth.starting": "Connexion en cours…",
   "auth.wizardTitle": "Se connecter à {name}",
   "auth.chooseMethod": "Choisir une méthode de connexion",
   "auth.recommended": "Recommandé",
@@ -6448,7 +6459,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "auth.showSecret": "Afficher le secret",
   "auth.hideSecret": "Masquer le secret",
   "auth.deviceCodeExpires": "Expire dans {time}",
-  "auth.deviceCodeExpired": "Code expiré — annulez et réessayez",
+  "auth.deviceCodeExpired": "Ce code a expiré",
   "auth.returnAndResend": "Revenir et renvoyer",
   "flow.reloginExec": "Se connecter à {name}",
   "flow.switchAccountOrVault": "Changer de compte / coffre",
@@ -12549,7 +12560,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Profil « {name} » enregistré, mais la vérification en direct a expiré (revérifiez le statut une fois en ligne).",
   "accounts.importDoneVerified": "Profil « {name} » ({account}) enregistré et vérifié.",
   "accounts.profileVaultBadge": "Jeton Vault",
-  "auth.method.credential_import.label": "Importer un identifiant / RT existant",
+  "auth.method.credential_import.label": "Importer des identifiants",
   "auth.method.credential_import.desc":
     "Importez auth.json, Refresh Token, export cswap ou setup-token Claude sk-ant-oat… dans un profil isolé.",
   "accounts.poolsSection": "Pools de comptes et bascule automatique",
