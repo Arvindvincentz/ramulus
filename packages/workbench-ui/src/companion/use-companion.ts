@@ -99,6 +99,7 @@ const EMPTY_HOSTS: readonly HostSourceSummary[] = [];
 
 const COMPANION_CONFIG_TTL_MS = 15_000;
 const COMPANION_MATTERS_TTL_MS = 15_000;
+const COMPANION_WORKERS_TTL_MS = 15_000;
 const COMPANION_MESSAGES_TTL_MS = 5_000;
 
 const dedupCache = new WeakMap<HostStore, { pending: Map<string, Promise<unknown>>; fetchedAt: Map<string, number> }>();
@@ -1187,19 +1188,31 @@ export function useCompanionWorkers(companionId: string | null | undefined) {
     ),
   );
 
-  const refresh = useCallback(async () => {
-    if (!companionId) return [];
-    return (
-      (await runDedupedLoad(hostStore, `workers:${companionId}`, 0, async () =>
-        hostStore.loadCompanionWorkers?.(companionId),
-      )) ?? []
-    );
-  }, [hostStore, companionId]);
+  const loadWorkers = useCallback(
+    async (force = false) => {
+      if (!companionId) return [];
+      const cached = hostStore.getState().companionWorkers?.[companionId];
+      return (
+        (await runDedupedLoad(
+          hostStore,
+          `workers:${companionId}`,
+          cached ? COMPANION_WORKERS_TTL_MS : 0,
+          async () => hostStore.loadCompanionWorkers?.(companionId),
+          force,
+        )) ??
+        cached ??
+        []
+      );
+    },
+    [hostStore, companionId],
+  );
+  const refresh = useCallback(() => loadWorkers(true), [loadWorkers]);
 
   useEffect(() => {
     if (!companionId || tabHidden) return;
-    void refresh();
-  }, [companionId, refresh, tabHidden]);
+    // Keep the last projection usable while the Host is unreachable.
+    void loadWorkers().catch(() => {});
+  }, [companionId, loadWorkers, tabHidden]);
 
   const activeWorkers = useMemo(
     () => workers.filter((w) => w.status === "queued" || w.status === "running"),
@@ -1220,14 +1233,14 @@ export function useCompanionWorkers(companionId: string | null | undefined) {
   );
 
   const sendWorker = useCallback(
-    async (workerId: string, text: string) => {
+    async (workerId: string, text: string, commandId?: string) => {
       if (!companionId)
         return {
           receipt: null,
           error: companionLocalMsg("companion.err.noCompanionSelected"),
           transportUnknown: false,
         };
-      return runCommand(hostStore, "companion.worker.send", { companionId, workerId, text });
+      return runCommand(hostStore, "companion.worker.send", { companionId, workerId, text }, commandId);
     },
     [hostStore, companionId],
   );

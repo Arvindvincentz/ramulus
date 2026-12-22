@@ -1159,6 +1159,11 @@ describe("Companion outbox settlement pruning & live phase cleanup", () => {
           }),
           { headers: { "content-type": "text/event-stream" } },
         );
+      if (path.endsWith("/workers")) {
+        reads.push(path);
+        await delayed;
+        return Response.json([]);
+      }
       if (path.endsWith("/turns") || path.endsWith("/permissions")) {
         reads.push(path);
         await delayed;
@@ -1179,8 +1184,10 @@ describe("Companion outbox settlement pruning & live phase cleanup", () => {
         store.loadCompanionTurns!(companionId, 20),
         store.loadCompanionPermissions!(companionId),
         store.loadCompanionPermissions!(companionId),
+        store.loadCompanionWorkers!(companionId),
+        store.loadCompanionWorkers!(companionId),
       ]);
-      await vi.waitFor(() => expect(reads.length).toBe(2));
+      await vi.waitFor(() => expect(reads.length).toBe(3));
       emit({ seq: 11, type: "companion.turn.upserted", turn });
       emit(waiting);
       emit({ seq: 12, type: "companion.turn.upserted", turn: follow });
@@ -1205,17 +1212,44 @@ describe("Companion outbox settlement pruning & live phase cleanup", () => {
         requestId: "approved",
         decision: "allow",
       });
-      await vi.waitFor(() => expect(store.getState().seq).toBe(15));
+      emit({
+        seq: 16,
+        type: "companion.worker.upserted",
+        worker: {
+          companionId,
+          workerId: "w1",
+          originMessageId: "m1",
+          taskId: "task",
+          matterId: null,
+          coordinationId: null,
+          title: "Batch",
+          brief: "Review",
+          scratchRelDir: "scratch/task/w1",
+          executor: "codex",
+          model: null,
+          status: "stopped",
+          latestProgress: null,
+          reportSummary: null,
+          reportArtifacts: [],
+          createdAt: 1020,
+          updatedAt: 1030,
+          endedAt: 1030,
+        },
+      });
+      await vi.waitFor(() => expect(store.getState().seq).toBe(16));
       release();
       await loads;
       const state = store.getState();
-      expect(reads).toHaveLength(2);
+      expect(reads).toHaveLength(3);
+      expect(state.companionWorkers?.[companionId]).toMatchObject([
+        { workerId: "w1", originMessageId: "m1", status: "stopped" },
+      ]);
       expect(state.companionTurns?.[companionId]?.find((r) => r.turnId === turn.turnId)?.status).toBe("running");
       expect(state.companionPhases?.[companionId]?.turnId).toBe("running");
       expect(state.companionPermissions?.[companionId]).toEqual([]);
-      emit({ seq: 16, type: "companion.turn.upserted", turn: { ...turn, status: "completed", endedAt: 1100 } });
+      emit({ seq: 17, type: "companion.turn.upserted", turn: { ...turn, status: "completed", endedAt: 1100 } });
       emit({ ...waiting, phase: "thinking" });
-      await vi.waitFor(() => expect(store.getState().seq).toBe(16));
+      await vi.waitFor(() => expect(store.getState().seq).toBe(17));
       expect(store.getState().companionPhases?.[companionId]).toBeUndefined();
     } finally {
       release();

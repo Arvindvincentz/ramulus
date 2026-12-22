@@ -1012,6 +1012,8 @@ export interface UiState {
   selectedCompanionRef: CompanionRef | null;
   /** Session-only: turn whose detail page is open in the Companion right sidebar. */
   companionPeekRunId: string | null;
+  /** One-shot request from a chat card to reveal a Worker in Work. */
+  companionWorkerTarget: { companionId: string; workerId: string } | null;
   /** Addressed by the same Host-scoped companion ID as its conversation draft. */
   companionTalkTargets: Record<string, string | null>;
   /** Browsing the notes never retargets a conversation. */
@@ -1829,6 +1831,7 @@ type ExcludedUiKeys =
   | "draftMaterials"
   | "newDraftStash"
   | "companionPeekRunId"
+  | "companionWorkerTarget"
   | "nav"
   | "sheet"
   | "rightSheet"
@@ -2119,6 +2122,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
           }
         : null,
     companionPeekRunId: null,
+    companionWorkerTarget: null,
     matterPreview: Object.fromEntries(
       Object.entries(p.matterPreview ?? {}).filter(([, v]) => typeof v === "string" || v === null),
     ),
@@ -2224,6 +2228,7 @@ export function createUiStore(
     companionView: "talk",
     selectedCompanionRef: null,
     companionPeekRunId: null,
+    companionWorkerTarget: null,
     companionTalkTargets: {},
     matterPreview: {},
     plansSourceFilter: "all",

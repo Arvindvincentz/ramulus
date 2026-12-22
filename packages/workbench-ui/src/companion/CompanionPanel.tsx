@@ -25,7 +25,9 @@ import {
   memo,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
@@ -60,11 +62,12 @@ import { openCompanionDelegationWizard } from "./CompanionDelegationWizard.tsx";
 import { CompanionStatusLabel, useCompanionStatus } from "./CompanionList.tsx";
 import { CompanionPermissionCard } from "./CompanionPermissionCard.tsx";
 import { openCompanionTriggerWizard } from "./CompanionTriggerWizard.tsx";
+import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
 import { CompanionWorkspacesPane } from "./CompanionWorkspacesPane.tsx";
 import { attachRefToCompanionComposer } from "./companion-composer-refs.ts";
 import { useLiveCompanionPose } from "./companion-motion.ts";
 import { recentCompanionTurns, unarchivedCompanionMatters } from "./companion-panel-model.ts";
-import { formatShortDuration, turnStatusKey } from "./display-status.ts";
+import { formatShortDuration, turnStatusKey, workerDisplayStatus } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
 import {
   rawCompanionId,
@@ -288,6 +291,7 @@ function PanelSection({
   count,
   tone,
   defaultOpen = true,
+  reveal = false,
   actions,
   children,
 }: {
@@ -295,10 +299,14 @@ function PanelSection({
   count?: number;
   tone?: "attention" | "working";
   defaultOpen?: boolean;
+  reveal?: boolean;
   actions?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  useLayoutEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
   return (
     <section className="companion-sec" data-tone={tone}>
       <div className="companion-sec-head">
@@ -311,7 +319,7 @@ function PanelSection({
         </button>
         {actions ? <span className="companion-sec-acts">{actions}</span> : null}
       </div>
-      <SidebarCollapse open={open}>
+      <SidebarCollapse open={open} instant={reveal}>
         <div className="companion-sec-body">{children}</div>
       </SidebarCollapse>
     </section>
@@ -330,8 +338,9 @@ function PanelRow({
   actions,
   onClick,
   onContextMenu,
+  rowRef,
 }: {
-  icon: IconName;
+  icon: IconName | React.ReactElement;
   iconTone?: "attention" | "working" | "ok" | "error" | "brand" | "muted" | undefined;
   spinning?: boolean | undefined;
   title: string;
@@ -342,13 +351,17 @@ function PanelRow({
   actions?: ReactNode;
   onClick?: (() => void) | undefined;
   onContextMenu?: ((e: React.MouseEvent<HTMLElement>) => void) | undefined;
+  rowRef?: React.Ref<HTMLDivElement> | undefined;
 }) {
   const hasActions = Boolean(actions);
-  const leading = (
-    <span className="companion-orow-ic" data-tone={iconTone} aria-hidden="true">
-      {spinning ? <span className="companion-orow-spin" /> : <Icon name={icon} cls="xs" />}
-    </span>
-  );
+  const leading =
+    typeof icon === "string" ? (
+      <span className="companion-orow-ic" data-tone={iconTone} aria-hidden="true">
+        {spinning ? <span className="companion-orow-spin" /> : <Icon name={icon} cls="xs" />}
+      </span>
+    ) : (
+      icon
+    );
   const content = (
     <>
       {leading}
@@ -362,6 +375,8 @@ function PanelRow({
 
   return (
     <div
+      ref={rowRef}
+      tabIndex={rowRef !== undefined ? -1 : undefined}
       className="companion-orow"
       data-dimmed={dimmed ? "true" : undefined}
       data-has-actions={hasActions ? "true" : undefined}
@@ -887,9 +902,7 @@ function ActivityOverview({
               {liveWorkers.map((w) => (
                 <PanelRow
                   key={w.workerId}
-                  icon="agent"
-                  iconTone={w.status === "running" ? "working" : "muted"}
-                  spinning={w.status === "running"}
+                  icon={<CompanionWorkAvatar companion={companion} status={w.status} />}
                   title={w.title}
                   subtitle={
                     w.workspaceRef
@@ -1271,7 +1284,21 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
 
   const unarchivedMatters = useMemo(() => unarchivedCompanionMatters(matters), [matters]);
   const openMatters = unarchivedMatters.filter((m) => m.status === "active" || m.status === "blocked");
-  const liveWorkers = workers.filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle");
+  const target = useUi((s) => s.companionWorkerTarget);
+  const targetId = target?.companionId === companion.companionId ? target.workerId : null;
+  const liveWorkers = workers.filter((w) => w.status !== "stopped" && w.status !== "archived");
+  const targetRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!targetId) return;
+    const frame = requestAnimationFrame(() => {
+      targetRow.current?.scrollIntoView({ block: "nearest" });
+      targetRow.current?.focus({ preventScroll: true });
+      if (api.ui.getState().companionWorkerTarget === target) {
+        api.ui.getState().set(() => ({ companionWorkerTarget: null }));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [api.ui, target, targetId]);
   const rawSelfId = rawCompanionId(companion.companionId);
   const outbound = delegations.filter(
     (d) => rawCompanionId(d.fromCompanion.companionId) === rawSelfId && d.fromCompanion.hostId === companion.hostId,
@@ -1323,8 +1350,7 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
             openMatters.map((m) => (
               <PanelRow
                 key={m.matterId}
-                icon="goal"
-                iconTone={m.status === "blocked" ? "attention" : "brand"}
+                icon={<CompanionWorkAvatar companion={companion} status={m.status} />}
                 title={m.title}
                 subtitle={m.fileRelPath}
                 meta={m.status === "blocked" ? t("companion.matter.status.blocked") : undefined}
@@ -1380,6 +1406,7 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
           title={t("companion.worker.title")}
           count={liveWorkers.length}
           defaultOpen={liveWorkers.length > 0}
+          reveal={targetId !== null}
         >
           {liveWorkers.length === 0 ? (
             <p className="companion-quiet-note">{t("companion.panel.bentoEmpty")}</p>
@@ -1387,16 +1414,15 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
             liveWorkers.map((w) => (
               <PanelRow
                 key={w.workerId}
-                icon="agent"
-                iconTone={w.status === "running" ? "working" : "muted"}
-                spinning={w.status === "running"}
+                rowRef={w.workerId === targetId ? targetRow : null}
+                icon={<CompanionWorkAvatar companion={companion} status={workerDisplayStatus(w)} />}
                 title={w.title}
                 subtitle={
                   w.workspaceRef
                     ? `${t("companion.worker.readonlyWorkspace")} · ${w.workspaceRef.branch ?? w.workspaceRef.path ?? w.workspaceRef.workspaceId}`
                     : (w.latestProgress ?? undefined)
                 }
-                meta={t(`companion.worker.status.${w.status}`)}
+                meta={t(`companion.worker.status.${workerDisplayStatus(w)}`)}
                 actions={
                   w.status === "running" || w.status === "queued" ? (
                     <button

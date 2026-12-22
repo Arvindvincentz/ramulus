@@ -2784,6 +2784,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       updates: Map<string, CompanionTurn>;
     }
   >();
+  const companionWorkerReads = new Map<
+    string,
+    { done: Promise<CompanionWorkerSession[]>; updates: Map<string, CompanionWorkerSession> }
+  >();
   const companionPermissionReads = new Map<
     string,
     {
@@ -4518,6 +4522,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     for (const timer of awaitingCompanionEcho.values()) clearTimeout(timer);
     awaitingCompanionEcho.clear();
     companionTurnReads.clear();
+    companionWorkerReads.clear();
     companionPermissionReads.clear();
     for (const r of companionLoading.values()) r.controller.abort();
     companionLoading.clear();
@@ -5879,6 +5884,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 companionLoading.get(companionId)?.updates.push(e);
               } else if (e.type === "companion.turn.upserted") {
                 companionTurnReads.get(e.turn.companionId)?.updates.set(e.turn.turnId, e.turn);
+              } else if (e.type === "companion.worker.upserted") {
+                companionWorkerReads.get(e.worker.companionId)?.updates.set(e.worker.workerId, e.worker);
               } else if (e.type === "companion.permission.upserted") {
                 companionPermissionReads
                   .get(e.permission.companionId)
@@ -6105,6 +6112,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 if (e.type === "companion.removed") {
                   cancelCompanionReads(e.companionId);
                   companionTurnReads.delete(e.companionId);
+                  companionWorkerReads.delete(e.companionId);
                   companionPermissionReads.delete(e.companionId);
                 }
                 const scope = currentScope();
@@ -8052,12 +8060,30 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async loadCompanionWorkers(companionId) {
       if (!client.companion) return [];
-      const workers = await client.companion.workers(companionId);
-      set(
-        { ...state, companionWorkers: { ...(state.companionWorkers ?? {}), [companionId]: workers } },
-        { companionIds: [companionId], treeChanged: false },
-      );
-      return workers;
+      const pending = companionWorkerReads.get(companionId);
+      if (pending) return pending.done;
+      const updates = new Map<string, CompanionWorkerSession>();
+      const done = client.companion
+        .workers(companionId)
+        .then((rows) => {
+          if (disposed || companionWorkerReads.get(companionId)?.updates !== updates) return rows;
+          const workers =
+            updates.size === 0
+              ? rows
+              : [...updates.values(), ...rows.filter((row) => !updates.has(row.workerId))].sort(
+                  (a, b) => b.updatedAt - a.updatedAt,
+                );
+          set(
+            { ...state, companionWorkers: { ...(state.companionWorkers ?? {}), [companionId]: workers } },
+            { companionIds: [companionId], treeChanged: false },
+          );
+          return workers;
+        })
+        .finally(() => {
+          if (companionWorkerReads.get(companionId)?.updates === updates) companionWorkerReads.delete(companionId);
+        });
+      companionWorkerReads.set(companionId, { done, updates });
+      return done;
     },
     async loadCompanionTurns(companionId, limit) {
       if (!client.companion) return [];

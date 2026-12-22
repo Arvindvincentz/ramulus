@@ -4687,6 +4687,7 @@ function fixtureCompanionEcosystem(
     [ramId]: [
       {
         workerId: "wrk-e2e-triage",
+        originMessageId: "pm-ram-2",
         companionId: ramId,
         taskId: "task-release-1",
         matterId: "mat-release",

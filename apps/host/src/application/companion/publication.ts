@@ -76,7 +76,11 @@ function safeArtifactFilename(name: string): string {
 }
 
 export interface PublicationCallbacks {
-  onWorkerReported?: (worker: CompanionWorkerSession, status: CommandOf<"companion.worker.report">["status"]) => void;
+  onWorkerReported?: (
+    worker: CompanionWorkerSession,
+    status: CommandOf<"companion.worker.report">["status"],
+    turnId: string,
+  ) => void;
   hasWorkerFollowUp?: (workerId: string) => boolean;
   onChoiceAnswered?: (companionId: string, text: string, matterId: string | null) => Promise<void> | void;
   onMessagePublished?: (message: CompanionPublicMessage) => Promise<void> | void;
@@ -663,7 +667,7 @@ export class CompanionPublicationService {
     this.repo.write(() => {
       this.repo.saveCompanionWorker(updated);
     });
-    this.callbacks.onWorkerReported?.(updated, cmd.status);
+    this.callbacks.onWorkerReported?.(updated, cmd.status, principal.turnId);
     return updated;
   }
 }

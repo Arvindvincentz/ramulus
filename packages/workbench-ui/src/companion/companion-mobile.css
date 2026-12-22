@@ -158,8 +158,11 @@
 :root[data-appearance="dark"] .companion-talk-stage[data-phone-talk]:not(.has-backdrop) .companion-stream-wrap {
   --companion-reply-bg: color-mix(in oklab, var(--text) 8%, var(--surface));
 }
+.app[data-companion-talk] .companion-worker-card,
 .app[data-companion-talk] .companion-msg-bubble:not([data-has-genui="true"]) {
   max-width: 86%;
+}
+.app[data-companion-talk] .companion-msg-bubble:not([data-has-genui="true"]) {
   padding: 11px 15px;
   border-radius: var(--radius-message);
 }

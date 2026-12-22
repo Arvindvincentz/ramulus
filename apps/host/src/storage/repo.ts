@@ -1905,6 +1905,15 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return this.parseRow<CompanionPublicMessage>(r, "companion_messages");
   }
 
+  latestCompanionTurnMessageId(companionId: string, turnId: string): string | null {
+    const row = this.db
+      .stmt<[string, string], { message_id: string }>(
+        "SELECT message_id FROM companion_messages WHERE companion_id = ? AND turn_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(companionId, turnId);
+    return row?.message_id ?? null;
+  }
+
   nextCompanionMessageSeq(companionId: string): number {
     const row = this.db
       .stmt<[string], { next_seq: number }>(
