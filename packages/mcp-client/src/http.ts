@@ -40,6 +40,7 @@ class HttpMcpConnection implements McpServerConnection {
   protocolVersion = MCP_PROTOCOL_VERSION;
   serverInfo: McpServerInfo | undefined;
   readonly #url: string;
+  readonly #fetch: typeof fetch;
   readonly #headers: Record<string, string>;
   readonly #timeoutMs: number;
   #sessionId: string | null = null;
@@ -52,6 +53,7 @@ class HttpMcpConnection implements McpServerConnection {
   ) {
     this.serverName = serverName;
     this.#url = config.url;
+    this.#fetch = options.httpFetch ?? fetch;
     this.#headers = { ...(config.headers ?? {}) };
     this.#timeoutMs = options.timeoutMs ?? 20_000;
   }
@@ -72,7 +74,7 @@ class HttpMcpConnection implements McpServerConnection {
   ): Promise<Record<string, unknown>> {
     const timeout = AbortSignal.timeout(this.#timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const response = await fetch(this.#url, {
+    const response = await this.#fetch(this.#url, {
       method: "POST",
       headers: this.#buildHeaders(),
       body: JSON.stringify(payload),
@@ -214,7 +216,7 @@ class HttpMcpConnection implements McpServerConnection {
     if (!this.#sessionId) return;
     const session = this.#sessionId;
     this.#sessionId = null;
-    await fetch(this.#url, {
+    await this.#fetch(this.#url, {
       method: "DELETE",
       headers: { ...this.#headers, "Mcp-Session-Id": session },
       signal: AbortSignal.timeout(3_000),

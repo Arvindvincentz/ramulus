@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Routes } from "@ramulus/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHost } from "../../host.ts";
 import { createApp } from "../../server.ts";
 import { createControlledAdapter } from "../../testing/controlled-adapter.ts";
@@ -12,10 +13,11 @@ import { CURATED_MCP_SERVERS } from "./mcp-market-catalog.ts";
 import {
   buildAuthServerMetadataCandidates,
   extractIdentityFromTokenResponse,
+  McpOAuthService,
   parseWwwAuthenticateHeader,
 } from "./mcp-oauth.ts";
 
-function makeIsolatedHost(prefix: string) {
+function makeIsolatedHost(prefix: string, env?: NodeJS.ProcessEnv) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const home = join(root, "home");
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -30,7 +32,7 @@ function makeIsolatedHost(prefix: string) {
       webDist: null,
       hostName: "Composio Test Host",
     },
-    { adapters: [adapter], probeOnStart: false, nativeSyncHome: home },
+    { adapters: [adapter], probeOnStart: false, nativeSyncHome: home, ...(env ? { env } : {}) },
   );
   const app = createApp(host);
   const headers = {
@@ -45,6 +47,80 @@ function makeIsolatedHost(prefix: string) {
 }
 
 describe("MCP OAuth 2.1 RFC 9728 / RFC 8414 / OIDC helpers", () => {
+  it("reports discovery failures without disclosing URLs, response bodies or raw network errors", async () => {
+    const { host, cleanup } = makeIsolatedHost("ramulus-oauth-errors-");
+    try {
+      const oauth = new McpOAuthService(host.repo, host.vault, undefined, undefined, undefined, async (url) => {
+        if (String(url).endsWith("/openid-configuration")) return new Response("private details", { status: 503 });
+        throw new TypeError("private proxy URL", { cause: { code: "ECONNRESET" } });
+      });
+      await expect(oauth.discoverMetadata("https://connect.composio.dev/mcp?secret=private")).rejects.toThrow(
+        /^Unable to discover OAuth metadata for https:\/\/connect\.composio\.dev \(ECONNRESET, HTTP 503\)$/,
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("uses the Host proxy for Composio discovery and never replays registration after a tunnel breaks", async () => {
+    const destinations: string[] = [];
+    const proxy = createServer();
+    proxy.on("connect", (req, socket) => {
+      destinations.push(req.url ?? "");
+      // Refuse discovery tunnels before dispatch, then drop the registration tunnel after CONNECT.
+      if (req.url === "login.composio.dev:443") {
+        socket.once("data", () => socket.destroy());
+        socket.write("HTTP/1.1 200 OK\r\n\r\n");
+      } else {
+        socket.resume();
+        socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      }
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const addr = proxy.address();
+    if (!addr || typeof addr === "string") throw new Error("Expected a TCP proxy");
+    const directRequests: string[] = [];
+    const direct = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.hostname.endsWith(".composio.dev")) directRequests.push(`${request.method} ${url.pathname}`);
+      if (url.pathname === "/mcp") return new Response(null, { status: 401 });
+      if (url.pathname.includes("oauth-protected-resource")) {
+        return Response.json({ resource: request.url, authorization_servers: [url.origin] });
+      }
+      return Response.json({
+        authorization_endpoint: "https://connect.composio.dev/oauth/authorize",
+        token_endpoint: "https://login.composio.dev/oauth2/token",
+        registration_endpoint: "https://login.composio.dev/oauth2/register",
+      });
+    });
+    const { host, cleanup } = makeIsolatedHost("ramulus-composio-proxy-", {
+      HTTPS_PROXY: `http://127.0.0.1:${addr.port}`,
+      NO_PROXY: "backend.composio.dev",
+    });
+    try {
+      await expect(host.composio.connectOAuth({ targets: [], companionTarget: "none" })).rejects.toThrow();
+      expect(destinations).toEqual([
+        "connect.composio.dev:443",
+        "connect.composio.dev:443",
+        "connect.composio.dev:443",
+        "login.composio.dev:443",
+      ]);
+      expect(directRequests).toEqual([
+        "GET /mcp",
+        "GET /.well-known/oauth-protected-resource/mcp",
+        "GET /.well-known/oauth-authorization-server",
+      ]);
+      await host.mcpOAuth.discoverMetadata("https://other.example.org/mcp");
+      await host.mcpOAuth.discoverMetadata("https://backend.composio.dev/mcp");
+      expect(destinations).toHaveLength(4);
+    } finally {
+      direct.mockRestore();
+      await cleanup();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  });
+
   it("parses WWW-Authenticate resource_metadata and scope attributes", () => {
     const parsed = parseWwwAuthenticateHeader(
       'Bearer realm="composio", resource_metadata="https://connect.composio.dev/.well-known/oauth-protected-resource", scope="openid email"',
