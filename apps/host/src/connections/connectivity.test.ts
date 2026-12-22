@@ -1363,6 +1363,47 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     });
   });
 
+  it("prefers ordinary interfaces over container bridges and VPNs without losing virtual-only networks", () => {
+    const nic = (address: string) => [
+      { address, netmask: "255.255.255.0", family: "IPv4" as const, mac: "", internal: false, cidr: null },
+    ];
+    const virtual = {
+      vmnet1: nic("192.168.2.1"),
+      docker0: nic("172.17.0.1"),
+      utun3: nic("192.168.1.1"),
+      veth123: nic("192.168.2.1"),
+    };
+    const fallback = listLanIps(virtual);
+    expect(fallback).toHaveLength(3);
+    expect(listLanIps({ ...virtual, en0: nic("10.1.1.1"), wlan0: nic("192.168.2.1") })).toEqual([
+      "192.168.2.1",
+      "10.1.1.1",
+      "192.168.1.1",
+      "172.17.0.1",
+    ]);
+  });
+
+  it("publishes only listening addresses and refreshes invites when the active interface set changes", async () => {
+    const ips = ["192.168.1.22", "10.0.0.8", "100.102.128.85"];
+    const { host, origin } = await startFixture({ routes: [], listLanIps: () => ips });
+    const access = host.remoteAccess;
+    const port = new URL(origin).port;
+    const invite = () => host.devices.issue({ scope: "full", workspaceIds: [], capabilities: ["read"] })?.routes;
+    await access.update({ lanEnabled: true });
+    access.setLanActive(true, ["10.0.0.8"]);
+    const wired = [{ kind: "lan", origin: `http://10.0.0.8:${port}` }];
+    expect(invite()).toEqual(wired);
+    expect((await access.getStatus()).lan.suggestedHttpUrls).toEqual([wired[0]!.origin]);
+    access.setLanActive(true, ["192.168.1.22", "100.102.128.85"]);
+    expect(invite()).toEqual([
+      { kind: "lan", origin: `http://192.168.1.22:${port}` },
+      { kind: "tailscale", origin: `http://100.102.128.85:${port}` },
+    ]);
+    access.setLanActive(false, []);
+    expect(invite()).toBeUndefined();
+    expect((await access.getStatus()).lan.suggestedHttpUrls).toEqual([]);
+  });
+
   it("bundles multiple LAN IPs, Tailscale HTTPS + CGNAT IPv4, custom extraOrigins, and Relay into adaptive invitations with deduplicated paths", async () => {
     const cfg = makeConfig();
     const f = await startFixture({

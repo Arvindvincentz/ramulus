@@ -32,9 +32,18 @@ describe("Direct Disco promotion", () => {
   function fixture(proofMs = 20, reference: () => number | null = () => 100) {
     vi.useFakeTimers();
     const channel = Object.assign(new EventTarget(), { readyState: "open" as const });
+    let peer!: EventTarget & { iceConnectionState: string };
+    function iceState(state: RTCIceConnectionState) {
+      peer.iceConnectionState = state;
+      peer.dispatchEvent(new Event("iceconnectionstatechange"));
+    }
     vi.stubGlobal(
       "RTCPeerConnection",
       class extends EventTarget {
+        constructor() {
+          super();
+          peer = this;
+        }
         iceGatheringState = "complete";
         iceConnectionState = "new";
         localDescription = { type: "offer", sdp };
@@ -48,6 +57,7 @@ describe("Direct Disco promotion", () => {
     );
 
     const verify = vi.fn(async () => proofMs);
+    const beforeConnect = vi.fn(async () => {});
     const beforePromotion = vi.fn(async () => {});
     const relay = vi.fn(async (input: RequestInfo | URL) => {
       expect(new URL(String(input)).pathname).toBe(HostAccessRoutes.directOffer);
@@ -59,6 +69,7 @@ describe("Direct Disco promotion", () => {
       verify,
       changed,
       relayLatency: reference,
+      beforeConnect,
       beforePromotion,
       confirmFallback: async () => 100,
       grantId: "grant",
@@ -67,8 +78,94 @@ describe("Direct Disco promotion", () => {
       headers: {},
     });
 
-    return { path, verify, beforePromotion, changed };
+    return { path, verify, beforeConnect, beforePromotion, changed, iceState };
   }
+  it("does not let a late route proof consume a scheduled retry", async () => {
+    const { path, verify, beforeConnect } = fixture();
+    let finish!: () => void;
+    beforeConnect.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    try {
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(path.state).toBe("retrying");
+      await vi.advanceTimersByTimeAsync(18_000);
+      expect(path.state).toBe("active");
+      finish();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(beforeConnect).toHaveBeenCalledTimes(2);
+      expect(verify).toHaveBeenCalledOnce();
+      expect(path.state).toBe("active");
+    } finally {
+      path.close();
+    }
+  });
+
+  it.each(["recover", "checking", "failed", "denied", "hidden"] as const)(
+    "moves the stream to standby during the ICE grace period (%s)",
+    async (mode) => {
+      const { path, verify, changed, iceState } = fixture();
+      try {
+        path.foreground(true);
+        await vi.advanceTimersByTimeAsync(500);
+        const original = path.active;
+        expect(original).toBeTruthy();
+        iceState("disconnected");
+        expect(path.active).toBeNull();
+        expect(path.state).toBe("checking");
+        expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(5_000);
+        if (mode === "failed" || mode === "checking") {
+          iceState(mode);
+          if (mode === "checking") await vi.advanceTimersByTimeAsync(1_001);
+          expect(path.state).toBe("retrying");
+          expect(verify).toHaveBeenCalledOnce();
+          expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
+          return;
+        }
+        if (mode === "hidden") path.foreground(false);
+        if (mode === "denied") verify.mockRejectedValueOnce(new Error("revoked"));
+        iceState("connected");
+        expect(path.active).toBeNull();
+        if (mode === "hidden") {
+          await vi.advanceTimersByTimeAsync(3_000);
+          expect(verify).toHaveBeenCalledOnce();
+          path.foreground(true);
+        }
+        await vi.advanceTimersByTimeAsync(300);
+        expect(verify).toHaveBeenCalledTimes(2);
+        expect(path.diagnostics().attemptCount).toBe(1);
+        expect(path.active).toBe(mode === "denied" ? null : original);
+        expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(mode === "denied" ? 2 : 3);
+      } finally {
+        path.close();
+      }
+    },
+  );
+
+  it.each([18, 180])("checks two fresh echoes after a backlogged signed response, second echo %d ms", async (ms) => {
+    const { path, verify, iceState } = fixture();
+    try {
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(500);
+      const original = path.active;
+      iceState("disconnected");
+      verify.mockResolvedValueOnce(315);
+      pingDirectMuxFetch.mockResolvedValueOnce(15).mockResolvedValueOnce(ms);
+      iceState("connected");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(path.active).toBeNull();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(path.active).toBe(ms === 18 ? original : null);
+      expect(pingDirectMuxFetch).toHaveBeenCalledTimes(3);
+    } finally {
+      path.close();
+    }
+  });
   it("uses one full proof followed by a lightweight mux ping", async () => {
     const { path, verify, changed } = fixture();
     path.foreground(true);
@@ -79,6 +176,85 @@ describe("Direct Disco promotion", () => {
     expect(path.active?.rttMs).toBe(19);
     expect(changed).toHaveBeenCalledWith(true);
     path.close();
+  });
+  it.each(["recover", "timeout", "denied", "slow", "hide", "close", "writing"] as const)(
+    "keeps a stalled channel off the request path until a new proof and echo succeed (%s)",
+    async (mode) => {
+      const { path, verify, changed, beforePromotion } = fixture();
+      try {
+        path.foreground(true);
+        await vi.advanceTimersByTimeAsync(500);
+        const link = path.active!;
+        let release!: () => void;
+        pingDirectMuxFetch.mockImplementationOnce(
+          () =>
+            new Promise<number>((resolve, reject) => {
+              release = () => (mode === "timeout" ? reject(new DOMException("lost", "TimeoutError")) : resolve(1_800));
+            }),
+        );
+        path.watchRequest(link);
+        await vi.advanceTimersByTimeAsync(1_201);
+        expect(path.active).toBeNull();
+        expect(path.state).toBe("checking");
+        expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
+        if (mode === "denied") verify.mockRejectedValueOnce(new Error("not authorized"));
+        if (mode === "slow") pingDirectMuxFetch.mockResolvedValueOnce(200);
+        if (mode === "hide") path.foreground(false);
+        if (mode === "close") path.close();
+        let written!: () => void;
+        if (mode === "writing")
+          beforePromotion.mockImplementationOnce(
+            () =>
+              new Promise<void>((resolve) => {
+                written = resolve;
+              }),
+          );
+        release();
+        await vi.advanceTimersByTimeAsync(250);
+        if (mode === "hide" || mode === "close") {
+          expect(verify).toHaveBeenCalledOnce();
+          expect(path.active).toBeNull();
+          if (mode === "close") return;
+          path.foreground(true);
+          await vi.advanceTimersByTimeAsync(250);
+        }
+        if (mode === "writing") {
+          expect(path.active).toBeNull();
+          written();
+          await vi.advanceTimersByTimeAsync(1);
+        }
+        expect(verify).toHaveBeenCalledTimes(2);
+        expect(path.diagnostics().attemptCount).toBe(1);
+        if (mode === "denied" || mode === "slow") {
+          expect(path.active).toBeNull();
+          expect(path.state).toBe("retrying");
+          expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
+        } else {
+          expect(path.active).toBe(link);
+          expect(path.diagnostics().directRttMs).toBeLessThan(100);
+          expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(3);
+        }
+      } finally {
+        path.close();
+      }
+    },
+  );
+
+  it("does not destroy an authenticated channel on an isolated idle echo timeout", async () => {
+    const { path, verify, changed } = fixture();
+    try {
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(400);
+      const original = path.active;
+      pingDirectMuxFetch.mockRejectedValueOnce(new DOMException("lost", "TimeoutError"));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(verify).toHaveBeenCalledTimes(2);
+      expect(path.active).toBe(original);
+      expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(1);
+      expect(path.diagnostics().discoLossRate).toBeGreaterThan(0);
+    } finally {
+      path.close();
+    }
   });
   it.each([
     { first: 15, second: 14, reference: 5, active: true },
@@ -488,8 +664,8 @@ describe("Browser path selection", () => {
 });
 
 describe("Native Direct and Peer Relay", () => {
-  it.each(["both", "trickle", "mixed", "redacted"] as const)(
-    "overlaps relay discovery early only with two confirmed destination-dependent mappings (%s)",
+  it.each(["both", "trickle", "mixed", "redacted", "no-pair", "slow"] as const)(
+    "adapts relay discovery to the candidate pairs and WebSocket latency (%s)",
     async (scenario) => {
       vi.useFakeTimers();
       const addresses = [
@@ -498,14 +674,16 @@ describe("Native Direct and Peer Relay", () => {
       ];
       const description = (lines: string[]) => sdp + lines.map((line) => `a=${line}\r\n`).join("");
       const answer =
-        scenario === "redacted"
-          ? addresses.map((c) => c.replace("10.0.0.4 rport 49999", "0.0.0.0 rport 0"))
-          : scenario === "both"
-            ? addresses
-            : addresses.slice(0, 1);
+        scenario === "no-pair"
+          ? ["candidate:3 1 UDP 1 2001:db8::1 42001 typ host"]
+          : scenario === "redacted"
+            ? addresses.map((c) => c.replace("10.0.0.4 rport 49999", "0.0.0.0 rport 0"))
+            : scenario === "both"
+              ? addresses
+              : addresses.slice(0, 1);
       const relay = vi.fn(async (input: RequestInfo | URL) => {
         if (new URL(String(input)).pathname === HostAccessRoutes.directIce)
-          return Response.json({ candidates: addresses.slice(1), endOfCandidates: true });
+          return Response.json({ candidates: scenario === "no-pair" ? [] : addresses.slice(1), endOfCandidates: true });
         return Response.json({ type: "answer", sdp: description(answer), sessionId: "mapping" });
       });
       const createNativeRtc = vi.fn(() => {
@@ -534,10 +712,10 @@ describe("Native Direct and Peer Relay", () => {
         instanceId: "host",
         grantId: "grant",
         headers: {},
-        capabilities: { trickleIce: scenario === "trickle" },
+        capabilities: { trickleIce: scenario === "trickle" || scenario === "no-pair" },
         verify: async () => 10,
         changed: vi.fn(),
-        relayLatency: () => 110,
+        relayLatency: () => (scenario === "slow" ? 629 : 110),
         confirmFallback: async () => 110,
         createNativeRtc,
         openPeerRelay: async () => ({ transportMode: "noise", send: vi.fn(), discoPing: async () => 25, standbyPing }),
@@ -545,6 +723,22 @@ describe("Native Direct and Peer Relay", () => {
       try {
         path.foreground(true);
         await vi.advanceTimersByTimeAsync(550);
+        if (scenario === "slow") {
+          expect(standbyPing).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(400);
+          expect(path.usingPeerRelay).toBe(true);
+          expect(standbyPing).toHaveBeenCalledTimes(3);
+          expect(createNativeRtc).toHaveBeenCalledOnce();
+          return;
+        }
+        if (scenario === "no-pair") {
+          expect(path.usingPeerRelay).toBe(true);
+          expect(standbyPing).toHaveBeenCalledTimes(3);
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(createNativeRtc).toHaveBeenCalledOnce();
+          expect(path.state).toBe("checking");
+          return;
+        }
         const both = scenario === "both" || scenario === "trickle";
         expect(path.peerState).toBe(both ? "active" : undefined);
         expect(standbyPing).toHaveBeenCalledTimes(both ? 3 : 0);

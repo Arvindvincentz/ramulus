@@ -2215,7 +2215,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
       quality?.lossRate === 0 &&
       (quality.reason === "high_rtt" || quality.reason === "high_jitter") &&
       options.pacingLegacyDownloads?.();
-    return { normal, interactive: allowControl ? 6 : normal };
+    // On a constrained link leave one slot for the next user action.
+    // Keep the total cap even if background reads never return headers.
+    const reserve = mode === "on" || quality?.grade === "poor" || quality?.grade === "degraded";
+    return { normal: reserve ? normal - 1 : normal, interactive: allowControl ? 6 : normal };
   }
 
   function classifyRequestPriority(method: string, path: string, headers: Headers): 0 | 1 | 2 | 3 {
@@ -2250,8 +2253,9 @@ export function createHostClient(options: HostClientOptions): HostClient {
       for (let i = 0; i < readWaiters.length; i++) {
         const waiter = readWaiters[i];
         if (!waiter || (!waiter.interactive && activeReadSlots >= limits.normal)) continue;
-        if (bestIdx < 0 || waiter.priority < (readWaiters[bestIdx]?.priority ?? 3)) bestIdx = i;
-        if (waiter.priority === 1) break;
+        const best = readWaiters[bestIdx];
+        if (!best || waiter.priority < best.priority || (waiter.interactive && !best.interactive)) bestIdx = i;
+        if (waiter.interactive) break;
       }
       if (bestIdx < 0) break;
       const next = readWaiters.splice(bestIdx, 1)[0];
@@ -2390,8 +2394,6 @@ export function createHostClient(options: HostClientOptions): HostClient {
         !path.startsWith("/api/attachments/") &&
         !path.includes("/file-preview");
       const syncSlot = acquireReadSlotSync(priority, interactive);
-      const releaseSlot =
-        syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, interactive, requestInit.signal) : syncSlot;
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       let fetchSignal: AbortSignal | null = requestInit.signal ?? null;
       if (effectiveTimeoutMs > 0 && !isStreamingRead) {
@@ -2410,8 +2412,19 @@ export function createHostClient(options: HostClientOptions): HostClient {
           : timeoutController.signal;
       }
 
+      // A queued read spends the same deadline as the subsequent fetch.
+      // Start measuring transport RTT only once admitted.
+      let releaseSlot =
+        syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, interactive, fetchSignal) : syncSlot;
       const t0 = performance.now();
       try {
+        fetchSignal?.throwIfAborted();
+        if (
+          syncSlot === "wait" &&
+          priority === 3 &&
+          (options.getLowBandwidthMode?.() === "on" || options.getLinkQuality?.()?.grade === "poor")
+        )
+          throw new DOMException("Prefetch deferred in low-bandwidth mode", "AbortError");
         res = await doFetch(base + path, {
           redirect: "error",
           ...requestInit,
@@ -2427,6 +2440,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         const baseDelay = retryDelays[attempt];
         if (canRetry && !requestInit.signal?.aborted && baseDelay !== undefined && isTransientGetError(err)) {
           releaseSlot?.();
+          releaseSlot = null;
           const waitMs = useRetryJitter ? Math.round(baseDelay * (0.8 + Math.random() * 0.4)) : baseDelay;
           await sleepWithAbort(waitMs, requestInit.signal);
           continue;
