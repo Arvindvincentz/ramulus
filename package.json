@@ -16,6 +16,9 @@
     "overrides": {
       "electron-updater>semver": "7.8.6",
       "plist@3": "5.2.2"
+    },
+    "patchedDependencies": {
+      "plist@5.2.2": "patches/plist@5.2.2.patch"
     }
   },
   "engines": {

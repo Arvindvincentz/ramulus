@@ -1,5 +1,5 @@
 // Local-first voice contracts: auto-managed Sherpa-ONNX offline STT & neural TTS,
-// Edge Neural TTS (zero-key default), and repaired language-aware System TTS fallback.
+// optional Edge Neural TTS and language-aware system speech fallback.
 import { z } from "zod";
 
 export const LocalSttEngine = z.enum(["sherpa_onnx", "whisper_cpp", "os_dictation"]);
@@ -31,6 +31,11 @@ export type VoiceSttProvider = z.infer<typeof VoiceSttProvider>;
 export const VoiceTtsProvider = z.enum(["edge_neural", "local_neural", "system"]);
 export type VoiceTtsProvider = z.infer<typeof VoiceTtsProvider>;
 
+export const KOKORO_TTS_MODEL_ID = "kokoro-int8-multi-lang-v1_1";
+export const KOKORO_EN_TTS_MODEL_ID = "kokoro-int8-multi-lang-v1_0";
+// The two Sherpa voice tables both happen to use index 3, for different voices.
+const KOKORO_DEFAULT_SPEAKER_ID = 3; // zf_001
+const KOKORO_HEART_SPEAKER_ID = 3; // af_heart
 export const QWEN_TTS_MODEL_ID = "qwen3-tts-1.7b-customvoice-4bit";
 export const QWEN_PCM_RATE = 24_000;
 /** RFC 2586 mono signed 16-bit PCM in network byte order. */
@@ -52,7 +57,8 @@ export const LocalTtsModelKind = z.enum(["kokoro", "vits", "qwen_mlx"]);
 export type LocalTtsModelKind = z.infer<typeof LocalTtsModelKind>;
 
 export const LocalTtsModelId = z.enum([
-  "kokoro-int8-multi-lang-v1_1",
+  KOKORO_TTS_MODEL_ID,
+  KOKORO_EN_TTS_MODEL_ID,
   "vits-melo-tts-zh_en",
   "vits-piper-zh-xiaoya-int8",
   QWEN_TTS_MODEL_ID,
@@ -142,6 +148,7 @@ export const SherpaRuntimeStatus = z.object({
 });
 export type SherpaRuntimeStatus = z.infer<typeof SherpaRuntimeStatus>;
 
+export const VOICE_KOKORO_ACCEPT = "application/vnd.ramulus.voice.v3+json";
 export const VOICE_CATALOG_ACCEPT = "application/vnd.ramulus.voice.v2+json";
 export function extendedSttModel(id: string | null) {
   return id === "x-asr-160ms" || id === "qwen3-asr-0.6b" || id === "fun-asr-nano";
@@ -239,6 +246,8 @@ const voiceConfigFields = z.object({
   ttsLocalModelId: LocalTtsModelId.nullable(),
   /** Speaker ID (`sid`) for multi-speaker local TTS models such as Kokoro v1.1. */
   ttsLocalSpeakerId: z.number().int().min(0).max(200),
+  /** Use the language defaults when both Kokoro packs are installed. False pins the selected model and voice. */
+  ttsKokoroAuto: z.boolean().optional(),
   /** Optional delivery direction for Qwen CustomVoice. */
   ttsQwenStyle: z.string().trim().max(300).optional(),
   ttsQwenKeepWarm: z.boolean().optional(),
@@ -252,11 +261,11 @@ export const VoiceConfig = voiceConfigFields.extend({
   language: voiceConfigFields.shape.language.default("auto"),
   mirror: voiceConfigFields.shape.mirror.default("official"),
   ttsEnabled: voiceConfigFields.shape.ttsEnabled.default(true),
-  ttsProvider: voiceConfigFields.shape.ttsProvider.default("edge_neural"),
+  ttsProvider: voiceConfigFields.shape.ttsProvider.default("local_neural"),
   ttsRate: voiceConfigFields.shape.ttsRate.default(1.0),
   ttsEdgeVoice: voiceConfigFields.shape.ttsEdgeVoice.default("auto"),
-  ttsLocalModelId: voiceConfigFields.shape.ttsLocalModelId.default("kokoro-int8-multi-lang-v1_1"),
-  ttsLocalSpeakerId: voiceConfigFields.shape.ttsLocalSpeakerId.default(3),
+  ttsLocalModelId: voiceConfigFields.shape.ttsLocalModelId.default(KOKORO_TTS_MODEL_ID),
+  ttsLocalSpeakerId: voiceConfigFields.shape.ttsLocalSpeakerId.default(KOKORO_DEFAULT_SPEAKER_ID),
   ttsVoice: voiceConfigFields.shape.ttsVoice.default(null),
 });
 export type VoiceConfig = z.infer<typeof VoiceConfig>;
@@ -264,6 +273,25 @@ export type VoiceConfig = z.infer<typeof VoiceConfig>;
 // A settings update only contains explicit edits. Stored configuration supplies defaults on read.
 export const VoiceConfigUpdate = voiceConfigFields.partial();
 export type VoiceConfigUpdate = z.infer<typeof VoiceConfigUpdate>;
+
+export function usesKokoroDefaults(config: VoiceConfig): boolean {
+  if (config.ttsLocalModelId === KOKORO_TTS_MODEL_ID)
+    return config.ttsKokoroAuto ?? config.ttsLocalSpeakerId === KOKORO_DEFAULT_SPEAKER_ID;
+  if (config.ttsLocalModelId === KOKORO_EN_TTS_MODEL_ID)
+    return config.ttsKokoroAuto ?? config.ttsLocalSpeakerId === KOKORO_HEART_SPEAKER_ID;
+  return false;
+}
+
+export function hasKokoroPair(installed: readonly LocalTtsModelSpec[]): boolean {
+  return installed.some((m) => m.id === KOKORO_TTS_MODEL_ID) && installed.some((m) => m.id === KOKORO_EN_TTS_MODEL_ID);
+}
+
+export function isLocalTtsActive(config: VoiceConfig, id: LocalTtsModelId): boolean {
+  return (
+    config.ttsLocalModelId === id ||
+    (usesKokoroDefaults(config) && (id === KOKORO_TTS_MODEL_ID || id === KOKORO_EN_TTS_MODEL_ID))
+  );
+}
 
 export const LocalVoiceStatus = z.object({
   /** Host supports preparing a reusable recognizer before local PCM dictation. */
@@ -334,11 +362,11 @@ export interface KokoroSpeakerPreset {
 
 /** Curated natural speakers for `kokoro-int8-multi-lang-v1_1` (103 speakers total). */
 export const KOKORO_SPEAKER_PRESETS: readonly KokoroSpeakerPreset[] = [
-  { sid: 3, code: "zf_001", lang: "zh-CN", gender: "female" },
+  { sid: KOKORO_DEFAULT_SPEAKER_ID, code: "zf_001", lang: "zh-CN", gender: "female" },
   { sid: 4, code: "zf_002", lang: "zh-CN", gender: "female" },
   { sid: 10, code: "zf_008", lang: "zh-CN", gender: "female" },
-  { sid: 50, code: "zm_010", lang: "zh-CN", gender: "male" },
-  { sid: 55, code: "zm_015", lang: "zh-CN", gender: "male" },
+  { sid: 59, code: "zm_010", lang: "zh-CN", gender: "male" },
+  { sid: 64, code: "zm_015", lang: "zh-CN", gender: "male" },
   { sid: 0, code: "af_maple", lang: "en-US", gender: "female" },
   { sid: 1, code: "af_sol", lang: "en-US", gender: "female" },
 ];
@@ -460,7 +488,7 @@ export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
 /** Offline TTS models for the managed Sherpa-ONNX and MLX runtimes. */
 export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
   {
-    id: "kokoro-int8-multi-lang-v1_1",
+    id: KOKORO_TTS_MODEL_ID,
     kind: "kokoro",
     tier: "bilingual",
     fileName: "kokoro-int8-multi-lang-v1_1.tar.bz2",
@@ -468,11 +496,26 @@ export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
     sizeMb: 140,
     languages: ["zh", "en"],
     speakerCount: 103,
-    defaultSpeakerId: 3,
+    defaultSpeakerId: KOKORO_DEFAULT_SPEAKER_ID,
     officialUrl: `${SHERPA_TTS_BASE}/kokoro-int8-multi-lang-v1_1.tar.bz2`,
     cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_TTS_BASE}/kokoro-int8-multi-lang-v1_1.tar.bz2`,
-    sha256: null,
-    recommended: false,
+    sha256: "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
+    recommended: true,
+  },
+  {
+    id: KOKORO_EN_TTS_MODEL_ID,
+    kind: "kokoro",
+    tier: "bilingual",
+    fileName: "kokoro-int8-multi-lang-v1_0.tar.bz2",
+    dirName: KOKORO_EN_TTS_MODEL_ID,
+    sizeMb: 126,
+    languages: ["en", "zh"],
+    speakerCount: 54,
+    defaultSpeakerId: KOKORO_HEART_SPEAKER_ID,
+    officialUrl: `${SHERPA_TTS_BASE}/kokoro-int8-multi-lang-v1_0.tar.bz2`,
+    cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_TTS_BASE}/kokoro-int8-multi-lang-v1_0.tar.bz2`,
+    sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+    recommended: true,
   },
   {
     id: "vits-melo-tts-zh_en",
@@ -517,7 +560,7 @@ export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
     officialUrl: "https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit",
     cnMirrorUrl: "https://hf-mirror.com/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit",
     sha256: null,
-    recommended: true,
+    recommended: false,
   },
 ];
 

@@ -11,11 +11,14 @@ import {
   DataPortabilityRoutes,
   deviceProofPayload,
   type HostInvitation,
+  KOKORO_EN_TTS_MODEL_ID,
+  KOKORO_TTS_MODEL_ID,
   LOCAL_STT_MODELS,
   QWEN_TTS_MODEL_ID,
   Routes,
   UsageRoutes,
   VOICE_CATALOG_ACCEPT,
+  VOICE_KOKORO_ACCEPT,
   VoiceRoutes,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -141,7 +144,8 @@ describe("Wave 5 Host Backend", () => {
         const { ttsModels } = manager.getStatus();
         expect(ttsModels.some((model) => model.id === QWEN_TTS_MODEL_ID)).toBe(available);
         expect(ttsModels.filter((model) => model.recommended).map((model) => model.id)).toEqual([
-          available ? QWEN_TTS_MODEL_ID : "kokoro-int8-multi-lang-v1_1",
+          KOKORO_TTS_MODEL_ID,
+          KOKORO_EN_TTS_MODEL_ID,
         ]);
         if (!available) {
           await expect(manager.downloadTtsModel(QWEN_TTS_MODEL_ID)).rejects.toMatchObject({ code: "unknown_model" });
@@ -203,6 +207,19 @@ describe("Wave 5 Host Backend", () => {
       ).json()) as { models: unknown[]; config: object };
       expect(current.models).toHaveLength(LOCAL_STT_MODELS.length);
       expect(current.config).toHaveProperty("terms");
+      const latest = await (
+        await fetch(h.origin + VoiceRoutes.status, {
+          headers: { ...h.operator, accept: VOICE_KOKORO_ACCEPT },
+        })
+      ).json();
+      expect(latest.ttsModels).toContainEqual(
+        expect.objectContaining({ id: KOKORO_EN_TTS_MODEL_ID, defaultSpeakerId: 3 }),
+      );
+      for (const previous of [legacy, current]) {
+        expect(previous).not.toMatchObject({
+          ttsModels: expect.arrayContaining([expect.objectContaining({ id: KOKORO_EN_TTS_MODEL_ID })]),
+        });
+      }
       const badChunk = await fetch(h.origin + VoiceRoutes.preview, {
         method: "POST",
         headers: { ...h.operator, "content-type": "application/json" },
@@ -215,7 +232,23 @@ describe("Wave 5 Host Backend", () => {
         h.host.voice.transcribeAudio({ bytes: Buffer.from("RIFF....WAVE"), mime: "audio/wav", fileName: "test.wav" }),
       ).rejects.toThrow(VoiceError);
 
-      // Edge Neural TTS synthesizes mixed Chinese+English text with automatic Chinese neural voice selection
+      // Without a local download, never disclose the text to an online provider by default.
+      expect(current.config).toMatchObject({
+        ttsProvider: "local_neural",
+        ttsLocalModelId: KOKORO_TTS_MODEL_ID,
+        ttsLocalSpeakerId: 3,
+      });
+      const notInstalled = await fetch(h.origin + VoiceRoutes.synthesize, {
+        method: "POST",
+        headers: { ...h.operator, "content-type": "application/json" },
+        body: JSON.stringify({ text: "离线测试" }),
+      });
+      expect(notInstalled.status).toBe(503);
+      expect((await notInstalled.json()).error.code).toBe("tts_model_not_installed");
+      expect(synthCalls).toHaveLength(0);
+
+      // Explicitly selected Edge remains available and survives unrelated settings updates.
+      h.host.voice.updateConfig({ ttsProvider: "edge_neural" });
       const ttsRes = await fetch(h.origin + VoiceRoutes.synthesize, {
         method: "POST",
         headers: { ...h.operator, "content-type": "application/json" },
@@ -305,6 +338,7 @@ describe("Wave 5 Host Backend", () => {
       const updatedCfg = await cfgRes.json();
       expect(updatedCfg.sttProvider).toBe("local_model");
       expect(updatedCfg.ttsRate).toBe(1.25);
+      expect(updatedCfg.ttsProvider).toBe("edge_neural");
       expect(updatedCfg.ttsEdgeVoice).toBe("zh-CN-YunxiNeural");
       const switchEngine = await fetch(h.origin + VoiceRoutes.config, {
         method: "PUT",
@@ -349,7 +383,15 @@ describe("Wave 5 Host Backend", () => {
       expect(h.host.voice.getConfig().activeModelId).toBeNull();
 
       // Local neural TTS model download + deletion via HTTP routes
-      const ttsDl = await fetch(h.origin + VoiceRoutes.downloadTtsModel("kokoro-int8-multi-lang-v1_1"), {
+      const corrupt = await fetch(h.origin + VoiceRoutes.downloadTtsModel(KOKORO_TTS_MODEL_ID), {
+        method: "POST",
+        headers: h.operator,
+      });
+      expect(corrupt.status).toBe(400);
+      expect((await corrupt.json()).error.code).toBe("checksum_mismatch");
+      expect(h.host.voice.getStatus().ttsModels.find((m) => m.id === KOKORO_TTS_MODEL_ID)?.installed).toBe(false);
+
+      const ttsDl = await fetch(h.origin + VoiceRoutes.downloadTtsModel("vits-melo-tts-zh_en"), {
         method: "POST",
         headers: { ...h.operator, "content-type": "application/json" },
         body: JSON.stringify({ mirror: "official" }),
@@ -357,13 +399,13 @@ describe("Wave 5 Host Backend", () => {
       expect(ttsDl.status).toBe(200);
       expect((await ttsDl.json()).installed).toBe(true);
 
-      const ttsDel = await fetch(h.origin + VoiceRoutes.deleteTtsModel("kokoro-int8-multi-lang-v1_1"), {
+      const ttsDel = await fetch(h.origin + VoiceRoutes.deleteTtsModel("vits-melo-tts-zh_en"), {
         method: "DELETE",
         headers: h.operator,
       });
       expect(ttsDel.status).toBe(200);
       expect((await ttsDel.json()).deleted).toBe(true);
-      expect(() => h.host.voice.updateConfig({ ttsLocalModelId: "kokoro-int8-multi-lang-v1_1" })).toThrow(VoiceError);
+      expect(() => h.host.voice.updateConfig({ ttsLocalModelId: "vits-melo-tts-zh_en" })).toThrow(VoiceError);
       expect(h.host.voice.getConfig().ttsLocalModelId).toBeNull();
 
       // DocumentExtractor audio extraction gracefully succeeds with metadata when no local STT is ready

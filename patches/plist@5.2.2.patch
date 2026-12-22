@@ -1,0 +1,14 @@
+diff --git a/dist/parse.js b/dist/parse.js
+--- a/dist/parse.js
++++ b/dist/parse.js
+@@ -19,7 +19,9 @@ function base64ToUint8Array(base64) {
+     for (let i = 0; i < binary.length; i++) {
+         bytes[i] = binary.charCodeAt(i);
+     }
+-    return bytes;
++    // native-run reads XML pairing data with Buffer.toString() and passes
++    // binary records to bplist-parser, which also expects a Node Buffer.
++    return typeof Buffer === 'undefined' ? bytes : Buffer.from(bytes.buffer);
+ }
+ const TEXT_NODE = 3;
+ const CDATA_NODE = 4;

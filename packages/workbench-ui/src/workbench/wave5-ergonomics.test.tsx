@@ -1,6 +1,15 @@
 // @vitest-environment happy-dom
 import { createHostStore, type HostClient } from "@ramulus/client";
-import { type Agent, type Item, type ItemOf, type LocalVoiceStatus, QWEN_TTS_MODEL_ID, type Turn } from "@ramulus/core";
+import {
+  type Agent,
+  type Item,
+  type ItemOf,
+  KOKORO_EN_TTS_MODEL_ID,
+  KOKORO_TTS_MODEL_ID,
+  type LocalVoiceStatus,
+  QWEN_TTS_MODEL_ID,
+  type Turn,
+} from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +49,13 @@ import {
   REACT_SANDBOX_CSP,
 } from "./rich/react-sandbox.ts";
 import { type ThreadActions, type ThreadMeta, ThreadView, type TurnBranchInfo } from "./Thread.tsx";
-import { detectSpeechLang, pickBestSystemVoice, speakEntryMarkdown } from "./voice-player.ts";
+import {
+  detectSpeechLang,
+  pickBestSystemVoice,
+  speakEntryMarkdown,
+  splitKokoroSpeech,
+  stopSpeechIfActive,
+} from "./voice-player.ts";
 
 afterEach(() => {
   cleanup();
@@ -620,6 +635,83 @@ describe("Human-readable risk-tiered Permission Approval cards", () => {
 });
 
 describe("Thread ergonomics: Edit & Resend, < 1 / 2 > Branch Switcher, Unified Copy, and Multi-engine TTS", () => {
+  it("keeps inline terms with Chinese, splits English sentences and lets the Host select a voice", async () => {
+    expect(splitKokoroSpeech("请打开 GitHub。Your report is ready. 谢谢！", 96, 32)).toEqual([
+      "请打开 GitHub。",
+      "Your report is ready.",
+      "谢谢！",
+    ]);
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const synthesizeVoiceSpeech = vi.fn().mockReturnValue(new Promise(() => {}));
+    try {
+      await fixture.downloadTtsModel!(KOKORO_TTS_MODEL_ID, "official");
+      await fixture.downloadTtsModel!(KOKORO_EN_TTS_MODEL_ID, "official");
+      await speakEntryMarkdown({
+        entryId: "pair-test",
+        markdown: "Good morning.",
+        onUnsupported: vi.fn(),
+        client: { getVoiceStatus: fixture.getVoiceStatus!.bind(fixture), synthesizeVoiceSpeech },
+      });
+      expect(synthesizeVoiceSpeech).toHaveBeenCalledWith(
+        { provider: "local_neural", rate: 1, text: "Good morning." },
+        expect.any(AbortSignal),
+      );
+    } finally {
+      stopSpeechIfActive("pair-test");
+      fixture.dispose();
+    }
+  });
+
+  it("skips an unavailable Kokoro download and requests the default voice once installed", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const synthesizeVoiceSpeech = vi.fn().mockReturnValue(new Promise(() => {}));
+    const speak = vi.fn();
+    const device = { name: "Device", lang: "zh-CN", localService: true };
+    const online = { name: "Premium", lang: "zh-CN", localService: false };
+    vi.stubGlobal("SpeechSynthesisUtterance", class {});
+    const voices = [online, device];
+    vi.stubGlobal("speechSynthesis", { getVoices: () => voices, speak, cancel: vi.fn() });
+    const onFallback = vi.fn();
+    const options = {
+      entryId: "test-kokoro",
+      markdown: "你好，世界。",
+      onFallback,
+      onUnsupported: vi.fn(),
+    };
+    try {
+      const status = await fixture.getVoiceStatus!();
+      await speakEntryMarkdown({
+        ...options,
+        client: { getVoiceStatus: async () => status, synthesizeVoiceSpeech },
+      });
+      expect(onFallback).toHaveBeenCalledOnce();
+      expect(speak).toHaveBeenCalledWith(expect.objectContaining({ voice: device }));
+      expect(synthesizeVoiceSpeech).not.toHaveBeenCalled();
+      stopSpeechIfActive(options.entryId);
+      voices.pop();
+      await speakEntryMarkdown({
+        ...options,
+        client: { getVoiceStatus: async () => status, synthesizeVoiceSpeech },
+      });
+      expect(options.onUnsupported).toHaveBeenCalledOnce();
+      expect(speak).toHaveBeenCalledOnce();
+      expect(synthesizeVoiceSpeech).not.toHaveBeenCalled();
+
+      await fixture.downloadTtsModel!(KOKORO_TTS_MODEL_ID, "official");
+      await speakEntryMarkdown({
+        ...options,
+        client: { getVoiceStatus: fixture.getVoiceStatus!.bind(fixture), synthesizeVoiceSpeech },
+      });
+      expect(synthesizeVoiceSpeech).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: "local_neural", modelId: KOKORO_TTS_MODEL_ID, speakerId: 3 }),
+        expect.any(AbortSignal),
+      );
+    } finally {
+      stopSpeechIfActive(options.entryId);
+      fixture.dispose();
+    }
+  });
+
   it("reads the cold Host configuration and surfaces Qwen errors without switching the voice", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     try {
@@ -684,7 +776,11 @@ describe("Thread ergonomics: Edit & Resend, < 1 / 2 > Branch Switcher, Unified C
     }
     vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
     Object.defineProperty(window, "speechSynthesis", {
-      value: { speak: speakSpy, cancel: cancelSpy, getVoices: () => [] },
+      value: {
+        speak: speakSpy,
+        cancel: cancelSpy,
+        getVoices: () => [{ name: "Device", lang: "en-US", localService: true }],
+      },
       configurable: true,
     });
 

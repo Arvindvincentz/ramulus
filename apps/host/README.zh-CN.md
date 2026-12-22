@@ -54,6 +54,8 @@ X-ASR 通过需鉴权的 `/api/voice/preview` 接口按顺序接收 16 kHz 单�
 
 托管的 Sherpa 2.0.3 运行时分别用独立子进程识别和合成语音。每个进程只保留一个模型，在最后一次使用 60 秒后释放。Host 在各进程内依次处理请求，每段录音都使用独立的识别流。`POST /api/voice/prepare` 预加载当前识别模型，无需发送音频或下载模型，权限与转写相同。自定义可执行文件或缺少兼容 Node 桥接模块的环境仍使用命令行推理。
 
+离线朗读默认使用 [Kokoro v1.1](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html) 读中文、[Kokoro v1.0](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_0.html) 读英文。Host 按需下载并校验各包的 SHA-256 摘要。安装两个包后，Host 优先使用合成请求指定的语言，否则在本地识别。夹杂英文术语的中文使用中文音色，其他语言沿用当前选择。显式指定模型或发音人时优先使用指定值。用户指定的读音优先于 Sherpa 词典。没有本地模型时，合成接口返回 `tts_model_not_installed`。
+
 在运行 macOS 14 及以上版本的 Apple Silicon Mac 上，「设置 › 语音」可通过 Host 托管或系统 `uv` 安装锁定版本的 Qwen3-TTS 1.7B CustomVoice MLX 4-bit 权重及独立 Python 环境。用户显式触发下载后将拉取运行时与 2.31 GB 模型文件；Host 支持权重断点续传，并在激活前校验两个权重文件的 SHA-256 摘要，随后全部合成均离线完成。选中 Qwen 启动 Host 或启用该音色时，后台会预备一个推理工作进程；该进程增量解码音频、顺序处理排队段落，并在空闲 60 秒后默认释放模型（开启「保持模型就绪」偏好则会在朗读间隙保持常驻）。主动取消合成会直接终止该进程。合成接口向流式调用方输出 24 kHz 单声道 L16，向文件调用方输出 WAV。
 
 Host 服务负责权限裁决、事务提交、资源所有权、执行编排与持久化存储。

@@ -94,6 +94,8 @@ Host 可通过 `LocalVoiceStatus.incrementalDictation` 声明支持增量听写�
 
 加载配置时由 `VoiceConfig` 提供默认值。`VoiceConfigUpdate` 仅携带发生变更的字段，因此调整播放偏好不会覆盖当前启用的转写模型。
 
+新语音配置默认使用 `local_neural`。安装两个 Kokoro 包后，普通话默认使用 v1.1 的 3 号音色（`zf_001`），英文默认使用 v1.0 的 3 号音色（`af_heart`）。`ttsKokoroAuto: false` 固定使用一个模型和音色。缺少该字段时，保留已有的非默认音色和其他模型。
+
 Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen CustomVoice 使用共享预设列表中的具名音色，并支持保存在 Host 语音配置中的可选表达指令。当 Qwen 是当前选中且启用的本地模型时，可选的常驻预热偏好生效。Qwen 流式媒体类型约定为 24 kHz、单声道、有符号 16 位网络字节序采样。
 
 纯领域规则、契约 Schema（zod）、身份标识与归属模型。

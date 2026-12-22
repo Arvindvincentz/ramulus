@@ -8048,6 +8048,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Удерживать Qwen в памяти между чтениями для быстрого старта. Если выключено, Host выгружает модель через 60 секунд простоя.",
   "voice.qwenStyleSub": "Опишите, с какой интонацией Qwen должен читать ответы.",
   "voice.qwenStyleExample": "Тепло и спокойно, с небольшой паузой между мыслями.",
+  "voice.kokoroAuto": "Kokoro · По языку текста",
+  "voice.kokoroLanguages": "Китайский zf_001 · Английский af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.name": "Kokoro v1.0 на английском · af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.desc":
+    "Голос по умолчанию для английского. Установите также v1.1 для выбора голоса по языку.",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.name": "Kokoro v1.1 Двуязычная нейронная (INT8)",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.desc":
     "103 естественных китайских и английских голоса, работающих на 100% офлайн.",

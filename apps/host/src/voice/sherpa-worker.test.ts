@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_TTS_MODELS } from "@ramulus/core";
@@ -70,6 +70,46 @@ it("honors active cancellation, recovers and releases an idle recognizer", async
     vi.advanceTimersByTime(60_001);
     const b = JSON.parse((await worker.run(options, { wav: "idle" }))!);
     expect(a.pid).not.toBe(b.pid);
+  } finally {
+    await worker.close();
+  }
+});
+
+it("passes the same bilingual Kokoro lexicons, normalized numbers and speaker to the worker and CLI", async () => {
+  const { addon } = fixture();
+  const dir = dirs[0]!;
+  for (const file of ["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-zh.txt", "lexicon-us-en.txt"]) {
+    writeFileSync(join(dir, file), "test");
+  }
+  const worker = new SherpaWorker();
+  const run = vi.spyOn(worker, "run").mockResolvedValue(null);
+  const spec = LOCAL_TTS_MODELS.find((model) => model.kind === "kokoro")!;
+  try {
+    const clip = await synthesizeWithSherpaLocal({
+      worker,
+      addon,
+      spec,
+      env: {},
+      ttsBin: "cli",
+      modelDir: dir,
+      text: "Ramulus 进度 85%，GitHub 90.5%",
+      rate: 1,
+      speakerId: spec.defaultSpeakerId,
+      execFileFn: async (_bin, args) => {
+        const lexicon = args.find((arg) => arg.startsWith("--kokoro-lexicon="))!.slice("--kokoro-lexicon=".length);
+        const paths = lexicon.split(",");
+        expect(paths.slice(0, 2)).toEqual([join(dir, "lexicon-us-en.txt"), join(dir, "lexicon-zh.txt")]);
+        expect(readFileSync(paths[2]!, "utf8")).toMatch(/^ramulus .+\ngithub /);
+        expect(args).toContain("--sid=3");
+        expect(args.at(-1)).toBe("Ramulus 进度 百分之85，GitHub 百分之90.5");
+        expect(run.mock.calls[0]?.[0].config).toMatchObject({ model: { kokoro: { lexicon } } });
+        expect(run.mock.calls[0]?.[1]).toMatchObject({ sid: 3, text: args.at(-1) });
+        const output = args.find((arg) => arg.startsWith("--output-filename="))!.slice("--output-filename=".length);
+        writeFileSync(output, Buffer.alloc(80));
+        return { stdout: "", stderr: "" };
+      },
+    });
+    expect(clip.voice).toBe(`${spec.id}#3`);
   } finally {
     await worker.close();
   }

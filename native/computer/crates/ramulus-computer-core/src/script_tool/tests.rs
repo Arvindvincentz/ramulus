@@ -358,6 +358,22 @@ async fn the_driver_call_limit_holds() {
 }
 
 #[tokio::test]
+async fn queued_promises_settle_and_report_async_errors() {
+    let harness = Harness::new();
+    let result = harness
+        .run("return Promise.resolve(40).then(n => n + 1).then(n => n + 1);")
+        .await;
+    assert_eq!(structured(&result)["value"], 42, "{}", text(&result));
+
+    let result = harness
+        .run("await Promise.resolve();\nthrow new Error('after await');")
+        .await;
+    assert_eq!(structured(&result)["error"]["kind"], "exception", "{}", text(&result));
+    assert_eq!(structured(&result)["error"]["line"], 2);
+    assert!(text(&result).contains("after await"));
+}
+
+#[tokio::test]
 async fn syntax_errors_and_stalled_promises_are_named() {
     let harness = Harness::new();
     let result = harness.run("const a = 1;\nconst b = ;").await;

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { DEFAULT_THEME_PALETTE, PALETTE_CHROME_COLORS } from "@ramulus/workbench-ui";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,19 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
   const mainActivityJava = readFileSync(resolve(androidRoot, "java/dev/ramulus/mobile/MainActivity.java"), "utf8");
   const chromePluginPath = resolve(androidRoot, "java/dev/ramulus/mobile/RamulusNativeChromePlugin.java");
   const proguardRules = readFileSync(resolve(mobileRoot, "android/app/proguard-rules.pro"), "utf8");
+
+  it("keeps iOS pairing records readable by the Capacitor CLI's native-run dependency", () => {
+    const mobile = createRequire(import.meta.url);
+    const cli = createRequire(mobile.resolve("@capacitor/cli/package.json"));
+    const nativeRun = createRequire(cli.resolve("native-run/package.json"));
+    const plist = nativeRun("plist");
+    const record = Buffer.from(plist.build({ HostID: "test-device" }));
+    const { PairRecordData } = plist.parse(plist.build({ PairRecordData: record }));
+
+    // native-run calls toString() for XML and feeds binary data to bplist-parser.
+    expect(Buffer.isBuffer(PairRecordData)).toBe(true);
+    expect(plist.parse(PairRecordData.toString())).toEqual({ HostID: "test-device" });
+  });
 
   it("declares all real Capacitor 9 dependencies in package.json with zero phantom plugins or doomed dynamic imports", () => {
     expect(pkg.capacitor).toBeUndefined();

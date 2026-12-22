@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Repo } from "../storage/repo.ts";
+import { kokoroModelForSpeech, kokoroSpeechText } from "./kokoro.ts";
 import { LocalVoiceManager, type VoiceError } from "./stt-manager.ts";
 
 function createFakeRepo(): Repo {
@@ -30,6 +32,103 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     tempDirs.push(dir);
     return dir;
   }
+
+  it("only activates a complete Kokoro pack and preserves saved provider and voice choices", async () => {
+    const repo = createFakeRepo();
+    const modelsDir = makeModelsDir();
+    const path = join(modelsDir, "tts", KOKORO_TTS_MODEL_ID);
+    mkdirSync(path, { recursive: true });
+    const manager = new LocalVoiceManager({ repo, modelsDir });
+    try {
+      const kokoro = () => manager.getStatus().ttsModels.find((m) => m.id === KOKORO_TTS_MODEL_ID);
+      for (const name of ["voices.bin", "model.int8.onnx", "tokens.txt", "lexicon-zh.txt", "lexicon-us-en.txt"]) {
+        expect(kokoro()?.installed).toBe(false);
+        writeFileSync(join(path, name), "test");
+      }
+      expect(kokoro()).toMatchObject({ installed: true, active: true, recommended: true });
+      manager.updateConfig({ ttsProvider: "edge_neural", ttsLocalSpeakerId: 59 });
+    } finally {
+      await manager.close();
+    }
+    const reopened = new LocalVoiceManager({ repo, modelsDir });
+    try {
+      reopened.updateConfig({ language: "zh" });
+      expect(reopened.getConfig()).toMatchObject({ ttsProvider: "edge_neural", ttsLocalSpeakerId: 59 });
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it("keeps English numbers in English and leaves other languages unassigned", async () => {
+    const text = "All 12 tests passed. The update is 85% complete.";
+    expect(await kokoroModelForSpeech(text)).toBe(KOKORO_EN_TTS_MODEL_ID);
+    expect(kokoroSpeechText(text, KOKORO_EN_TTS_MODEL_ID)).toBe(
+      "All twelve tests passed. The update is eighty five percent complete.",
+    );
+    expect(kokoroSpeechText("Build 101 reached 99.5%.", KOKORO_EN_TTS_MODEL_ID)).toBe(
+      "Build one hundred one reached ninety nine point five percent.",
+    );
+    expect(kokoroSpeechText("进度达到85%。", KOKORO_TTS_MODEL_ID)).toBe("进度达到百分之85。");
+    expect(kokoroSpeechText("85%", KOKORO_TTS_MODEL_ID)).toBe("百分之85");
+    expect(await kokoroModelForSpeech("Bonjour tout le monde.")).toBeNull();
+    expect(await kokoroModelForSpeech("今日は晴れです。")).toBeNull();
+    expect(await kokoroModelForSpeech("1234")).toBeNull();
+    expect(await kokoroModelForSpeech("Hello", "es-ES")).toBeNull();
+  });
+
+  it("chooses installed Kokoro defaults by language and retains explicit model and speaker choices", async () => {
+    const modelsDir = makeModelsDir();
+    const binary = join(modelsDir, "tts-cli");
+    writeFileSync(binary, "test");
+    const install = (id: string) => {
+      const dir = join(modelsDir, "tts", id);
+      mkdirSync(dir, { recursive: true });
+      for (const f of ["voices.bin", "model.int8.onnx", "tokens.txt", "lexicon.txt"])
+        writeFileSync(join(dir, f), "test");
+    };
+    const manager = new LocalVoiceManager({
+      repo: createFakeRepo(),
+      modelsDir,
+      autoInstallRuntime: false,
+      getEnv: () => ({ RAMULUS_SHERPA_ONNX_TTS_BIN: binary }),
+      execFileFn: async (_bin, args) => {
+        const output = args.find((a) => a.startsWith("--output-filename="))!.slice("--output-filename=".length);
+        writeFileSync(output, Buffer.alloc(80));
+        return { stdout: "", stderr: "" };
+      },
+    });
+    const say = async (
+      text: string,
+      overrides: { language?: string; speakerId?: number; modelId?: typeof KOKORO_TTS_MODEL_ID } = {},
+    ) => (await manager.synthesizeSpeech({ text, ...overrides })).voice;
+    try {
+      const zh = `${KOKORO_TTS_MODEL_ID}#3`;
+      const en = `${KOKORO_EN_TTS_MODEL_ID}#3`;
+      install(KOKORO_TTS_MODEL_ID);
+      expect(await say("Hello world.")).toBe(zh);
+      install(KOKORO_EN_TTS_MODEL_ID);
+      expect(await say("Good morning. Your report is ready.")).toBe(en);
+      expect(await say("Hello!")).toBe(en);
+      expect(await say("在 GitHub 查看最新的报告。")).toBe(zh);
+      expect(await say("测试")).toBe(zh);
+      expect(await say("42", { language: "en-US" })).toBe(en);
+      expect(await say("Test", { language: "zh-CN" })).toBe(zh);
+      expect(await say("Hello world.", { language: "fr" })).toBe(zh);
+      expect(await say("Bonjour tout le monde.")).toBe(zh);
+      expect(await say("Hello", { modelId: KOKORO_TTS_MODEL_ID })).toBe(zh);
+      expect(await say("Hello", { speakerId: 59 })).toBe(`${KOKORO_TTS_MODEL_ID}#59`);
+      manager.updateConfig({ ttsLocalModelId: KOKORO_TTS_MODEL_ID, ttsLocalSpeakerId: 3 });
+      expect(await say("Hello")).toBe(zh);
+      manager.updateConfig({ ttsKokoroAuto: true });
+      expect(await say("Hello")).toBe(en);
+      manager.deleteTtsModel(KOKORO_TTS_MODEL_ID);
+      expect(await say("Hello")).toBe(en);
+      install(KOKORO_TTS_MODEL_ID);
+      expect(await say("早上好。")).toBe(zh);
+    } finally {
+      await manager.close();
+    }
+  });
 
   it("prefills only missing vocabularies and persists an intentional clear", async () => {
     const repo = createFakeRepo();

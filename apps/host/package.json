@@ -35,6 +35,7 @@
     "papaparse": "catalog:",
     "pdfjs-dist": "catalog:",
     "read-excel-file": "catalog:",
+    "tinyld": "catalog:",
     "werift": "catalog:",
     "ws": "catalog:",
     "zod": "catalog:"

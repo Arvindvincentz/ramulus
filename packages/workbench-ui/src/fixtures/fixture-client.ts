@@ -169,6 +169,7 @@ import {
   isActiveAgentState,
   isAllBuiltinSkillsEnabled,
   isBuiltinSkillEnabled,
+  isLocalTtsActive,
   type LibraryEntry,
   type LibraryPluginEntry,
   type LibraryRevisionItem,
@@ -249,7 +250,7 @@ import {
   type UsageSummaryReport,
   type UserPreferencesDocument,
   type UserPreferencesPatch,
-  type VoiceConfig,
+  VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
   type VoiceTranscribeResult,
@@ -6574,20 +6575,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   let fixtureStepUpCode = "123456";
 
   // ── Wave 5 synthetic state: Local Voice (Sherpa-ONNX STT/TTS + Edge Neural TTS), Usage & Backup ──
-  let fixtureVoiceConfig: VoiceConfig = {
-    terms: [...DEFAULT_VOICE_TERMS],
-    sttProvider: "auto",
-    activeModelId: "sensevoice-small-int8",
-    language: "auto",
-    mirror: "official",
-    ttsEnabled: true,
-    ttsProvider: "edge_neural",
-    ttsRate: 1.0,
-    ttsEdgeVoice: "auto",
-    ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
-    ttsLocalSpeakerId: 3,
-    ttsVoice: null,
-  };
+  let fixtureVoiceConfig = VoiceConfig.parse({ terms: DEFAULT_VOICE_TERMS });
   let fixtureSherpaRuntime: SherpaRuntimeStatus = {
     installed: true,
     installing: false,
@@ -6634,7 +6622,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     }));
     fixtureTtsModels = fixtureTtsModels.map((m) => ({
       ...m,
-      active: m.installed && fixtureVoiceConfig.ttsLocalModelId === m.id,
+      active: m.installed && isLocalTtsActive(fixtureVoiceConfig, m.id),
     }));
   };
 
@@ -7620,6 +7608,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         ...(patch.ttsProvider !== undefined ? { ttsProvider: patch.ttsProvider } : {}),
         ...(patch.ttsRate !== undefined ? { ttsRate: patch.ttsRate } : {}),
         ...(patch.ttsEdgeVoice !== undefined ? { ttsEdgeVoice: patch.ttsEdgeVoice } : {}),
+        ...((patch.ttsLocalModelId !== undefined || patch.ttsLocalSpeakerId !== undefined) && { ttsKokoroAuto: false }),
+        ...(patch.ttsKokoroAuto !== undefined ? { ttsKokoroAuto: patch.ttsKokoroAuto } : {}),
         ...(patch.ttsLocalModelId !== undefined ? { ttsLocalModelId: patch.ttsLocalModelId } : {}),
         ...(patch.ttsLocalSpeakerId !== undefined ? { ttsLocalSpeakerId: patch.ttsLocalSpeakerId } : {}),
         ...(patch.ttsVoice !== undefined ? { ttsVoice: patch.ttsVoice } : {}),
@@ -7715,8 +7705,13 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         error: null,
       };
       fixtureTtsModels = fixtureTtsModels.map((m, i) => (i === idx ? updated : m));
-      if (!fixtureVoiceConfig.ttsLocalModelId) {
-        fixtureVoiceConfig = { ...fixtureVoiceConfig, ttsLocalModelId: id, ttsLocalSpeakerId: cur.defaultSpeakerId };
+      if (!fixtureTtsModels.some((model) => model.installed && model.id === fixtureVoiceConfig.ttsLocalModelId)) {
+        fixtureVoiceConfig = {
+          ...fixtureVoiceConfig,
+          ttsLocalModelId: id,
+          ttsLocalSpeakerId: cur.defaultSpeakerId,
+          ttsKokoroAuto: cur.kind === "kokoro",
+        };
       }
       syncActiveVoiceModels();
       return clone(fixtureTtsModels[idx] ?? updated);
@@ -7738,8 +7733,13 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           : m,
       );
       if (fixtureVoiceConfig.ttsLocalModelId === id) {
-        const nextInstalled = fixtureTtsModels.find((m) => m.installed)?.id ?? null;
-        fixtureVoiceConfig = { ...fixtureVoiceConfig, ttsLocalModelId: nextInstalled };
+        const next = fixtureTtsModels.find((m) => m.installed);
+        fixtureVoiceConfig = {
+          ...fixtureVoiceConfig,
+          ttsLocalModelId: next?.id ?? null,
+          ttsLocalSpeakerId: next?.defaultSpeakerId ?? 0,
+          ttsKokoroAuto: next?.kind === "kokoro",
+        };
       }
       syncActiveVoiceModels();
       return { ok: true };
@@ -7759,8 +7759,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       return {
         blob: new Blob([new Uint8Array([0xff, 0xf3, 0x64, 0xc4])], { type: "audio/mpeg" }),
         mime: "audio/mpeg",
-        provider: input.provider ?? "edge_neural",
-        voice: input.voice ?? "zh-CN-XiaoxiaoNeural",
+        provider: input.provider ?? fixtureVoiceConfig.ttsProvider,
+        voice:
+          (input.provider ?? fixtureVoiceConfig.ttsProvider) === "local_neural"
+            ? `${input.modelId ?? fixtureVoiceConfig.ttsLocalModelId}#${input.speakerId ?? fixtureVoiceConfig.ttsLocalSpeakerId}`
+            : (input.voice ?? "zh-CN-XiaoxiaoNeural"),
       };
     },
     async getUsageSummary(query: UsageRange | UsageSummaryQuery = "30d"): Promise<UsageSummaryReport> {

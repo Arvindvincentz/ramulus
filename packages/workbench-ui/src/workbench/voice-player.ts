@@ -1,13 +1,20 @@
 // Shared multi-engine Read-Aloud coordinator for Thread replies and Voice Settings preview:
-// 1. Edge Neural TTS (default zero-key natural voices via Host `/api/voice/synthesize`, chunked with lookahead prefetch)
-// 2. Offline TTS on the Host via Sherpa-ONNX or Qwen CustomVoice on Apple Silicon
+// 1. Offline TTS on the Host via Sherpa-ONNX (Kokoro by default) or Qwen on Apple Silicon
+// 2. Optional Edge Neural TTS via the Host
 // 3. Language-aware System TTS (`window.speechSynthesis`) with novelty-voice filtering & chunked playback
 import type { HostClient } from "@ramulus/client";
-import { QWEN_TTS_MODEL_ID, type VoiceConfig, type VoiceSynthesizeRequest } from "@ramulus/core";
+import {
+  hasKokoroPair,
+  KOKORO_TTS_MODEL_ID,
+  QWEN_TTS_MODEL_ID,
+  usesKokoroDefaults,
+  VoiceConfig,
+  type VoiceSynthesizeRequest,
+} from "@ramulus/core";
 import { useSyncExternalStore } from "react";
 import { playQwenStream } from "./qwen-playback.ts";
 import { stripMarkdownForSpeech } from "./rich-copy.ts";
-import { readVoiceStatus } from "./voice-status.ts";
+import { peekVoiceStatus, readVoiceStatus } from "./voice-status.ts";
 
 export interface ActiveSpeechState {
   id: string | null;
@@ -165,6 +172,21 @@ export function splitSpeechChunks(plain: string, maxChars = 320, openingChars = 
   }
   if (rest) chunks.push(rest);
   return chunks;
+}
+
+/** Switch packs between complete sentences, keeping inline English terms in Chinese prose. */
+export function splitKokoroSpeech(plain: string, maxChars: number, opening: number): string[] {
+  if (!/\p{Script=Han}/u.test(plain) || !/[a-z]/i.test(plain) || typeof Intl.Segmenter !== "function")
+    return splitSpeechChunks(plain, maxChars, opening);
+  const runs: string[] = [];
+  let lastChinese: boolean | undefined;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(plain)) {
+    const chinese = /\p{Script=Han}/u.test(segment);
+    if (chinese === lastChinese) runs[runs.length - 1] += segment;
+    else runs.push(segment);
+    lastChinese = chinese;
+  }
+  return runs.flatMap((run, i) => splitSpeechChunks(run, maxChars, i === 0 ? opening : maxChars));
 }
 
 function setSpeechState(next: ActiveSpeechState): void {
@@ -344,6 +366,7 @@ function speakWithSystemSpeech(
   config: VoiceConfig | null,
   sessionSeq: number,
   onUnsupported: () => void,
+  onFallback?: () => void,
 ): void {
   if (
     typeof window === "undefined" ||
@@ -356,7 +379,10 @@ function speakWithSystemSpeech(
   }
   const synth = window.speechSynthesis;
   const rate = Math.min(1.75, Math.max(0.75, config?.ttsRate ?? 1.0));
-  const voices = typeof synth.getVoices === "function" ? synth.getVoices() : [];
+  const allVoices = typeof synth.getVoices === "function" ? synth.getVoices() : [];
+  // A browser can offer network-backed voices. An offline selection must stay on device.
+  const localOnly = config?.ttsProvider === "local_neural";
+  const voices = localOnly ? allVoices.filter((voice) => voice.localService) : allVoices;
 
   const speakIndex = (idx: number) => {
     if (speechSessionSeq !== sessionSeq) return;
@@ -371,7 +397,13 @@ function speakWithSystemSpeech(
       utter.lang = targetLang;
       utter.rate = rate;
       const chosen = pickBestSystemVoice(voices, targetLang, config?.ttsVoice);
+      if (localOnly && !chosen) {
+        setSpeechState({ id: null, loading: false });
+        onUnsupported();
+        return;
+      }
       if (chosen) utter.voice = chosen;
+      if (idx === 0) onFallback?.();
       utter.onend = () => {
         if (speechSessionSeq !== sessionSeq) return;
         speakIndex(idx + 1);
@@ -428,25 +460,8 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
     if (speechSessionSeq !== sessionSeq) return;
   }
   const cached = getCachedVoiceConfig(client);
-  const effectiveConfig: VoiceConfig | null =
-    cached || configOverride
-      ? ({
-          activeModelId: "sensevoice-small-int8",
-          language: "auto",
-          mirror: "official",
-          ttsEnabled: true,
-          ttsProvider: "edge_neural",
-          ttsRate: 1.0,
-          ttsEdgeVoice: "auto",
-          ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
-          ttsLocalSpeakerId: 3,
-          ttsVoice: null,
-          ...cached,
-          ...configOverride,
-        } as VoiceConfig)
-      : null;
-
-  const provider = effectiveConfig?.ttsProvider ?? (client?.synthesizeVoiceSpeech ? "edge_neural" : "system");
+  const effectiveConfig = configOverride ? { ...(cached ?? VoiceConfig.parse({})), ...configOverride } : cached;
+  const provider = effectiveConfig?.ttsProvider ?? (client?.synthesizeVoiceSpeech ? "local_neural" : "system");
 
   const useQwen = provider === "local_neural" && effectiveConfig?.ttsLocalModelId === QWEN_TTS_MODEL_ID;
   const local = provider === "local_neural";
@@ -454,7 +469,13 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
   const relay = client?.getRouteKind?.() === "relay";
   const maxChars = useQwen ? 80 : local && cjk ? 96 : 320;
   const opening = provider === "system" ? maxChars : relay && local ? (cjk ? 20 : 64) : cjk ? 32 : 96;
-  let chunks = splitSpeechChunks(plain, maxChars, opening);
+  const models = client && peekVoiceStatus(client, VOICE_CONFIG_TTL_MS)?.status.ttsModels;
+  const usePair =
+    local &&
+    effectiveConfig &&
+    usesKokoroDefaults(effectiveConfig) &&
+    (!models || hasKokoroPair(models.filter((model) => model.installed)));
+  let chunks = usePair ? splitKokoroSpeech(plain, maxChars, opening) : splitSpeechChunks(plain, maxChars, opening);
   if (useQwen && typeof Intl.Segmenter === "function") {
     const [opening] = new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(plain);
     if (opening && opening.segment.length <= (relay && cjk ? 20 : 48) && opening.segment.length < plain.length) {
@@ -463,9 +484,20 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
     }
   }
 
-  // Direct System TTS path (either explicitly selected or no Host synthesis client available).
-  if (provider === "system" || !client?.synthesizeVoiceSpeech) {
-    speakWithSystemSpeech(entryId, chunks, effectiveConfig, sessionSeq, onUnsupported);
+  // A fresh Host already tells us when the default pack is absent. Avoid a failed synthesis round trip.
+  const missingKokoro =
+    local &&
+    effectiveConfig?.ttsLocalModelId === KOKORO_TTS_MODEL_ID &&
+    models?.find((m) => m.id === KOKORO_TTS_MODEL_ID)?.installed === false;
+  if (missingKokoro || provider === "system" || !client?.synthesizeVoiceSpeech) {
+    speakWithSystemSpeech(
+      entryId,
+      chunks,
+      effectiveConfig,
+      sessionSeq,
+      onUnsupported,
+      missingKokoro ? onFallback : undefined,
+    );
     return;
   }
 
@@ -478,8 +510,8 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
     ...(effectiveConfig ? { provider, rate: effectiveConfig.ttsRate } : {}),
     ...(provider === "edge_neural" && effectiveConfig?.ttsEdgeVoice ? { voice: effectiveConfig.ttsEdgeVoice } : {}),
     ...(options.voiceOverride ? { voice: options.voiceOverride } : {}),
-    ...(provider === "local_neural" && effectiveConfig?.ttsLocalModelId
-      ? { modelId: effectiveConfig.ttsLocalModelId, speakerId: effectiveConfig.ttsLocalSpeakerId ?? 3 }
+    ...(!usePair && provider === "local_neural" && effectiveConfig?.ttsLocalModelId
+      ? { modelId: effectiveConfig.ttsLocalModelId, speakerId: effectiveConfig.ttsLocalSpeakerId }
       : {}),
   });
   const synthesizeSpeech = client.synthesizeVoiceSpeech.bind(client);
@@ -534,8 +566,7 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
         return;
       }
       // Graceful fallback to repaired language-aware system speechSynthesis.
-      onFallback?.();
-      speakWithSystemSpeech(entryId, chunks.slice(played), effectiveConfig, sessionSeq, onUnsupported);
+      speakWithSystemSpeech(entryId, chunks.slice(played), effectiveConfig, sessionSeq, onUnsupported, onFallback);
     }
   })();
 }

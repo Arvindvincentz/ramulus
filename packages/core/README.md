@@ -94,6 +94,8 @@ Hosts can advertise `LocalVoiceStatus.incrementalDictation`. Clients that see th
 
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.
 
+New voice configurations select `local_neural`. With both Kokoro packs installed, the language defaults are v1.1 speaker 3 (`zf_001`) for Mandarin and v1.0 speaker 3 (`af_heart`) for English. `ttsKokoroAuto: false` pins one model and speaker. Without the flag, existing non-default speakers and other models retain their selection.
+
 The Host advertises supported offline TTS models in `LocalVoiceStatus.ttsModels`. Qwen CustomVoice uses a named speaker from the shared preset list and an optional delivery instruction saved in the Host voice configuration. The opt-in keep-warm preference applies while Qwen is the selected, enabled local model. The Qwen streaming media type specifies mono signed 16-bit network-order samples at 24 kHz.
 
 Pure domain rules, contract schemas (zod), identity and ownership model.

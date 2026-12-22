@@ -3,7 +3,11 @@
 import { HostRequestError } from "@ramulus/client";
 import {
   EDGE_TTS_VOICES,
+  hasKokoroPair,
+  isLocalTtsActive,
+  KOKORO_EN_TTS_MODEL_ID,
   KOKORO_SPEAKER_PRESETS,
+  KOKORO_TTS_MODEL_ID,
   LOCAL_STT_MODELS,
   type LocalSttModelId,
   type LocalSttModelStatus,
@@ -12,7 +16,8 @@ import {
   type LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
   QWEN_TTS_SPEAKERS,
-  type VoiceConfig,
+  usesKokoroDefaults,
+  VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
   type VoiceSttProvider,
@@ -22,7 +27,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -117,6 +122,7 @@ export function VoiceSettingsPage({
 } = {}) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const sources = useHostTree((s) => s.hostSources);
   const [localHostKey, setLocalHostKey] = useState(
     () => sources?.find((s) => s.local)?.key ?? sources?.[0]?.key ?? "local",
@@ -377,19 +383,7 @@ export function VoiceSettingsPage({
   );
   const recommendQwen = ttsModels.find((model) => model.recommended)?.id === QWEN_TTS_MODEL_ID;
 
-  const config: VoiceConfig = status?.config ?? {
-    sttProvider: "auto",
-    activeModelId: "sensevoice-small-int8",
-    language: "auto",
-    mirror: "official",
-    ttsEnabled: true,
-    ttsProvider: "edge_neural",
-    ttsRate: 1.0,
-    ttsEdgeVoice: "auto",
-    ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
-    ttsLocalSpeakerId: 3,
-    ttsVoice: null,
-  };
+  const config = status?.config ?? VoiceConfig.parse({});
 
   const canEdit = !readOnly && !grantReadOnly;
 
@@ -412,7 +406,7 @@ export function VoiceSettingsPage({
           })),
           ttsModels: prev.ttsModels.map((m) => ({
             ...m,
-            active: m.installed && updated.ttsLocalModelId === m.id,
+            active: m.installed && isLocalTtsActive(updated, m.id),
           })),
         };
         notifyVoiceStatusUpdated(targetClient, next);
@@ -647,14 +641,13 @@ export function VoiceSettingsPage({
       icon: "sparkles",
       title: "voice.ttsProvider.edge_neural",
       desc: "voice.ttsProvider.edge_neuralDesc",
-      recommended: !recommendQwen,
     },
     {
       id: "local_neural",
       icon: "volume",
       title: "voice.ttsProvider.local_neural",
       desc: recommendQwen ? "voice.ttsProvider.qwenDesc" : "voice.ttsProvider.local_neuralDesc",
-      recommended: recommendQwen,
+      recommended: ttsModels.length > 0,
     },
     {
       id: "system",
@@ -687,12 +680,20 @@ export function VoiceSettingsPage({
   const installedTtsCount = installedTtsModels.length;
   const activeTtsModel =
     installedTtsModels.find((m) => m.id === config.ttsLocalModelId) ?? installedTtsModels[0] ?? null;
-  const recommendedTtsModel = ttsModels.find((m) => m.recommended) ?? ttsModels[0] ?? null;
+  const chinesePack = ttsModels.find((m) => m.id === KOKORO_TTS_MODEL_ID);
+  const englishPack = ttsModels.find((m) => m.id === KOKORO_EN_TTS_MODEL_ID);
+  const pairReady = hasKokoroPair(installedTtsModels);
+  const autoPair = pairReady && usesKokoroDefaults(config);
+  const recommendedTtsModel =
+    (locale === "en" && englishPack?.recommended ? englishPack : undefined) ??
+    ttsModels.find((m) => m.recommended) ??
+    ttsModels[0] ??
+    null;
   const anyTtsDownloading = Boolean(downloadingTtsId) || ttsModels.some((m) => m.downloading);
 
   const effectiveLocalTtsModelId = activeTtsModel?.id ?? config.ttsLocalModelId;
   const hasLocalSpeakers =
-    effectiveLocalTtsModelId === "kokoro-int8-multi-lang-v1_1" || effectiveLocalTtsModelId === QWEN_TTS_MODEL_ID;
+    effectiveLocalTtsModelId === KOKORO_TTS_MODEL_ID || effectiveLocalTtsModelId === QWEN_TTS_MODEL_ID;
   const isQwenActive = config.ttsProvider === "local_neural" && effectiveLocalTtsModelId === QWEN_TTS_MODEL_ID;
 
   const sherpaRuntime = status?.sherpaRuntime;
@@ -732,14 +733,18 @@ export function VoiceSettingsPage({
     : config.ttsEdgeVoice;
 
   const activeLocalSpeakerLabel = (() => {
+    if (autoPair) return t("voice.kokoroLanguages");
+    if (effectiveLocalTtsModelId === KOKORO_EN_TTS_MODEL_ID)
+      return config.ttsLocalSpeakerId === englishPack?.defaultSpeakerId ? "af_heart" : `#${config.ttsLocalSpeakerId}`;
     if (effectiveLocalTtsModelId === QWEN_TTS_MODEL_ID) {
       const sp = QWEN_TTS_SPEAKERS[config.ttsLocalSpeakerId] ?? QWEN_TTS_SPEAKERS[0];
       return sp ? sp.replaceAll("_", " ") : "";
     }
-    if (effectiveLocalTtsModelId === "kokoro-int8-multi-lang-v1_1") {
-      const preset =
-        KOKORO_SPEAKER_PRESETS.find((p) => p.sid === config.ttsLocalSpeakerId) ?? KOKORO_SPEAKER_PRESETS[0];
-      return preset ? t(`voice.kokoroSpeaker.${preset.code}` as Parameters<typeof t>[0]) : "";
+    if (effectiveLocalTtsModelId === KOKORO_TTS_MODEL_ID) {
+      const preset = KOKORO_SPEAKER_PRESETS.find((p) => p.sid === config.ttsLocalSpeakerId);
+      return preset
+        ? t(`voice.kokoroSpeaker.${preset.code}` as Parameters<typeof t>[0])
+        : `#${config.ttsLocalSpeakerId}`;
     }
     return null;
   })();
@@ -751,7 +756,11 @@ export function VoiceSettingsPage({
       : activeSystemVoiceObj.name
     : config.ttsVoice || t("voice.ttsVoiceDefault");
 
-  const activeTtsModelName = activeTtsModel ? t(`voice.ttsModel.${activeTtsModel.id}.name`) : null;
+  const activeTtsModelName = autoPair
+    ? t("voice.kokoroAuto")
+    : activeTtsModel
+      ? t(`voice.ttsModel.${activeTtsModel.id}.name`)
+      : null;
   const ttsLocalReady = Boolean(activeTtsModel);
   const ttsReady = config.ttsEnabled && (config.ttsProvider !== "local_neural" || ttsLocalReady);
 
@@ -776,8 +785,8 @@ export function VoiceSettingsPage({
   const ttsHeroSub = !config.ttsEnabled
     ? t("voice.ttsEnableSub")
     : config.ttsProvider === "local_neural" && !ttsLocalReady
-      ? recommendQwen
-        ? t("voice.ttsProvider.qwenDesc")
+      ? recommendedTtsModel
+        ? `${t(`voice.ttsModel.${recommendedTtsModel.id}.name`)} · ${formatModelSize(recommendedTtsModel.sizeMb, recommendedTtsModel.kind === "qwen_mlx")}`
         : t("voice.ttsProvider.local_neuralDesc")
       : config.ttsProvider === "edge_neural"
         ? `${activeEdgeVoiceLabel} · ${rateLabel}`
@@ -803,9 +812,28 @@ export function VoiceSettingsPage({
       label: t(`voice.ttsModel.${model.id}.name`),
       r: formatModelSize(model.sizeMb, model.kind === "qwen_mlx"),
       icon: "volume",
-      checked: model.id === activeTtsModel?.id,
+      checked: !autoPair && model.id === activeTtsModel?.id,
       run: () => void handleSetActiveTts(model),
     }));
+    if (pairReady && chinesePack) {
+      items.unshift(
+        {
+          label: t("voice.kokoroAuto"),
+          icon: "sparkles",
+          checked: autoPair,
+          run: () =>
+            void patchConfig(
+              {
+                ttsLocalModelId: chinesePack.id,
+                ttsLocalSpeakerId: chinesePack.defaultSpeakerId,
+                ttsKokoroAuto: true,
+              },
+              "activeTts:auto",
+            ),
+        },
+        { sep: true },
+      );
+    }
     api.overlays.menu(anchor, items, { align: "end", cls: "wide voice-picker-menu", toggle: true });
   };
 
@@ -1330,8 +1358,7 @@ export function VoiceSettingsPage({
                     {ttsProviders.map((prov) => {
                       const selected = config.ttsProvider === prov.id;
                       const isLocalCard = prov.id === "local_neural";
-                      const cardDesc =
-                        isLocalCard && activeTtsModel ? t(`voice.ttsModel.${activeTtsModel.id}.name`) : t(prov.desc);
+                      const cardDesc = isLocalCard && activeTtsModelName ? activeTtsModelName : t(prov.desc);
                       return (
                         <button
                           key={prov.id}
@@ -1367,19 +1394,23 @@ export function VoiceSettingsPage({
                 {config.ttsProvider === "local_neural" && installedTtsModels.length >= 2 && activeTtsModel ? (
                   <Row
                     title={t("voice.activeModel")}
-                    sub={`${formatModelSize(activeTtsModel.sizeMb, activeTtsModel.kind === "qwen_mlx")} · ${formatLangSummary(activeTtsModel.languages)}`}
+                    sub={
+                      autoPair
+                        ? t("voice.kokoroLanguages")
+                        : `${formatModelSize(activeTtsModel.sizeMb, activeTtsModel.kind === "qwen_mlx")} · ${formatLangSummary(activeTtsModel.languages)}`
+                    }
                     saved={Boolean(savedKey?.startsWith("activeTts:"))}
                   >
                     <button
                       type="button"
                       className="voice-picker-btn"
                       aria-haspopup="menu"
-                      aria-label={`${t("voice.activeModel")}: ${t(`voice.ttsModel.${activeTtsModel.id}.name`)}`}
+                      aria-label={`${t("voice.activeModel")}: ${activeTtsModelName}`}
                       disabled={!canEdit || Boolean(savingKey?.startsWith("activeTts:"))}
                       onClick={(e) => openTtsModelMenu(e.currentTarget)}
                     >
                       <Icon name="sparkles" cls="xs voice-picker-ic" />
-                      <span className="voice-picker-label ell">{t(`voice.ttsModel.${activeTtsModel.id}.name`)}</span>
+                      <span className="voice-picker-label ell">{activeTtsModelName}</span>
                       <Icon name="down" cls="xs voice-picker-chev" />
                     </button>
                   </Row>
@@ -1431,6 +1462,7 @@ export function VoiceSettingsPage({
 
                 {config.ttsProvider === "local_neural" &&
                 ttsLocalReady &&
+                !autoPair &&
                 hasLocalSpeakers &&
                 activeLocalSpeakerLabel ? (
                   <Row
@@ -1549,7 +1581,13 @@ export function VoiceSettingsPage({
                   <Disclosure
                     variant="section"
                     className="set-disc-in-group"
-                    open={installedTtsCount === 0 || anyTtsDownloading ? true : undefined}
+                    open={
+                      installedTtsCount === 0 ||
+                      anyTtsDownloading ||
+                      (usesKokoroDefaults(config) && !pairReady && !!englishPack)
+                        ? true
+                        : undefined
+                    }
                     summary={t("voice.ttsLocalModels")}
                     trailing={<span className="tag num">{`${installedTtsCount}/${ttsModels.length}`}</span>}
                   >

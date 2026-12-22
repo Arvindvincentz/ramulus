@@ -304,6 +304,7 @@ import {
   type UserPreferencesPatch,
   VaultStatus,
   VOICE_CATALOG_ACCEPT,
+  VOICE_KOKORO_ACCEPT,
   VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
@@ -3004,7 +3005,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
   });
   const voiceOperator = (signal?: AbortSignal, method?: "POST" | "PUT", body?: unknown) => ({
     ...operator(signal, method, body),
-    headers: { accept: `${VOICE_CATALOG_ACCEPT}, application/json` },
+    headers: { accept: `${VOICE_KOKORO_ACCEPT}, ${VOICE_CATALOG_ACCEPT}, application/json` },
   });
   const readConnections = (signal?: AbortSignal) =>
     json(HostConnections, HostAccessRoutes.connections, operator(signal));

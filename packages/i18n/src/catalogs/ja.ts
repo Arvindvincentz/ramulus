@@ -8138,6 +8138,11 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "読み上げの合間も Qwen をメモリに保持し、次の再生を素早く開始します。オフにすると、60 秒間アイドル状態が続いた後に Host がメモリを解放します。",
   "voice.qwenStyleSub": "Qwen にどのような口調で返信を読み上げさせたいか記述してください。",
   "voice.qwenStyleExample": "温かく落ち着いた口調で、話題の区切りごとに少し間を置く。",
+  "voice.kokoroAuto": "Kokoro · 言語で自動選択",
+  "voice.kokoroLanguages": "中国語 zf_001 · 英語 af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.name": "Kokoro v1.0 英語 · af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.desc":
+    "英語の標準音声です。v1.1 と併用すると言語に応じて切り替わります。",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.name": "Kokoro v1.1 バイリンガル・ニューラル (INT8)",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.desc":
     "103 種類の自然な中国語・英語ボイスを完全オフラインで実行できます。",

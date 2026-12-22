@@ -93,6 +93,7 @@ import {
   isCompanionPrincipalReadOnly,
   isHostFsWorkspaceId,
   isLoopbackHostname,
+  KOKORO_EN_TTS_MODEL_ID,
   LibrarySyncKind,
   LibraryTarget,
   type LocalVoiceStatus,
@@ -161,6 +162,7 @@ import {
   UserPreferencesDocument,
   UserPreferencesPatch,
   VOICE_CATALOG_ACCEPT,
+  VOICE_KOKORO_ACCEPT,
   type VoiceConfig,
   VoiceConfigUpdate,
   VoiceDownloadMirror,
@@ -9439,11 +9441,15 @@ export function createApp(
     };
   };
   // Older SDKs validate model IDs with a closed enum. Keep their response shape usable.
-  const extendedVoice = (c: Context<HostEnv>) => c.req.header("accept")?.includes(VOICE_CATALOG_ACCEPT);
+  const supportsKokoroPair = (c: Context<HostEnv>) => c.req.header("accept")?.includes(VOICE_KOKORO_ACCEPT);
+  const extendedVoice = (c: Context<HostEnv>) =>
+    supportsKokoroPair(c) || c.req.header("accept")?.includes(VOICE_CATALOG_ACCEPT);
   const voiceConfigFor = (c: Context<HostEnv>, config: VoiceConfig) => {
     const { terms, ...rest } = config;
     return {
       ...rest,
+      ttsLocalModelId:
+        !supportsKokoroPair(c) && config.ttsLocalModelId === KOKORO_EN_TTS_MODEL_ID ? null : config.ttsLocalModelId,
       ...(extendedVoice(c) && !requireVoiceAdmin(c) ? { terms } : {}),
       activeModelId: !extendedVoice(c) && extendedSttModel(config.activeModelId) ? null : config.activeModelId,
     };
@@ -9451,6 +9457,9 @@ export function createApp(
   const voiceStatusFor = (c: Context<HostEnv>, status: LocalVoiceStatus) => ({
     ...status,
     config: voiceConfigFor(c, status.config),
+    ttsModels: supportsKokoroPair(c)
+      ? status.ttsModels
+      : status.ttsModels.filter((m) => m.id !== KOKORO_EN_TTS_MODEL_ID),
     models: extendedVoice(c) ? status.models : status.models.filter((m) => !extendedSttModel(m.id)),
   });
   const transcriptionFor = (c: Context<HostEnv>, result: VoiceTranscribeResult) =>

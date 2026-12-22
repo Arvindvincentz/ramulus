@@ -8017,6 +8017,11 @@ export const ko: Record<keyof typeof zhCN, string> = {
     "더 빠른 시작을 위해 읽기 작업 사이에도 Qwen을 메모리에 유지합니다. 끄면 유휴 60초 후 Host가 메모리를 해제합니다.",
   "voice.qwenStyleSub": "Qwen이 답변을 읽을 때 사용할 어조를 설명하세요.",
   "voice.qwenStyleExample": "따뜻하고 차분하게, 각 요점 사이에 짧은 멈춤을 두고 읽어 주세요.",
+  "voice.kokoroAuto": "Kokoro · 언어별 자동 선택",
+  "voice.kokoroLanguages": "중국어 zf_001 · 영어 af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.name": "Kokoro v1.0 영어 · af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.desc":
+    "기본 영어 음성입니다. v1.1과 함께 설치하면 언어에 따라 전환됩니다.",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.name": "Kokoro v1.1 이중 언어 뉴럴 (INT8)",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.desc":
     "100% 오프라인으로 작동하는 103가지 자연스러운 중국어·영어 음성입니다.",

@@ -1,4 +1,4 @@
-import type { InviteRequest, Receipt } from "@ramulus/core";
+import { type InviteRequest, type Receipt, VOICE_CATALOG_ACCEPT, VOICE_KOKORO_ACCEPT } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandOutcomeUnknownError, createHostClient, HostRequestError } from "./host-client.ts";
 import { createHostStore } from "./store.ts";
@@ -1225,7 +1225,12 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         calls.push({ url, method, auth, body });
 
-        if (url.endsWith("/api/voice/status")) return Response.json(sampleVoiceStatus);
+        if (url.endsWith("/api/voice/status")) {
+          const accept = new Headers(init?.headers).get("accept");
+          expect(accept).toContain(VOICE_CATALOG_ACCEPT);
+          expect(accept).toContain(VOICE_KOKORO_ACCEPT);
+          return Response.json(sampleVoiceStatus);
+        }
         if (url.endsWith("/api/voice/prepare")) return Response.json({ ok: true });
         if (url.endsWith("/api/voice/config")) {
           return Response.json({ ...sampleVoiceConfig, mirror: "cn_mirror", ttsRate: 1.25 });

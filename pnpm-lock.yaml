@@ -273,6 +273,9 @@ catalogs:
     three:
       specifier: 0.187.0
       version: 0.187.0
+    tinyld:
+      specifier: 1.3.4
+      version: 1.3.4
     tsrs:
       specifier: 7.1.0-beta.tsrs5
       version: 7.1.0-beta.tsrs5
@@ -307,6 +310,11 @@ catalogs:
 overrides:
   electron-updater>semver: 7.8.6
   plist@3: 5.2.2
+
+patchedDependencies:
+  plist@5.2.2:
+    hash: 13a81365a101d9f1a698ea4f4b176c9c658dd8525c2bcb1182fbd560919eacbe
+    path: patches/plist@5.2.2.patch
 
 importers:
 
@@ -475,6 +483,9 @@ importers:
       read-excel-file:
         specifier: 'catalog:'
         version: 9.3.27
+      tinyld:
+        specifier: 'catalog:'
+        version: 1.3.4
       werift:
         specifier: 'catalog:'
         version: 0.29.2
@@ -4118,6 +4129,11 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
+  tinyld@1.3.4:
+    resolution: {integrity: sha512-u26CNoaInA4XpDU+8s/6Cq8xHc2T5M4fXB3ICfXPokUQoLzmPgSZU02TAkFwFMJCWTjk53gtkS8pETTreZwCqw==}
+    engines: {node: '>= 12.10.0', npm: '>= 6.12.0', yarn: '>= 1.20.0'}
+    hasBin: true
+
   tinyrainbow@3.2.0:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
@@ -4650,7 +4666,7 @@ snapshots:
       kleur: 4.1.5
       native-run: 2.1.0
       open: 8.4.2
-      plist: 5.2.2
+      plist: 5.2.2(patch_hash=13a81365a101d9f1a698ea4f4b176c9c658dd8525c2bcb1182fbd560919eacbe)
       prompts: 2.4.2
       rimraf: 6.1.4
       semver: 7.8.6
@@ -7208,7 +7224,7 @@ snapshots:
       debug: 4.4.3
       elementtree: 0.1.7
       ini: 4.1.3
-      plist: 5.2.2
+      plist: 5.2.2(patch_hash=13a81365a101d9f1a698ea4f4b176c9c658dd8525c2bcb1182fbd560919eacbe)
       split2: 4.2.0
       through2: 4.0.2
       tslib: 2.9.1
@@ -7334,7 +7350,7 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  plist@5.2.2:
+  plist@5.2.2(patch_hash=13a81365a101d9f1a698ea4f4b176c9c658dd8525c2bcb1182fbd560919eacbe):
     dependencies:
       '@xmldom/xmldom': 0.9.12
       xmlbuilder: 15.1.1
@@ -7608,7 +7624,7 @@ snapshots:
     dependencies:
       bplist-creator: 0.1.0
       bplist-parser: 0.3.1
-      plist: 5.2.2
+      plist: 5.2.2(patch_hash=13a81365a101d9f1a698ea4f4b176c9c658dd8525c2bcb1182fbd560919eacbe)
 
   sisteransi@1.0.5: {}
 
@@ -7685,6 +7701,8 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
+
+  tinyld@1.3.4: {}
 
   tinyrainbow@3.2.0: {}
 

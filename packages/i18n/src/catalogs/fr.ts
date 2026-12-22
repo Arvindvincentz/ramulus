@@ -8354,6 +8354,11 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Laissez Qwen en mémoire entre deux lectures pour un démarrage plus rapide. Désactivé, le Host le libère après 60 secondes d’inactivité.",
   "voice.qwenStyleSub": "Décrivez comment Qwen doit lire les réponses.",
   "voice.qwenStyleExample": "Chaleureux et posé, avec une courte pause entre les idées.",
+  "voice.kokoroAuto": "Kokoro · Auto selon la langue",
+  "voice.kokoroLanguages": "Chinois zf_001 · Anglais af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.name": "Kokoro v1.0 anglais · af_heart",
+  "voice.ttsModel.kokoro-int8-multi-lang-v1_0.desc":
+    "Voix anglaise par défaut. Installez aussi la v1.1 pour changer de voix selon la langue.",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.name": "Kokoro v1.1 Bilingue Neuronal (INT8)",
   "voice.ttsModel.kokoro-int8-multi-lang-v1_1.desc":
     "103 voix chinoises et anglaises naturelles fonctionnant 100 % hors ligne.",

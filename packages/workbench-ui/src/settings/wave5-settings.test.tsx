@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
-import { LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
+import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -125,13 +125,22 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         }),
       );
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
-      fireEvent.click(localProvider);
-      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsProvider: "local_neural" }));
+      expect(localProvider.getAttribute("aria-pressed")).toBe("true");
       await waitFor(() => {
         const cards = [...dlg.querySelectorAll<HTMLElement>("[data-voice-tts-model]")];
-        expect(cards[0]?.dataset.voiceTtsModel).toBe(QWEN_TTS_MODEL_ID);
-        expect(cards.filter((card) => within(card).queryByText("推荐"))).toEqual([cards[0]]);
+        expect(cards[0]?.dataset.voiceTtsModel).toBe(KOKORO_TTS_MODEL_ID);
+        expect(cards[1]?.dataset.voiceTtsModel).toBe(KOKORO_EN_TTS_MODEL_ID);
+        expect(cards.filter((card) => within(card).queryByText("推荐"))).toEqual([cards[0], cards[1]]);
       });
+
+      fireEvent.click(within(dlg).getByRole("button", { name: "下载推荐模型" }));
+      await waitFor(() =>
+        expect(downloadTtsSpy).toHaveBeenCalledWith(KOKORO_TTS_MODEL_ID, "official", undefined, { background: true }),
+      );
+      const speaker = await within(dlg).findByRole("button", { name: /本地发音人.*zf_001/ });
+      fireEvent.click(speaker);
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /zm_010/ }));
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsLocalSpeakerId: 59 }));
 
       // Switch STT provider to local_model and mirror to cn_mirror
       fireEvent.click(within(dlg).getByRole("button", { name: /^本地离线模型/ }));
@@ -264,12 +273,12 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       const dlg = await openSettingsPage("语音与朗读");
       // Honest offline engine card shows installed count and active model name (never stale "download Qwen" hint)
       const localCard = await within(dlg).findByRole("button", { name: /本地离线神经 TTS/ });
-      expect(localCard.textContent).toContain("3/4");
-      expect(localCard.textContent).toContain("Kokoro v1.1");
+      expect(localCard.textContent).toContain("4/5");
+      expect(localCard.textContent).toContain("Kokoro · 按语言自动选择");
       expect(localCard.textContent).not.toContain("2.31 GB");
 
       // Active model picker switches directly from Kokoro to Qwen3-TTS via Ramulus overlay menu
-      const modelPicker = within(dlg).getByRole("button", { name: /当前模型.*Kokoro v1\.1/ });
+      const modelPicker = within(dlg).getByRole("button", { name: /当前模型.*按语言自动选择/ });
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /Qwen3-TTS 1\.7B/ }));
       await waitFor(() =>
@@ -285,6 +294,17 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /Serena/ }));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsLocalSpeakerId: 1 }));
       expect(within(dlg).getByLabelText("朗读风格")).toBeTruthy();
+
+      fireEvent.click(within(dlg).getByRole("button", { name: /当前模型.*Qwen3-TTS/ }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /按语言自动选择/ }));
+      await waitFor(() =>
+        expect(updateSpy).toHaveBeenCalledWith({
+          ttsLocalModelId: KOKORO_TTS_MODEL_ID,
+          ttsLocalSpeakerId: 3,
+          ttsKokoroAuto: true,
+        }),
+      );
+      expect(await within(dlg).findByRole("button", { name: /当前模型.*按语言自动选择/ })).toBeTruthy();
 
       // Toggling read-aloud off collapses cleanly to muted hero state
       const ttsSwitch = within(dlg).getByRole("switch", { name: "启用回复朗读" });

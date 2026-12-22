@@ -1,11 +1,11 @@
 // Multi-engine Speech Synthesis (TTS) for Host:
-// 1. Edge Neural Voices (zero-key default, natural CN/EN mixed pronunciation via msedge-tts)
-// 2. Local Offline Neural TTS (Kokoro v1.1 bilingual / MeloTTS / Piper via managed Sherpa-ONNX)
+// Offline Kokoro v1.1 and v1.0 (language defaults), MeloTTS and Piper via managed Sherpa-ONNX, or Edge via msedge-tts.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LocalTtsModelSpec } from "@ramulus/core";
+import { KOKORO_TTS_MODEL_ID, type LocalTtsModelSpec } from "@ramulus/core";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { addKokoroPronunciations, kokoroSpeechText } from "./kokoro.ts";
 import type { SherpaWorker } from "./sherpa-worker.ts";
 import type { VoiceExecFileFn } from "./stt-manager.ts";
 
@@ -183,6 +183,23 @@ function findFileMatching(dir: string, predicate: (name: string) => boolean): st
   return null;
 }
 
+/** A weights file alone, or just voices.bin, is not a usable bilingual reader. */
+export function kokoroModelFiles(modelDir: string) {
+  const modelFile =
+    findFileMatching(modelDir, (n) => n === "model.int8.onnx") ??
+    findFileMatching(modelDir, (n) => n === "model.onnx") ??
+    findFileMatching(modelDir, (n) => n.endsWith(".onnx"));
+  const voicesFile = join(modelDir, "voices.bin");
+  const tokensFile = join(modelDir, "tokens.txt");
+  if (!modelFile || !existsSync(voicesFile) || !existsSync(tokensFile)) return null;
+  const us = join(modelDir, "lexicon-us-en.txt");
+  const zh = join(modelDir, "lexicon-zh.txt");
+  const combined = join(modelDir, "lexicon.txt");
+  // The official pack has two dictionaries. Also accept custom combined dictionaries.
+  if (!existsSync(combined) && !(existsSync(us) && existsSync(zh))) return null;
+  return { modelFile, voicesFile, tokensFile, lexicons: [us, zh, combined].filter((p) => existsSync(p)) };
+}
+
 function buildSherpaTtsArgs(input: {
   spec: LocalTtsModelSpec;
   modelDir: string;
@@ -201,27 +218,17 @@ function buildSherpaTtsArgs(input: {
   let ruleFsts = "";
 
   if (spec.kind === "kokoro") {
-    const modelFile =
-      findFileMatching(modelDir, (n) => n === "model.int8.onnx") ??
-      findFileMatching(modelDir, (n) => n === "model.onnx") ??
-      findFileMatching(modelDir, (n) => n.endsWith(".onnx"));
-    const voicesFile = findFileMatching(modelDir, (n) => n === "voices.bin");
-    const tokensFile = findFileMatching(modelDir, (n) => n === "tokens.txt");
-    if (!modelFile || !voicesFile || !tokensFile) {
-      throw new Error(`Incomplete Kokoro model directory '${spec.id}' (missing model/voices/tokens)`);
-    }
+    const files = kokoroModelFiles(modelDir);
+    if (!files) throw new Error(`Incomplete Kokoro model directory '${spec.id}' (missing model/voices/tokens/lexicon)`);
+    const { modelFile, voicesFile, tokensFile, lexicons } = files;
+    addKokoroPronunciations(modelDir, lexicons, spec.id === KOKORO_TTS_MODEL_ID);
     args.push(
       `--kokoro-model=${modelFile}`,
       `--kokoro-voices=${voicesFile}`,
       `--kokoro-tokens=${tokensFile}`,
       `--kokoro-length-scale=${lengthScale}`,
+      `--kokoro-lexicon=${lexicons.join(",")}`,
     );
-    const lexicons = ["lexicon-us-en.txt", "lexicon-zh.txt", "lexicon.txt"]
-      .map((name) => join(modelDir, name))
-      .filter((p) => existsSync(p));
-    if (lexicons.length > 0) {
-      args.push(`--kokoro-lexicon=${lexicons.join(",")}`);
-    }
     const fsts = ["phone-zh.fst", "date-zh.fst", "number-zh.fst"]
       .map((name) => join(modelDir, name))
       .filter((p) => existsSync(p));
@@ -284,10 +291,11 @@ export async function synthesizeWithSherpaLocal(input: {
   const workDir = mkdtempSync(join(tmpdir(), "ramulus-tts-"));
   const outWav = join(workDir, "out.wav");
   try {
+    const text = input.spec.kind === "kokoro" ? kokoroSpeechText(input.text, input.spec.id) : input.text;
     const { args, config, sid } = buildSherpaTtsArgs({
       spec: input.spec,
       modelDir: input.modelDir,
-      text: input.text,
+      text,
       rate: input.rate,
       speakerId: input.speakerId,
       outputWavPath: outWav,
@@ -295,7 +303,7 @@ export async function synthesizeWithSherpaLocal(input: {
     const generated = input.addon
       ? await input.worker.run(
           { addon: input.addon, env: input.env, config },
-          { output: outWav, text: input.text, sid },
+          { output: outWav, text, sid },
           input.signal,
         )
       : null;
@@ -319,7 +327,7 @@ export async function synthesizeWithSherpaLocal(input: {
       bytes,
       mime: "audio/wav",
       provider: "local_neural",
-      voice: `${input.spec.id}#${input.speakerId}`,
+      voice: `${input.spec.id}#${sid}`,
     };
   } finally {
     rmSync(workDir, { recursive: true, force: true });

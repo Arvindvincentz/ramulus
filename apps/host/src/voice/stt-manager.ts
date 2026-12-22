@@ -1,7 +1,7 @@
 // Local-first Voice Manager:
 // - Auto-managed Sherpa-ONNX v2.0.3 offline runtime (ASR + neural TTS)
 // - Offline STT multi-model manager (SenseVoice Small INT8 + Whisper Tiny/Base/Turbo + optional whisper-cli)
-// - Multi-engine TTS (Edge Neural zero-key default + Local Offline Neural Kokoro/MeloTTS/Piper)
+// - Multi-engine TTS (offline Kokoro by default, with optional VITS, Qwen and Edge voices)
 // - Persists VoiceConfig in SQLite `host_kv`.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,6 +25,8 @@ import { promisify } from "node:util";
 import {
   DEFAULT_VOICE_TERMS,
   type DictationChunk,
+  hasKokoroPair,
+  isLocalTtsActive,
   LOCAL_STT_MODELS,
   LOCAL_TTS_MODELS,
   LocalSttModelId,
@@ -36,6 +38,7 @@ import {
   type LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
   type SherpaRuntimeStatus,
+  usesKokoroDefaults,
   VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
@@ -44,6 +47,7 @@ import {
 } from "@ramulus/core";
 import { resolveExecutablesOnPath } from "../runtime/manager.ts";
 import type { Repo } from "../storage/repo.ts";
+import { kokoroModelForSpeech } from "./kokoro.ts";
 import { installQwen, qwenDownloadBytes, qwenInstalled, qwenWav, streamQwen } from "./qwen-tts.ts";
 import { QwenWorker } from "./qwen-worker.ts";
 import { hasRecognitionFiles, parseSherpaAsrOutput, recognizerFor, VoiceError } from "./recognizer.ts";
@@ -58,6 +62,7 @@ import { compressSpeech } from "./speech-encoding.ts";
 import {
   defaultEdgeSynthesize,
   type EdgeSynthesizeFn,
+  kokoroModelFiles,
   resolveEdgeVoice,
   type SynthesizedSpeech,
   synthesizeWithSherpaLocal,
@@ -334,9 +339,9 @@ export class LocalVoiceManager {
       runtimePlatform === "darwin" &&
       (options.arch ?? process.arch) === "arm64" &&
       Number.parseInt(options.osRelease ?? release(), 10) >= 23;
-    this.#ttsCatalog = (options.ttsCatalog ?? LOCAL_TTS_MODELS)
-      .filter((spec) => spec.kind !== "qwen_mlx" || supportsMlx)
-      .map((spec) => (!supportsMlx && spec.kind === "kokoro" ? { ...spec, recommended: true } : spec));
+    this.#ttsCatalog = (options.ttsCatalog ?? LOCAL_TTS_MODELS).filter(
+      (spec) => spec.kind !== "qwen_mlx" || supportsMlx,
+    );
     this.#autoInstallRuntime = options.autoInstallRuntime ?? true;
     this.#sherpa = new SherpaRuntimeManager({
       runtimeRoot: join(this.#modelsDir, "_runtime"),
@@ -410,7 +415,12 @@ export class LocalVoiceManager {
         "Download the selected offline TTS model in Settings › Voice.",
       );
     }
-    const merged = VoiceConfig.safeParse({ ...current, ...patch });
+    const selectingVoice = patch.ttsLocalModelId !== undefined || patch.ttsLocalSpeakerId !== undefined;
+    const merged = VoiceConfig.safeParse({
+      ...current,
+      ...(selectingVoice && { ttsKokoroAuto: false }),
+      ...patch,
+    });
     if (!merged.success) {
       throw new VoiceError(400, "invalid_config", merged.error.issues[0]?.message ?? "Invalid voice configuration");
     }
@@ -507,7 +517,7 @@ export class LocalVoiceManager {
       const st = statSync(target);
       if (st.isDirectory()) {
         const info = directoryByteSize(target);
-        if (info.bytes > 0 && info.hasOnnx) {
+        if (info.bytes > 0 && info.hasOnnx && (spec.kind !== "kokoro" || kokoroModelFiles(target))) {
           return { installed: true, bytes: info.bytes, path: target };
         }
       }
@@ -579,7 +589,7 @@ export class LocalVoiceManager {
       return {
         ...spec,
         installed: disk.installed,
-        active: disk.installed && config.ttsLocalModelId === spec.id,
+        active: disk.installed && isLocalTtsActive(config, spec.id),
         downloading: true,
         progressPercent: dl.progressPercent,
         downloadedBytes: dl.downloadedBytes,
@@ -591,7 +601,7 @@ export class LocalVoiceManager {
     return {
       ...spec,
       installed: disk.installed,
-      active: disk.installed && config.ttsLocalModelId === spec.id,
+      active: disk.installed && isLocalTtsActive(config, spec.id),
       downloading: false,
       progressPercent: disk.installed ? 100 : 0,
       downloadedBytes: disk.installed ? disk.bytes : 0,
@@ -998,7 +1008,11 @@ export class LocalVoiceManager {
       : null;
     const activeInstalled = activeSpec ? this.#isTtsInstalledOnDisk(activeSpec).installed : false;
     if (!activeInstalled) {
-      this.updateConfig({ ttsLocalModelId: spec.id, ttsLocalSpeakerId: spec.defaultSpeakerId });
+      this.updateConfig({
+        ttsLocalModelId: spec.id,
+        ttsLocalSpeakerId: spec.defaultSpeakerId,
+        ttsKokoroAuto: spec.kind === "kokoro",
+      });
     }
 
     return this.#buildTtsStatus(spec, this.getConfig());
@@ -1086,7 +1100,11 @@ export class LocalVoiceManager {
     const config = this.getConfig();
     if (config.ttsLocalModelId === spec.id) {
       const nextInstalled = this.#ttsCatalog.find((m) => m.id !== spec.id && this.#isTtsInstalledOnDisk(m).installed);
-      this.updateConfig({ ttsLocalModelId: nextInstalled?.id ?? null });
+      this.updateConfig({
+        ttsLocalModelId: nextInstalled?.id ?? null,
+        ttsKokoroAuto: nextInstalled?.kind === "kokoro",
+        ...(nextInstalled && { ttsLocalSpeakerId: nextInstalled.defaultSpeakerId }),
+      });
     }
 
     return { deleted, status: this.getStatus() };
@@ -1471,7 +1489,12 @@ export class LocalVoiceManager {
 
     // Local offline neural TTS via managed Sherpa-ONNX
     const installedTts = this.#ttsCatalog.filter((spec) => this.#isTtsInstalledOnDisk(spec).installed);
-    const preferredId = input.modelId ?? config.ttsLocalModelId;
+    // An explicit model/speaker is a one-shot override, including from older clients.
+    const autoId =
+      !input.modelId && input.speakerId === undefined && usesKokoroDefaults(config) && hasKokoroPair(installedTts)
+        ? await kokoroModelForSpeech(input.text, input.language)
+        : null;
+    const preferredId = input.modelId ?? autoId ?? config.ttsLocalModelId;
     const preferred = installedTts.find((m) => m.id === preferredId);
     const spec = input.modelId || preferredId === QWEN_TTS_MODEL_ID ? preferred : (preferred ?? installedTts[0]);
     if (!spec) {
@@ -1508,7 +1531,9 @@ export class LocalVoiceManager {
       );
     }
 
-    const speakerId = input.speakerId ?? config.ttsLocalSpeakerId ?? spec.defaultSpeakerId;
+    const speakerId =
+      input.speakerId ??
+      (autoId || spec.id !== config.ttsLocalModelId ? spec.defaultSpeakerId : config.ttsLocalSpeakerId);
     try {
       return await synthesizeWithSherpaLocal({
         ttsBin,
