@@ -19,10 +19,8 @@ const PEEK_RAIL_SEAM_OPEN_DELAY_MS = 75;
 export const PEEK_EDGE_OPEN_DELAY_MS = 85;
 /** Near-instant dwell when the pointer reaches the outermost left window edge gutter. */
 export const PEEK_SEAM_OPEN_DELAY_MS = 50;
-/** Deliberate hover dwell on the right edge band (guards against accidental triggers near scrollbars and right-side controls). */
-export const PEEK_RIGHT_EDGE_OPEN_DELAY_MS = 220;
-/** Calmer dwell when pressing flush against the outermost right window edge seam. */
-export const PEEK_RIGHT_SEAM_OPEN_DELAY_MS = 160;
+/** Require a deliberate pause on both the right edge and the inspector toggle. */
+export const PEEK_RIGHT_OPEN_DELAY_MS = 550;
 /** Hover dwell on the topbar sidebar toggle button (lets quick clicks dock cleanly without flashing peek). */
 export const PEEK_TOGGLE_OPEN_DELAY_MS = 115;
 /** Snappy re-catch dwell when re-entering while the floating sidebar is still mid-retract. */
@@ -41,8 +39,7 @@ export const PEEK_EXIT_UNMOUNT_MS = 230;
 const APPROACH_REACH_PX = 96;
 const RIGHT_APPROACH_REACH_PX = 64;
 const OUTER_SEAM_PX = 14;
-const RIGHT_OUTER_SEAM_PX = 6;
-const RIGHT_DWELL_SETTLE_Y_PX = 36;
+const RIGHT_DWELL_SETTLE_Y_PX = 6;
 const HANDLE_EDGE_INSET_PX = 40;
 
 export interface UseSidebarPeekOptions {
@@ -365,21 +362,12 @@ export function useSidebarPeek({
       syncSidebarOriginDom(source);
       if (source === "edge") setEdgeArmedDom(true);
       const isSoftRecatch = peekRenderedRef.current && exitReasonRef.current === "leave";
-      const delay = isSoftRecatch
-        ? PEEK_RECATCH_DELAY_MS
-        : source === "toggle"
-          ? PEEK_TOGGLE_OPEN_DELAY_MS
-          : side === "right"
-            ? atOuterSeam
-              ? PEEK_RIGHT_SEAM_OPEN_DELAY_MS
-              : PEEK_RIGHT_EDGE_OPEN_DELAY_MS
-            : atOuterSeam
-              ? byRail
-                ? PEEK_RAIL_SEAM_OPEN_DELAY_MS
-                : PEEK_SEAM_OPEN_DELAY_MS
-              : byRail
-                ? PEEK_RAIL_EDGE_OPEN_DELAY_MS
-                : PEEK_EDGE_OPEN_DELAY_MS;
+      let delay: number;
+      if (side === "right") delay = PEEK_RIGHT_OPEN_DELAY_MS;
+      else if (isSoftRecatch) delay = PEEK_RECATCH_DELAY_MS;
+      else if (source === "toggle") delay = PEEK_TOGGLE_OPEN_DELAY_MS;
+      else if (atOuterSeam) delay = byRail ? PEEK_RAIL_SEAM_OPEN_DELAY_MS : PEEK_SEAM_OPEN_DELAY_MS;
+      else delay = byRail ? PEEK_RAIL_EDGE_OPEN_DELAY_MS : PEEK_EDGE_OPEN_DELAY_MS;
       openTimerRef.current = window.setTimeout(() => {
         openTimerRef.current = null;
         setEdgeArmedDom(false);
@@ -597,16 +585,11 @@ export function useSidebarPeek({
 
       const inRoot = e.target instanceof Node && Boolean(rootRef.current?.contains(e.target));
       const rect = nearEdge && inRoot ? edge.getBoundingClientRect() : null;
-      const seamDist = rect
-        ? side === "left"
-          ? Math.max(0, e.clientX - rect.left)
-          : Math.max(0, rect.right - e.clientX)
-        : Number.POSITIVE_INFINITY;
-      const outerSeamPx = side === "right" ? RIGHT_OUTER_SEAM_PX : OUTER_SEAM_PX;
-      const atOuterSeam = Boolean(rect && rectContains(rect, e.clientX, e.clientY) && seamDist <= outerSeamPx * zoom);
+      const inBand = !!rect && rectContains(rect, e.clientX, e.clientY);
+      const atOuterSeam = side === "left" && inBand && e.clientX - rect.left <= OUTER_SEAM_PX * zoom;
       const overTabChromeButton =
-        !atOuterSeam && e.target instanceof Element && Boolean(e.target.closest(".tabs button"));
-      const atEdge = Boolean(rect && !overTabChromeButton && rectContains(rect, e.clientX, e.clientY));
+        inBand && !atOuterSeam && e.target instanceof Element && Boolean(e.target.closest(".tabs button"));
+      const atEdge = inBand && !overTabChromeButton;
 
       if (!peekRef.current && rect && rect.width > 0 && rect.height > 0) {
         const now = performance.now();
@@ -697,15 +680,16 @@ export function useSidebarPeek({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      // Preserve the armed glass handle while the user clicks it to dock the sidebar.
-      if (e.target instanceof Node && edgeRef.current?.contains(e.target)) return;
+      // Keep the left handle under the pointer. The narrow right trigger stays put
+      // even when disarmed, so a press there can cancel the pending preview.
+      if (side === "left" && e.target instanceof Node && edgeRef.current?.contains(e.target)) return;
       resetEdge();
     };
 
     const onPointerUp = (e: PointerEvent) => {
       if (!hadPressedMove) return;
       hadPressedMove = false;
-      if (e.target instanceof Node && edgeRef.current?.contains(e.target)) return;
+      if (side === "left" && e.target instanceof Node && edgeRef.current?.contains(e.target)) return;
       lastDragEndAtRef.current = performance.now();
       resetEdge();
     };
@@ -720,6 +704,12 @@ export function useSidebarPeek({
       resetEdge();
     };
 
+    // A move directly into an embedded page has no next pointermove in this document.
+    const rightEdge = side === "right" ? edgeRef.current : null;
+    const onEdgeLeave = () => {
+      if (wasAtEdge && !peekRef.current) resetEdge();
+    };
+    rightEdge?.addEventListener("pointerleave", onEdgeLeave);
     document.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointerup", onPointerUp, true);
@@ -729,6 +719,7 @@ export function useSidebarPeek({
     window.addEventListener("resize", resetEdge);
     return () => {
       resetEdge();
+      rightEdge?.removeEventListener("pointerleave", onEdgeLeave);
       document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("pointerup", onPointerUp, true);

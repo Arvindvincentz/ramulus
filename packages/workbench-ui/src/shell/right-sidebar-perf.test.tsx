@@ -23,7 +23,7 @@ import { createShellApi, type ShellApi } from "./api.ts";
 import { ShellContext } from "./context.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
 import { SIDEBAR_DOCK_EXIT_MS } from "./stage-motion.ts";
-import { PEEK_RIGHT_EDGE_OPEN_DELAY_MS } from "./use-sidebar-peek.ts";
+import { PEEK_RIGHT_OPEN_DELAY_MS } from "./use-sidebar-peek.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -247,7 +247,7 @@ describe("right sidebar warm keep-alive, peek hot-path, and CSS guardrails", () 
       // Hovering in the middle of the stage must not force getBoundingClientRect() on the right peek edge.
       const edge = document.querySelector<HTMLElement>('.sidebar-peek-zone[data-side="right"]');
       expect(edge).toBeTruthy();
-      const rectSpy = vi.spyOn(edge!, "getBoundingClientRect").mockReturnValue(new DOMRect(1428, 60, 12, 824));
+      const rectSpy = vi.spyOn(edge!, "getBoundingClientRect").mockReturnValue(new DOMRect(1436, 60, 4, 824));
       const stage = document.querySelector<HTMLElement>(".stage")!;
       fireEvent.pointerMove(stage, { clientX: 500, clientY: 400, pointerType: "mouse" });
       fireEvent.pointerMove(stage, { clientX: 820, clientY: 420, pointerType: "mouse" });
@@ -258,12 +258,12 @@ describe("right sidebar warm keep-alive, peek hot-path, and CSS guardrails", () 
       act(() => {
         vi.advanceTimersByTime(600);
       });
-      fireEvent.pointerMove(stage, { clientX: 1432, clientY: 420, pointerType: "mouse" });
+      fireEvent.pointerMove(stage, { clientX: 1438, clientY: 420, pointerType: "mouse" });
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS + 20);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 20);
       });
       expect(app.dataset.rightPeek).toBe("on");
-      fireEvent.pointerLeave(right, { clientX: 1432, clientY: 420, pointerType: "mouse", relatedTarget: stage });
+      fireEvent.pointerLeave(right, { clientX: 1438, clientY: 420, pointerType: "mouse", relatedTarget: stage });
       act(() => {
         vi.advanceTimersByTime(350);
       });
@@ -296,7 +296,7 @@ describe("right sidebar warm keep-alive, peek hot-path, and CSS guardrails", () 
       /\.rb-wb\s+\.ftree\s+\.row\.frow\s+\.frow-acts\s*\{(?![^}]*backdrop-filter)[^}]*background:\s*var\(--(?:raised|chrome-float)\);/,
     );
     expect(shellCss).toMatch(
-      /\.sidebar-peek-zone\[data-side="right"\]\s*\{[^}]*--peek-trigger-w:\s*10px;[^}]*width:\s*12px;/,
+      /\.sidebar-peek-zone\[data-side="right"\]\s*\{[^}]*--peek-trigger-w:\s*100%;[^}]*width:\s*4px;/,
     );
     expect(shellCss).not.toMatch(/\.app\[data-rail="off"\]\s+\.sidebar-peek-zone\s*,/);
   });
