@@ -5,7 +5,7 @@ import "../styles/settings.css";
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n.tsx";
-import { Icon, Kbd } from "../icons.tsx";
+import { ExecMark, Icon, Kbd } from "../icons.tsx";
 import {
   effectiveChords,
   resolveShortcutEvent,
@@ -155,7 +155,10 @@ export function ShortcutCheatsheet() {
     const chords = effectiveChords(def.id, shortcuts).slice(0, 2);
     return (
       <div key={def.id} className="cs-row">
-        <span className="cs-label">{shortcutLabel(def, t)}</span>
+        <span className="cs-label">
+          {def.executor ? <ExecMark executor={def.executor} /> : null}
+          {shortcutLabel(def, t)}
+        </span>
         <span className="cs-keys">
           {chords.map((chord, idx) => (
             <span key={chord} className="cs-chord-item">

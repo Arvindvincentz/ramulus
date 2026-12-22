@@ -1,9 +1,11 @@
 import { createHostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentLogo } from "../assets.ts";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { primaryModifier } from "../shell/navigation.test-support.ts";
+import { NATIVE_EXECUTOR_NAMES } from "../state/executor-names.ts";
 import { formatChordText } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
 import { NewAgentDraft } from "../workbench/lazy-surfaces.ts";
@@ -128,6 +130,12 @@ describe("Settings › Keyboard shortcuts", () => {
     const app = mountWorkbench();
     try {
       await openShortcutsSettings();
+      for (const id of Object.keys(NATIVE_EXECUTOR_NAMES)) {
+        const logo = app.container.querySelector(`[data-setting="keys.new-agent-${id}"] img`);
+        expect(logo?.getAttribute("src")).toBe(agentLogo(id)?.src);
+        expect(logo?.getAttribute("alt")).toBe("");
+      }
+      expect(app.container.querySelector('[data-setting="keys.new-agent"] img')).toBeNull();
       const key = (letter: string) => ({ key: letter, code: `Key${letter}`, ...primaryModifier(), shiftKey: true });
       for (const [name, letter] of [
         ["Claude Code", "J"],
