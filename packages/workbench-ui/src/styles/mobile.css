@@ -4727,11 +4727,11 @@ button.mob-title-btn:active {
     & .newwrap > :not(.dock) {
       display: none;
     }
-    /* Override the host's inline split geometry while the keyboard covers its sibling. */
+    /* Normal flow ignores the split offset. The minimum width takes precedence
+       over the inline pane width without changing the saved divider ratio. */
     & > .pane-host:focus-within {
-      inset: 0 !important;
-      width: 100% !important;
-      height: 100% !important;
+      position: static;
+      min-width: 100%;
     }
     & .pane.is-mobile-pair {
       grid-column: 1 / -1;
