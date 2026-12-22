@@ -66,6 +66,28 @@ const MCP_OAUTH_VAULT_NAMESPACE = "mcp-oauth";
 const FLOW_TTL_MS = 10 * 60_000;
 const OIDC_PREFERRED_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
+// Only surface known transport codes. Error messages and discovery URLs can contain credentials.
+function discoveryFailure(error: unknown): string {
+  if (error instanceof SyntaxError) return "invalid JSON";
+  if (error instanceof Error && error.name === "TimeoutError") return "ETIMEDOUT";
+  const cause = error instanceof Error && error.cause ? error.cause : error;
+  const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+  switch (code) {
+    case "ECONNRESET":
+    case "ECONNREFUSED":
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+    case "ETIMEDOUT":
+    case "UND_ERR_CONNECT_TIMEOUT":
+    case "CERT_HAS_EXPIRED":
+    case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+    case "SELF_SIGNED_CERT_IN_CHAIN":
+      return code;
+    default:
+      return "network error";
+  }
+}
+
 function base64Url(buf: Buffer): string {
   return buf.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
@@ -442,6 +464,7 @@ export class McpOAuthService {
   readonly #vault: SecretVault;
   readonly #now: () => number;
   readonly #getEnv: () => NodeJS.ProcessEnv;
+  readonly #fetch: typeof fetch;
   readonly #getHostLocale: () => LocalePreference | null | undefined;
   readonly #flows = new Map<string, PendingAuthFlow>();
   readonly #listeners = new Set<(event: McpOAuthUpdateEvent) => void>();
@@ -452,8 +475,10 @@ export class McpOAuthService {
     now: () => number = () => Date.now(),
     env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv),
     getHostLocale?: () => LocalePreference | null | undefined,
+    fetchImpl: typeof fetch = fetch,
   ) {
     this.#repo = repo;
+    this.#fetch = fetchImpl;
     this.#vault = vault;
     this.#now = now;
     this.#getEnv = typeof env === "function" ? env : () => env ?? process.env;
@@ -572,7 +597,7 @@ export class McpOAuthService {
         ...(acct.clientSecret ? { client_secret: acct.clientSecret } : {}),
         ...(acct.resource ? { resource: acct.resource } : {}),
       });
-      const res = await fetch(acct.tokenEndpoint, {
+      const res = await this.#fetch(acct.tokenEndpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
         body,
@@ -611,7 +636,7 @@ export class McpOAuthService {
       if (u && !prmCandidates.includes(u)) prmCandidates.push(u);
     };
     try {
-      const probe = await fetch(serverUrl, {
+      const probe = await this.#fetch(serverUrl, {
         method: "GET",
         headers: { Accept: "application/json, text/event-stream" },
         signal: AbortSignal.timeout(5_000),
@@ -637,7 +662,7 @@ export class McpOAuthService {
 
     for (const prmUrl of prmCandidates) {
       try {
-        const prm = await fetch(prmUrl, {
+        const prm = await this.#fetch(prmUrl, {
           headers: { Accept: "application/json" },
           signal: AbortSignal.timeout(10_000),
         });
@@ -665,15 +690,20 @@ export class McpOAuthService {
 
     // 2. RFC 8414 Authorization Server Metadata (path-inserted first, then OIDC & root fallbacks)
     const asCandidates = buildAuthServerMetadataCandidates(authServerOrigin);
+    const failures = new Set<string>();
     for (const candidateUrl of asCandidates) {
       try {
-        const res = await fetch(candidateUrl, {
+        const res = await this.#fetch(candidateUrl, {
           headers: { Accept: "application/json" },
           signal: AbortSignal.timeout(10_000),
         });
-        if (!res.ok) continue;
+        if (!res.ok) {
+          failures.add(`HTTP ${res.status}`);
+          await res.body?.cancel().catch(() => undefined);
+          continue;
+        }
         const meta = (await res.json()) as Record<string, unknown>;
-        if (typeof meta.authorization_endpoint === "string" && typeof meta.token_endpoint === "string") {
+        if (typeof meta?.authorization_endpoint === "string" && typeof meta.token_endpoint === "string") {
           const scopesSupported = Array.isArray(meta.scopes_supported) ? meta.scopes_supported.map(String) : prmScopes;
           return {
             authorizationEndpoint: meta.authorization_endpoint,
@@ -686,13 +716,12 @@ export class McpOAuthService {
             ...(challengeScope ? { challengeScope } : {}),
           };
         }
-      } catch {
-        // try next
+        failures.add("missing OAuth endpoints");
+      } catch (error) {
+        failures.add(discoveryFailure(error));
       }
     }
-    throw new Error(
-      `Unable to discover OAuth metadata for ${origin}; confirm the server supports MCP OAuth or configure a pre-registered OAuth app`,
-    );
+    throw new Error(`Unable to discover OAuth metadata for ${origin} (${[...failures].join(", ")})`);
   }
 
   /** Starts an OAuth 2.1 + PKCE sign-in flow and opens a loopback callback listener. */
@@ -736,7 +765,7 @@ export class McpOAuthService {
             "Server does not support Dynamic Client Registration (DCR); configure a pre-registered OAuth app Client ID",
           );
         }
-        const regRes = await fetch(meta.registrationEndpoint, {
+        const regRes = await this.#fetch(meta.registrationEndpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
@@ -865,7 +894,7 @@ export class McpOAuthService {
           ...(clientSecret ? { client_secret: clientSecret } : {}),
           ...(resourceParam ? { resource: resourceParam } : {}),
         });
-        const tokenRes = await fetch(meta.tokenEndpoint, {
+        const tokenRes = await this.#fetch(meta.tokenEndpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
           body: tokenBody,
@@ -1069,7 +1098,7 @@ export class McpOAuthService {
           if (val) headers.set("Authorization", `Bearer ${val}`);
         }
       }
-      return fetch(server.url, {
+      return this.#fetch(server.url, {
         method: req.method,
         headers,
         ...(forwardBody ? { body: forwardBody } : {}),

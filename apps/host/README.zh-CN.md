@@ -140,6 +140,8 @@ Desktop 与操作者 CLI 共用本机 Host 加密保存的连接注册表。更�
 
 启用 Hook 必须由操作者对当前目录修订版本显式批准（`Ramulus-Agent` 令牌被严格禁止启用 Hook、修改 `library.settings.update`、运行 Hook 演练或管理原生同步）。一旦命令、事件、匹配器或超时发生变更，Host 会清空全部批准记录。打开会话或发送轮次前，Host 会逐一校验已采用的 Hook 仍具备匹配的定义与生效目标。仅限操作者的 `POST /api/library/hooks/:id/test` 可使用样例 stdin JSON 负载执行有界演练。
 
+连接 Composio 时，Host 依次检查 `HTTPS_PROXY`、`ALL_PROXY` 和 `HTTP_PROXY`，然后检查 macOS 系统代理，并遵循 `NO_PROXY`。此规则适用于向 `connect.composio.dev`、`login.composio.dev` 和 `backend.composio.dev` 发出的 HTTPS 请求，包括 OAuth 元数据发现、客户端注册、令牌交换与刷新、API 和 MCP 调用。发现失败时，请检查运行连接器的 Host 的网络和代理设置。
+
 Host 对 MCP 凭据仅保存环境变量引用或 Host `SecretVault` 凭据 ID，以及通过回环保护本地代理（`/mcp/proxy/:entryId`）提供的加密 OAuth 2.1/PKCE 令牌。`McpHealthService` 探测 stdio/HTTP/SSE 服务器并缓存工具列表（`GET /api/library/mcp/health`、`POST /api/library/mcp/check`）。健康报告只列出该条目的 MCP OAuth 账号和已配置的请求头账号。探测不会读取 Claude 或 Codex 的原生凭据文件来猜测登录状态。开启后，`McpRouterService` 在 `/mcp/router/*` 聚合共享 MCP 后端，提供双语按需工具发现（`find_tools`、`describe_tool`、`call_tool`）与隔离的 `run_code` 代码模式子进程工作器（`src/application/library/mcp-code-worker.ts`）。`SkillsSourceService` 驱动 Skill 市场发现（`skills.sh` + 精选目录）、GitHub/Git/本地探测安装、带本地编辑漂移保护的 ETag 缓存更新检查，以及便携的 Skill/Profile/Suite 目录导出与导入。
 
 适配器在 Host 数据目录下暂存会话文件。对已安装的内置适配器，原生同步默认开启，操作者可以全局或按 Agent 关闭。分配资源可能写入全局和项目文件。自定义 ACP 执行器可按其协议能力接收会话资源。账号配置的额外分配仅在会话中生效。原生文件操作限操作者使用，包括 `GET /api/library/global-files`、`GET/PUT /api/library/global-files/:executor` 和 `POST /api/library/global-files/:executor/write-block`。使用 `GET /api/library/effective` 检查预计启动配置，通过 `GET /api/library/entries/:id/revisions` 查看历史。请结合写入记录和冲突状态判断文件是否仍然有效。回执确认了文件操作，运行中的会话可能仍使用旧快照。

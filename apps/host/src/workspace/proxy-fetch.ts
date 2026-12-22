@@ -352,14 +352,10 @@ function connectSocks5Tunnel(
   });
 }
 
-async function fetchHttpsViaProxy(targetUrl: URL, proxyUrlStr: string, init?: RequestInit): Promise<Response> {
-  const proxy = new URL(proxyUrlStr);
+async function fetchHttpsViaProxy(targetUrl: URL, tunnelSocket: net.Socket, request: Request): Promise<Response> {
   const targetPort = Number(targetUrl.port) || 443;
-  const signal = init?.signal ?? null;
-
-  const tunnelSocket = proxy.protocol.startsWith("socks")
-    ? await connectSocks5Tunnel(proxy, targetUrl.hostname, targetPort, signal)
-    : await connectHttpProxyTunnel(proxy, targetUrl.hostname, targetPort, signal);
+  const { signal } = request;
+  signal.throwIfAborted();
 
   const tlsSocket = tls.connect({
     socket: tunnelSocket,
@@ -368,11 +364,9 @@ async function fetchHttpsViaProxy(targetUrl: URL, proxyUrlStr: string, init?: Re
   });
 
   const headers: Record<string, string> = {};
-  if (init?.headers) {
-    new Headers(init.headers).forEach((value, key) => {
-      headers[key] = value;
-    });
-  }
+  request.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
   headers.connection = "close";
 
   return new Promise<Response>((resolve, reject) => {
@@ -392,7 +386,7 @@ async function fetchHttpsViaProxy(targetUrl: URL, proxyUrlStr: string, init?: Re
         host: targetUrl.hostname,
         port: targetPort,
         path: `${targetUrl.pathname}${targetUrl.search}`,
-        method: init?.method ?? "GET",
+        method: request.method,
         headers,
         createConnection: () => tlsSocket,
       },
@@ -465,7 +459,15 @@ async function fetchHttpsViaProxy(targetUrl: URL, proxyUrlStr: string, init?: Re
     );
     req.on("error", (err) => fail(err));
     tlsSocket.on("error", (err) => fail(err));
-    req.end();
+    // Let Request serialize the Host's JSON, URL-encoded OAuth forms and MCP bytes.
+    if (request.body) {
+      void request
+        .arrayBuffer()
+        .then((payload) => req.end(Buffer.from(payload)))
+        .catch(fail);
+    } else {
+      req.end();
+    }
   });
 }
 
@@ -477,6 +479,8 @@ async function fetchHttpsViaProxy(targetUrl: URL, proxyUrlStr: string, init?: Re
 export function createProxyAwareFetch(options?: {
   getEnv?: () => NodeJS.ProcessEnv;
   directFetch?: typeof fetch;
+  /** Limit proxy routing to these exact HTTPS origins when sharing a transport across providers. */
+  proxyOrigins?: ReadonlySet<string>;
 }): typeof fetch {
   const getEnv = options?.getEnv ?? (() => process.env);
   const directFetch = options?.directFetch ?? globalThis.fetch;
@@ -489,19 +493,26 @@ export function createProxyAwareFetch(options?: {
     } catch {
       return directFetch(input, init);
     }
-    if (parsed.protocol !== "https:") {
+    if (parsed.protocol !== "https:" || (options?.proxyOrigins && !options.proxyOrigins.has(parsed.origin))) {
       return directFetch(input, init);
     }
     const proxyUrl = await resolveOutboundProxyForHost(parsed.hostname, getEnv());
     if (!proxyUrl) {
       return directFetch(input, init);
     }
+    const request = new Request(input, init);
+    let tunnel: net.Socket | undefined;
     try {
-      return await fetchHttpsViaProxy(parsed, proxyUrl, init);
+      const proxy = new URL(proxyUrl);
+      const connect = proxy.protocol.startsWith("socks") ? connectSocks5Tunnel : connectHttpProxyTunnel;
+      tunnel = await connect(proxy, parsed.hostname, Number(parsed.port) || 443, request.signal);
+      return await fetchHttpsViaProxy(parsed, tunnel, request);
     } catch (proxyErr) {
-      if (init?.signal?.aborted) throw proxyErr;
-      // Stale/stopped local proxy (e.g. Clash turned off) -> fall back seamlessly to direct fetch.
-      return directFetch(input, init);
+      // A failed CONNECT cannot have sent the HTTP request. After that point never
+      // replay a registration, token exchange or tool call whose outcome is unknown.
+      tunnel?.destroy();
+      if (request.signal.aborted || (tunnel && request.method !== "GET" && request.method !== "HEAD")) throw proxyErr;
+      return directFetch(request);
     }
   };
 }

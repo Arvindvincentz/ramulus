@@ -23,6 +23,11 @@ import type { McpOAuthService } from "./mcp-oauth.ts";
 export const COMPOSIO_ENTRY_NAME = "composio";
 export const COMPOSIO_MCP_URL = "https://connect.composio.dev/mcp";
 const COMPOSIO_API_BASE = "https://backend.composio.dev";
+export const COMPOSIO_PROXY_ORIGINS: ReadonlySet<string> = new Set([
+  new URL(COMPOSIO_MCP_URL).origin,
+  "https://login.composio.dev",
+  COMPOSIO_API_BASE,
+]);
 const COMPOSIO_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"];
 const COMPOSIO_VAULT_PROVIDER = "composio";
 const COMPOSIO_TOOLKITS_VAULT_NAMESPACE = "composio_toolkits";
@@ -1030,7 +1035,11 @@ export class ComposioService {
   ): Promise<ComposioConnectAppResult> {
     let conn: McpServerConnection | null = null;
     try {
-      conn = await this.#connectMcp(COMPOSIO_ENTRY_NAME, { transport: "http", url, headers }, { timeoutMs: 25_000 });
+      conn = await this.#connectMcp(
+        COMPOSIO_ENTRY_NAME,
+        { transport: "http", url, headers },
+        { timeoutMs: 25_000, httpFetch: this.#fetch },
+      );
       const tools = await conn.listTools();
       const manageTool =
         tools.find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS") ??
@@ -1268,7 +1277,7 @@ export class ComposioService {
           conn = await this.#connectMcp(
             COMPOSIO_ENTRY_NAME,
             { transport: "http", url: entry.resource.server.url, headers: { Authorization: `Bearer ${oauthToken}` } },
-            { timeoutMs: 20_000 },
+            { timeoutMs: 20_000, httpFetch: this.#fetch },
           );
           const tools = await conn.listTools();
           const manageTool =
