@@ -718,15 +718,17 @@ describe("Desktop Shell UI: Preferences, Updater, Tray Activity, Deep Links, Ope
         expect(document.querySelector('.composer .draft-material.is-image[data-status="ready"]')).not.toBeNull(),
       );
 
-      // 7. Quick Entry submit (target: "companion") -> opens live Companion Talk directly (no Coming Soon gate)
+      // 7. Quick Entry waits for preview consent before opening Companion Talk.
       act(() => {
         harness.emitQuickEntry({
           text: "Hey Companion, remind me at 5pm",
           target: "companion",
         });
       });
+      const preview = await screen.findByRole("dialog", { name: "伙伴即将开放" });
+      expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeNull();
+      fireEvent.click(within(preview).getByRole("button", { name: "试用实验版" }));
       await waitFor(() => {
-        expect(document.querySelector('[data-companion-coming-soon="true"]')).toBeNull();
         expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeTruthy();
       });
     } finally {

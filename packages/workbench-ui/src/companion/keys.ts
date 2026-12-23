@@ -153,6 +153,10 @@ export function openCompanionViewTab(
   opts?: { companionId?: string | null; beside?: OpenBesideOption; paneId?: string; matterSlug?: string | null },
 ): void {
   const uiState = api.ui.getState();
+  if (!uiState.companionPreviewAccepted && uiState.dest !== "companion") {
+    api.requestCompanionPreview(() => openCompanionViewTab(api, view, opts));
+    return;
+  }
   const hostState = api.host.getState();
   const list = hostState.allCompanions ?? hostState.companions ?? [];
   const companionId =

@@ -1008,6 +1008,8 @@ export interface UiState {
   browserData: BrowserData;
   /** Local per-device Computer V2 gesture & dock preferences. */
   computerPrefs: ComputerLocalPrefs;
+  /** Explicit opt-in for this window only. Never restore or sync it. */
+  companionPreviewAccepted: boolean;
   /** Companion v2.0 destination navigation state. */
   companionView: CompanionViewId;
   selectedCompanionRef: CompanionRef | null;
@@ -1831,6 +1833,7 @@ type ExcludedUiKeys =
   | "draftTokens"
   | "draftMaterials"
   | "newDraftStash"
+  | "companionPreviewAccepted"
   | "companionPeekRunId"
   | "companionWorkerTarget"
   | "nav"
@@ -2069,7 +2072,8 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
           !entry.key.startsWith("wiki:"),
       )
     : current.closed;
-  const dest = p.dest && (p.dest === "companion" || DESTS.some((id) => id === p.dest)) ? p.dest : current.dest;
+  // Keep saved Companion groups and drafts, but don't treat a saved destination as consent.
+  const dest = p.dest && DESTS.some((id) => id === p.dest) ? p.dest : current.dest;
   return {
     ...current,
     ...p,
@@ -2105,6 +2109,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     draftMaterials: current.draftMaterials,
     newDraftStash: current.newDraftStash,
     nav: current.nav,
+    companionPreviewAccepted: current.companionPreviewAccepted,
     companionView:
       typeof p.companionView === "string" && (COMPANION_VIEW_IDS as readonly string[]).includes(p.companionView)
         ? (p.companionView as CompanionViewId)
@@ -2226,6 +2231,7 @@ export function createUiStore(
     browsers: {},
     browserData: defaultBrowserData(),
     computerPrefs: defaultComputerLocalPrefs(),
+    companionPreviewAccepted: false,
     companionView: "talk",
     selectedCompanionRef: null,
     companionPeekRunId: null,

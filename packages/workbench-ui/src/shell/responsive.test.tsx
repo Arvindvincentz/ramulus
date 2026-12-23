@@ -307,7 +307,17 @@ describe("responsive shell transitions and mobile-native UX", () => {
       setViewport(390, 844);
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => expect(store.getState().connection).toBe("live"));
-      fireEvent.click(await screen.findByRole("button", { name: "Companion" }));
+      const entry = await screen.findByRole("button", { name: "伙伴" });
+      expect(entry.querySelector(".mob-companion-label")?.textContent).toContain("伙伴");
+      expect(entry.querySelector(".mob-btab-companion")).toBeTruthy();
+      fireEvent.click(entry);
+      const dialog = await screen.findByRole("dialog", { name: "伙伴即将开放" });
+      expect(dialog.classList.contains("is-mobile-sheet")).toBe(false);
+      expect(dialog.querySelector(".dlg-grab-zone")).toBeNull();
+      await waitFor(() => expect(dialog.querySelector(".dlg-illustration .companion-avatar")).toBeTruthy());
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-tab")).toBe("workbench");
+      expect(document.querySelector(".mob-companion-inbox")).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
       const pin = await screen.findByRole("button", { name: /^Ramulus · 已置顶/ });
       expect(document.querySelector(".companion-talk-stage")).toBeNull();
       expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("hub");
@@ -348,7 +358,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
-  it("opens the notified Companion directly and returns through the inspector to the inbox", async () => {
+  it("opens the notified Companion only after opt-in and returns through the inspector to the inbox", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -364,6 +374,8 @@ describe("responsive shell transitions and mobile-native UX", () => {
           detail: { companionId: target.companionId, hostId: target.hostId },
         }),
       );
+      expect(document.querySelector(".companion-talk-stage")).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
       const inspector = await screen.findByRole("button", { name: "工作区与详情" });
       expect(
         document.querySelector(".companion-talk-stage[data-phone-talk]")?.getAttribute("data-companion-space"),
@@ -547,8 +559,9 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(document.querySelector(".mob-bnav-wrap.is-hidden")).toBeNull();
 
       // Switch across Companion, standalone (+) Create primary page, and More without hook-order crashes
-      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
-      expect(app?.dataset.mobileTab).toBe("companion");
+      fireEvent.click(screen.getByRole("button", { name: "伙伴" }));
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
+      await waitFor(() => expect(app?.dataset.mobileTab).toBe("companion"));
       expect(document.querySelector(".mob-substrip")).toBeNull();
       const inbox = await screen.findByRole("region", { name: "伙伴" });
       const buddy = await within(inbox).findByRole("button", { name: /^Owl · 代码审阅 · 处理中/ });

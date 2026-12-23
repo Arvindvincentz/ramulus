@@ -83,6 +83,7 @@ function isCompanionRun(run: WorkRun): boolean {
 }
 
 function useWhere(workspaceId: string | null, companionId?: string | null) {
+  const t = useT();
   const host = useHostStore();
   const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const source = useHostTree((s) =>
@@ -92,7 +93,7 @@ function useWhere(workspaceId: string | null, companionId?: string | null) {
   const project = useHostTree((s) => s.projects.find((p) => p.id === workspace?.projectId));
   if (!workspaceId) {
     const companion = companionId ? companions.find((p) => p.companionId === companionId) : undefined;
-    return [companion?.name, "Companion"].filter(Boolean).join(" · ");
+    return [companion?.name, t("plans.companionBadge")].filter(Boolean).join(" · ");
   }
   return [source, project?.name, workspace?.name].filter(Boolean).join(" / ");
 }
@@ -334,13 +335,13 @@ function PlansBody() {
   }, [byWorkspace, locale, orderedProjects, q, sourceFilter, t]);
   const companionEntries = useMemo(() => {
     if (sourceFilter === "workbench") return [];
-    if (!q) return companionSchedules;
+    if (!q || t("plans.companionBadge").toLowerCase().includes(q)) return companionSchedules;
     const names = new Map(companions.map((companion) => [companion.companionId, companion.name]));
     return companionSchedules.filter((schedule) => {
       const companionId =
         schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
       return (
-        (companionId ? (names.get(companionId) ?? "Companion") : "Companion").toLowerCase().includes(q) ||
+        (companionId && names.get(companionId)?.toLowerCase().includes(q)) ||
         schedule.title.toLowerCase().includes(q) ||
         cadenceText(schedule, t, locale).toLowerCase().includes(q)
       );
@@ -1255,15 +1256,6 @@ function ScheduleFacts({ schedule }: { schedule: Schedule }) {
               className="link-btn"
               type="button"
               onClick={() => {
-                if (targetCompanion) {
-                  api.ui.getState().set(() => ({
-                    selectedCompanionRef: {
-                      hostId: targetCompanion.hostId,
-                      dataEpoch: targetCompanion.dataEpoch,
-                      companionId: targetCompanion.companionId,
-                    },
-                  }));
-                }
                 openCompanionViewTab(api, "triggers", {
                   ...(targetCompanion ? { companionId: targetCompanion.companionId } : {}),
                 });
@@ -1382,15 +1374,6 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
             disabled={!editable}
             onClick={() => {
               if (schedule.target.kind === "companion_trigger") {
-                if (targetCompanion) {
-                  api.ui.getState().set(() => ({
-                    selectedCompanionRef: {
-                      hostId: targetCompanion.hostId,
-                      dataEpoch: targetCompanion.dataEpoch,
-                      companionId: targetCompanion.companionId,
-                    },
-                  }));
-                }
                 openCompanionViewTab(api, "triggers", {
                   ...(targetCompanion ? { companionId: targetCompanion.companionId } : {}),
                 });

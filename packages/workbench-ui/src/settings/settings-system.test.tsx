@@ -1360,7 +1360,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(main.querySelector(".set-related")).toBeNull();
       expect(within(dlg).getByText("代码与差异视图")).toBeTruthy();
       expect(within(dlg).queryByRole("button", { name: "默认模型" })).toBeNull();
-      expect(within(dlg).queryByRole("button", { name: "Companion" })).toBeNull();
+      expect(within(dlg).queryByRole("button", { name: "伙伴" })).toBeNull();
 
       // Code editor controls persist cleanly
       const tabBtn = within(dlg).getByRole("button", { name: "Tab" });

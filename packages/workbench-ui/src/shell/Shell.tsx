@@ -3036,7 +3036,7 @@ const Rail = memo(function Rail({
         <CompanionItem
           current={cur === "companion"}
           browsing={browsing === "companion"}
-          onClick={() => choose("companion")}
+          onClick={() => api.requestCompanionPreview(() => choose("companion"))}
         />
       ) : null}
       <div className="rail-flow">

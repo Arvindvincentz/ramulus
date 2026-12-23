@@ -521,6 +521,7 @@ describe("@ramulus/companion multi-slot accessories, share codes & custom avatar
       concept: "一只青瓷釉色的小水獭",
     });
     expect(prompt).toContain("ramulus companion avatar import candidate.rmcompanion");
+    expect(prompt).toContain("伙伴形象");
     expect(prompt).toContain("--frame subject");
     expect(prompt).toContain("青瓷釉色");
   });

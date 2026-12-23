@@ -729,6 +729,35 @@ describe("@ramulus/mobile native bridges", () => {
       bridge.dispose();
     });
 
+    it("localizes the Android Companion channel while preserving its identifier", async () => {
+      const previous = document.documentElement.lang;
+      const createChannel = vi.fn();
+      const schedule = vi.fn();
+      setCapacitorBridge({ LocalNotifications: { createChannel, schedule } }, "android");
+      try {
+        document.documentElement.lang = "zh-TW";
+        await createMobileNotificationsAdapter().notify?.({
+          id: "n-companion",
+          title: "Ramulus",
+          body: "Test",
+          priority: "normal",
+          companionId: "buddy",
+        });
+        expect(createChannel).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: "ramulus_companion",
+            name: "夥伴訊息",
+            description: "來自夥伴的主動提醒與回覆",
+          }),
+        );
+        expect(schedule).toHaveBeenCalledWith({
+          notifications: [expect.objectContaining({ channelId: "ramulus_companion" })],
+        });
+      } finally {
+        document.documentElement.lang = previous;
+      }
+    });
+
     it("supports checkPermission, channelId + ic_stat_ramulus smallIcon, dismissByTag, and badge sync", async () => {
       const checkPermissions = vi.fn(async () => ({ display: "prompt" }));
       const createChannel = vi.fn(async () => {});

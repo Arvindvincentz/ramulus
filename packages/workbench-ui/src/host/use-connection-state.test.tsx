@@ -437,14 +437,16 @@ describe("Mobile & Tablet connection guidance UI", () => {
       }
 
       // Switching to Companion tab shows calm "尚未连接 Host" pill with NO spinner; tapping opens guided bottom sheet
-      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
+      fireEvent.click(screen.getByRole("button", { name: "伙伴" }));
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
+      await screen.findByRole("region", { name: "伙伴" });
       const tag = await waitFor(() => document.querySelector<HTMLButtonElement>(".conn-tag"));
       expect(tag).toBeTruthy();
       expect(tag?.dataset.phase).toBe("no_host");
       expect(tag?.querySelector(".spin")).toBeNull();
       expect(tag?.textContent).toContain("尚未连接 Host");
       expect(document.querySelector(".mob-companion-inbox .mob-nohost-card")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "创建新伙伴" })).toBeNull();
 
       fireEvent.click(tag as HTMLButtonElement);
       const pop = await waitFor(() => document.querySelector<HTMLElement>(".pop.conn-pop"));
@@ -511,14 +513,15 @@ describe("Mobile & Tablet connection guidance UI", () => {
       try {
         setViewport(390, 844);
         render(<Workbench store={store} platform={createMobileMockPlatform()} storageKey={null} autoOnboard={false} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Companion" }));
+        fireEvent.click(await screen.findByRole("button", { name: "伙伴" }));
+        fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
         const inbox = await screen.findByRole("region", { name: "伙伴" });
         if (connection === "live") {
-          expect(await within(inbox).findByRole("button", { name: "开始创建 Companion" })).toBeTruthy();
+          expect(await within(inbox).findByRole("button", { name: "开始创建伙伴" })).toBeTruthy();
         } else {
           expect(inbox.querySelector(".mob-conn-banner,.surface-pending")).toBeTruthy();
           expect(inbox.querySelector(".companion-sanctuary")).toBeNull();
-          expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
+          expect(screen.queryByRole("button", { name: "创建新伙伴" })).toBeNull();
         }
       } finally {
         setViewport(width, height);
@@ -566,7 +569,9 @@ describe("Mobile & Tablet connection guidance UI", () => {
       await waitFor(() => expect(baseStore.getState().connection).toBe("live"));
 
       // The inbox keeps a healthy remote Host in its header without a floating status pill.
-      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
+      fireEvent.click(screen.getByRole("button", { name: "伙伴" }));
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
+      await screen.findByRole("region", { name: "伙伴" });
       await waitFor(() => expect(document.querySelector(".stage")).toBeTruthy());
       expect(document.querySelector(".stage > .conn-tag")).toBeNull();
     } finally {

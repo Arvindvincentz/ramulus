@@ -1211,7 +1211,7 @@ export function Onboarding() {
                       finish(() => api.openSettings("peers"));
                     }
                   }}
-                  onGoCompanion={() => finish(() => api.go("companion"))}
+                  onGoCompanion={() => api.requestCompanionPreview(() => finish(() => api.go("companion")))}
                   onOpenCliAndSkills={
                     !isTouchProfile ? () => finish(() => api.openSettings("system", "sys.cli.section")) : undefined
                   }

@@ -4032,7 +4032,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
         className="mob-btab"
         aria-label={t("mobile.tab.companion")}
         aria-current={selectedTab === "companion" ? "page" : undefined}
-        onClick={() => selectTab("companion")}
+        onClick={() => api.requestCompanionPreview(() => selectTab("companion"))}
       >
         <span className="mob-btab-ic mob-btab-companion">
           {companionSummary.configured ? (

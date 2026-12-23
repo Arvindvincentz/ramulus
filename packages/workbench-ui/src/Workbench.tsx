@@ -1071,7 +1071,6 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
         api.go("companion");
         return;
       }
-      ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
       openCompanionViewTab(api, "talk", { companionId: matched.companionId });
     },
     (scheduleId) => {
@@ -1350,6 +1349,10 @@ function Root({
         }
         return;
       }
+      if (detail.companionId !== undefined && !detail.agentId && !ui.getState().companionPreviewAccepted) {
+        autoOnboardAttempted.current = true;
+        return api.requestCompanionPreview(() => handleDeepLink(rawDetail));
+      }
       if (detail.notificationId) {
         void store.client.markNotificationRead?.(detail.notificationId).catch(() => {});
       }
@@ -1390,7 +1393,6 @@ function Root({
             ? null
             : resolveCompanionFromList(companions, null, st.primaryCompanionId));
         if (matched) {
-          ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
           openCompanionViewTab(api, "talk", { companionId: matched.companionId });
           void platform.notifications?.dismissByTag?.(`ramulus:companion:${matched.companionId}`).catch(() => {});
         } else {
@@ -1510,6 +1512,9 @@ function Root({
       if (!text.trim() && !hasImage && payload.target !== "companion") return;
 
       autoOnboardAttempted.current = true;
+      if (payload.target === "companion" && !ui.getState().companionPreviewAccepted) {
+        return api.requestCompanionPreview(() => handleQuickEntrySubmit(payload));
+      }
       if (ui.getState().onboarding) api.closeOnboarding(false);
 
       const imageMat: DraftMaterial | undefined = hasImage

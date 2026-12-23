@@ -556,7 +556,11 @@ function CompanionCreateWizard({
                       selected={hostId === hg.hostId}
                       title={hg.hostName}
                       badge={hg.route ? t(`companion.route.${hg.route}`) : undefined}
-                      meta={hg.companions.length > 0 ? `${hg.companions.length} Companions` : undefined}
+                      meta={
+                        hg.companions.length > 0
+                          ? t("companion.create.hostCount", { n: hg.companions.length })
+                          : undefined
+                      }
                       onSelect={() => {
                         if (hostId !== hg.hostId) setPermissionOverride(null);
                         setHostId(hg.hostId);

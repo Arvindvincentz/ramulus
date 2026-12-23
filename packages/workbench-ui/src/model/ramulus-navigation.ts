@@ -15,7 +15,7 @@ import {
   splitHostScope,
   unscopeIdentifier,
 } from "@ramulus/core";
-import { resolveCompanionFromList, toCompanionRef } from "../companion/companion-ref.ts";
+import { resolveCompanionFromList } from "../companion/companion-ref.ts";
 import { openCompanionViewTab } from "../companion/keys.ts";
 import { useHistoryUi } from "../destinations/history/store.ts";
 import { useSpecUi } from "../destinations/spec/store.ts";
@@ -154,7 +154,6 @@ export function openRamulusUri(
         return true;
       }
       if (owner?.kind === "companion") {
-        api.ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(owner.companion) }));
         openCompanionViewTab(api, "talk", { companionId: owner.companion.companionId });
         return true;
       }
@@ -269,7 +268,6 @@ export function openRamulusUri(
         requested ??
         resolveCompanionFromList(companions, api.ui.getState().selectedCompanionRef, state.primaryCompanionId);
       if (matched) {
-        api.ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
         openCompanionViewTab(api, "talk", { companionId: matched.companionId });
       } else {
         api.go("companion");
@@ -448,9 +446,10 @@ export function openRamulusUri(
 /** Dispatches a structured `CompanionMessageRef` through the unified `ramulus://` router. */
 export function openCompanionRefUnified(api: ShellApi, ref: CompanionMessageRef, store: HostStore = api.host): void {
   if (ref.kind === "delegation") {
-    api.ui.getState().set((s) => ({ dest: "companion", rtab: { ...s.rtab, companion: "activity" } }));
-    api.go("companion");
-    api.setRight(true);
+    api.requestCompanionPreview(() => {
+      api.go("companion");
+      api.setRtab("activity");
+    });
     return;
   }
   openRamulusUri(api, companionMessageRefToRamulusUri(ref), { store, beside: true });

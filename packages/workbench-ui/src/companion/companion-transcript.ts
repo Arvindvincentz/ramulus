@@ -1,6 +1,27 @@
 // One presentation order for reading, searching, quoting and reading aloud.
-import { isCompanionProgressUpdate } from "@ramulus/companion";
-import { type CompanionPublicMessage, type CompanionStreamPhase, companionPreviewText } from "@ramulus/core";
+import { getCompanionSpecies, isCompanionProgressUpdate } from "@ramulus/companion";
+import {
+  type CompanionPublicMessage,
+  type CompanionStreamPhase,
+  companionPreviewText,
+  DEFAULT_COMPANION_APPEARANCE,
+  DEFAULT_COMPANION_PERSONA,
+} from "@ramulus/core";
+import type { Locale } from "@ramulus/i18n/runtime";
+
+/** Translate only the Host's built-in opening. Never rewrite saved persona text or public messages. */
+export function companionOpening(locale: Locale, name: string, greeting?: string | null, tone?: string | null) {
+  const customGreeting = greeting?.trim();
+  const customTone = tone?.trim();
+  if (customGreeting !== DEFAULT_COMPANION_PERSONA.greeting) {
+    return { greeting: customGreeting, tone: customTone };
+  }
+  const preset = getCompanionSpecies(DEFAULT_COMPANION_APPEARANCE.speciesId).defaultPersona[locale];
+  return {
+    greeting: name === DEFAULT_COMPANION_PERSONA.name ? preset.greeting : undefined,
+    tone: customTone === DEFAULT_COMPANION_PERSONA.tone ? preset.tone : customTone,
+  };
+}
 
 /** Only an explicitly published milestone from this turn can replace a busy label.
  * Raw tool titles, traces and private reasoning are never used as progress text. */

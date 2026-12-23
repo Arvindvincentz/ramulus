@@ -30,7 +30,7 @@ import {
 } from "react";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
 import { openCompanionViewTab } from "../companion/keys.ts";
-import { rawCompanionId, toCompanionRef } from "../companion/use-companion.ts";
+import { rawCompanionId } from "../companion/use-companion.ts";
 import { formatUserError } from "../errors.ts";
 import { runCommand, useEnsureDeferredSnapshot, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -634,7 +634,14 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
     const workerById = new Map(matchingWorkers.map((w) => [w.workerId, w]));
     const delegationById = new Map(matchingDelegations.map((d) => [d.delegationId, d]));
 
-    const baseNodes: GraphNodeSummary[] = dag ? [...dag.nodes] : [];
+    const companionLabel = (name: string) => t("sel.target.companion", { name });
+    // Older Hosts include an English prefix on the workspace label for these nodes.
+    const prefix = "Companion: ";
+    const baseNodes: GraphNodeSummary[] = (dag?.nodes ?? []).map((node) =>
+      node.profile?.startsWith("companion-") && node.workspaceName?.startsWith(prefix)
+        ? { ...node, workspaceName: companionLabel(node.workspaceName.slice(prefix.length)) }
+        : node,
+    );
     const baseEdges: GraphEdge[] = dag ? [...dag.edges] : [];
     const existingIds = new Set(baseNodes.map((n) => n.id));
     const existingEdgeKeys = new Set(baseEdges.map((e) => `${e.from}->${e.to}:${e.kind}`));
@@ -698,7 +705,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           hostId: companion?.hostId ?? hostInfo?.id ?? "local",
           hostName: hostInfo?.name ?? null,
           workspaceId: matter.companionId,
-          workspaceName: companion ? `Companion: ${companion.name}` : null,
+          workspaceName: companion ? companionLabel(companion.name) : null,
           branch: matter.slug,
           title: matter.title,
           profile: "companion-matter",
@@ -732,7 +739,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           hostId: companion?.hostId ?? hostInfo?.id ?? "local",
           hostName: hostInfo?.name ?? null,
           workspaceId: worker.companionId,
-          workspaceName: companion ? `Companion: ${companion.name}` : null,
+          workspaceName: companion ? companionLabel(companion.name) : null,
           branch: worker.scratchRelDir,
           title: worker.title,
           profile: "companion-worker",
@@ -774,7 +781,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           hostId: del.toCompanion.hostId,
           hostName: null,
           workspaceId: del.fromCompanion.companionId,
-          workspaceName: companion ? `Companion: ${companion.name}` : null,
+          workspaceName: companion ? companionLabel(companion.name) : null,
           branch: del.transportMode,
           title: del.title,
           profile: "companion-delegation",
@@ -850,6 +857,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
     companionWorkersMap,
     companions,
     executors,
+    t,
   ]);
 
   const hasDag = Boolean(mergedDag && mergedDag.nodes.length);
@@ -858,17 +866,13 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
     (nodeId: string) => {
       const meta = companionMetaByNodeId.get(nodeId);
       if (!meta) return;
-      api.ui.getState().set((s) => ({
-        ...(meta.companion ? { selectedCompanionRef: toCompanionRef(meta.companion) } : {}),
-        ...(meta.kind === "worker" || meta.kind === "delegation" ? { rtab: { ...s.rtab, companion: "activity" } } : {}),
-      }));
-      openCompanionViewTab(api, "matters", {
-        ...(meta.companion ? { companionId: meta.companion.companionId } : {}),
-        matterSlug: meta.matter?.slug ?? null,
+      api.requestCompanionPreview(() => {
+        openCompanionViewTab(api, "matters", {
+          ...(meta.companion ? { companionId: meta.companion.companionId } : {}),
+          matterSlug: meta.matter?.slug ?? null,
+        });
+        if (meta.kind === "worker" || meta.kind === "delegation") api.setRtab("activity");
       });
-      if (meta.kind === "worker" || meta.kind === "delegation") {
-        api.setRight(true);
-      }
     },
     [api, companionMetaByNodeId],
   );

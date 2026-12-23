@@ -1,5 +1,6 @@
 // Anchored popovers and menus, dialogs, confirm, toasts and tooltips.
 import {
+  type ComponentType,
   type CSSProperties,
   memo,
   type ReactNode,
@@ -76,6 +77,8 @@ export interface PopOptions {
 }
 interface DialogOptions {
   title: string;
+  /** An illustrated dialog stays centered at every viewport size. */
+  illustration?: ComponentType | undefined;
   sub?: ReactNode;
   cls?: string;
   /** Rendered inside .dlg-f. */
@@ -95,7 +98,7 @@ interface ToastOptions {
   /** Idempotent action toasts sharing a key refresh one toast instead of stacking (distinct undo toasts omit it). */
   dedupeKey?: string;
 }
-interface ConfirmOptions {
+interface ConfirmOptions extends Pick<DialogOptions, "illustration"> {
   title: string;
   body?: ReactNode;
   ok?: string;
@@ -961,7 +964,9 @@ const Dialog = memo(function Dialog({
   const dragRafRef = useRef<number | null>(null);
   const contactsRef = useRef<AbortController | undefined>(undefined);
   const activeAnimsRef = useRef<Animation[]>([]);
-  const mobileTier = useFormTier() === "mobile";
+  const { opts } = entry;
+  const Illustration = opts.illustration;
+  const mobileTier = useFormTier() === "mobile" && !Illustration;
 
   const cancelDialogAnims = useCallback(() => {
     for (const anim of activeAnimsRef.current) {
@@ -1089,7 +1094,6 @@ const Dialog = memo(function Dialog({
     };
   }, []);
 
-  const { opts } = entry;
   const closable = opts.closable !== false && !opts.sticky;
 
   const setDraggingAttr = useCallback((active: boolean) => {
@@ -1391,7 +1395,7 @@ const Dialog = memo(function Dialog({
     >
       <div
         ref={box}
-        className={`dlg${mobileTier ? " is-mobile-sheet" : ""} ${opts.cls ?? ""}`}
+        className={`dlg${mobileTier ? " is-mobile-sheet" : ""}${Illustration ? " illustrated" : ""} ${opts.cls ?? ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={opts.title}
@@ -1414,6 +1418,11 @@ const Dialog = memo(function Dialog({
           onPointerUp={(e) => onDragEnd(e, false)}
           onPointerCancel={(e) => onDragEnd(e, true)}
         >
+          {Illustration ? (
+            <div className="dlg-illustration" aria-hidden="true">
+              <Illustration />
+            </div>
+          ) : null}
           <h3>{opts.title}</h3>
           <button
             type="button"
@@ -1955,6 +1964,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
               id,
               opts: {
                 title: o.title,
+                illustration: o.illustration,
                 cls: "confirm",
                 foot: () => <ConfirmFoot o={o} done={done} />,
               },
@@ -2229,7 +2239,7 @@ function ConfirmFoot({ o, done }: { o: ConfirmOptions; done: (v: boolean) => voi
   }, [o.danger, shell]);
   return (
     <>
-      {!mobileTier ? <span className="sp" /> : null}
+      {!mobileTier && !o.illustration ? <span className="sp" /> : null}
       <button ref={cancel} type="button" className="btn ghost" onClick={() => done(false)}>
         {t("common.cancel")}
       </button>

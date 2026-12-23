@@ -237,6 +237,48 @@ describe("catalogs (10 mainstream global locales)", () => {
     expect(leaks).toEqual([]);
   });
 
+  it("localizes the Companion name consistently across destinations, entry points and the preview", () => {
+    const names: Record<Locale, string> = {
+      en: "Companion",
+      "zh-CN": "伙伴",
+      "zh-TW": "夥伴",
+      ja: "相棒",
+      ko: "동반자",
+      es: "Compañero",
+      fr: "Compagnon",
+      de: "Begleiter",
+      "pt-BR": "Parceiro",
+      ru: "Компаньон",
+    };
+    for (const locale of LOCALES) {
+      const catalog = catalogs[locale];
+      for (const key of [
+        "rail.companion",
+        "shell.companionMode",
+        "mobile.tab.companion",
+        "plans.filter.companion",
+      ] as const) {
+        expect(catalog[key], `${locale} ${key}`).toBe(names[locale]);
+      }
+      expect(catalog["companion.preview.title"].toLocaleLowerCase(locale)).toContain(
+        names[locale].toLocaleLowerCase(locale),
+      );
+      if (locale === "en") continue;
+      const untranslated = Object.entries(catalog)
+        .filter(([key, value]) => /\bCompanions?\b/.test(value) && /companion/i.test(key))
+        .map(([key]) => key);
+      expect(untranslated, locale).toEqual([]);
+      for (const key of [
+        "companion.panel.capabilitiesSummarySub",
+        "companion.market.connectorSub",
+        "companion.market.filter.recommended",
+        "companion.market.defaultDescription.skill",
+      ] as const) {
+        expect(catalog[key], `${locale} ${key}`).not.toBe(catalogs.en[key]);
+      }
+    }
+  });
+
   it("enforces canonical product glossary hygiene in zh-CN", () => {
     const forbidden: Array<{ term: string; allow?: Set<string> }> = [
       { term: "宿主机" },

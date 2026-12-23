@@ -977,6 +977,7 @@ export function FileView({
     }
     if (companionId) {
       if (!companionOwner || companionOwner.status === "archived") return;
+      if (!api.ui.getState().companionPreviewAccepted) return api.requestCompanionPreview(() => giveToAgent());
       const draftTarget = `companion-main:${companionId}`;
       const prev = api.ui.getState().drafts[draftTarget] ?? host.getState().companionDrafts?.[companionId]?.text ?? "";
       const refText = `${fileMentionToken(path)} `;

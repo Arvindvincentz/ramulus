@@ -448,7 +448,7 @@ describe("<Workbench> with the fixture client", () => {
     render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
     await waitFor(() => expect(store.getState().connection).toBe("live"));
     // Header navigation, synthetic badge and the Workbench tree
-    expect(screen.getByRole("button", { name: "Companion" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "伙伴" })).toBeTruthy();
     expect(screen.getByText("合成数据")).toBeTruthy();
     await waitFor(() => expect(screen.getAllByText("主检出").length).toBeGreaterThan(0));
     const row = await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });

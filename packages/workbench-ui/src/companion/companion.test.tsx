@@ -11,6 +11,7 @@ import {
   type CompanionStreamPhase,
   type CompanionTurn,
   DEFAULT_COMPANION_APPEARANCE,
+  DEFAULT_COMPANION_PERSONA,
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -43,7 +44,12 @@ import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
 import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
-import { companionProgressLabel, companionReplyKey, findCompanionMessageMatches } from "./companion-transcript.ts";
+import {
+  companionOpening,
+  companionProgressLabel,
+  companionReplyKey,
+  findCompanionMessageMatches,
+} from "./companion-transcript.ts";
 import {
   foregroundCompanionTurn,
   resolveCompanionDisplayStatus,
@@ -81,7 +87,7 @@ function mountWithShell(
   const host = createHostStore(fixture, { reconnectDelayMs: 50, treeCacheKey: null });
   host.start();
   const ui = createUiStore(null);
-  ui.getState().set((s) => ({ prefs: { ...s.prefs, locale } }));
+  ui.getState().set((s) => ({ prefs: { ...s.prefs, locale }, companionPreviewAccepted: true }));
   const i18n = createI18n(locale);
   const openTab = vi.fn();
   const setRtab = vi.fn();
@@ -142,6 +148,17 @@ function mountWithShell(
 
   return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, setRtab, openSettings };
 }
+
+it("localizes the default opening without replacing custom greetings or addressing renamed companions as Ramulus", () => {
+  const { name, greeting, tone } = DEFAULT_COMPANION_PERSONA;
+  expect(companionOpening("en", name, greeting, tone)).toEqual({
+    greeting: "Hi, I'm Ramulus. Tell me what you'd like to do whenever you're ready.",
+    tone: "Brief, warm",
+  });
+  expect(companionOpening("zh-TW", name, greeting, "Custom")).toMatchObject({ tone: "Custom" });
+  expect(companionOpening("en", "Mimi", greeting, tone).greeting).toBeUndefined();
+  expect(companionOpening("en", name, "你好呀", "亲切")).toEqual({ greeting: "你好呀", tone: "亲切" });
+});
 
 it("keeps capability selection local to the open Companion", async () => {
   const ctx = mountWithShell(() => <CompanionCapabilitiesView />);
@@ -363,7 +380,7 @@ describe("Plans destination All / Workbench / Companion source filter", () => {
     expect(within(main).getByText("Ramulus 每日晨报简报")).toBeTruthy();
 
     // Filter to Companion only
-    fireEvent.click(within(main).getByRole("button", { name: "Companion" }));
+    fireEvent.click(within(main).getByRole("button", { name: "伙伴" }));
     expect(ctx.ui.getState().plansSourceFilter).toBe("companion");
     expect(within(main).getByText("Ramulus 每日晨报简报")).toBeTruthy();
     expect(within(main).queryByText("夜间主分支回归巡检")).toBeNull();
@@ -893,12 +910,12 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
 
     await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThanOrEqual(3));
 
-    const filter = await screen.findByRole("textbox", { name: "筛选 Companion…" });
+    const filter = await screen.findByRole("textbox", { name: "筛选伙伴…" });
     expect(filter.closest(".sb-filter.lead")).toBeTruthy();
 
-    // Sidebar list should not render the redundant bottom `+ 创建新 Companion` button (header `+` and Host section `+` already exist).
+    // Sidebar list should not render the redundant bottom `+ 创建新伙伴` button (header `+` and Host section `+` already exist).
     expect(document.querySelector(".companion-list-add-btn")).toBeNull();
-    expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "创建新伙伴" })).toBeNull();
 
     // Default Companion (Ramulus) menu allows direct deletion without blocking.
     fireEvent.click(screen.getByRole("button", { name: "Ramulus · 更多操作" }));
@@ -912,7 +929,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
 
     // Confirmation dialog explains auto-transfer of Default Companion status and deletes on confirm.
     const defaultDialog = await screen.findByRole("dialog", { name: "删除「Ramulus」？" });
-    expect(defaultDialog.textContent).toContain("默认 Companion 身份将自动顺延");
+    expect(defaultDialog.textContent).toContain("系统会将另一位伙伴设为默认伙伴");
     fireEvent.click(within(defaultDialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>

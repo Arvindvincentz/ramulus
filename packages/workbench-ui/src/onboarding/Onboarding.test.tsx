@@ -178,7 +178,7 @@ describe("streamlined full-window onboarding", () => {
       const previewModes = within(dialog).getByRole("group", { name: "切换模式" });
       expect(preview?.querySelector(".ob-rpv-side .ob-rpv-dock")?.contains(previewModes)).toBe(true);
       expect(preview?.querySelector(".ob-rpv-side")?.lastElementChild?.contains(previewModes)).toBe(true);
-      fireEvent.click(within(previewModes).getByRole("button", { name: "Companion" }));
+      fireEvent.click(within(previewModes).getByRole("button", { name: "伙伴" }));
       expect(preview?.querySelector(".ob-rpv-stage-tab")?.textContent).toBe(
         preview?.querySelector(".ob-rpv-switcher .ell")?.textContent,
       );
@@ -412,9 +412,16 @@ describe("streamlined full-window onboarding", () => {
       const modes = await screen.findByRole("group", { name: "切换模式" });
       expect(app?.querySelector("#destination-sidebar .sb-dock")?.contains(modes)).toBe(true);
       expect(app?.querySelector("#destination-sidebar .sb-top")?.contains(modes)).toBe(false);
-      const homeEntry = within(modes).getByRole("button", { name: /Companion|伙伴/ });
+      const homeEntry = within(modes).getByRole("button", { name: "伙伴" });
       expect(homeEntry.getAttribute("aria-pressed")).toBe("false");
+      expect(homeEntry.querySelector(".wb-mode-label")?.textContent).toBe("伙伴");
       fireEvent.click(homeEntry);
+      fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "伙伴即将开放" })).toBeNull());
+      expect(homeEntry.getAttribute("aria-pressed")).toBe("false");
+      expect(document.querySelector(".companion-talk, .companion-list, .companion-shell")).toBeNull();
+      fireEvent.click(homeEntry);
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
       await waitFor(() => expect(homeEntry.getAttribute("aria-pressed")).toBe("true"));
       await waitFor(() =>
         expect(document.querySelector(".companion-talk, .companion-list, .companion-shell")).toBeTruthy(),

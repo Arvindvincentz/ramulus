@@ -60,6 +60,7 @@ import {
 } from "../state/ui-store.ts";
 import type { Overlays } from "../ui/overlays.tsx";
 import { exitFullscreen, fullscreenElement } from "../workbench/preview/video-fullscreen.ts";
+import { CompanionPreviewMark } from "./CompanionPreview.tsx";
 import {
   computeSeats,
   currentFormTier,
@@ -85,6 +86,7 @@ export interface ShellApi {
   group(s?: UiState, dest?: DestId): Group;
   updateGroup(fn: (g: Group) => Group, dest?: DestId): void;
   activeKey(): string | null;
+  requestCompanionPreview(enter: () => void): void;
   go(dest: DestId): void;
   splitPane(side: Side, paneId?: string): void;
   openTab(
@@ -693,6 +695,7 @@ export function createShellApi(o: {
     });
   };
 
+  let confirmingCompanion = false;
   const api: ShellApi = {
     ...o,
     actions: undefined as unknown as WorkbenchActions,
@@ -700,7 +703,29 @@ export function createShellApi(o: {
     group,
     updateGroup,
     activeKey: () => (dests[get().dest].Single ? null : activeKey(group())),
+    requestCompanionPreview(enter) {
+      if (get().companionPreviewAccepted) return enter();
+      if (confirmingCompanion) return;
+      confirmingCompanion = true;
+      // A cold launch can request the preview during mount. Let StrictMode finish
+      // replaying effects before registering the confirmation with the overlay.
+      queueMicrotask(async () => {
+        const accepted = await o.overlays.confirm({
+          title: o.t("companion.preview.title"),
+          illustration: CompanionPreviewMark,
+          body: o.t("companion.preview.prompt"),
+          ok: o.t("companion.preview.try"),
+        });
+        confirmingCompanion = false;
+        if (!accepted) return;
+        get().set(() => ({ companionPreviewAccepted: true }));
+        enter();
+      });
+    },
     go(dest) {
+      if (dest === "companion" && !get().companionPreviewAccepted) {
+        return api.requestCompanionPreview(() => api.go(dest));
+      }
       const mtab = mobileTabForDest(dest);
       get().set(() => ({
         dest,
@@ -726,6 +751,9 @@ export function createShellApi(o: {
     },
     openTab(key, opt = {}) {
       const dest = opt.dest ?? (key.includes(":") ? destOfKey(key) : get().dest);
+      if (dest === "companion" && !get().companionPreviewAccepted) {
+        return api.requestCompanionPreview(() => api.openTab(key, opt));
+      }
       const def = dests[dest];
       if (def.Single && !def.tabs) {
         api.go(dest);
@@ -765,7 +793,7 @@ export function createShellApi(o: {
       const tabCompanionId = dest === "companion" ? companionIdOfTabKey(key) : null;
       const currentCompanionId = dest === "companion" ? companionScopeId(current) : null;
       const matchedCompanion =
-        tabCompanionId && tabCompanionId !== currentCompanionId
+        tabCompanionId && tabCompanionId !== current.selectedCompanionRef?.companionId
           ? (host.getState().allCompanions ?? host.getState().companions ?? []).find(
               (p) => p.companionId === tabCompanionId,
             )
@@ -1190,6 +1218,9 @@ export function createShellApi(o: {
         if (!to) {
           s.set(() => ({ nav: { stack, i: cursor } }));
           return;
+        }
+        if (to.dest === "companion" && !s.companionPreviewAccepted) {
+          return api.requestCompanionPreview(() => api.navigateHistory(dir));
         }
         const st = host.getState();
         const patch: Partial<UiState> = {

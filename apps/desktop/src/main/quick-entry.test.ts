@@ -140,9 +140,16 @@ vi.mock("electron", () => {
   };
 });
 
-import { createQuickEntryController, QUICK_ENTRY_SCHEME } from "./quick-entry.ts";
+import { TRAY_PANEL_COPY } from "./i18n.ts";
+import { buildQuickEntryHtml, createQuickEntryController, QUICK_ENTRY_SCHEME } from "./quick-entry.ts";
 
 describe("Desktop Quick Entry controller: vibrancy, secure mic protocol, and voice IPC", () => {
+  it("localizes the Companion destination and tray notification without changing the target ID", () => {
+    const html = buildQuickEntryHtml({ dark: false, transparent: false, nonce: "test", locale: "zh-CN" });
+    expect(html).toMatch(/id="target-companion"[^>]*>伙伴<\/button>/);
+    expect(TRAY_PANEL_COPY["zh-CN"].kindLabel.companion).toBe("伙伴消息");
+  });
+
   function setupQuickEntry() {
     state.ipcHandlers.clear();
     state.sessionProtocolHandlers.clear();

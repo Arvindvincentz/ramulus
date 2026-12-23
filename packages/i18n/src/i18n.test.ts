@@ -62,6 +62,10 @@ describe("Companion v2.0 i18n parity and ICU messages", () => {
   it("formats Companion v2.0 ICU templates cleanly in zh-CN and en", () => {
     const zh = createI18n("zh-CN");
     const en = createI18n("en");
+    expect(translate(zh, "companion.create.hostCount", { n: 2 })).toBe("2 位伙伴");
+    expect(translate(en, "companion.create.hostCount", { n: 1 })).toBe("1 companion");
+    expect(translate(en, "companion.create.hostCount", { n: 2 })).toBe("2 companions");
+    expect(translate(zh, "sel.target.companion", { name: "My Companion" })).toBe("伙伴 · My Companion");
     expect(translate(zh, "companion.budget.warn_80", { pct: 84 })).toContain("84%");
     expect(translate(en, "companion.budget.warn_80", { pct: 84 })).toContain("84%");
     expect(translate(zh, "companion.capacity.slots", { used: 2, limit: 4 })).toContain("2/4");

@@ -1,6 +1,7 @@
 import { createHostStore } from "@ramulus/client";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import type { T } from "../i18n.tsx";
@@ -102,6 +103,80 @@ describe("Workbench default split opening (openMode)", () => {
     localStorage.clear();
   });
 
+  it("asks once per window before navigating to Companion and ignores repeated entry while deciding", async () => {
+    const { api, ui, client } = makeTestApi();
+    try {
+      const confirm = vi.spyOn(api.overlays, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      api.go("companion");
+      api.openTab("companion-talk:pet-a");
+      await Promise.resolve();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(ui.getState().dest).toBe("workbench");
+      expect(ui.getState().companionPreviewAccepted).toBe(false);
+      api.openTab("companion-talk:pet-a");
+      expect(ui.getState().dest).toBe("workbench");
+      await waitFor(() => expect(ui.getState().dest).toBe("companion"));
+      api.go("workbench");
+      api.go("companion");
+      expect(ui.getState().dest).toBe("companion");
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("keeps the localized preview actionable when the Companion shortcut launches a fresh window", async () => {
+    const { host, client } = makeTestApi();
+    const win = window as Window & { __ramulusPendingLaunchIntent?: { shortcut: string } };
+    win.__ramulusPendingLaunchIntent = { shortcut: "companion" };
+    try {
+      render(
+        <StrictMode>
+          <Workbench store={host} platform={webPlatform()} storageKey={null} synthetic />
+        </StrictMode>,
+      );
+      const preview = await screen.findByRole("dialog", { name: "伙伴即将开放" });
+      expect(document.querySelector(".companion-talk-stage")).toBeNull();
+      fireEvent.click(within(preview).getByRole("button", { name: "试用实验版" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "伙伴即将开放" })).toBeNull());
+      await waitFor(() => expect(document.querySelector(".companion-talk-stage")).toBeTruthy());
+    } finally {
+      delete win.__ramulusPendingLaunchIntent;
+      host.stop();
+      client.dispose();
+    }
+  });
+
+  it("does not save a Companion Quick Entry draft until the user opts in", async () => {
+    const { host, client } = makeTestApi();
+    const platform = webPlatform();
+    let submit: () => void;
+    platform.desktopEvents = {
+      onQuickEntrySubmit(listener) {
+        submit = () => listener({ target: "companion", text: "Try a new idea" });
+        return () => {};
+      },
+    };
+    const save = vi.spyOn(host, "saveCompanionDraft");
+    try {
+      render(<Workbench store={host} platform={platform} storageKey={null} synthetic />);
+      await waitFor(() => expect(host.getState().connection).toBe("live"));
+      act(() => submit());
+      fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "伙伴即将开放" })).toBeNull());
+      expect(save).not.toHaveBeenCalled();
+      act(() => submit());
+      fireEvent.click(await screen.findByRole("button", { name: "试用实验版" }));
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ text: "Try a new idea" })),
+      );
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps the old matter address with its owner and restores each Companion independently", () => {
     const key = "ramulus.test.companionTargets";
     const owner = { companionId: "pet-a", hostId: "host", dataEpoch: "e" };
@@ -112,11 +187,18 @@ describe("Workbench default split opening (openMode)", () => {
     const s = createUiStore(key);
     expect(s.getState().companionTalkTargets).toEqual({ "pet-a": "topic-a" });
     s.getState().set((state) => ({
+      dest: "companion",
+      companionPreviewAccepted: true,
       selectedCompanionRef: { ...owner, companionId: "pet-b" },
       companionTalkTargets: { ...state.companionTalkTargets, "pet-b": "topic-b" },
     }));
     s.dispose();
     const again = createUiStore(key);
+    expect(again.getState()).toMatchObject({
+      dest: "workbench",
+      mobileTab: "workbench",
+      companionPreviewAccepted: false,
+    });
     expect(again.getState().companionTalkTargets).toEqual({ "pet-a": "topic-a", "pet-b": "topic-b" });
     again.dispose();
   });

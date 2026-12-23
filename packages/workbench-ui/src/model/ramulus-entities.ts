@@ -35,6 +35,7 @@ import {
   type Workspace,
   type WorktreeOperation,
 } from "@ramulus/core";
+import { resolveLocalePreference, translateLoaded } from "@ramulus/i18n/runtime";
 import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { agentLogo } from "../assets.ts";
 import { useHistoryUi } from "../destinations/history/store.ts";
@@ -1238,7 +1239,15 @@ export function resolveRamulusUriTarget(
               c.slug === target.companionId),
         );
       }
-      const label = pickLabel(explicitLabel, companion?.name, target.companionId || "Companion");
+      const label = pickLabel(
+        explicitLabel,
+        companion?.name,
+        target.companionId ||
+          translateLoaded(
+            resolveLocalePreference(typeof document !== "undefined" ? document.documentElement.lang : undefined),
+            "rail.companion",
+          ),
+      );
       const rawId = unscopeIdentifier(companion?.companionId ?? target.companionId);
       return {
         kind: "companion",

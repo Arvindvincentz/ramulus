@@ -3694,6 +3694,71 @@ fieldset {
 .dlg.confirm .dlg-f .btn {
   min-width: 76px;
 }
+.dlg.confirm.illustrated {
+  --dlg-max-w: 388px;
+  --dlg-scale: 1;
+  text-align: center;
+}
+.dlg.illustrated .dlg-h {
+  flex-direction: column;
+  padding: 26px var(--dlg-px) 0;
+  gap: 14px;
+}
+.dlg.illustrated .dlg-h .ibtn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+.dlg.illustrated .dlg-illustration {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  height: 92px;
+}
+.dlg.illustrated .dlg-illustration > .i {
+  width: 48px;
+  height: 48px;
+  color: var(--secondary);
+}
+.dlg.confirm.illustrated .dlg-h h3 {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+  text-wrap: balance;
+}
+.dlg.confirm.illustrated .dlg-b {
+  scrollbar-gutter: auto;
+  padding: 10px 26px 12px;
+  white-space: pre-line;
+  text-wrap: balance;
+}
+.dlg.confirm.illustrated .dlg-f {
+  padding: 12px var(--dlg-px) var(--dlg-px);
+  justify-content: center;
+  gap: 10px;
+}
+.dlg.confirm.illustrated .dlg-f .btn {
+  flex: 1;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+:where(.dlg.illustrated) .btn.ghost {
+  background: var(--hover);
+}
+@media (max-height: 440px) {
+  .veil.centered:has(> .dlg.illustrated) {
+    --veil-pt: calc(10px + var(--sat-eff));
+  }
+  .dlg.illustrated .dlg-h {
+    padding-top: 16px;
+    gap: 8px;
+  }
+  .dlg.illustrated .dlg-illustration {
+    height: 60px;
+  }
+  .dlg.illustrated .dlg-illustration > * {
+    scale: 0.65;
+  }
+}
 .pal .dlg {
   --dlg-max-w: 600px;
 }

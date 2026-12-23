@@ -1138,7 +1138,7 @@ function bringToCompanionMenuItems(
       {
         label: `${api.t("companion.ws.mention")} · ${only.name}`,
         icon: "companion",
-        run: () => opts.onPick(only.companionId),
+        run: () => api.requestCompanionPreview(() => opts.onPick(only.companionId)),
       },
     ];
   }
@@ -1148,7 +1148,7 @@ function bringToCompanionMenuItems(
     sorted.map((c) => ({
       label: c.name,
       icon: "companion" as const,
-      run: () => opts.onPick(c.companionId),
+      run: () => api.requestCompanionPreview(() => opts.onPick(c.companionId)),
     })),
   );
 }

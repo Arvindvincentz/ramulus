@@ -267,7 +267,6 @@ function HostPermissions({
   };
 
   const openCompanionSettings = () => {
-    api.ui.getState().set(() => ({ settings: null }));
     openCompanionViewTab(
       api,
       "settings",

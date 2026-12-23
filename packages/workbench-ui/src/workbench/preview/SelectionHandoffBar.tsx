@@ -220,7 +220,10 @@ export function buildSelectionTargetMenuItems(opts: {
         sub: targetSubLabel(target, t),
         mark: renderTargetMark(target),
         checked: target.id === defaultId,
-        run: () => onSelectTarget(target),
+        run: () =>
+          target.kind === "companion"
+            ? api.requestCompanionPreview(() => onSelectTarget(target))
+            : onSelectTarget(target),
       });
     }
   };

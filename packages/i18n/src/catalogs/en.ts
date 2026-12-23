@@ -8961,6 +8961,9 @@ export const en: Record<keyof typeof zhCN, string> = {
   "shell.appMenu": "Application menu",
   "shell.switchMode": "Switch mode",
   "shell.companionMode": "Companion",
+  "companion.preview.title": "Companion is coming soon",
+  "companion.preview.prompt": "Some features may be unstable.\nTry the experimental version in this window?",
+  "companion.preview.try": "Try the preview",
   "shell.showRail": "Show navigation rail",
   "shell.hideRail": "Hide navigation rail",
   "shell.customizeRail": "Customize navigation…",
@@ -9097,6 +9100,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "companion.create.slug": "Slug",
   "companion.create.name": "Display name",
   "companion.create.host": "Host",
+  "companion.create.hostCount": "{n, plural, one {# companion} other {# companions}}",
   "companion.create.finish": "Create Companion",
   "companion.create.created": "Created “{name}”",
 
