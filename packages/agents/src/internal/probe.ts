@@ -41,6 +41,8 @@ export interface ProbeSpec extends AdapterOptions {
   login?: (binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) => Promise<LoginState | ProbeLoginReport>;
   /** Explicit version override (skips `<binary> --version`, e.g. for `npx`/`uvx` wrappers). */
   staticVersion?: string | null;
+  /** Inventory may use installed metadata but must not start the CLI just for its version. */
+  skipVersionCommand?: boolean;
   /** Defer an expensive second cold start if the protocol reports the installed CLI version. */
   preferHandshakeVersion?: boolean;
   versionTimeoutMs?: number;
@@ -166,7 +168,7 @@ export async function probeCli(spec: ProbeSpec): Promise<Readiness> {
     spec.staticVersion !== undefined
       ? spec.staticVersion
       : (metadataVersion ?? (launch.source === "managed" && launch.version ? launch.version : null));
-  const needsVersionExec = spec.staticVersion === undefined && !knownVersion;
+  const needsVersionExec = !spec.skipVersionCommand && spec.staticVersion === undefined && !knownVersion;
 
   const versionTimeoutMs = spec.versionTimeoutMs ?? 15_000;
   const loginTimeoutMs = spec.loginTimeoutMs ?? 12_000;

@@ -70,6 +70,8 @@ The optional `Agent.nativeTasks` snapshot and `tasks.updated` adapter event iden
 
 `Readiness.catalogExpiresAt` records when the Host should revalidate a populated catalog on use. `executorCatalogNeedsRefresh` distinguishes native discovery from client hydration of `modelsOmitted` entries and skips sign-in, installation and unsupported states.
 
+Adapters can implement `probeBackground` for unattended inventory. A selection can supersede this check with `probe`. The optional `background` flag on `auth.readRateLimits` lets an adapter decline passive quota reads that might prompt for credentials.
+
 `Readiness.probeFailure` distinguishes a failed native check from a successfully read empty catalog. `modelRevision` identifies the full catalog even on compact projections. `ExecutorModelsCatalog.revisions` lets a client match each hydrated list to its projection.
 
 `Readiness.catalogFallback` carries a reason and the last verified timestamp when the Host rechecks a list, encounters a failure or empty result, or awaits confirmation of a shorter list. It conveys no authorization or runtime readiness. The optional `configRevision` on a credential or profile changes with its launch configuration and survives routine verification.

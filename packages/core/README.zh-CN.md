@@ -70,6 +70,8 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 
 `Readiness.catalogExpiresAt` 记录已有目录何时需要在使用时重新验证。`executorCatalogNeedsRefresh` 区分原生探测与 `modelsOmitted` 精简数据的按需补全，并跳过等待登录、待安装和不支持目录的状态。
 
+适配器可以实现 `probeBackground` 供后台检查使用。用户选中执行器时，Host 可用完整的 `probe` 替代尚未结束的后台检查。`auth.readRateLimits` 的可选参数 `background` 允许适配器跳过可能触发凭据提示的自动额度查询。
+
 `Readiness.probeFailure` 区分原生探测失败和成功返回空目录的情况。精简投影中的 `modelRevision` 标识完整目录。客户端使用 `ExecutorModelsCatalog.revisions` 将补全的列表与各自的投影匹配。
 
 Host 正在复核、探测失败、返回空列表或等待确认缩减时，`Readiness.catalogFallback` 携带原因和上次确认时间，不代表已授权或可以运行。凭据或隔离配置的可选字段 `configRevision` 随启动配置变化，常规验证不改变它。

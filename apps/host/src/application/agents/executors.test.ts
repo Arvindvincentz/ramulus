@@ -75,6 +75,80 @@ function ready(binary: string | null = null, version = "1.0.0"): Readiness {
 }
 
 describe("Executors discovery and warm cache", () => {
+  it("uses local checks on startup and installation changes, and loads the catalog on selection", async () => {
+    const probe = vi.fn(async () => ready("second"));
+    let binary = "first";
+    const probeBackground = vi.fn(
+      async (): Promise<Readiness> => ({
+        ...ready(binary),
+        status: "partial",
+        models: [],
+      }),
+    );
+    const host = new Executors([{ ...makeAdapter("agy", probe), probeBackground }], makeStore().repo, {
+      locateBinary: async () => binary,
+    });
+    try {
+      await host.refresh({ startup: true });
+      expect(host.info("agy")?.readiness).toMatchObject({ status: "partial", binary: "first" });
+      binary = "second";
+      await host.checkChanges();
+      expect(probeBackground).toHaveBeenCalledTimes(2);
+      expect(probe).not.toHaveBeenCalled();
+      await Promise.all([host.refreshForUse("agy"), host.refreshForUse("agy")]);
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(host.info("agy")?.readiness.models).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it("keeps a full refresh that joins startup and avoids unattended retries after a failure", async () => {
+    vi.useFakeTimers();
+    const probeBackground = async (): Promise<Readiness> => ({ ...ready(), status: "partial", models: [] });
+    const probe = vi.fn(
+      async (): Promise<Readiness> => ({
+        ...ready(),
+        status: "error",
+        models: [],
+        probeFailure: "handshake",
+      }),
+    );
+    const host = new Executors([{ ...makeAdapter("agy", probe), probeBackground }], makeStore().repo);
+    try {
+      await Promise.all([host.refresh({ startup: true }), host.refresh()]);
+      expect(probe).toHaveBeenCalledOnce();
+      await host.refreshForUse("agy");
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      expect(probe).toHaveBeenCalledTimes(2);
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("promotes a pending background check without letting its late result replace the user request", async () => {
+    let finish!: (result: Readiness) => void;
+    const pending = new Promise<Readiness>((resolve) => {
+      finish = resolve;
+    });
+    const probeBackground = vi.fn((_signal?: AbortSignal) => pending);
+    const probe = vi.fn(async () => ready());
+    const host = new Executors([{ ...makeAdapter("agy", probe), probeBackground }], makeStore().repo);
+    try {
+      const startup = host.refresh({ startup: true });
+      expect(probeBackground).toHaveBeenCalledOnce();
+      await host.refreshForUse("agy");
+      expect(probeBackground.mock.calls[0]?.[0]?.aborted).toBe(true);
+      finish({ ...ready(), status: "partial", models: [] });
+      await startup;
+      expect(probe).toHaveBeenCalledOnce();
+      expect(host.info("agy")?.readiness.models).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
   it.each(["needs-login", "ready", "error"] as const)(
     "rechecks %s with no models once in a new login",
     async (status) => {

@@ -389,6 +389,8 @@ Opening a draft, returning to the app or opening Agent selection can request `PO
 
 A visible selection can request `POST /api/executors/:id/refresh?auto=1`. The Host checks current readiness and prioritizes a missing, failed, provisional or expired catalog. The first selection can bypass a negative startup or registration result. Repeated automatic attempts share a one-minute cooldown. Registration, software changes, default account changes and selection allow one additional check after five seconds if the catalog is still empty or failed and the Host is idle. A manual refresh bypasses the cooldown.
 
+For the default Antigravity account on macOS, startup and installation checks defer native model discovery until selection or manual refresh. The Host skips automatic retries and effort prewarming for this account. Passive usage reads reuse existing quota data. An explicit usage refresh can request fresh limits.
+
 The catalog endpoint accepts `?executor=<id>` and shares the snapshot cache budget. A digest of the complete options invalidates compact snapshots and catalog responses even when the count is unchanged. A targeted refresh returns the Host event sequence with its result.
 
 The Host keeps the last confirmed nonempty catalog for each executor in a private, atomically replaced snapshot. Completed checks are checkpointed in batches during discovery and flushed on targeted refresh and shutdown. The following rules apply within the same Host, installation and account scope.

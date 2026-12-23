@@ -883,7 +883,12 @@ export interface AgentAuthHooks {
     env: EnvRecord;
     extraArgs?: string[];
   }): Promise<void>;
-  readRateLimits?(env: EnvRecord, extraArgs?: string[], signal?: AbortSignal): Promise<RateLimitSummary | null>;
+  readRateLimits?(
+    env: EnvRecord,
+    extraArgs?: string[],
+    signal?: AbortSignal,
+    options?: { background?: boolean },
+  ): Promise<RateLimitSummary | null>;
   probeProfile?(
     env: EnvRecord,
     extraArgs?: string[],
@@ -906,6 +911,8 @@ export interface AgentAdapter {
     envOverride?: EnvRecord,
     probeOptions?: { extraArgs?: string[]; binaryOverride?: string | null },
   ): Promise<Readiness>;
+  /** Optional lighter check for inventory scans when a native probe may require user interaction. */
+  probeBackground?: AgentAdapter["probe"];
   modelEffortOptions?(
     cwd: string,
     model: string,

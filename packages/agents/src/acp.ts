@@ -66,7 +66,8 @@ import {
   thoughtOptionHasFastVariants,
 } from "./internal/acp-catalog.ts";
 import {
-  AGY_API_KEY_MODE_ENV,
+  agyUsesApiKey,
+  agyUsesFileStore,
   discoverAgyDiskSessions,
   type IsolateAcpDiscovery,
   parseAgyDirArgs,
@@ -5843,10 +5844,7 @@ export function createAcpAdapter(config: AcpAgentConfig, base: AdapterOptions): 
       }
     }
     const agyNeedsApiKeyHome =
-      config.id === "agy" &&
-      env[AGY_API_KEY_MODE_ENV] === "1" &&
-      Boolean(env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) &&
-      !parseAgyDirArgs(env, extraArgs, opts.cwd).hasExplicitArgs;
+      config.id === "agy" && agyUsesApiKey(env) && !parseAgyDirArgs(env, extraArgs, opts.cwd).hasExplicitArgs;
     if (agyNeedsApiKeyHome) {
       const origParsed = parseAgyDirArgs(env, extraArgs, opts.cwd);
       let rootDir: string;
@@ -5970,11 +5968,41 @@ export function createAcpAdapter(config: AcpAgentConfig, base: AdapterOptions): 
     }
   };
 
+  // Both ACP initialization and `agy usage` can refresh an expired native token and
+  // ask macOS to store it. Keep unattended inventory local until the Agent is selected.
+  const nativeAgyOnMac = !config.custom && config.id === "agy" && process.platform === "darwin";
+  const deferNativeAgy = (env: NodeJS.ProcessEnv, extraArgs?: string[]) =>
+    nativeAgyOnMac && !agyUsesApiKey(env) && !agyUsesFileStore(env, parseAgyDirArgs(env, extraArgs));
+  const probeBackground: AgentAdapter["probe"] = async (signal, envOverride, probeOptions) => {
+    const env = { ...options.env, ...envOverride };
+    if (!deferNativeAgy(env, probeOptions?.extraArgs)) return adapter.probe(signal, envOverride, probeOptions);
+    const inventory = await probeCli({
+      ...options,
+      env,
+      executor: config.id,
+      name: config.name,
+      command: config.command,
+      loginCommand: config.loginCommand,
+      skipVersionCommand: true,
+      ...(probeOptions?.binaryOverride !== undefined ? { explicitBinary: probeOptions.binaryOverride } : {}),
+      ...(signal ? { signal } : {}),
+      login: async (binary, localEnv, sig) =>
+        config.probeLogin?.(binary, localEnv, sig, probeOptions?.extraArgs) ?? "unknown",
+    });
+    // Credential presence alone cannot confirm a working login or runtime.
+    if (inventory.status === "ready") {
+      inventory.status = "partial";
+      if (inventory.auth) inventory.auth.state = "unknown";
+    }
+    return inventory;
+  };
+
   const adapter: AgentAdapter = {
     id: config.id,
     name: config.name,
     protocol: "ACP",
     probeTimeoutMs: loginBudgetMs + 2_000,
+    ...(nativeAgyOnMac ? { probeBackground } : {}),
     capabilities: () => baseCapabilities,
     ...(config.modelEffortOptions || config.dynamicModelEffortOptions
       ? {
@@ -6025,6 +6053,7 @@ export function createAcpAdapter(config: AcpAgentConfig, base: AdapterOptions): 
           }) => {
             if (prewarmOpts.models.length === 0 || prewarmOpts.signal?.aborted) return { complete: true };
             const mergedEnv = prewarmOpts.env ? { ...options.env, ...prewarmOpts.env } : options.env;
+            if (deferNativeAgy(mergedEnv, prewarmOpts.extraArgs)) return { complete: false };
             const launch = await resolveAgentLaunch(
               config.id,
               config.command,
@@ -6554,9 +6583,10 @@ export function createAcpAdapter(config: AcpAgentConfig, base: AdapterOptions): 
       },
       ...(readRateLimitsFn
         ? {
-            async readRateLimits(env, extraArgs, signal) {
+            async readRateLimits(env, extraArgs, signal, request) {
               if (signal?.aborted) return null;
               const mergedInput = { ...options.env, ...env };
+              if (request?.background && deferNativeAgy(mergedInput, extraArgs)) return null;
               const launch = await resolveAgentLaunch(config.id, config.command, { ...options, env: mergedInput });
               if (!launch) return null;
               return readRateLimitsFn(launch.binary, { ...launch.env, ...mergedInput }, signal, extraArgs).catch(

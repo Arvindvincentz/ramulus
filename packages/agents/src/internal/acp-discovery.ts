@@ -158,6 +158,18 @@ export function parseAgyDirArgs(
   };
 }
 
+export function agyUsesApiKey(env: NodeJS.ProcessEnv): boolean {
+  return env[AGY_API_KEY_MODE_ENV] === "1" && Boolean(env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim());
+}
+
+export function agyUsesFileStore(env: NodeJS.ProcessEnv, parsed: ParsedAgyDirArgs): boolean {
+  return (
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "true" ||
+    parsed.hasExplicitArgs ||
+    parsed.appDataPath !== resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli")
+  );
+}
+
 /** Ensures `AGY_CLI_DISABLE_AUTO_UPDATE=true` and strips internal Ramulus marker vars before spawning `agy`. */
 export function sanitizeAgyChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env };
@@ -241,8 +253,7 @@ export async function stageAgyApiKeyHome(
 
 export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
   const parsed = parseAgyDirArgs(env, extraArgs, cwd);
-  const useApiKey =
-    env[AGY_API_KEY_MODE_ENV] === "1" && Boolean(env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim());
+  const useApiKey = agyUsesApiKey(env);
   const appDataName = "antigravity-cli";
   const source = parsed.appDataPath;
   const gemini = join(directory, ".gemini");
@@ -283,16 +294,15 @@ export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
   } else if (purpose === "history") {
     await linkDirIfPresent(join(source, "brain"), join(target, "brain"));
   }
+  // macOS resolves the login Keychain through HOME. Keep it for native OAuth while
+  // isolating ACP state via the directory flags. A disposable home must never use Keychain.
+  const fileStore = agyUsesFileStore(env, parsed) || (process.platform === "darwin" && useApiKey);
   return {
     env: {
       ...sanitizeAgyChildEnv(env),
-      HOME: directory,
-      USERPROFILE: directory,
+      ...(process.platform === "darwin" && !fileStore ? {} : { HOME: directory, USERPROFILE: directory }),
       ANTIGRAVITY_APP_DATA_DIR: target,
-      ...(parsed.hasExplicitArgs ||
-      parsed.appDataPath !== resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli")
-        ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" }
-        : {}),
+      ...(fileStore ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" } : {}),
     },
     // agy joins the application directory to --gemini-dir and rejects absolute application paths.
     extraArgs: [...parsed.retained, "--gemini-dir", gemini, "--app-data-dir", appDataName, ...parsed.trailing],

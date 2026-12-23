@@ -718,7 +718,9 @@ export class UsageAnalyticsService {
           (async () => {
             const timeoutSig = AbortSignal.timeout(LIVE_QUOTA_PROBE_TIMEOUT_MS);
             try {
-              const rl = await reader(accountCommandEnv(this.#repo, ex.id, runtimeEnv), undefined, timeoutSig);
+              const rl = await reader(accountCommandEnv(this.#repo, ex.id, runtimeEnv), undefined, timeoutSig, {
+                background: !refresh,
+              });
               if (rl) byExecutor.set(ex.id, rl);
             } catch {
               // keep cached / fallback info cleanly

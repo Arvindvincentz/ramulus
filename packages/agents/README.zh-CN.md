@@ -246,6 +246,8 @@ Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录�
 
 对于 Antigravity 隔离账号，Host 通过 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` 请求使用文件存储。登录、探测、额度查询与对话共用该档案的 Gemini 目录。此时适配器不会仅凭 `user_settings.pb` 判定登录成功。请将挂载的档案目录视为私密账号数据。
 
+在 macOS 上，Antigravity 默认账号的后台检查只查看安装信息和登录元数据，不启动 `agy`。本地凭据只能作为登录线索，认证状态仍待确认。选中执行器或手动刷新时，ACP 保留登录用户的主目录以访问钥匙串，会话数据通过 `--gemini-dir` 写入临时目录。隔离账号和显式 API 密钥探测使用各自的私有主目录和文件存储。
+
 ACP 可以在初始化时直接返回模型。如果列举模型必须新建会话，而适配器既不能隔离也不能删除该会话，就会将模型选择和推理档位探测标为不可用。Agent 仍可使用原生默认配置。
 
 ACP 模型发现使用空工作目录且不发送任何提示词。命令发现使用所请求的 Workspace，以便 Agent 扫描项目级命令。OpenCode 会在发现后删除临时会话。Gemini、Copilot、Cline、Grok Build、Qoder、Goose、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy 与 Hermes Agent 使用临时 Agent 数据目录（Qoder 会生成一份剥离 `mcpServers`/`hooks` 且脱敏 Provider API Key 的私有 `settings.json` 副本，确保持久化模型切换绝不触碰 `~/.qoder/settings.json`）。Oh My Pi 保留所选 Profile，并通过 `--session-dir` 重定向会话文件。ACP 推理深度选项对应当前选中的原生模型。

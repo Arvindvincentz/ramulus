@@ -17,6 +17,7 @@ import { type AcpAgentConfig, buildDefaultAcpAuthMethods } from "./acp.ts";
 import { normalizeEffortOptions } from "./internal/acp-catalog.ts";
 import {
   AGY_API_KEY_MODE_ENV,
+  agyUsesFileStore,
   isolateAgyDiscovery,
   isolateClineDiscovery,
   isolateCodebuddyDiscovery,
@@ -2445,12 +2446,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       // `agy usage` accepts only `--json` / `--output-format` (rejects `--gemini-dir` / `--app-data-dir`
       // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). For isolated profiles
       // with stored OAuth files, use the same private view as discovery.
-      const effectiveHomeAppData = resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli");
-      const isIsolatedDir =
-        parsedDirs.hasExplicitArgs ||
-        env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "true" ||
-        resolve(parsedDirs.appDataPath) !== effectiveHomeAppData;
-      if (isIsolatedDir) {
+      if (agyUsesFileStore(env, parsedDirs)) {
         const hasIsolatedFiles =
           (await nonEmptyFileExists(join(parsedDirs.appDataPath, "antigravity-oauth-token"))) ||
           (await nonEmptyFileExists(join(parsedDirs.geminiHome, "jetski-standalone-oauth-token"))) ||

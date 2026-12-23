@@ -587,6 +587,7 @@ describe("Magpie quota parser and unified UsageAnalyticsService quotas", () => {
 
     // 1. Antigravity live readRateLimits was ACTUALLY invoked (both native + isolated profile!)
     expect(agyReadLimits).toHaveBeenCalledTimes(2);
+    expect(agyReadLimits).toHaveBeenCalledWith(expect.anything(), undefined, expect.anything(), { background: true });
     const agyNative = report.quotas.find((q) => q.id === "native:agy:agy-account");
     expect(agyNative).toMatchObject({ plan: "Google AI Ultra", source: "live_probe", status: "active" });
     expect(report.quotas.find((q) => q.id === "native:agy:agy-standby")).toMatchObject({
@@ -638,6 +639,7 @@ describe("Magpie quota parser and unified UsageAnalyticsService quotas", () => {
     expect(agyReadLimits).toHaveBeenCalledTimes(2);
     await usage.getSummary("30d", { refresh: true });
     expect(agyReadLimits).toHaveBeenCalledTimes(4);
+    expect(agyReadLimits).toHaveBeenCalledWith(expect.anything(), undefined, expect.anything(), { background: false });
     expect(mockFetch.mock.calls.some((c) => String(c[0]).includes("refresh=1"))).toBe(true);
 
     // 10. Aborting one caller mid-flight MUST NOT poison the shared live quota cache for concurrent/next callers!
