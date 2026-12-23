@@ -182,6 +182,107 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     }
   });
 
+  it("allows multiple offline STT model downloads to run at the same time", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    if (!fixture.downloadVoiceModel) throw new Error("Expected voice download method on fixture client");
+
+    let releaseDownloads!: () => void;
+    const downloadsReleased = new Promise<void>((resolve) => {
+      releaseDownloads = resolve;
+    });
+    const downloadSpy = vi.fn(async (...args: Parameters<NonNullable<HostClient["downloadVoiceModel"]>>) => {
+      await downloadsReleased;
+      return fixture.downloadVoiceModel!(...args);
+    });
+    const client: HostClient = { ...fixture, downloadVoiceModel: downloadSpy };
+    const app = mountWithClient(client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByText(/离线语音引擎就绪/);
+
+      const tinyCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-tiny"]');
+      const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
+      if (!tinyCard || !baseCard) throw new Error("Expected Whisper model cards");
+
+      fireEvent.click(within(tinyCard).getByRole("button", { name: "下载" }));
+      await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(1));
+
+      const baseDownload = within(baseCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
+      expect(baseDownload.disabled).toBe(false);
+      fireEvent.click(baseDownload);
+      await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(2));
+
+      const tinyDownloading = within(tinyCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      const baseDownloading = within(baseCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      expect(tinyDownloading.disabled).toBe(true);
+      expect(baseDownloading.disabled).toBe(true);
+      fireEvent.click(tinyDownloading);
+      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["whisper-tiny", "whisper-base"]);
+      releaseDownloads();
+      await within(tinyCard).findByRole("button", { name: "设为默认" });
+      await within(baseCard).findByRole("button", { name: "设为默认" });
+    } finally {
+      releaseDownloads();
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps a Kokoro download running across a failed request and retry for the other language", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const { getVoiceStatus, downloadTtsModel } = fixture;
+    if (!getVoiceStatus || !downloadTtsModel) throw new Error("Expected fixture TTS support");
+    let englishRunning = false;
+    const status = async () => {
+      const next = await getVoiceStatus();
+      const english = next.ttsModels.find((model) => model.id === KOKORO_EN_TTS_MODEL_ID);
+      if (english && englishRunning) {
+        english.downloading = true;
+        english.progressPercent = 42;
+      }
+      return next;
+    };
+    const download = vi
+      .fn<NonNullable<HostClient["downloadTtsModel"]>>(downloadTtsModel)
+      .mockImplementationOnce(async () => {
+        englishRunning = true;
+        const english = (await status()).ttsModels.find((model) => model.id === KOKORO_EN_TTS_MODEL_ID);
+        if (!english) throw new Error("Expected English Kokoro");
+        return english;
+      })
+      .mockRejectedValueOnce(new Error("Chinese pack unavailable"));
+    const app = mountWithClient({ ...fixture, getVoiceStatus: status, downloadTtsModel: download });
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByText(/离线语音引擎就绪/);
+      const chinese = dlg.querySelector<HTMLElement>(`[data-voice-tts-model="${KOKORO_TTS_MODEL_ID}"]`);
+      const english = dlg.querySelector<HTMLElement>(`[data-voice-tts-model="${KOKORO_EN_TTS_MODEL_ID}"]`);
+      if (!chinese || !english) throw new Error("Expected both Kokoro packs");
+      fireEvent.click(within(english).getByRole("button", { name: "下载" }));
+      await waitFor(() => expect(within(english).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42"));
+      fireEvent.click(within(dlg).getByRole("button", { name: "下载推荐模型" }));
+      await within(chinese).findByText("Chinese pack unavailable");
+      expect(english.querySelector(".voice-model-err")).toBeNull();
+      expect(within(english).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
+      fireEvent.click(within(chinese).getByRole("button", { name: "下载" }));
+      await within(chinese).findByRole("button", { name: "删除" });
+      expect(chinese.querySelector(".voice-model-err")).toBeNull();
+      expect(within(english).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
+      expect(download.mock.calls.map(([id]) => id)).toEqual([
+        KOKORO_EN_TTS_MODEL_ID,
+        KOKORO_TTS_MODEL_ID,
+        KOKORO_TTS_MODEL_ID,
+      ]);
+      await downloadTtsModel(KOKORO_EN_TTS_MODEL_ID);
+      englishRunning = false;
+      await within(english).findByRole("button", { name: "删除" }, { timeout: 3000 });
+      expect(within(dlg).getAllByText(/Kokoro · 按语言自动选择/).length).toBeGreaterThan(0);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
   it("shows a calm read-only notice on HTTP 403 in VoiceSettingsPage", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const client: HostClient = {

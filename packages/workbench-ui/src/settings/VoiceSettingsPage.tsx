@@ -103,6 +103,14 @@ function readSpeechVoices(currentSelected?: string | null): SystemVoiceOption[] 
   }
 }
 
+type VoiceModel = LocalSttModelStatus | LocalTtsModelStatus;
+
+function withUpdatedModel<M extends VoiceModel>(models: M[], updated: M): M[] {
+  return models.some((m) => m.id === updated.id)
+    ? models.map((m) => (m.id === updated.id ? updated : m))
+    : [...models, updated];
+}
+
 interface SttTestResult {
   text: string;
   language: string | null;
@@ -156,9 +164,15 @@ export function VoiceSettingsPage({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [installingRuntime, setInstallingRuntime] = useState(false);
-  const [downloadingId, setDownloadingId] = useState<LocalSttModelId | null>(null);
+  // Pending requests and transport errors are local. Once accepted, the Host owns progress and completion.
+  const [requests, setRequests] = useState<Map<VoiceModel["id"], "pending" | { error: string }>>(() => new Map());
+  const isDownloading = (model: VoiceModel) => model.downloading || requests.get(model.id) === "pending";
+  const downloadError = (model: VoiceModel) => {
+    const request = requests.get(model.id);
+    if (model.installed || model.downloading || request === "pending") return null;
+    return request?.error ?? model.error;
+  };
   const [deletingId, setDeletingId] = useState<LocalSttModelId | null>(null);
-  const [downloadingTtsId, setDownloadingTtsId] = useState<LocalTtsModelId | null>(null);
   const [deletingTtsId, setDeletingTtsId] = useState<LocalTtsModelId | null>(null);
   const [voices, setVoices] = useState<SystemVoiceOption[]>(() => readSpeechVoices());
   const [qwenStyleDraft, setQwenStyleDraft] = useState<string>(() => status?.config.ttsQwenStyle ?? "");
@@ -174,7 +188,8 @@ export function VoiceSettingsPage({
     if (qwenStyleHostRef.current !== effectiveKey) {
       qwenStyleHostRef.current = effectiveKey;
       qwenStyleFocusedRef.current = false;
-      trackedTasksRef.current.clear();
+      trackedTasksRef.current = new Map();
+      setRequests(new Map());
       setSttTestResult(null);
     }
     if (!qwenStyleFocusedRef.current) setQwenStyleDraft(serverQwenStyle);
@@ -262,7 +277,6 @@ export function VoiceSettingsPage({
           const model = next.models.find((m) => m.id === modelId);
           if (model && !model.downloading) {
             tracked.delete(key);
-            setDownloadingId((cur) => (cur === modelId ? null : cur));
             if (model.installed) {
               api.overlays.toast(t("voice.downloadDone", { name: task.label }), { kind: "ok" });
             } else if (model.error) {
@@ -279,7 +293,6 @@ export function VoiceSettingsPage({
           const model = next.ttsModels.find((m) => m.id === modelId);
           if (model && !model.downloading) {
             tracked.delete(key);
-            setDownloadingTtsId((cur) => (cur === modelId ? null : cur));
             if (model.installed) {
               api.overlays.toast(t("voice.downloadDone", { name: task.label }), { kind: "ok" });
             } else if (model.error) {
@@ -346,8 +359,7 @@ export function VoiceSettingsPage({
 
   const anyBusy = Boolean(
     installingRuntime ||
-      downloadingId ||
-      downloadingTtsId ||
+      [...requests.values()].includes("pending") ||
       status?.sherpaRuntime.installing ||
       status?.models.some((m) => m.downloading) ||
       status?.ttsModels.some((m) => m.downloading),
@@ -448,47 +460,51 @@ export function VoiceSettingsPage({
     }
   };
 
-  const handleDownload = async (model: LocalSttModelStatus) => {
-    if (!targetClient.downloadVoiceModel || downloadingId || !canEdit) return;
-    const label = t(`voice.model.${model.id}.name`);
-    setDownloadingId(model.id);
-    setStatus((prev) =>
-      prev
-        ? {
-            ...prev,
-            models: prev.models.map((m) => (m.id === model.id ? { ...m, downloading: true, error: null } : m)),
-          }
-        : prev,
-    );
+  const handleDownload = async (model: VoiceModel) => {
+    if (!canEdit || isDownloading(model) || model.installed) return;
+    const stt = "engine" in model;
+    const kind = stt ? "stt" : "tts";
+    const label = stt ? t(`voice.model.${model.id}.name`) : t(`voice.ttsModel.${model.id}.name`);
+    const tracked = trackedTasksRef.current;
+    const isCurrent = () =>
+      mountedRef.current && targetClient === activeClient.current && tracked === trackedTasksRef.current;
     try {
-      const updated = await targetClient.downloadVoiceModel(model.id, config.mirror, undefined, { background: true });
-      if (!mountedRef.current) return;
+      const request = stt
+        ? targetClient.downloadVoiceModel?.(model.id, config.mirror, undefined, { background: true })
+        : targetClient.downloadTtsModel?.(model.id, config.mirror, undefined, { background: true });
+      if (!request) return;
+      setRequests((prev) => new Map(prev).set(model.id, "pending"));
+      const updated = await request;
+      if (!isCurrent()) return;
       setStatus((prev) => {
         if (!prev) return prev;
-        const exists = prev.models.some((m) => m.id === updated.id);
-        const nextModels = exists
-          ? prev.models.map((m) => (m.id === updated.id ? updated : m))
-          : [...prev.models, updated];
-        const next = { ...prev, models: nextModels };
+        const next =
+          "engine" in updated
+            ? { ...prev, models: withUpdatedModel(prev.models, updated) }
+            : { ...prev, ttsModels: withUpdatedModel(prev.ttsModels, updated) };
         notifyVoiceStatusUpdated(targetClient, next);
         return next;
       });
+      setRequests((prev) => {
+        const next = new Map(prev);
+        next.delete(model.id);
+        return next;
+      });
       if (updated.downloading && !updated.installed) {
-        trackedTasksRef.current.set(`stt:${model.id}`, { kind: "stt", label });
+        tracked.set(`${kind}:${model.id}`, { kind, label });
         api.overlays.toast(t("voice.downloadStarted", { name: label }), { kind: "info" });
-        void loadStatus(true);
-        return;
+      } else if (updated.installed) {
+        api.overlays.toast(t("voice.downloadDone", { name: label }), { kind: "ok" });
+      } else if (updated.error) {
+        api.overlays.toast(t("voice.downloadFailed", { name: label, message: updated.error }), { kind: "err" });
       }
-      api.overlays.toast(t("voice.downloadDone", { name: label }), { kind: "ok" });
-      setDownloadingId(null);
-      void loadStatus(true);
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!isCurrent()) return;
       const reason = formatUserError(err, t);
+      setRequests((prev) => new Map(prev).set(model.id, { error: reason }));
       api.overlays.toast(t("voice.downloadFailed", { name: label, message: reason }), { kind: "err" });
-      setDownloadingId(null);
-      void loadStatus(true);
     }
+    void loadStatus(true);
   };
 
   const handleSetActive = async (model: LocalSttModelStatus) => {
@@ -517,50 +533,6 @@ export function VoiceSettingsPage({
       api.overlays.toast(formatUserError(err, t), { kind: "err" });
     } finally {
       if (mountedRef.current) setDeletingId(null);
-    }
-  };
-
-  const handleDownloadTts = async (model: LocalTtsModelStatus) => {
-    if (!targetClient.downloadTtsModel || downloadingTtsId || !canEdit) return;
-    const label = t(`voice.ttsModel.${model.id}.name`);
-    setDownloadingTtsId(model.id);
-    setStatus((prev) =>
-      prev
-        ? {
-            ...prev,
-            ttsModels: prev.ttsModels.map((m) =>
-              m.id === model.id ? { ...m, downloading: true, progressPercent: m.progressPercent, error: null } : m,
-            ),
-          }
-        : prev,
-    );
-    try {
-      const updated = await targetClient.downloadTtsModel(model.id, config.mirror, undefined, { background: true });
-      if (!mountedRef.current) return;
-      setStatus((prev) => {
-        if (!prev) return prev;
-        const exists = prev.ttsModels.some((m) => m.id === updated.id);
-        const nextModels = exists
-          ? prev.ttsModels.map((m) => (m.id === updated.id ? updated : m))
-          : [...prev.ttsModels, updated];
-        const next = { ...prev, ttsModels: nextModels };
-        notifyVoiceStatusUpdated(targetClient, next);
-        return next;
-      });
-      if (updated.downloading && !updated.installed) {
-        trackedTasksRef.current.set(`tts:${model.id}`, { kind: "tts", label });
-        api.overlays.toast(t("voice.downloadStarted", { name: label }), { kind: "info" });
-        void loadStatus(true);
-        return;
-      }
-      api.overlays.toast(t("voice.downloadDone", { name: label }), { kind: "ok" });
-      setDownloadingTtsId(null);
-      void loadStatus(true);
-    } catch (err) {
-      if (!mountedRef.current) return;
-      api.overlays.toast(t("voice.downloadFailed", { name: label, message: formatUserError(err, t) }), { kind: "err" });
-      setDownloadingTtsId(null);
-      void loadStatus(true);
     }
   };
 
@@ -674,7 +646,8 @@ export function VoiceSettingsPage({
           ? "hotwords"
           : "normalize";
   const recommendedSttModel = models.find((m) => m.recommended) ?? models[0] ?? null;
-  const anySttDownloading = Boolean(downloadingId) || models.some((m) => m.downloading);
+  const anySttDownloading = models.some(isDownloading);
+  const recommendedSttDownloading = recommendedSttModel ? isDownloading(recommendedSttModel) : false;
 
   const installedTtsModels = ttsModels.filter((m) => m.installed);
   const installedTtsCount = installedTtsModels.length;
@@ -689,7 +662,8 @@ export function VoiceSettingsPage({
     ttsModels.find((m) => m.recommended) ??
     ttsModels[0] ??
     null;
-  const anyTtsDownloading = Boolean(downloadingTtsId) || ttsModels.some((m) => m.downloading);
+  const anyTtsDownloading = ttsModels.some(isDownloading);
+  const recommendedTtsDownloading = recommendedTtsModel ? isDownloading(recommendedTtsModel) : false;
 
   const effectiveLocalTtsModelId = activeTtsModel?.id ?? config.ttsLocalModelId;
   const hasLocalSpeakers =
@@ -1007,11 +981,11 @@ export function VoiceSettingsPage({
                     <button
                       type="button"
                       className="btn sm primary"
-                      disabled={anySttDownloading || runtimeInstalling}
+                      disabled={recommendedSttDownloading || runtimeInstalling}
                       onClick={() => void handleDownload(recommendedSttModel)}
                     >
-                      {anySttDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
-                      <span>{anySttDownloading ? t("voice.downloadingBtn") : t("voice.sttQuickDownload")}</span>
+                      {recommendedSttDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
+                      <span>{recommendedSttDownloading ? t("voice.downloadingBtn") : t("voice.sttQuickDownload")}</span>
                     </button>
                   ) : !runtimeReady && canEdit && targetClient.installVoiceRuntime ? (
                     <button
@@ -1154,7 +1128,8 @@ export function VoiceSettingsPage({
               >
                 <div className="voice-models-list">
                   {models.map((model) => {
-                    const isBusyDownloading = downloadingId === model.id || model.downloading;
+                    const isBusyDownloading = isDownloading(model);
+                    const modelError = downloadError(model);
                     const isDeleting = deletingId === model.id;
                     const pct = Math.max(0, Math.min(100, Math.round(model.progressPercent)));
                     return (
@@ -1213,7 +1188,7 @@ export function VoiceSettingsPage({
                               <span className="voice-progress-fill" style={{ width: `${pct}%` }} />
                             </div>
                           ) : null}
-                          {model.error ? <div className="set-note err voice-model-err">{model.error}</div> : null}
+                          {modelError ? <div className="set-note err voice-model-err">{modelError}</div> : null}
                         </div>
 
                         <div className="voice-model-acts">
@@ -1221,7 +1196,7 @@ export function VoiceSettingsPage({
                             <button
                               type="button"
                               className="btn sm"
-                              disabled={!canEdit || Boolean(downloadingId) || isBusyDownloading}
+                              disabled={!canEdit || isBusyDownloading}
                               onClick={() => void handleDownload(model)}
                             >
                               {isBusyDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
@@ -1243,7 +1218,7 @@ export function VoiceSettingsPage({
                               <button
                                 type="button"
                                 className="btn sm danger ghost"
-                                disabled={!canEdit || isDeleting || Boolean(downloadingId)}
+                                disabled={!canEdit || isDeleting || anySttDownloading}
                                 onClick={() => void handleDelete(model)}
                               >
                                 <Icon name="trash" cls="xs" />
@@ -1328,11 +1303,13 @@ export function VoiceSettingsPage({
                       <button
                         type="button"
                         className="btn sm primary"
-                        disabled={anyTtsDownloading}
-                        onClick={() => void handleDownloadTts(recommendedTtsModel)}
+                        disabled={recommendedTtsDownloading}
+                        onClick={() => void handleDownload(recommendedTtsModel)}
                       >
-                        {anyTtsDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
-                        <span>{anyTtsDownloading ? t("voice.downloadingBtn") : t("voice.ttsQuickDownload")}</span>
+                        {recommendedTtsDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
+                        <span>
+                          {recommendedTtsDownloading ? t("voice.downloadingBtn") : t("voice.ttsQuickDownload")}
+                        </span>
                       </button>
                     ) : null}
                   </div>
@@ -1593,7 +1570,8 @@ export function VoiceSettingsPage({
                   >
                     <div className="voice-models-list">
                       {ttsModels.map((model) => {
-                        const isBusyDownloading = downloadingTtsId === model.id || model.downloading;
+                        const isBusyDownloading = isDownloading(model);
+                        const modelError = downloadError(model);
                         const isDeleting = deletingTtsId === model.id;
                         const pct = Math.max(0, Math.min(100, Math.round(model.progressPercent)));
                         return (
@@ -1648,7 +1626,7 @@ export function VoiceSettingsPage({
                                   <span className="voice-progress-fill" style={{ width: `${pct}%` }} />
                                 </div>
                               ) : null}
-                              {model.error ? <div className="set-note err voice-model-err">{model.error}</div> : null}
+                              {modelError ? <div className="set-note err voice-model-err">{modelError}</div> : null}
                             </div>
 
                             <div className="voice-model-acts">
@@ -1656,8 +1634,8 @@ export function VoiceSettingsPage({
                                 <button
                                   type="button"
                                   className="btn sm"
-                                  disabled={!canEdit || Boolean(downloadingTtsId) || isBusyDownloading}
-                                  onClick={() => void handleDownloadTts(model)}
+                                  disabled={!canEdit || isBusyDownloading}
+                                  onClick={() => void handleDownload(model)}
                                 >
                                   {isBusyDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
                                   <span>{isBusyDownloading ? t("voice.downloadingBtn") : t("voice.downloadBtn")}</span>
@@ -1678,7 +1656,7 @@ export function VoiceSettingsPage({
                                   <button
                                     type="button"
                                     className="btn sm danger ghost"
-                                    disabled={!canEdit || isDeleting || Boolean(downloadingTtsId)}
+                                    disabled={!canEdit || isDeleting || anyTtsDownloading}
                                     onClick={() => void handleDeleteTts(model)}
                                   >
                                     <Icon name="trash" cls="xs" />
