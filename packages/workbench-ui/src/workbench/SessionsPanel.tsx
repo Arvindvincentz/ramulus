@@ -25,7 +25,8 @@ import {
 } from "./actions.tsx";
 import { monogramOf } from "./browser/model.ts";
 import { InspectorLoading } from "./InspectorLoading.tsx";
-import { agentKey, keyArg, keyType, termKey } from "./keys.ts";
+import { agentKey, deviceKey, keyArg, keyType, termKey } from "./keys.ts";
+import { DeviceView } from "./lazy-surfaces.ts";
 import { useAgentLabel } from "./labels.ts";
 import { buildAgentOwnershipIndex } from "./model/agent-ownership.ts";
 import {
@@ -187,6 +188,7 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
     return s.terms[arg]?.terminalId ?? arg;
   });
   const [otherDisclosure, setOtherDisclosure] = useState<{ wsId: string; open: boolean } | null>(null);
+  const [deviceOpen, setDeviceOpen] = useState(false);
   const seenSessionsRef = useRef<Set<string> | null>(null);
   const freshTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [freshSessionKeys, setFreshSessionKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -590,6 +592,22 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
   const showServersLoading = useDelayedPending(serversPending, 150);
   const serversSpinning = Boolean(serversRes.refreshing || (serversPending && showServersLoading));
 
+  if (deviceOpen) {
+    return (
+      <div className="sess-panel is-device">
+        <DeviceView
+          mode="rail"
+          hidden={!visible}
+          onClose={() => setDeviceOpen(false)}
+          onPopOut={(serial) => {
+            setDeviceOpen(false);
+            api.openTab(deviceKey(serial || "auto"), { dest: "workbench", beside: true });
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="sess-panel">
       <div className="sess-launch-bar">
@@ -605,6 +623,10 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
         <button type="button" className="btn sm sess-launch-btn" onClick={() => api.actions.newBrowser(ws.id)}>
           <Icon name="globe" cls="xs" />
           <span>{t("tab.browser")}</span>
+        </button>
+        <button type="button" className="btn sm sess-launch-btn" onClick={() => setDeviceOpen(true)}>
+          <Icon name="phone" cls="xs" />
+          <span>{t("tab.device")}</span>
         </button>
         <button
           type="button"

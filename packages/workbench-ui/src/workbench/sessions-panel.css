@@ -14,6 +14,12 @@
   container-type: inline-size;
 }
 
+.sess-panel.is-device {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
 .sess-launch-bar {
   display: flex;
   align-items: center;

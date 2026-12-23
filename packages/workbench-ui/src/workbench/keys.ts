@@ -1,5 +1,5 @@
 // Workbench tab keys: agent:<id> · new:<ws>:<draft> · file:<ws>:<path> · diff:<ws>:<area>:<path>
-// · wtdiff:<baseWs>|<targetWs>[:<path>] · term:<localId> · browser:<id> · computer:<sessionId>
+// · wtdiff:<baseWs>|<targetWs>[:<path>] · term:<localId> · browser:<id> · device:<serial> · computer:<sessionId>
 // · context:<agentId> · goal:<agentId> · graph:<coordinationId> · project:<projectId>
 import type { ChangeArea } from "@ramulus/core";
 import { keyArg, keyType } from "../shell/api.ts";
@@ -9,6 +9,7 @@ export const contextKey = (id: string) => `context:${id}`;
 export const goalKey = (id: string) => `goal:${id}`;
 export const termKey = (terminalId: string) => `term:${terminalId}`;
 export const browserKey = (sessionId: string) => `browser:${sessionId}`;
+export const deviceKey = (serial = "auto") => `device:${serial}`;
 export const computerKey = (sessionId: string) => `computer:${sessionId}`;
 export const graphKey = (coordinationId: string) => `graph:${coordinationId}`;
 export const fileKey = (ws: string, path: string) => `file:${ws}:${path}`;
@@ -59,6 +60,7 @@ export const FLEX_TYPES = new Set([
   "context",
   "goal",
   "browser",
+  "device",
   "computer",
   "graph",
 ]);

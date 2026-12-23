@@ -1060,6 +1060,8 @@ export interface HostClient {
     revoke(id: string): Promise<void>;
   };
   deviceGrant?(signal?: AbortSignal): Promise<DeviceGrant>;
+  /** Authenticated raw HTTP request against this Host using its active bearer/device/browser credentials. */
+  fetchRaw?(path: string, init?: RequestInit): Promise<Response>;
   readonly hostConnections?: {
     read(signal?: AbortSignal): Promise<HostConnections>;
     update(transform: (current: HostConnections) => HostConnections): Promise<HostConnections>;
@@ -3075,6 +3077,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       deviceGrant: (signal?: AbortSignal) =>
         json(DeviceGrant, HostAccessRoutes.sessionGrant, { signal: signal ?? null }),
     }),
+    fetchRaw: (path: string, init?: RequestInit) => request(path, init ?? {}),
     ...((operatorAvailable || browserStepUpCapable) && {
       deviceAccess: {
         invite: (input) => json(HostInvitation, HostAccessRoutes.invitations, operator(undefined, "POST", input)),

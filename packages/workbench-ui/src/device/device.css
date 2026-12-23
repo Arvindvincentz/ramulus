@@ -1,0 +1,467 @@
+/* ADB Device mirror & interactive control rail — warm concentric surfaces matching DESIGN.md */
+.dev-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--text);
+  container-type: inline-size;
+}
+
+.dev-view.is-rail {
+  padding: 8px 10px 10px;
+  gap: 10px;
+}
+
+.dev-view.is-stage {
+  padding: 14px 18px 18px;
+  gap: 14px;
+  background: var(--canvas, var(--surface));
+}
+
+/* ── Top Header Bar ── */
+.dev-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dev-view.is-stage .dev-head {
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.dev-picker-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-pill);
+  box-shadow: inset 0 1px 0 var(--chrome-rim);
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dev-picker-btn:hover:not(:disabled) {
+    background: var(--chrome-pill-hover);
+  }
+}
+
+.dev-picker-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.dev-picker-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.dev-picker-ic {
+  flex: none;
+  color: var(--status-accepted, var(--brand-accent));
+  display: inline-flex;
+}
+
+.dev-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.dev-picker-chev {
+  flex: none;
+  color: var(--secondary);
+  transform: rotate(90deg);
+  transition: transform var(--motion-feedback) var(--ease-standard);
+}
+
+.dev-picker-btn[aria-expanded="true"] .dev-picker-chev {
+  transform: rotate(-90deg);
+}
+
+.dev-picker-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--muted);
+}
+
+.dev-picker-dot.is-online {
+  background: var(--status-accepted, #3a9c6d);
+}
+
+.dev-picker-dot.is-warn {
+  background: var(--status-attention);
+}
+
+.dev-head-acts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dev-refresh-btn.is-spinning .i {
+  animation: spin 0.85s linear infinite;
+}
+
+/* ── Main Stage: Screen + Vertical Capsule Rail ── */
+.dev-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  position: relative;
+}
+
+.dev-view.is-stage .dev-body {
+  gap: 16px;
+}
+
+.dev-screen-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.dev-screen-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-dialog, 20px);
+  padding: 5px;
+  background: color-mix(in oklab, var(--chrome-card) 92%, var(--text) 8%);
+  border: 1px solid var(--chrome-border);
+  box-shadow:
+    0 12px 30px color-mix(in oklab, #000 18%, transparent),
+    inset 0 1px 0 var(--chrome-rim);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.dev-view.is-rail .dev-screen-frame {
+  border-radius: var(--radius-card, 16px);
+  padding: 3px;
+}
+
+.dev-screen-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: calc(var(--radius-dialog, 20px) - 5px);
+  cursor: pointer;
+  -webkit-user-drag: none;
+  background: #0d0e10;
+}
+
+.dev-view.is-rail .dev-screen-img {
+  border-radius: calc(var(--radius-card, 16px) - 3px);
+}
+
+.dev-screen-skeleton {
+  width: 180px;
+  aspect-ratio: 9 / 19.5;
+  max-height: 100%;
+  border-radius: calc(var(--radius-card, 16px) - 3px);
+  background: var(--chrome-well-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  padding: 16px;
+  text-align: center;
+}
+
+.dev-view.is-stage .dev-screen-skeleton {
+  width: 280px;
+  border-radius: calc(var(--radius-dialog, 20px) - 5px);
+}
+
+.dev-status-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--raised) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--chrome-border);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--status-attention);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.dev-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--status-attention);
+}
+
+/* ── Side Vertical Control Rail (Capsule Strip) ── */
+.dev-rail-wrap {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.dev-ctrl-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--chrome-card);
+  border: 1px solid var(--chrome-border);
+  box-shadow:
+    0 6px 20px color-mix(in oklab, #000 10%, transparent),
+    inset 0 1px 0 var(--chrome-rim);
+}
+
+.dev-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+.dev-ctrl-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dev-ctrl-btn:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.dev-ctrl-btn.is-active {
+  background: var(--chrome-selection);
+  color: var(--brand-accent, var(--text));
+}
+
+.dev-ctrl-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 1px;
+}
+
+.dev-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dev-ctrl-sep {
+  width: 18px;
+  height: 1px;
+  background: var(--hairline);
+  margin: 2px 0;
+}
+
+/* ── Popovers (Brightness, Text Input, More Menu, Device Picker) ── */
+.dev-popover {
+  position: absolute;
+  right: calc(100% + 10px);
+  z-index: 30;
+  min-width: 196px;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  border: 1px solid var(--chrome-border);
+  box-shadow:
+    0 14px 36px color-mix(in oklab, #000 22%, transparent),
+    inset 0 1px 0 var(--chrome-rim);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dev-popover.is-picker {
+  right: auto;
+  left: 0;
+  top: calc(100% + 6px);
+  min-width: 210px;
+  max-width: 280px;
+  padding: 5px;
+  gap: 2px;
+}
+
+.dev-popover.is-more {
+  min-width: 168px;
+  padding: 5px;
+  gap: 2px;
+}
+
+.dev-pop-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-nav);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dev-pop-item:hover:not(:disabled) {
+    background: var(--hover);
+  }
+}
+
+.dev-pop-item.is-selected {
+  background: var(--chrome-selection);
+  font-weight: 500;
+}
+
+.dev-pop-item-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dev-pop-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-pop-item-sub {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-pop-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+.dev-slider {
+  width: 100%;
+  accent-color: var(--brand-accent);
+  cursor: pointer;
+}
+
+.dev-text-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dev-text-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-caption);
+}
+
+.dev-text-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
+}
+
+.dev-text-acts {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dev-text-acts .btn.is-send {
+  margin-left: auto;
+  border-radius: var(--radius-pill);
+}
+
+.dev-empty-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 12px;
+}

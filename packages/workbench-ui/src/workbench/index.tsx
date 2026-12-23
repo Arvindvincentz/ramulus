@@ -48,6 +48,7 @@ import {
 } from "./actions.tsx";
 import {
   agentKey,
+  deviceKey,
   diffTarget,
   FLEX_TYPES,
   keyArg,
@@ -64,6 +65,7 @@ import {
   ComputerTabView,
   ContextInspector,
   Conversation,
+  DeviceView,
   DiffView,
   FileView,
   GoalEditorView,
@@ -535,6 +537,12 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
           : {}),
       };
     }
+    case "device": {
+      return {
+        title: t("tab.device"),
+        icon: "phone",
+      };
+    }
     case "computer": {
       const compTitle = computerSession ? computerSessionTitle(computerSession, t("tab.computer")) : t("tab.computer");
       const compTip = [compTitle, sessionOwnerTitle ? t("sessions.ownerBy", { name: sessionOwnerTitle }) : null]
@@ -629,6 +637,8 @@ export function WorkbenchTabRender({ tabKey, paneId, hidden }: { tabKey: string;
       );
     case "browser":
       return <BrowserView tabKey={tabKey} hidden={!!hidden} paneId={paneId} />;
+    case "device":
+      return <DeviceView mode="stage" initialSerial={arg} hidden={!!hidden} />;
     case "computer":
       return <ComputerTabView sessionId={arg} hidden={!!hidden} paneId={paneId} />;
     case "context": {
@@ -1243,6 +1253,11 @@ export function workbenchDest(): DestDef {
             icon: "globe",
             kbd: primaryChord("new-browser", shortcuts),
             run: () => api.actions.newBrowser(undefined, { paneId }),
+          },
+          {
+            label: t("tab.device"),
+            icon: "phone",
+            run: () => api.openTab(deviceKey("auto"), { dest: "workbench", paneId }),
           },
           {
             label: t("wb.newComputer"),

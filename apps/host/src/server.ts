@@ -209,6 +209,7 @@ import { BrowserError } from "./browser/coordinator.ts";
 import { browserHttpRoutes } from "./browser/http.ts";
 import { ComputerError } from "./computer/coordinator.ts";
 import { computerHttpRoutes } from "./computer/http.ts";
+import { deviceHttpRoutes } from "./device/http.ts";
 import { CloudAccountError } from "./connections/cloud-account.ts";
 import { isDirectPeerRequest, type RelayPeer } from "./connections/direct.ts";
 import { isInternalRelayWebhookRequest, markInternalRelayWebhookRequest } from "./connections/relay-runtime.ts";
@@ -5781,6 +5782,45 @@ export function createApp(
   app.use(`${BrowserRoutes.base}/*`, enforceRoutePolicy);
   app.route(ComputerRoutes.base, computerHttpRoutes(host, { relay }));
   app.route(BrowserRoutes.base, browserHttpRoutes(host, relay));
+  app.route(
+    "/v1/devices",
+    deviceHttpRoutes({
+      fail: (c, status, code, message) => fail(c, status, code, message),
+      authorize: async (c) => {
+        const ctx = c as Context<HostEnv>;
+        ctx.header("x-ramulus-host-id", host.hostId);
+        ctx.header("x-ramulus-data-epoch", host.identity.identity.dataEpoch);
+        const authorization = ctx.req.header("authorization");
+        if (agentSocket) {
+          return fail(ctx, 403, "agent_socket_only", "Local Agent socket does not serve device routes");
+        }
+        if (!relay && auth.checkBearer(authorization)) return null;
+        if (!relay && auth.checkOperator(authorization) && isLoopback(ctx)) return null;
+        if (authorization?.startsWith("Ramulus-Device ")) {
+          const grant = host.devices.check(authorization, relay);
+          if (!grant) return fail(ctx, 401, "device_unauthorized", "Device grant is invalid, expired, or revoked");
+          if (
+            ctx.req.header("x-ramulus-host") !== host.hostId ||
+            ctx.req.header("x-ramulus-epoch") !== host.identity.identity.dataEpoch
+          ) {
+            return fail(ctx, 409, "host_identity_changed", "Host identity has changed");
+          }
+          return null;
+        }
+        if (relay) {
+          return fail(ctx, 401, "device_unauthorized", "Relay connections require a device grant");
+        }
+        const verified = verifyBrowser(ctx);
+        if (!verified) {
+          return fail(ctx, 401, "unauthorized", "This browser is not paired with the Host");
+        }
+        if (!strictSameOrigin(ctx)) {
+          return fail(ctx, 403, "forbidden", "Cross-site request rejected");
+        }
+        return null;
+      },
+    }),
+  );
   app.get("/api/workspaces/:id/dev-servers", async (c) => {
     const ws = localWorkspace(c.req.param("id"));
     if (!ws || !allowedWorkspace(c, host, ws.id)) return fail(c, 404, "not_found", "Workspace not found");

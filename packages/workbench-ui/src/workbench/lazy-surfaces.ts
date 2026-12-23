@@ -10,6 +10,9 @@ export const WorktreeDiffView = deferredSurface(() =>
 );
 export const TerminalView = recoverableLazy(() => import("./TerminalView.tsx"));
 export const BrowserView = deferredSurface(() => import("./BrowserView.tsx").then((m) => ({ default: m.BrowserView })));
+export const DeviceView = deferredSurface(() =>
+  import("../device/DeviceView.tsx").then((m) => ({ default: m.DeviceView })),
+);
 export const ComputerTabView = deferredSurface(() =>
   import("../computer/ComputerTabView.tsx").then((m) => ({ default: m.ComputerTabView })),
 );
