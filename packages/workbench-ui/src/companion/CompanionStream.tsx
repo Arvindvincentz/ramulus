@@ -40,6 +40,7 @@ import {
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
+import { fileRevealItems, resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
 import type { SaveClientFileMode } from "../platform.ts";
@@ -55,6 +56,7 @@ import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
 import { JumpToLatest } from "../workbench/JumpToLatest.tsx";
 import { openWebLink } from "../workbench/model/web-links.ts";
+import { RevealFileButton } from "../workbench/rich/FileActions.tsx";
 import { type LightboxImageItem, useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import {
   canCopyFileNatively,
@@ -490,6 +492,8 @@ function CompanionArtifactCard({
       : null;
   const displayUrl = url ?? preview;
   const imgBroken = Boolean(error) || (displayUrl !== null && failedUrl === displayUrl);
+  const ws = companionFsWorkspaceId(companionId);
+  const revealPath = resolveLocalWorkspaceFilePath(api.host, ws, artifact.sourceRelPath);
   const downloadFilename = resolveDownloadFilename({
     fileName: artifact.name,
     sourcePath: artifact.sourceRelPath,
@@ -519,6 +523,7 @@ function CompanionArtifactCard({
       previewUrl: displayUrl ?? safeLqip ?? null,
       size: artifact.sizeBytes,
       sourcePath: artifact.sourceRelPath ?? null,
+      onReveal: revealPath && api.platform.revealPath ? () => api.platform.revealPath?.(revealPath) : undefined,
       ...(artifact.artifactId && companionClient
         ? {
             loadFull: (signal: AbortSignal) =>
@@ -614,6 +619,7 @@ function CompanionArtifactCard({
             }),
         });
       }
+      if (artifact.sourceRelPath) items.push(...fileRevealItems(api, ws, artifact.sourceRelPath));
       items.push(
         { sep: true },
         {
@@ -747,6 +753,7 @@ function CompanionArtifactCard({
         run: () => runFileDownload("save-as"),
       });
     }
+    if (artifact.sourceRelPath) items.push(...fileRevealItems(api, ws, artifact.sourceRelPath));
     api.overlays.menu(e.currentTarget, items, { point: { x: e.clientX, y: e.clientY } });
   };
 
@@ -761,6 +768,7 @@ function CompanionArtifactCard({
       >
         <FileCaption name={artifact.name} previewKind={previewKind} sizeLabel={sizeLabel} />
       </button>
+      <RevealFileButton t={t} platform={api.platform} path={revealPath} />
       {artifact.artifactId && api.host.client.companion ? (
         <button
           type="button"

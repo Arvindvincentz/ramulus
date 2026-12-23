@@ -2,7 +2,7 @@
 // smart direct Commit dock) and inline Commits history (expandable recent commits with clickable file diffs).
 
 import { fileCopyItems } from "../model/entity-copy.ts";
-import { absoluteFilePath } from "../model/file-reference.ts";
+import { fileRevealItems } from "../model/file-reveal.ts";
 import "./changes.css";
 import type {
   ChangedFile,
@@ -456,7 +456,6 @@ export const ChangesPanel = memo(function ChangesPanel({
     live &&
     (host.canWriteWorkspace ? host.canWriteWorkspace(ws) : true) &&
     Boolean(host.client.stageChanges);
-  const reveal = host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
 
   const rawFiles = readData?.files ?? noFiles;
   const branch = readData?.branch ?? null;
@@ -830,7 +829,6 @@ export const ChangesPanel = memo(function ChangesPanel({
 
   const buildFileMenuItems = useCallback(
     (file: UnifiedChangeFile, key: string): MenuItem[] => {
-      const fullPath = absoluteFilePath(ws, workspace.path, file.path);
       const items: MenuItem[] = [
         {
           label: t("tool.openDiff"),
@@ -897,14 +895,7 @@ export const ChangesPanel = memo(function ChangesPanel({
         ),
       );
       if (file.status !== "D") items.push(...fileTransferMenu(workspaceFileSource(api, ws, file.path)));
-      if (reveal && fullPath) {
-        items.push({
-          label: t("ws.reveal"),
-          icon: "revealFolder",
-          disabled: file.status === "D",
-          run: () => reveal(fullPath),
-        });
-      }
+      if (file.status !== "D") items.push(...fileRevealItems(api, ws, file.path));
       return items;
     },
     [
@@ -914,7 +905,6 @@ export const ChangesPanel = memo(function ChangesPanel({
       giveFileToAgent,
       openCurrentFile,
       openDiff,
-      reveal,
       splitCap.allowRow,
       splitCap.mode,
       stagePaths,

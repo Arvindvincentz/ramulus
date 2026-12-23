@@ -2,6 +2,7 @@
 // compares two sibling Git Worktrees via `GET /api/worktrees/diff` in three-dot or two-dot mode,
 // sharing VirtualizedDiff for constant-DOM scrolling, syntax highlighting, collapsible hunks,
 // in-diff search, and click-to-open-at-line in either the base or target Worktree.
+import { fileRevealItems } from "../model/file-reveal.ts";
 import "./orchestration-cards.css";
 import type { WorktreeConflictReport, WorktreeDiffResult } from "@ramulus/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -531,6 +532,9 @@ export function WorktreeDiffView({
     if (effectivePath) {
       items.push(
         { label: t("wt.openTargetFile", { branch: targetLabel }), icon: "file", run: () => openTargetAtLine() },
+        ...(fileList.find((file) => file.path === effectivePath)?.status === "D"
+          ? []
+          : fileRevealItems(api, targetWs, effectivePath)),
         { label: t("wt.openBaseFile", { branch: baseLabel }), icon: "file", run: () => openBaseAtLine() },
       );
     }

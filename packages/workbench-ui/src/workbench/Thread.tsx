@@ -643,10 +643,12 @@ function isImageAttachment(attachment: AttachmentRef): boolean {
 function attachmentImageSources(
   attachments: readonly AttachmentRef[],
   quoteAttachment: UserBubbleActions["quoteAttachment"],
+  workspaceId: string | undefined,
 ): InlineImageSource[] {
   return attachments.filter(isImageAttachment).map((ref) => ({
     kind: "attachment",
     ref,
+    workspaceId,
     ...(quoteAttachment ? { onQuote: () => quoteAttachment(ref) } : {}),
   }));
 }
@@ -787,8 +789,8 @@ function UserBubble({
   const goalCmd = extractGoalCommand(e.item.text, e.item.mentions, rawMode);
   const strippedGoal = goalCmd && !goalCmd.isControl ? goalCmd : null;
   const imageSources = useMemo(
-    () => attachmentImageSources(attachments, actions.quoteAttachment),
-    [actions.quoteAttachment, attachments],
+    () => attachmentImageSources(attachments, actions.quoteAttachment, actions.agent?.workspaceId),
+    [actions.quoteAttachment, actions.agent?.workspaceId, attachments],
   );
   const materialChips = useMemo(() => attachments.filter((a) => !isImageAttachment(a)), [attachments]);
   const getGallery = (clickedIndex: number) => {
@@ -801,7 +803,9 @@ function UserBubble({
         index = sources.length + clickedIndex;
         sources.push(...imageSources);
       } else if (entry.item.attachments?.length) {
-        sources.push(...attachmentImageSources(entry.item.attachments, actions.quoteAttachment));
+        sources.push(
+          ...attachmentImageSources(entry.item.attachments, actions.quoteAttachment, actions.agent?.workspaceId),
+        );
       }
     }
     return index < 0 ? { sources: imageSources, index: clickedIndex } : { sources, index };
@@ -1152,6 +1156,7 @@ function UserBubble({
           {previewAttachment ? (
             <AttachmentPreviewModal
               attachment={previewAttachment}
+              workspaceId={actions.agent?.workspaceId}
               onClose={() => setPreviewAttachment(null)}
               onOpenFile={actions.openFile}
             />

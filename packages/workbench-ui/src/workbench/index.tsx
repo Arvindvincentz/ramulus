@@ -20,7 +20,7 @@ import { useT } from "../i18n.tsx";
 import { AgentMark, FileIcon, Icon, SafeFavicon, syncCustomExecutorIcons } from "../icons.tsx";
 import { useStableAgents } from "../model/agent-projection.ts";
 import { agentCopyItems, entityCopyItems, fileCopyItems } from "../model/entity-copy.ts";
-import { absoluteFilePath } from "../model/file-reference.ts";
+import { fileRevealItems } from "../model/file-reveal.ts";
 import { buildWorktreeForest, findWorktreeParent, formatWorkspacePath } from "../model/tree.ts";
 import { draftKey, type ShellApi } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
@@ -319,7 +319,6 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
           ),
           menu: (api, paneId) => {
             const draftWs = hostFsDraftWorkspace(api, ws);
-            const reveal = api.host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
             return [
               {
                 label: t("file.giveToAgent"),
@@ -337,9 +336,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
                 },
               },
               ...fileCopyItems(api, { kind: "file", workspaceId: ws, path: rest }),
-              ...(reveal
-                ? [{ label: t("ws.reveal"), icon: "revealFolder" as const, run: () => reveal(hostFsPath) }]
-                : []),
+              ...fileRevealItems(api, ws, rest),
             ];
           },
         };
@@ -365,8 +362,6 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
         menu: (api, paneId) => {
           const allWs = api.host.getState().workspaces;
           const workspace = allWs.find((w) => w.id === ws);
-          const fullPath = absoluteFilePath(ws, workspace?.path, rest);
-          const reveal = api.host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
           const sibs = findWorktreeFamily(workspace, allWs).filter((sib) => sib.id !== ws);
           return [
             {
@@ -399,15 +394,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
               : []),
             { sep: true },
             ...fileCopyItems(api, { kind: "file", workspaceId: ws, path: rest }, workspace?.path),
-            ...(reveal && fullPath
-              ? [
-                  {
-                    label: t("ws.reveal"),
-                    icon: "revealFolder" as const,
-                    run: () => reveal(fullPath),
-                  },
-                ]
-              : []),
+            ...fileRevealItems(api, ws, rest),
           ];
         },
       };
@@ -429,7 +416,16 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
           .join(" · "),
         icon: "commit",
         ...(!commit
-          ? { menu: (api: ShellApi) => fileCopyItems(api, { kind: "diff", workspaceId: ws, path, area }, wsObj?.path) }
+          ? {
+              menu: (api: ShellApi) => [
+                ...fileCopyItems(api, { kind: "diff", workspaceId: ws, path, area }, wsObj?.path),
+                ...(api.host
+                  .getState()
+                  .changesByWorkspace[ws]?.data?.files.some((file) => file.path === path && file.status === "D")
+                  ? []
+                  : fileRevealItems(api, ws, path)),
+              ],
+            }
           : {}),
       };
     }

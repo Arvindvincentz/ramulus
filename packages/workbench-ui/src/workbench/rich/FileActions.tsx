@@ -61,9 +61,7 @@ export function FileActions({
   tabIndex?: number;
 }) {
   const { t, platform } = source;
-  const env = useDeviceEnvironment();
   const [saving, setSaving] = useState(false);
-  const revealLabel = t(env.os === "macos" ? "sysPerm.drag.revealFinder" : "ws.reveal");
   const downloadLabel = t("preview.download");
   const save = async (mode: SaveClientFileMode) => {
     if (saving) return;
@@ -91,19 +89,39 @@ export function FileActions({
           {labeled ? downloadLabel : null}
         </button>
       ) : null}
-      {revealPath && platform?.revealPath ? (
-        <button
-          type="button"
-          className={labeled ? "btn sm" : "ibtn sm file-quick-action"}
-          tabIndex={tabIndex}
-          data-tip={labeled ? undefined : revealLabel}
-          aria-label={revealLabel}
-          onClick={() => platform.revealPath?.(revealPath)}
-        >
-          <Icon name="revealFolder" cls="sm" />
-          {labeled ? revealLabel : null}
-        </button>
-      ) : null}
+      <RevealFileButton t={t} platform={platform} path={revealPath} labeled={labeled} tabIndex={tabIndex} />
     </>
+  );
+}
+
+export function RevealFileButton({
+  t,
+  platform,
+  path,
+  labeled = false,
+  tabIndex,
+}: {
+  t: SaveMediaFileOptions["t"];
+  platform: SaveMediaFileOptions["platform"];
+  path: string | null | undefined;
+  labeled?: boolean;
+  tabIndex?: number | undefined;
+}) {
+  const env = useDeviceEnvironment();
+  const reveal = platform?.revealPath;
+  if (!path || !reveal) return null;
+  const revealLabel = t(env.os === "macos" ? "sysPerm.drag.revealFinder" : "ws.reveal");
+  return (
+    <button
+      type="button"
+      className={labeled ? "btn sm" : "ibtn sm file-quick-action"}
+      tabIndex={tabIndex}
+      data-tip={labeled ? undefined : revealLabel}
+      aria-label={revealLabel}
+      onClick={() => reveal(path)}
+    >
+      <Icon name="revealFolder" cls="sm" />
+      {labeled ? revealLabel : null}
+    </button>
   );
 }

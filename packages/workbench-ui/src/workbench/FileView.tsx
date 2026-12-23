@@ -827,7 +827,7 @@ export function FileView({
   const fullPath = absoluteFilePath(ws, rootPath, path) ?? path;
   const original = workspaceFileSource(api, ws, path);
   const localFilePath = original.localPath;
-  const reveal = localFilePath ? api.platform.revealPath : undefined;
+  const reveal = localFilePath && api.platform.revealPath ? () => api.platform.revealPath?.(localFilePath) : undefined;
   const tabKey = fileKey(ws, path);
   const nameCopy = useCopyFeedback(tabKey);
   const reloadFeedback = useReloadFeedback(tabKey, {
@@ -1371,7 +1371,7 @@ export function FileView({
       items.push({
         label: t("ws.reveal"),
         icon: "revealFolder",
-        run: () => reveal(fullPath),
+        run: reveal,
       });
     }
     if (canDownload) items.push(...fileTransferMenu(downloadSource));
@@ -1720,7 +1720,7 @@ export function FileView({
                 rawBlob={svg ? rawSvgBlob : directImagePreview.blob}
                 onDownload={downloadFile}
                 localPath={session?.dirty ? null : localFilePath}
-                onReveal={reveal ? () => reveal(fullPath) : undefined}
+                onReveal={reveal}
                 mime={directImagePreview.mime}
                 kind="image"
                 name={name}
@@ -1893,7 +1893,7 @@ export function FileView({
                   onDownload={downloadFile}
                   recoverPlayback={read.kind === "stream" ? recoverPlayback : undefined}
                   localPath={localFilePath}
-                  onReveal={reveal ? () => reveal(fullPath) : undefined}
+                  onReveal={reveal}
                   mime={format.mime}
                   kind={format.kind}
                   name={name}
@@ -1946,7 +1946,7 @@ export function FileView({
                 onDownload={downloadFile}
                 recoverPlayback={recoverPlayback}
                 localPath={localFilePath}
-                onReveal={reveal ? () => reveal(fullPath) : undefined}
+                onReveal={reveal}
                 mime={format.mime}
                 kind={format.kind}
                 name={name}

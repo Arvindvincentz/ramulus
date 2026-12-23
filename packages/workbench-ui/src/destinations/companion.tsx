@@ -27,7 +27,7 @@ import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, type IconName } from "../icons.tsx";
 import { companionCopyItems, fileCopyItems } from "../model/entity-copy.ts";
-import { absoluteFilePath } from "../model/file-reference.ts";
+import { fileRevealItems } from "../model/file-reveal.ts";
 import { agentStatusFilter } from "../model/tree.ts";
 import { keyType, type ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -286,9 +286,6 @@ export function useCompanionTabInfo(key: string): TabInfo {
         menu: (api) => {
           const allCompanions = api.host.getState().allCompanions ?? api.host.getState().companions ?? [];
           const owner = ownerCompanionId ? allCompanions.find((p) => p.companionId === ownerCompanionId) : undefined;
-          const isLocal = api.host.isLocalWorkspace?.(ws) !== false;
-          const reveal = isLocal ? api.platform.revealPath : undefined;
-          const fullPath = absoluteFilePath(ws, owner?.workspacePath, rest);
           return [
             ...(owner
               ? [
@@ -301,15 +298,7 @@ export function useCompanionTabInfo(key: string): TabInfo {
                 ]
               : []),
             ...fileCopyItems(api, { kind: "file", workspaceId: ws, path: rest }, owner?.workspacePath),
-            ...(reveal && fullPath
-              ? [
-                  {
-                    label: t("ws.reveal"),
-                    icon: "folder" as const,
-                    run: () => reveal(fullPath),
-                  },
-                ]
-              : []),
+            ...fileRevealItems(api, ws, rest),
           ];
         },
       };

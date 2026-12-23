@@ -1,5 +1,8 @@
 // Companion right sidebar (`DestDef.right`): Companion Overview, Workbench-style Projects / Worktrees,
 // capability summary, and Files (reused Workbench `FilesPanel`).
+
+import { resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
+import { RevealFileButton } from "../workbench/rich/FileActions.tsx";
 import "./companion-dest-styles.ts";
 import { resolveCompanionPalette } from "@ramulus/companion";
 import {
@@ -2042,18 +2045,25 @@ function CompanionFilesView({
                         tooltip={`${art.name} (${art.mime})`}
                         onClick={() => setPreviewArtifact(art)}
                         actions={
-                          <button
-                            type="button"
-                            className="ibtn sm"
-                            aria-label={t("common.download")}
-                            data-tip={t("common.download")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void downloadArtifact(art);
-                            }}
-                          >
-                            <Icon name="download" cls="xs" />
-                          </button>
+                          <>
+                            <RevealFileButton
+                              t={t}
+                              platform={api.platform}
+                              path={resolveLocalWorkspaceFilePath(api.host, wsId, art.sourceRelPath)}
+                            />
+                            <button
+                              type="button"
+                              className="ibtn sm"
+                              aria-label={t("common.download")}
+                              data-tip={t("common.download")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void downloadArtifact(art);
+                              }}
+                            >
+                              <Icon name="download" cls="xs" />
+                            </button>
+                          </>
                         }
                       />
                     ))}

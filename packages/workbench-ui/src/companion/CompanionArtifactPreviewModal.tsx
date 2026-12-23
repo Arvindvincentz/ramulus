@@ -1,6 +1,9 @@
 // Tier-4 frosted glass modal for rich in-app preview of ANY Companion artifact:
 // Images, PDF, Video, Audio, Markdown (with Mermaid/KaTeX/TOC), HTML sandbox, Office (DOCX/XLSX/PPTX),
 // CSV/TSV tables, JSON trees, and syntax-highlighted Source/Plain text.
+
+import { fileRevealItems, resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
+import { RevealFileButton } from "../workbench/rich/FileActions.tsx";
 import "../workbench/preview/preview.css";
 import { type CompanionArtifact, companionFsWorkspaceId } from "@ramulus/core";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -303,6 +306,7 @@ export function CompanionArtifactPreviewModal({
   if (!artifact || !kind || typeof document === "undefined") return null;
 
   const wsId = companionFsWorkspaceId(companionId);
+  const revealPath = resolveLocalWorkspaceFilePath(host, wsId, artifact.sourceRelPath);
   const path = artifact.sourceRelPath || artifact.name;
   const canDownload = Boolean(blob || blobUrl || rangePdfSize !== null || host.client.companion);
   const downloadFilename = resolveDownloadFilename({
@@ -351,7 +355,8 @@ export function CompanionArtifactPreviewModal({
   const openMoreMenu = () => {
     if (!moreRef.current) return;
     const extra = headerHost.getMenuItems();
-    const extraActions: MenuItem[] = [];
+    const extraActions: MenuItem[] =
+      shell && artifact.sourceRelPath ? fileRevealItems(shell, wsId, artifact.sourceRelPath) : [];
     if (artifact.messageId && onJumpToMessage) {
       extraActions.push({
         label: t("companion.artifact.jumpMessage"),
@@ -391,7 +396,11 @@ export function CompanionArtifactPreviewModal({
     if (items.length > 0) overlays.menu(moreRef.current, items, { align: "end" });
   };
   const showMore =
-    headerHost.hasMenuItems || Boolean(artifact.messageId && onJumpToMessage) || canCopyFile || canSaveAs;
+    headerHost.hasMenuItems ||
+    Boolean(revealPath && shell?.platform.revealPath) ||
+    Boolean(artifact.messageId && onJumpToMessage) ||
+    canCopyFile ||
+    canSaveAs;
 
   return createPortal(
     <PreviewHeaderProvider value={headerHost.contextValue}>
@@ -432,6 +441,7 @@ export function CompanionArtifactPreviewModal({
                 <Icon name="download" cls="sm" />
               </button>
             ) : null}
+            <RevealFileButton t={t} platform={shell?.platform} path={revealPath} />
             {showMore ? (
               <button
                 ref={moreRef}

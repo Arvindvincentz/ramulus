@@ -1,7 +1,7 @@
 // Unified media & attachment download, Save As, original file/image clipboard, and filename resolution.
 // Shared across ImageLightbox, InlineImage, Thread, AttachmentPreviewModal, MediaPreview,
 // FileView, DocumentPreview, CompanionStream, CompanionArtifactPreviewModal, InlineGenui, and Files tree.
-import type { HostStore, OriginalDownload } from "@ramulus/client";
+import type { OriginalDownload } from "@ramulus/client";
 import { MAX_BUFFERED_DOWNLOAD_BYTES } from "@ramulus/core";
 import type { T } from "../../i18n.tsx";
 import type {
@@ -12,8 +12,9 @@ import type {
 } from "../../platform.ts";
 import { copyClientText, saveClientDownload, saveClientFileDetailed } from "../../platform-io.ts";
 import { copyImageBlobToClipboard, transcodeImageBlobToPng } from "./image-clipboard.ts";
-import { isLocalMediaHost } from "./image-policy.ts";
 import type { MediaTransfer } from "./media-transfer.ts";
+
+export { resolveLocalWorkspaceFilePath } from "../../model/file-reveal.ts";
 
 const MIME_TO_EXT: Record<string, string> = {
   "image/png": "png",
@@ -277,36 +278,6 @@ export function canCopyImageNatively(platform?: MediaActionsPlatform): boolean {
 
 export function isMediaStreamUrl(url?: string | null): url is string {
   return Boolean(url && MEDIA_STREAM_URL_RE.test(url));
-}
-
-/**
- * Resolves an absolute local disk path for a file inside a local Host workspace (or local Companion workspace).
- * Returns `null` for remote Hosts or invalid paths so remote files never pass local filesystem paths.
- */
-export function resolveLocalWorkspaceFilePath(
-  host: Pick<HostStore, "getState" | "isLocalResource" | "isLocalWorkspace"> | null | undefined,
-  workspaceId: string | null | undefined,
-  relPath: string | null | undefined,
-): string | null {
-  if (!host || !workspaceId || !relPath) return null;
-  if (!isLocalMediaHost(host, workspaceId)) return null;
-  const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!cleanRel || cleanRel.includes("\0")) return null;
-  if (cleanRel.split("/").some((seg) => seg === "..")) return null;
-
-  const state = host.getState();
-  const ws = state.workspaces.find((w) => w.id === workspaceId);
-  if (ws?.path) {
-    return `${ws.path.replace(/\/+$/, "")}/${cleanRel}`;
-  }
-  if (workspaceId.startsWith("companion:")) {
-    const cid = workspaceId.slice("companion:".length);
-    const comp = state.companions?.find((c) => c.companionId === cid);
-    if (comp?.workspacePath) {
-      return `${comp.workspacePath.replace(/\/+$/, "")}/${cleanRel}`;
-    }
-  }
-  return null;
 }
 
 export interface SaveMediaFileOptions {

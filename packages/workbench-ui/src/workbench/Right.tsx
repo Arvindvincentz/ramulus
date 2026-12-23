@@ -3,7 +3,7 @@
 // 变更 and Agent 结构.
 
 import { entityCopyItems, fileCopyItems } from "../model/entity-copy.ts";
-import { absoluteFilePath } from "../model/file-reference.ts";
+import { fileRevealItems } from "../model/file-reveal.ts";
 import "./inspector-body.css";
 import "./new-agent-orchestration.css";
 import { isTransientHostReadError } from "@ramulus/client";
@@ -763,7 +763,6 @@ export const FilesPanel = memo(function FilesPanel({
   const changedFiles = useHostTree((s) => s.changesByWorkspace[wsId]?.data?.files ?? null);
   const hasWriteAccess = !unavailable && !archived && (host.canWriteWorkspace?.(wsId) ?? true);
   const canWrite = hasWriteAccess && connection === "live";
-  const reveal = host.isLocalWorkspace?.(wsId) === false ? undefined : api.platform.revealPath;
 
   const gitStatusByPath = useMemo(() => {
     const map = new Map<string, GitFileStatus>();
@@ -1234,7 +1233,6 @@ export const FilesPanel = memo(function FilesPanel({
   const buildMenuItems = useCallback(
     (entry: FileEntry): MenuItem[] => {
       const isDir = entry.kind === "dir";
-      const fullPath = absoluteFilePath(wsId, wsPath, entry.path);
       const items: MenuItem[] = [];
       if (isDir) {
         if (canWrite) {
@@ -1278,9 +1276,7 @@ export const FilesPanel = memo(function FilesPanel({
       }
       items.push(...fileCopyItems(api, { kind: "file", workspaceId: wsId, path: entry.path }, wsPath, isDir));
       if (!isDir) items.push(...fileTransferMenu(workspaceFileSource(api, wsId, entry.path)));
-      if (reveal && fullPath) {
-        items.push({ label: t("ws.reveal"), icon: "revealFolder", run: () => reveal(fullPath) });
-      }
+      items.push(...fileRevealItems(api, wsId, entry.path));
       if (canWrite) {
         items.push({ sep: true });
         if (!isDir) {
@@ -1303,7 +1299,6 @@ export const FilesPanel = memo(function FilesPanel({
       onSendToChat,
       promptCreate,
       promptRename,
-      reveal,
       splitCap.allowRow,
       splitCap.mode,
       t,

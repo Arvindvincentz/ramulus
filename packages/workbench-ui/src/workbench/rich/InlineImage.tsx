@@ -42,7 +42,7 @@ import { mediaUrlPool } from "./media-pool.ts";
 import { getPreparedImageBlobSync, prepareImageBlobForImg } from "./svg-utils.ts";
 
 export type InlineImageSource =
-  | { kind: "attachment"; ref: AttachmentRef; onQuote?: (() => void) | undefined }
+  | { kind: "attachment"; ref: AttachmentRef; workspaceId?: string | undefined; onQuote?: (() => void) | undefined }
   | { kind: "workspace"; workspaceId: string; path: string; alt?: string; onLocate?: (() => void) | undefined }
   | { kind: "data"; url: string; alt?: string }
   | { kind: "url"; url: string; alt?: string }
@@ -509,6 +509,7 @@ function makeLightboxItem(
     };
     const loadWithPriority = async (priority: 0 | 2, signal: AbortSignal) =>
       prepareImageBlobForImg(await loadRawWithPriority(priority, signal));
+    const revealPath = resolveLocalWorkspaceFilePath(api.host, source.workspaceId, source.ref.sourcePath);
     const createAttTicket = api.host.client.createAttachmentStreamTicket;
     const loadStreamUrl =
       typeof createAttTicket === "function"
@@ -527,6 +528,7 @@ function makeLightboxItem(
       height: source.ref.height ?? null,
       size: source.ref.size,
       sourcePath: source.ref.sourcePath ?? null,
+      onReveal: revealPath && api.platform.revealPath ? () => api.platform.revealPath?.(revealPath) : undefined,
       onQuote: source.onQuote,
       loadFull: (signal) => loadWithPriority(0, signal),
       loadRawFull: (signal) => loadRawWithPriority(0, signal),

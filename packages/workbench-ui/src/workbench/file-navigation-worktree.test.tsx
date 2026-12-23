@@ -2,14 +2,15 @@
 // cross-worktree file navigation/images/tool-locations, and WorktreeDiffView.
 // @vitest-environment happy-dom
 import { createHostStore } from "@ramulus/client";
-import type { FileContent, Workspace, WorktreeDiffResult } from "@ramulus/core";
+import { companionFsWorkspaceId, type FileContent, type Workspace, type WorktreeDiffResult } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
-import { Markdown } from "../markdown.tsx";
+import { Markdown, openEntityChipContextMenu } from "../markdown.tsx";
+import { resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
 import type { TabInfo } from "../shell/types.ts";
@@ -382,6 +383,88 @@ describe("FileView, DocumentPreview, Thread & WorktreeDiffView cross-worktree in
     } as unknown as ShellApi;
     return { client, store, ui, api, i18n, openTab, replaceKey, confirm, toast, menu };
   }
+
+  it("reveals the scoped Companion source from the file header, its menu and a Markdown link", async () => {
+    const path = "exports/video.mp4";
+    const owner = "local~companion-ramulus";
+    const ws = companionFsWorkspaceId(owner);
+    const ctx = makeTestShell();
+    ctx.store.start();
+    try {
+      await waitFor(() => expect(ctx.store.getState().connection).toBe("live"));
+      const state = ctx.store.getState();
+      const companion = { ...state.companions?.[0], companionId: owner, workspacePath: "/companions/demo" };
+      const local = vi.fn((id = "") => id.startsWith("local~"));
+      const projection = {
+        ...state,
+        allCompanions: [companion],
+        companions: [],
+        workspaces: [...state.workspaces, { id: "local~win", path: "C:\\Project" }],
+      };
+      Object.assign(ctx.store, {
+        getState: () => projection,
+        isLocalResource: local,
+      });
+      const full = `/companions/demo/${path}`;
+      expect(resolveLocalWorkspaceFilePath(ctx.store, ws, path)).toBe(full);
+      expect(resolveLocalWorkspaceFilePath(ctx.store, "local~win", "images/example.png")).toBe(
+        "C:\\Project\\images\\example.png",
+      );
+      expect(resolveLocalWorkspaceFilePath(ctx.store, "local~hostfs_c", "project/demo.png")).toBe(
+        "C:/project/demo.png",
+      );
+      expect(resolveLocalWorkspaceFilePath(ctx.store, ws, "../video.mp4")).toBeNull();
+      expect(resolveLocalWorkspaceFilePath(ctx.store, ws, "exports\\..\\video.mp4")).toBeNull();
+      expect(resolveLocalWorkspaceFilePath(ctx.store, ws, "/outside/video.mp4")).toBeNull();
+      expect(resolveLocalWorkspaceFilePath(ctx.store, "local~hostfs_root", "companions/demo/exports/video.mp4")).toBe(
+        full,
+      );
+      expect(
+        resolveLocalWorkspaceFilePath(ctx.store, "local~hostfs_root", "companions/demo-other/video.mp4"),
+      ).toBeNull();
+      expect(
+        resolveLocalWorkspaceFilePath(ctx.store, "peer~hostfs_root", "companions/demo/exports/video.mp4"),
+      ).toBeNull();
+      render(
+        <I18nProvider i18n={ctx.i18n}>
+          <UiContext.Provider value={ctx.ui}>
+            <HostProvider store={ctx.store}>
+              <ShellContext.Provider value={ctx.api}>
+                <FileView ws={ws} path={path} />
+                <a
+                  href={path}
+                  data-file-path={path}
+                  onContextMenu={(e) => openEntityChipContextMenu(e, ctx.api, ws, ctx.api.t)}
+                >
+                  Video
+                </a>
+              </ShellContext.Provider>
+            </HostProvider>
+          </UiContext.Provider>
+        </I18nProvider>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /在文件管理器中显示|在访达中显示/ }));
+      expect(ctx.api.platform.revealPath).toHaveBeenCalledWith(full);
+      fireEvent.click(screen.getByRole("button", { name: ctx.i18n.t("file.actions") }));
+      const runReveal = () => {
+        const items = ctx.menu.mock.calls.at(-1)?.[1] as Array<{ label?: string; run?: () => void }>;
+        const matches = items.filter((item) => item.label === ctx.i18n.t("ws.reveal"));
+        expect(matches).toHaveLength(1);
+        matches[0]?.run?.();
+        expect(ctx.api.platform.revealPath).toHaveBeenLastCalledWith(full);
+      };
+      runReveal();
+      fireEvent.contextMenu(screen.getByRole("link", { name: "Video" }));
+      runReveal();
+      expect(ctx.menu).toHaveBeenCalledTimes(2);
+      expect(ctx.api.platform.revealPath).toHaveBeenCalledTimes(3);
+      local.mockReturnValue(false);
+      expect(resolveLocalWorkspaceFilePath(ctx.store, ws, path)).toBeNull();
+    } finally {
+      ctx.store.stop();
+      ctx.client.dispose();
+    }
+  });
 
   it.each([true, false])(
     "saves binary files without a preview, and only reveals a local source (local = %s)",

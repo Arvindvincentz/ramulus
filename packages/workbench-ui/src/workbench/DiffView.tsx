@@ -1,12 +1,14 @@
 // Upgraded virtualized Git Diff viewer: unified & side-by-side split modes, dual line numbers,
 // syntax-highlighted code with intra-line word-diff highlights, collapsible hunks, in-diff ⌘F search,
 // hunk navigation, changed-file prev/next stepping, inline stage/unstage/discard and Agent handoff.
+
 import type { ChangeArea, WorkspaceCommitDetail } from "@ramulus/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
+import { fileRevealItems } from "../model/file-reveal.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
@@ -677,6 +679,7 @@ export function DiffView({
         disabled: currentEntry?.status === "D",
         run: () => openAtLine(),
       },
+      ...(!commit && currentEntry?.status !== "D" ? fileRevealItems(api, ws, path) : []),
       {
         label: t("file.giveToAgent"),
         icon: "agent",

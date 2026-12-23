@@ -43,6 +43,7 @@ import { type T, useOptionalT } from "./i18n.tsx";
 import { createInlineMathExtension, createRamulusMarked, matchInlineMathAtStart } from "./markdown-extensions.ts";
 import { copyIdItem, copyUriItem, fileCopyItems, pathCopyItem } from "./model/entity-copy.ts";
 import { fileReferenceUri, referenceRoot, resolveReferenceWorkspace } from "./model/file-reference.ts";
+import { fileRevealItems } from "./model/file-reveal.ts";
 import {
   buildEntityChipHtml,
   computeScopedEntitySignature,
@@ -1326,11 +1327,14 @@ export function openEntityChipContextMenu(
       const ws = parsedHref.workspaceId
         ? resolveReferenceWorkspace(state, parsedHref.workspaceId, parsedHref.hostId)
         : activeWorkspaceId;
-      return fileCopyItems(
-        shellApi,
-        ws ? { ...parsedHref, workspaceId: ws } : parsedHref,
-        ws ? referenceRoot(state, ws) : undefined,
-      );
+      return [
+        ...fileCopyItems(
+          shellApi,
+          ws ? { ...parsedHref, workspaceId: ws } : parsedHref,
+          ws ? referenceRoot(state, ws) : undefined,
+        ),
+        ...(ws && parsedHref.path ? fileRevealItems(shellApi, ws, parsedHref.path) : []),
+      ];
     }
     if (parsedHref?.kind === "artifact") {
       return [pathCopyItem(shellApi, parsedHref.target, false, ramulusHref), copyUriItem(shellApi, ramulusHref)];

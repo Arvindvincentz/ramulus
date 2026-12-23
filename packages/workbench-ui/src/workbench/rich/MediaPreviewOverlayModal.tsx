@@ -227,7 +227,10 @@ export function MediaPreviewOverlayModal({
   const subtitleText = subtitleParts.join(" · ");
 
   const canDownload = Boolean(request.onDownload || hasOriginal);
+  const revealPath = request.revealPath ?? request.localPath;
+  const canReveal = Boolean(revealPath && effectivePlatform?.revealPath);
   const showMore =
+    canReveal ||
     headerHost.hasMenuItems ||
     (canDownload && (!hasOriginal || canCopyFileNatively(effectivePlatform) || canSaveAsNatively(effectivePlatform)));
 
@@ -236,8 +239,14 @@ export function MediaPreviewOverlayModal({
     const viewerItems = headerHost.getMenuItems();
     const items: MenuItem[] = [
       ...viewerItems,
-      ...(viewerItems.length > 0 && canDownload ? [{ sep: true as const }] : []),
+      ...(viewerItems.length > 0 && (canDownload || canReveal) ? [{ sep: true as const }] : []),
     ];
+    if (revealPath && effectivePlatform?.revealPath)
+      items.push({
+        label: t("ws.reveal"),
+        icon: "revealFolder",
+        run: () => effectivePlatform.revealPath?.(revealPath),
+      });
     if (hasOriginal && canCopyFileNatively(effectivePlatform))
       items.push({ label: t("media.copyFile"), icon: "copy", run: () => void copyMediaFile(original) });
     if (canDownload)
@@ -289,9 +298,7 @@ export function MediaPreviewOverlayModal({
             </div>
             <span className="preview-tools-spacer" />
             <div className="fv-slot" ref={headerHost.slotRef} />
-            {hasOriginal ? (
-              <FileActions source={original} revealPath={request.revealPath ?? request.localPath} />
-            ) : null}
+            <FileActions source={original} revealPath={revealPath} canDownload={hasOriginal} />
             {request.onOpenFile ? (
               <button
                 type="button"
