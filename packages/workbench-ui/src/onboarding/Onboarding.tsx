@@ -86,6 +86,7 @@ import {
   useShortcutChord,
   useUi,
 } from "../state/ui-store.ts";
+import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePicker.tsx";
@@ -140,9 +141,9 @@ const PHONE_STEPS: readonly StepDef[] = [
 /** Present Ramulus's default crisp neutral palette first in onboarding. */
 const OB_PALETTES: readonly Palette[] = ["neutral", "ramulus", "paper", "rose", "iris", "slate"];
 const GLASS_STOPS = [
-  [0, "ob.atmo.solid"],
-  [50, "ob.atmo.soft"],
-  [90, "ob.atmo.clear"],
+  ["solid", "ob.atmo.solid"],
+  ["soft", "ob.atmo.soft"],
+  ["airy", "ob.atmo.clear"],
 ] as const;
 const FEATURED_SPECIES = ["ramulus", "shiba", "cat", "bunny", "panda", "capybara"];
 const OB_ZOOMS = [0.9, 1, 1.1, 1.25] as const;
@@ -1777,7 +1778,7 @@ function LookAndCompanionStep({
   const isTouchProfile = profile === "phone" || profile === "tablet";
   const glassLabel = t(hasTranslucency ? "ob.atmo.glass" : "appearance.glass");
 
-  const setGlass = (value: number) => setPrefs(dark ? { darkGlass: value } : { glass: value });
+  const setGlass = (value: number) => setPrefs(glassPatch(dark, compact, { frame: value, stage: null }));
   const canApplySample = !hasTranslucency && (prefs.backdrop === "none" || prefs.backdrop === "aurora");
   const sampleActive = prefs.backdrop === "aurora";
   const sampleLabel = t("ob.atmo.useSample", { name: t("appearance.backdrop.aurora") });
@@ -1800,21 +1801,27 @@ function LookAndCompanionStep({
           <div className="ob-material-head">
             <span className="ob-label">{glassLabel}</span>
             <fieldset className="ob-seg" aria-label={glassLabel}>
-              {GLASS_STOPS.map(([level, key]) => (
-                <button
-                  type="button"
-                  key={level}
-                  aria-pressed={previewGlass === level}
-                  data-level={level}
-                  onClick={() => {
-                    onHapticSelect();
-                    setGlass(level);
-                  }}
-                >
-                  <span className="ob-material-dot" aria-hidden="true" />
-                  {t(key)}
-                </button>
-              ))}
+              {GLASS_STOPS.map(([name, key]) => {
+                const preset = glassPreset(name, dark, compact);
+                return (
+                  <button
+                    type="button"
+                    key={name}
+                    aria-pressed={
+                      previewGlass === preset.frame &&
+                      (stageOverride === preset.stage || (name === "solid" && stageOverride === 0))
+                    }
+                    data-level={preset.frame}
+                    onClick={() => {
+                      onHapticSelect();
+                      setPrefs(glassPatch(dark, compact, preset));
+                    }}
+                  >
+                    <span className="ob-material-dot" aria-hidden="true" />
+                    {t(key)}
+                  </button>
+                );
+              })}
             </fieldset>
           </div>
           <RangeSlider

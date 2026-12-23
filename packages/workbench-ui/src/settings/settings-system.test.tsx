@@ -1070,6 +1070,9 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       fireEvent.click(choices.getByRole("button", { name: "色板柔雾" }));
       expect(root.dataset.backdropActive).toBeUndefined();
       expect(within(dlg).getByText("调高透明度即可看到背景。")).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("button", { name: "轻透 · 50% / 10%" }));
+      expect(root.style.getPropertyValue("--glass-surface")).toBe("0.5");
+      expect(root.style.getPropertyValue("--stage-tl")).toBe("0.1");
       fireEvent.change(within(dlg).getByRole("slider", { name: "透明度" }), { target: { value: "55" } });
       await waitFor(() => expect(root.dataset.backdropActive).toBe("true"));
       expect(root.dataset.backdrop).toBe("palette");
@@ -1243,6 +1246,28 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     } finally {
       app.dispose();
       localStorage.removeItem(key);
+    }
+  });
+
+  it("restores the active macOS pair without changing the other appearance or Auto", async () => {
+    const app = mountWorkbench(null, { ...webPlatform(), kind: "desktop", window: { translucency: true } });
+    try {
+      const dlg = await openAppearanceSettings();
+      const get = (name: string) => within(dlg).getByRole("slider", { name }) as HTMLInputElement;
+      const values = () => [get("透明度").value, get("主区透明度").value];
+      expect(values()).toEqual(["50", "10"]);
+      fireEvent.change(get("主区透明度"), { target: { value: "65" } });
+      fireEvent.click(within(dlg).getByRole("button", { name: "深色" }));
+      await waitFor(() => expect(values()).toEqual(["25", "5"]));
+      fireEvent.change(get("透明度"), { target: { value: "90" } });
+      fireEvent.click(within(dlg).getByRole("button", { name: "恢复默认 · 透明度" }));
+      expect(values()).toEqual(["25", "5"]);
+      fireEvent.click(within(dlg).getByRole("button", { name: "浅色" }));
+      await waitFor(() => expect(values()).toEqual(["50", "65"]));
+      fireEvent.click(within(dlg).getByRole("button", { name: "恢复默认 · 透明度" }));
+      expect(values()).toEqual(["50", "10"]);
+    } finally {
+      app.dispose();
     }
   });
 

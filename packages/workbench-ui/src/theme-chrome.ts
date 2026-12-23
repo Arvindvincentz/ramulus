@@ -11,6 +11,26 @@ import {
   UI_FONT_STACKS,
 } from "./state/typography.ts";
 
+import { softGlass } from "./windows.ts";
+
+export type GlassPreset = "solid" | "soft" | "airy" | "photo";
+export function glassPreset(preset: GlassPreset, dark: boolean, compact = false) {
+  if (preset === "solid") return { frame: 0, stage: null };
+  if (preset === "airy") return { frame: 90, stage: null };
+  if (compact) return { frame: 25, stage: null };
+  if (preset === "photo") return { frame: 25, stage: 0 };
+  return dark
+    ? { frame: softGlass.darkGlass, stage: softGlass.darkStageGlass }
+    : { frame: softGlass.glass, stage: softGlass.stageGlass };
+}
+
+/** A narrow window must not overwrite hidden wide-layout overrides. */
+export function glassPatch(dark: boolean, compact: boolean, { frame, stage }: ReturnType<typeof glassPreset>) {
+  return dark
+    ? { darkGlass: frame, ...(!compact && { darkStageGlass: stage }) }
+    : { glass: frame, ...(!compact && { stageGlass: stage }) };
+}
+
 export const BOOT_PALETTES = ["ramulus", "paper", "rose", "iris", "slate", "neutral"] as const;
 export type BootPalette = (typeof BOOT_PALETTES)[number];
 export type BootAppearance = "light" | "dark";

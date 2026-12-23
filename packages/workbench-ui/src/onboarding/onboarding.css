@@ -1408,7 +1408,7 @@
     var(--wallpaper);
 }
 
-.ob-material [data-level="50"] {
+.ob-material :is([data-level="25"], [data-level="50"]) {
   --dot-fill: 50%;
 }
 .ob-material [data-level="90"] {

@@ -331,7 +331,7 @@ function sessionStore() {
 }
 const content = contentWindows({
   session: sessionStore,
-  create: (record) => createWindow(record),
+  create: (record, preferencesFrom) => createWindow(record, false, preferencesFrom),
   changed: () => {
     rebuildAppMenu();
     refreshSystemTray();
@@ -820,7 +820,7 @@ function rebuildAppMenu(): void {
     onStudio: openStudio,
     windows: {
       newWindowChord: content.ordered()[0]?.summary.newWindowChord,
-      create: () => createWindow(),
+      create: () => content.newWorkbench(),
       close: () => getMainWindow()?.close(),
       reopen: () => {
         const recent = sessionStore().session.recent[0];
@@ -2130,7 +2130,7 @@ handle("ramulus:consume-pending-deep-links", (win) => {
 
 browserController.registerHandlers();
 
-function createWindow(record = newRecord("workbench"), background = false): BrowserWindow {
+function createWindow(record = newRecord("workbench"), background = false, preferencesFrom?: string): BrowserWindow {
   if (!windowChromeLoaded) {
     windowChromeLoaded = true;
     savedWindowChrome = readWindowChrome();
@@ -2146,7 +2146,7 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
   const savedBounds = visibleBounds(record.bounds, displays);
   const { id, kind, parent, compact, pinned } = record;
   const initialBg = savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
-  const requested = savedWindowChrome?.translucency ?? false;
+  const requested = savedWindowChrome?.translucency ?? process.platform === "darwin";
   const reduced = nativeTheme.prefersReducedTransparency;
   const initialTranslucency = requested && !reduced;
   const isMac = process.platform === "darwin";
@@ -2174,7 +2174,7 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
       preload: PRELOAD_PATH,
       zoomMode: "isolated",
       additionalArguments: [
-        `--ramulus-window=${JSON.stringify({ id, kind, parent, compact, pinned })}`,
+        `--ramulus-window=${JSON.stringify({ id, kind, parent, compact, pinned, preferencesFrom })}`,
         ...(micaSupported ? ["--ramulus-mica"] : []),
       ],
       contextIsolation: true,

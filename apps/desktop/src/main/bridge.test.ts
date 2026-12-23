@@ -415,10 +415,10 @@ describe("Desktop renderer bridge", () => {
     if (process.platform === "darwin") {
       expect(options).toMatchObject({
         transparent: true,
-        backgroundColor: "#f4f5f7",
+        backgroundColor: "#00000000",
+        vibrancy: "popover",
         visualEffectState: "active",
       });
-      expect(options).not.toHaveProperty("vibrancy");
     } else {
       expect(options).not.toHaveProperty("transparent", true);
     }
@@ -655,9 +655,9 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-appearance", "neon")).rejects.toThrow("Invalid window appearance");
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
-    // The first window is opaque. The first opt-in attaches vibrancy just once.
+    // The first native window already has its material.
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
-    if (process.platform === "darwin") expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("popover");
+    if (process.platform === "darwin") expect(native.win.setVibrancy).not.toHaveBeenCalled();
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);

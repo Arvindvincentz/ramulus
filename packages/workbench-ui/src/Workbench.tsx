@@ -2083,14 +2083,19 @@ export function Workbench({
   const windows = platform.desktop?.windows;
   const desktopStore = windows ? store : undefined;
   const { ui, blocked } = useMemo(() => {
-    const ui = createUiStore(storageKey, { seedPrefsFromKey, desktopWindow: !!windows });
+    const ui = createUiStore(storageKey, {
+      seedPrefsFromKey,
+      desktopWindow: !!windows,
+      preferencesFrom: windows?.identity.preferencesFrom,
+      nativeGlass: platform.kind === "desktop" && !!platform.window?.translucency,
+    });
     try {
       if (windows) restoreWindow(ui, windows.identity.id, desktopStore);
       return { ui, blocked: false };
     } catch {
       return { ui, blocked: true };
     }
-  }, [seedPrefsFromKey, storageKey, windows, desktopStore]);
+  }, [seedPrefsFromKey, storageKey, windows, desktopStore, platform.kind, platform.window?.translucency]);
   const [recovery, setRecovery] = useState({ ui, blocked });
   const needsRecovery = recovery.ui === ui ? recovery.blocked : blocked;
   const retry = useMemo(

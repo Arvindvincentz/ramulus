@@ -36,7 +36,7 @@ import {
   type RailPresetId,
   useUi,
 } from "../state/ui-store.ts";
-import { GLASS_DARK_DEFAULT, GLASS_DEFAULT } from "../theme-chrome.ts";
+import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { DisplayZoomControl } from "../ui/DisplayZoomControl.tsx";
@@ -430,7 +430,10 @@ export function Appearance() {
   const [prefs, set] = useAppearancePrefs();
   const isDarkGlass = resolvedAppearance === "dark";
   const activeGlass = isDarkGlass ? prefs.darkGlass : prefs.glass;
-  const activeGlassDefault = isDarkGlass ? GLASS_DARK_DEFAULT : GLASS_DEFAULT;
+  const defaults = glassPreset(
+    api.platform.kind === "desktop" && api.platform.window?.translucency ? "soft" : "solid",
+    isDarkGlass,
+  );
   const activeStageGlassOverride = isDarkGlass ? prefs.darkStageGlass : prefs.stageGlass;
   const isStageGlassOverridden = activeStageGlassOverride !== null;
   const [saved, markSaved] = useSavedFlash();
@@ -448,6 +451,9 @@ export function Appearance() {
       : AMBIENT_BACKDROP_META;
   // Older macOS profiles used "palette" for the untinted system desktop.
   const selectedBackdrop = backdrops.find(({ id }) => id === prefs.backdrop)?.id ?? DEFAULT_AMBIENT_BACKDROP;
+  const suggestion = glassPreset(selectedBackdrop === "custom" ? "photo" : "soft", isDarkGlass, isMobileTier);
+  const hiddenBackdrop =
+    !reducedTransparency && !activeGlass && (isMobileTier || !activeStageGlassOverride) && selectedBackdrop !== "none";
   const customBackdropUrl = useWorkbenchCustomBackdropUrl();
   const [editingPhoto, setEditingPhoto] = useState(false);
   const defaultOpacity = defaultBackdropOpacity(hasNativeTranslucency);
@@ -765,9 +771,9 @@ export function Appearance() {
             type="button"
             className="btn xs"
             aria-label={`${t("set.appearance.reset")} · ${t("appearance.glass")}`}
-            disabled={activeGlass === activeGlassDefault}
+            disabled={activeGlass === defaults.frame && (isMobileTier || activeStageGlassOverride === defaults.stage)}
             onClick={() => {
-              set(isDarkGlass ? { darkGlass: GLASS_DARK_DEFAULT } : { glass: GLASS_DEFAULT });
+              set(glassPatch(isDarkGlass, isMobileTier, defaults));
               markSaved("glass");
             }}
           >
@@ -800,10 +806,7 @@ export function Appearance() {
           setting="appearance.backdrop"
           title={t("appearance.backdrop")}
           sub={t(
-            !reducedTransparency &&
-              !activeGlass &&
-              (isMobileTier || !activeStageGlassOverride) &&
-              selectedBackdrop !== "none"
+            hiddenBackdrop
               ? "set.appearance.backdropOff"
               : selectedBackdrop === "mica"
                 ? "set.appearance.micaSub"
@@ -863,6 +866,18 @@ export function Appearance() {
                   );
                 })}
               </fieldset>
+              {hiddenBackdrop && !editingPhoto && (selectedBackdrop !== "custom" || hasPhoto) ? (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    set(glassPatch(isDarkGlass, isMobileTier, suggestion));
+                    markSaved("glass");
+                  }}
+                >
+                  {t("ob.atmo.soft")} · {suggestion.frame}%{isMobileTier ? null : ` / ${suggestion.stage}%`}
+                </button>
+              ) : null}
               <input
                 ref={backdropFileRef}
                 type="file"

@@ -2,16 +2,19 @@ import { useT } from "../i18n.tsx";
 import { useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { useShell } from "../shell/context.ts";
 import { useUi } from "../state/ui-store.ts";
-import { GLASS_DARK_DEFAULT, GLASS_DEFAULT } from "../theme-chrome.ts";
+import { glassPreset } from "../theme-chrome.ts";
 import { RangeSlider } from "./RangeSlider.tsx";
 
 export function TranslucencySlider({ label, onChange }: { label?: string; onChange?: () => void }) {
   const t = useT();
-  const { ui } = useShell();
+  const { ui, platform } = useShell();
   const { appearance } = useResolvedTheme();
   const isDark = appearance === "dark";
   const value = useUi((s) => (isDark ? s.prefs.darkGlass : s.prefs.glass));
-  const defaultValue = isDark ? GLASS_DARK_DEFAULT : GLASS_DEFAULT;
+  const defaultValue = glassPreset(
+    platform.kind === "desktop" && platform.window?.translucency ? "soft" : "solid",
+    isDark,
+  ).frame;
   return (
     <RangeSlider
       label={label ?? t("appearance.glass")}

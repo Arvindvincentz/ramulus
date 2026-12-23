@@ -425,6 +425,9 @@ export function useDesktopWindows(api: ShellApi) {
     async function handle(event: WindowEvent) {
       if (!alive) return;
       switch (event.type) {
+        case "flush-preferences":
+          ui.flush?.();
+          return;
         case "destination":
           if (active === event.token) setDestination(event.title);
           return;

@@ -193,7 +193,7 @@ const PALETTE_SIDEBAR_BG: Record<string, { light: string; dark: string }> = {
   neutral: { light: "#f4f5f7", dark: "#131418" },
 };
 
-import { sharedWindowKey, windowStorageKey } from "@ramulus/workbench-ui/windows";
+import { sharedWindowKey, softGlass, windowPreferenceSeed, windowStorageKey } from "@ramulus/workbench-ui/windows";
 
 const CUSTOM_THEME_BOOT_KEY = "ramulus.custom-theme.boot.v1";
 const CUSTOM_THEME_STYLE_ID = "ramulus-custom-theme";
@@ -325,9 +325,13 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
   try {
     const identity = win.ramulusDesktop?.desktop?.windows?.identity;
     const shared = identity && win.localStorage?.getItem(sharedWindowKey);
-    const raw = win.localStorage?.getItem(windowStorageKey(identity?.id)) || (shared ? "{}" : null);
-    if (raw) {
-      const parsed = JSON.parse(raw) as {
+    const raw = win.localStorage?.getItem(windowStorageKey(identity?.id));
+    const seed = raw
+      ? undefined
+      : (windowPreferenceSeed(win.localStorage, identity?.preferencesFrom) ??
+        (!shared && win.ramulusDesktop?.platform === "darwin" ? softGlass : undefined));
+    if (raw || shared || seed) {
+      const parsed = JSON.parse(raw || "{}") as {
         state?: {
           prefs?: {
             theme?: unknown;
@@ -360,7 +364,7 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
           };
         };
       };
-      const prefs = { ...parsed?.state?.prefs, ...(shared ? JSON.parse(shared)?.state?.prefs : {}) };
+      const prefs = { ...seed, ...parsed?.state?.prefs, ...(shared ? JSON.parse(shared)?.state?.prefs : {}) };
       if (typeof prefs?.theme === "string" && PALETTES.has(prefs.theme)) theme = prefs.theme;
       if (typeof prefs?.darkTheme === "string" && PALETTES.has(prefs.darkTheme)) darkTheme = prefs.darkTheme;
       if (typeof prefs?.customThemeId === "string" && prefs.customThemeId) customThemeId = prefs.customThemeId;

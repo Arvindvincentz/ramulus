@@ -191,7 +191,35 @@ describe("Desktop renderer boot shell", () => {
     }
   });
 
-  it.each(["light", "dark"])("boots %s with an opaque window and stage", async (appearance) => {
+  it("paints a new window with the opener's local settings and the profile's current appearance", async () => {
+    const desktop = {
+      windows: { identity: { id: "child", preferencesFrom: "initial" } },
+    } as RamulusDesktopBridge["desktop"];
+    const h = createHarness({ bridge: { platform: "darwin", desktop, host: vi.fn() } });
+    h.win.localStorage = {
+      getItem(key) {
+        if (key === "ramulus.desktop.shared.v1") return JSON.stringify({ state: { prefs: { appearance: "dark" } } });
+        if (key === "ramulus.workbench.v1")
+          return JSON.stringify({
+            state: { prefs: { appearance: "light", darkGlass: 35, darkStageGlass: 0, zoom: 1.25 } },
+          });
+        return null;
+      },
+    };
+    await runDesktopBoot({
+      elements: h.elements,
+      documentElement: h.documentElement,
+      win: h.win,
+      loadApp: async () => ({ startDesktopWorkbench: vi.fn() }),
+      logError: vi.fn(),
+    });
+    expect(h.documentElement.dataset.appearance).toBe("dark");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.35");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--native-zoom")).toBe("1.25");
+  });
+
+  it.each(["light", "dark"])("keeps an existing %s profile without glass settings opaque", async (appearance) => {
     const setWindowTranslucency = vi.fn(async () => true);
     const h = createHarness({
       bridge: {
@@ -458,8 +486,9 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(loadHostBindings).not.toHaveBeenCalled();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
     expect(startDesktopWorkbench).toHaveBeenCalledWith(
       expect.objectContaining({
         savedBindings: null,

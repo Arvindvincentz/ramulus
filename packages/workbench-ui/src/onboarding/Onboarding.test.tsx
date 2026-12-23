@@ -132,20 +132,23 @@ describe("streamlined full-window onboarding", () => {
       expect(dialog.dataset.step).toBe("look");
       expect(screen.getByRole("heading", { level: 1, name: "调好氛围，认识你的伙伴" })).toBeTruthy();
       const glass = within(dialog).getByRole("slider", { name: "窗口通透度" });
-      expect(glass.getAttribute("aria-valuetext")).toBe("0%");
-      expect(document.documentElement.dataset.stageGlass).toBe("off");
+      expect(glass.getAttribute("aria-valuetext")).toBe("50%");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
+      expect(document.documentElement.hasAttribute("data-native-translucency")).toBe(true);
+      fireEvent.click(within(dialog).getByRole("button", { name: "实色" }));
       expect(document.documentElement.hasAttribute("data-native-translucency")).toBe(false);
       expect(within(dialog).queryByRole("switch", { name: /晨雾极光/ })).toBeNull();
       fireEvent.click(within(dialog).getByRole("button", { name: "轻透" }));
       expect(glass.getAttribute("aria-valuetext")).toBe("50%");
-      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
       expect(document.documentElement.hasAttribute("data-native-translucency")).toBe(true);
 
       // Switch dark appearance live
       fireEvent.click(screen.getByRole("button", { name: "深色" }));
       await waitFor(() => expect(document.documentElement.dataset.appearance).toBe("dark"));
 
-      expect(glass.getAttribute("aria-valuetext")).toBe("0%");
+      expect(glass.getAttribute("aria-valuetext")).toBe("25%");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.05");
       fireEvent.click(within(dialog).getByRole("button", { name: "通透" }));
       expect(glass.getAttribute("aria-valuetext")).toBe("90%");
       fireEvent.click(within(dialog).getByRole("button", { name: "实色" }));
@@ -579,6 +582,8 @@ describe("streamlined full-window onboarding", () => {
       const sample = within(mobileDialog).getByRole("switch", { name: /晨雾极光/ });
       expect(sample.hasAttribute("disabled")).toBe(true);
       expect(glass.getAttribute("aria-valuetext")).toBe("0%");
+      fireEvent.click(within(mobileDialog).getByRole("button", { name: "轻透" }));
+      expect(glass.getAttribute("aria-valuetext")).toBe("25%");
       fireEvent.change(glass, { target: { value: "80" } });
       expect(document.documentElement.dataset.backdrop).toBe("none");
       fireEvent.click(sample);

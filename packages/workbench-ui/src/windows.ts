@@ -32,11 +32,33 @@ export function sharedPrefs(prefs: object) {
   return shared;
 }
 
+/** Native Mac windows and the opt-in Soft preset use independent reading tints. */
+export const softGlass = { glass: 50, stageGlass: 10, darkGlass: 25, darkStageGlass: 5 } as const;
+
+/** Only for a window with no local record. Shared preferences come from the desktop profile. */
+export function windowPreferenceSeed(storage: Pick<Storage, "getItem"> | null | undefined, sourceId?: string) {
+  if (!storage || !sourceId) return;
+  try {
+    const raw = storage.getItem(windowStorageKey(sourceId));
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const prefs = (parsed?.state ?? parsed)?.prefs;
+    if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return;
+    const seed = Object.fromEntries(Object.entries(prefs).filter(([key]) => localFields.has(key)));
+    if (prefs.rail) seed.rail = { visible: prefs.rail.visible, showGuide: prefs.rail.showGuide };
+    return seed;
+  } catch {
+    return;
+  }
+}
+
 export type WindowRestore = "all" | "last" | "empty";
 export interface WindowIdentity {
   id: string;
   kind: "workbench" | "float";
   parent?: string;
+  /** One-time preference source, independent of floating-window ownership. */
+  preferencesFrom?: string;
   compact: boolean;
   pinned: boolean;
 }
@@ -103,6 +125,7 @@ export interface WindowList {
 }
 
 export type WindowEvent =
+  | { type: "flush-preferences" }
   | { type: "destination"; token: string; title: string }
   | { type: "focus"; tab: WindowTab }
   | { type: "open"; workspace?: string; project?: string }

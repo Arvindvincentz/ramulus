@@ -17,9 +17,10 @@ function fixture() {
   const store = windowSession(directory, [display]);
   const quit = vi.fn();
   const capture = vi.fn((_win: BrowserWindow) => false);
-  const registry = contentWindows({ session: () => store, create, changed: vi.fn(), quit, capturing: capture });
+  const spawn = vi.fn(create);
+  const registry = contentWindows({ session: () => store, create: spawn, changed: vi.fn(), quit, capturing: capture });
   const registrations = new Map<BrowserWindow, ReturnType<typeof registry.attach>>();
-  function create(record: WindowRecord) {
+  function create(record: WindowRecord, _preferencesFrom?: string) {
     const win = Object.assign(new EventEmitter(), {
       webContents: { send: vi.fn(), getZoomFactor: () => 2 },
       isDestroyed: () => false,
@@ -37,7 +38,7 @@ function fixture() {
   const first = create(store.launch()[0]!);
   const next = create(newRecord("workbench"));
   registry.handle(first, { type: "ready" });
-  return { registry, first, next, create, registrations, quit, capture, directory, store };
+  return { registry, first, next, spawn, create, registrations, quit, capture, directory, store };
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -45,6 +46,16 @@ afterEach(() => {
 });
 
 describe("independent content windows", () => {
+  it("uses the last focused window for menu creation and the sender for explicit requests", () => {
+    const { registry, first, next, spawn } = fixture();
+    const secondId = registry.ordered()[0]!.record.id;
+    first.emit("focus");
+    registry.newWorkbench();
+    expect(first.webContents.send).toHaveBeenCalledWith("ramulus:windows", { type: "flush-preferences" });
+    expect(spawn).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "workbench" }), "initial");
+    registry.handle(next, { type: "new" });
+    expect(spawn).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "workbench" }), secondId);
+  });
   it("keeps each window's requested material and palette across a system transparency override", () => {
     const workbench = { setVibrancy: vi.fn(), setBackgroundColor: vi.fn() };
     const floating = { setVibrancy: vi.fn(), setBackgroundColor: vi.fn() };

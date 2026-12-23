@@ -56,7 +56,7 @@ export function matchesTab(tab: WindowTab, key: string, host?: string) {
 
 export function contentWindows(options: {
   session: () => ReturnType<typeof windowSession>;
-  create: (record: WindowRecord) => BrowserWindow;
+  create: (record: WindowRecord, preferencesFrom?: string) => BrowserWindow;
   quit: () => void;
   changed: () => void;
   capturing?: (win: BrowserWindow) => boolean;
@@ -98,6 +98,11 @@ export function contentWindows(options: {
     if (entry.win.isDestroyed()) return;
     if (entry.ready) entry.win.webContents.send("ramulus:windows", event);
     else if (entry.pending.length < 64) entry.pending.push(event);
+  }
+  function newWorkbench(source = ordered()[0]) {
+    // Flush a recent slider edit before the new renderer reads the opener's preferences.
+    if (source?.ready) send(source, { type: "flush-preferences" });
+    return options.create(newRecord("workbench"), source?.record.id);
   }
   function focus(entry: Entry) {
     if (entry.win.isMinimized?.()) entry.win.restore();
@@ -258,7 +263,7 @@ export function contentWindows(options: {
       case "new": {
         if ((action.project && !isText(action.project)) || (action.workspace && !isText(action.workspace)))
           throw Error("Invalid target");
-        const created = options.create(newRecord("workbench"));
+        const created = newWorkbench(source);
         const target = entries.get(created.webContents);
         if (target && (action.workspace || action.project))
           send(target, {
@@ -375,7 +380,7 @@ export function contentWindows(options: {
           next.bounds.x = Math.round(point.x - 120);
           next.bounds.y = Math.round(point.y - 24);
         }
-        const target = existing ?? entries.get(options.create(next).webContents);
+        const target = existing ?? entries.get(options.create(next, record.id).webContents);
         if (!target) throw Error("Window unavailable");
         if (action.browsers?.length) {
           try {
@@ -496,6 +501,7 @@ export function contentWindows(options: {
   }
   return {
     attach,
+    newWorkbench,
     handle,
     ordered,
     route,

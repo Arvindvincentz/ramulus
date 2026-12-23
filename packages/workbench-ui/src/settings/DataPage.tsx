@@ -252,7 +252,12 @@ export function DataPage() {
       danger: true,
     });
     if (!ok) return;
-    api.ui.getState().set(() => ({ prefs: { ...defaultPrefs(), prefsUpdatedAt: Date.now() } }));
+    api.ui.getState().set(() => ({
+      prefs: {
+        ...defaultPrefs(api.platform.kind === "desktop" && !!api.platform.window?.translucency),
+        prefsUpdatedAt: Date.now(),
+      },
+    }));
     api.overlays.toast(t("set.backup.resetAllDone"), { kind: "ok" });
   };
 
