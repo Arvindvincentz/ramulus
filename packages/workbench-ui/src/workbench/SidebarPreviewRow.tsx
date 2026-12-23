@@ -8,7 +8,7 @@ import { HoverCardShell, useHoverCard } from "../ui/HoverCard.tsx";
 import { modelDisplayName, modelEffortBadge } from "./ModelPicker.tsx";
 import { textExcerpt } from "./model/entries.ts";
 
-interface SidebarPreview {
+export interface SidebarPreview {
   icon: ReactNode;
   summary: ReactNode;
   detail?: ReactNode;
@@ -16,21 +16,21 @@ interface SidebarPreview {
 }
 
 /** Build the summary only for the open row. Keep prefetch, drag and touch on the original tree item. */
-export function SidebarPreviewRow({ preview, ...row }: TreeRowProps & { node: string; preview: () => SidebarPreview }) {
+export function useSidebarPreview(node: string, title: string, preview: () => SidebarPreview) {
   const { triggerProps } = useHoverCard({
-    key: `sidebar:${row.node}`,
+    key: `sidebar:${node}`,
     side: "right",
     size: "compact",
     group: "navigation",
     cls: "sb-preview",
-    ariaLabel: row.title,
+    ariaLabel: title,
     render: (ctx) => {
       const { icon, summary, detail, action } = preview();
       return (
         <HoverCardShell
           ctx={ctx}
           icon={icon}
-          title={row.title}
+          title={title}
           subtitle={summary}
           actions={
             action ? (
@@ -54,6 +54,11 @@ export function SidebarPreviewRow({ preview, ...row }: TreeRowProps & { node: st
       );
     },
   });
+  return triggerProps;
+}
+
+export function SidebarPreviewRow({ preview, ...row }: TreeRowProps & { node: string; preview: () => SidebarPreview }) {
+  const triggerProps = useSidebarPreview(row.node, row.title, preview);
   return (
     <TreeRow
       {...row}
