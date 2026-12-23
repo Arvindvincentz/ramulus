@@ -652,6 +652,29 @@ interface StoredExtensionsDoc {
   profiles: Record<string, string[]>;
 }
 
+// Executed in the guest only. Leave silent previews and live call streams alone.
+function pausePlayingMedia() {
+  for (const media of document.querySelectorAll<HTMLMediaElement>("audio, video")) {
+    if (!media.paused && !media.ended && !media.muted && media.volume > 0 && !media.srcObject) media.pause();
+  }
+}
+
+const pauseMediaScript = `(${pausePlayingMedia.toString()})()`;
+
+function pauseBackgroundMedia(guest: WebContents) {
+  const main = guest.mainFrame;
+  for (const frame of main.framesInSubtree) {
+    if (frame.isDestroyed() || frame.detached || !webLink(frame.url)) continue;
+    // Embedded players can live in a cross-origin frame. WebFrameMain only supports
+    // the page world, so the script is constant, takes no data and grants no gesture.
+    const paused =
+      frame === main
+        ? guest.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD_ID, [{ code: pauseMediaScript }])
+        : frame.executeJavaScript(pauseMediaScript);
+    void paused.catch(() => {}); // The frame may have navigated or closed.
+  }
+}
+
 export interface BrowserControllerDeps {
   getShortcuts?: () => ShortcutPrefs;
   desktopData: string;
@@ -663,6 +686,8 @@ export interface BrowserControllerDeps {
 export function createDesktopBrowserController(deps: BrowserControllerDeps) {
   const ownedGuests = new WeakMap<BrowserWindow, Set<WebContents>>();
   const guestOwners = new WeakMap<WebContents, BrowserWindow>();
+  const tabVisibility = new WeakMap<WebContents, boolean>();
+  const playingMedia = new WeakSet<WebContents>();
   const activities = new WeakMap<Electron.Session, ReturnType<typeof createBrowserActivity>>();
   const windows = new Set<BrowserWindow>();
   const attachedDebuggers = new WeakSet<WebContents>();
@@ -918,6 +943,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
         sessionIdByGuest.delete(guest);
       });
       guest.on("did-navigate", () => {
+        playingMedia.delete(guest);
         if (errorCount > 0 || warningCount > 0 || lastEmittedErrors > 0 || lastEmittedWarnings > 0) {
           errorCount = 0;
           warningCount = 0;
@@ -962,6 +988,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
         }
       });
       guest.on("render-process-gone", (_e, details) => {
+        playingMedia.delete(guest);
         if (!deps.isQuitting() && !win.isDestroyed()) {
           win.webContents.send("ramulus:browser-guest-crashed", {
             guestId: guest.id,
@@ -969,14 +996,17 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
           });
         }
       });
-      guest.on("media-started-playing", () => {
-        if (!deps.isQuitting() && !win.isDestroyed()) {
-          win.webContents.send("ramulus:browser-media-changed", { guestId: guest.id, audible: true });
-        }
-      });
-      guest.on("media-paused", () => {
-        if (!deps.isQuitting() && !win.isDestroyed()) {
-          win.webContents.send("ramulus:browser-media-changed", { guestId: guest.id, audible: false });
+      // A movie can be playing through a quiet passage when another tab starts.
+      // Muted autoplay also counts as playback, so only sound can trigger a pause.
+      guest.on("media-started-playing", () => playingMedia.add(guest));
+      guest.on("media-paused", () => playingMedia.delete(guest));
+      guest.on("audio-state-changed", ({ audible }) => {
+        if (deps.isQuitting() || win.isDestroyed() || guest.isDestroyed()) return;
+        win.webContents.send("ramulus:browser-media-changed", { guestId: guest.id, audible });
+        if (!audible || guest.audioMuted || tabVisibility.get(guest) !== true) return;
+        for (const other of guests) {
+          if (tabVisibility.get(other) !== false || other.isDestroyed() || other.audioMuted) continue;
+          if (playingMedia.has(other) || other.isCurrentlyAudible()) pauseBackgroundMedia(other);
         }
       });
       canDetach.set(
@@ -1610,7 +1640,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
       // Chromium would keep swapping frames for the entire window even while minimized/occluded.
       // Always keep background throttling enabled so hidden keep-alive tabs and occluded windows throttle cleanly.
       guest.setBackgroundThrottling?.(true);
-      void visible;
+      if (typeof visible === "boolean") tabVisibility.set(guest, visible);
     });
 
     handle("ramulus:browser-bind-session", (win, guestId: unknown, sessionId: unknown) => {

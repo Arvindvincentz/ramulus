@@ -25,6 +25,8 @@ On secure pages on macOS, an isolated listener can recognize a trusted click on 
 
 ### Browser pages and profiles
 
+Switching tabs keeps media playing. When a visible browser tab starts producing sound, Desktop pauses playing audio and video elements in hidden browser tabs in the same window. Muted previews do not interrupt playback. Other visible panes and separate windows stay independent. Return to a paused tab and press Play to resume where you left off.
+
 The main process keeps named login windows, POST targets and script-created blank windows in the opener’s sandboxed session. A focused tab can have one child window. Its title follows the current origin. Regular web links open in Workbench tabs. The native page menu operates on the originating page, and macOS users can open Passwords from an editable field when the app is installed. Ramulus does not extract credentials or supply password autofill.
 
 Site decisions live in private per-profile files under `browser-permissions/`. File access asks for the requested path each time. Standard upload fields and file drop targets use Chromium’s native handling. Downloads use Electron’s save dialog. Only the main process holds download paths, retry URLs and native handles. The manager keeps recent transfers for the current run. Clearing records leaves downloaded files on disk.

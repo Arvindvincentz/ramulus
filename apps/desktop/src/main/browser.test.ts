@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
@@ -297,6 +298,142 @@ describe("browser controller helpers", () => {
     const taskMap = parseWindowsTasklistCsv(csv);
     expect(taskMap.get(1234)).toBe("node.exe");
     expect(taskMap.get(888)).toBe("svchost.exe");
+  });
+});
+
+describe("browser tab media playback", () => {
+  function setup() {
+    const handlers = new Map<string, (win: unknown, ...args: unknown[]) => unknown>();
+    const controller = createDesktopBrowserController({
+      desktopData: "/tmp/ramulus-browser-test",
+      handle: (channel, fn) => handlers.set(channel, fn as (win: unknown, ...args: unknown[]) => unknown),
+      isQuitting: () => false,
+    });
+    controller.registerHandlers();
+    const visibility = handlers.get("ramulus:browser-set-visibility")!;
+    function openWindow() {
+      const webContents = Object.assign(new EventEmitter(), { send: vi.fn() });
+      const win = Object.assign(new EventEmitter(), { webContents, isDestroyed: () => false });
+      controller.attachWindow(win as never);
+      return (id: number, visible?: boolean) => {
+        const frame = {
+          url: "https://player.example/",
+          isDestroyed: () => false,
+          detached: false,
+          executeJavaScript: vi.fn(async (_code: string) => {}),
+        };
+        const mainFrame = { ...frame, framesInSubtree: [] as (typeof frame)[] };
+        mainFrame.framesInSubtree.push(mainFrame);
+        let audible = false;
+        const guest = Object.assign(new EventEmitter(), {
+          id,
+          mainFrame,
+          isDestroyed: () => false,
+          isCurrentlyAudible: () => audible,
+          setWindowOpenHandler: vi.fn(),
+          executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, _scripts: { code: string }[]) => {}),
+        });
+        webContents.emit("did-attach-webview", {}, guest);
+        const show = (value: boolean) => visibility(win, id, value);
+        const sound = (value: boolean) => {
+          audible = value;
+          guest.emit("audio-state-changed", { audible });
+        };
+        if (visible !== undefined) show(visible);
+        return { guest, show, sound, send: webContents.send, pause: guest.executeJavaScriptInIsolatedWorld };
+      };
+    }
+    return { tab: openWindow(), openWindow };
+  }
+
+  it("keeps playing across switches and muted previews, then pauses only hidden siblings on sound", () => {
+    const { tab, openWindow } = setup();
+    const first = tab(1, true);
+    const second = tab(2, false);
+    const split = tab(3, true);
+    const unregistered = tab(4);
+    const separate = openWindow()(5, false);
+    first.sound(true);
+    split.sound(true);
+    unregistered.sound(true);
+    separate.sound(true);
+    first.show(false);
+    second.show(true);
+    second.guest.emit("media-started-playing");
+    expect(second.send).not.toHaveBeenCalledWith("ramulus:browser-media-changed", { guestId: 2, audible: true });
+    expect(first.pause).not.toHaveBeenCalled();
+    second.sound(true);
+    expect(second.send).toHaveBeenLastCalledWith("ramulus:browser-media-changed", { guestId: 2, audible: true });
+    expect(first.pause).toHaveBeenCalledOnce();
+    expect(split.pause).not.toHaveBeenCalled();
+    expect(unregistered.pause).not.toHaveBeenCalled();
+    expect(separate.pause).not.toHaveBeenCalled();
+    first.sound(false);
+    expect(first.send).toHaveBeenLastCalledWith("ramulus:browser-media-changed", { guestId: 1, audible: false });
+    first.show(true);
+    second.show(false);
+    expect(second.pause).not.toHaveBeenCalled();
+    first.sound(true);
+    expect(second.pause).toHaveBeenCalledOnce();
+  });
+
+  it("does not let background sound take over or target a closed or silent tab", () => {
+    const { tab } = setup();
+    const hidden = tab(1, false);
+    const closed = tab(2, false);
+    const silent = tab(3, false);
+    closed.sound(true);
+    hidden.sound(true);
+    expect(closed.pause).not.toHaveBeenCalled();
+    closed.guest.emit("destroyed");
+    tab(4, true).sound(true);
+    expect(hidden.pause).toHaveBeenCalledOnce();
+    expect(closed.pause).not.toHaveBeenCalled();
+    expect(silent.pause).not.toHaveBeenCalled();
+  });
+
+  it("still pauses a movie during a quiet passage, but forgets paused and navigated players", () => {
+    const { tab } = setup();
+    const movie = tab(1, true);
+    movie.guest.emit("media-started-playing");
+    movie.sound(true);
+    movie.show(false);
+    movie.sound(false);
+    const paused = tab(2, false);
+    paused.guest.emit("media-started-playing");
+    paused.guest.emit("media-paused");
+    const replaced = tab(3, false);
+    replaced.guest.emit("media-started-playing");
+    replaced.guest.emit("did-navigate");
+    tab(4, true).sound(true);
+    expect(movie.pause).toHaveBeenCalledOnce();
+    expect(paused.pause).not.toHaveBeenCalled();
+    expect(replaced.pause).not.toHaveBeenCalled();
+  });
+
+  it("pauses playing elements in pages and embedded frames without touching muted media or calls", () => {
+    const { tab } = setup();
+    const background = tab(1, false);
+    background.sound(true);
+    const { mainFrame } = background.guest;
+    const embed = { ...mainFrame, url: "https://embed.example/", executeJavaScript: vi.fn(async () => {}) };
+    mainFrame.framesInSubtree.push(embed);
+    tab(2, true).sound(true);
+    const code = background.pause.mock.calls[0]![1][0]!.code;
+    expect(embed.executeJavaScript).toHaveBeenCalledWith(code);
+    const player = { volume: 1, pause: vi.fn() };
+    const skip = vi.fn();
+    const media = [
+      player,
+      { volume: 1, muted: true, pause: skip },
+      { volume: 0, pause: skip },
+      { volume: 1, paused: true, pause: skip },
+      { volume: 1, ended: true, pause: skip },
+      { volume: 1, srcObject: {}, pause: skip },
+    ];
+    runInContext(code, createContext({ document: { querySelectorAll: () => media } }));
+    expect(player.pause).toHaveBeenCalledOnce();
+    expect(skip).not.toHaveBeenCalled();
   });
 });
 
