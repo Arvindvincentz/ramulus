@@ -39,7 +39,7 @@
     transform 220ms var(--ic-ease-out);
 }
 
-:where(.hd-row .ibtn, .topbar .ibtn, .hd-right .ibtn, .tabs .tacts .ibtn) .i {
+:where(.hd-row .ibtn, .topbar .ibtn, .hd-right .ibtn, .rb-tabs .ibtn, .tabs .tacts .ibtn) .i {
   stroke-width: 1.82;
 }
 
@@ -904,14 +904,14 @@
   background: transparent;
 }
 
-.hd-right .ibtn .n {
+:is(.hd-right, .rb-tabs) .ibtn .n {
   font-weight: 600;
   transition:
     color var(--motion-feedback) var(--ease-standard),
     transform 200ms var(--ic-ease-spring);
 }
 
-.hd-right .ibtn[aria-pressed="true"] .n {
+:is(.hd-right, .rb-tabs) .ibtn[aria-pressed="true"] .n {
   color: var(--brand-accent);
 }
 

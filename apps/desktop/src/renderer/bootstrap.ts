@@ -545,8 +545,25 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         toggle: bridge.toggleWindowFullscreen,
       },
       trafficLights: bridge.platform === "darwin",
+      titleBarOverlay: bridge.platform === "win32",
       translucency: bridge.platform === "darwin",
       draggableTitleBar: true,
+      ...(bridge.platform === "win32" && bridge.showAppMenu
+        ? (() => {
+            const showAppMenu = bridge.showAppMenu;
+            return { showAppMenu: (anchor?: { x: number; y: number }) => showAppMenu(anchor) };
+          })()
+        : {}),
+      ...(bridge.platform === "win32" && bridge.getAppMenu && bridge.runAppMenuItem
+        ? (() => {
+            const getAppMenu = bridge.getAppMenu;
+            const runAppMenuItem = bridge.runAppMenuItem;
+            return {
+              getAppMenu: () => getAppMenu(),
+              runAppMenuItem: (path: number[]) => runAppMenuItem(path),
+            };
+          })()
+        : {}),
       setAppearance: (appearance, bgColor) => bridge.setWindowAppearance(appearance, bgColor),
       setTranslucency: (enabled, bgColor) => bridge.setWindowTranslucency(enabled, bgColor),
       setZoomFactor: (factor, headerHeight) => bridge.setWindowZoomFactor?.(factor, headerHeight),

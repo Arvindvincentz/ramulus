@@ -768,7 +768,7 @@
 }
 /* chrome icon scale (desktop shell-navigation.css --chrome-icon-size): titlebar, stage header, right tabs and the
    tab strip's actions share one 16px optical size on 28px hit targets; .i.sm (14px) stays for inline and row glyphs */
-:is(.hd-row, .topbar, .hd-right, .tabs .tacts) .ibtn .i {
+:is(.hd-row, .topbar, .hd-right, .rb-tabs, .tabs .tacts) .ibtn .i {
   width: var(--chrome-icon);
   height: var(--chrome-icon);
 }
@@ -796,6 +796,133 @@
 .topbar,
 .hd-right {
   padding-top: var(--sat-eff);
+}
+
+/* Windows titleBarOverlay: compact integrated top bar with native min/max/close controls on top-right.
+   Span .topbar across column 4 so the right-sidebar toggle sits beside native window controls,
+   and push the inspector header (.rb-tabs) down below the top bar so nothing collides. */
+.app[data-titlebar-overlay="on"] .hd-left {
+  padding: 0 10px 0 8px;
+}
+.app[data-titlebar-overlay="on"][data-rail="off"] .hd-left {
+  padding: 0 4px 0 8px;
+}
+.app[data-titlebar-overlay="on"][data-left="off"] .topbar {
+  padding-left: 8px;
+}
+.app[data-titlebar-overlay="on"] .topbar {
+  grid-column: 3 / 5;
+  position: relative;
+  z-index: 2;
+  padding-right: calc(var(--win-controls-w, 138px) + 6px);
+}
+.app[data-titlebar-overlay="on"] .tb-util,
+.app[data-titlebar-overlay="on"] .tb-util button,
+.app[data-titlebar-overlay="on"] .topbar .tb-cluster {
+  -webkit-app-region: no-drag;
+}
+.app[data-titlebar-overlay="on"] .hd-right {
+  display: none;
+  pointer-events: none;
+}
+.app[data-titlebar-overlay="on"][data-right-seat="dock"] .rb-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 calc(10px + var(--sar)) 0 10px;
+  container-type: inline-size;
+  container-name: rbhead;
+  -webkit-app-region: no-drag;
+}
+.app-menu-btn {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+.pop.app-menu-pop-shell {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  overflow: visible;
+}
+.app-menu-pop {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 196px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.app-menu-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 184px;
+  max-width: 300px;
+  max-height: min(72vh, 540px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-menu);
+  background: var(--popover, var(--surface));
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--elevation-overlay);
+}
+.app-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-nav, 13px);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.app-menu-item:hover:not(:disabled),
+.app-menu-item[data-active="true"]:not(:disabled) {
+  background: var(--hover-strong, var(--hover));
+}
+.app-menu-item:disabled {
+  color: var(--muted, var(--secondary));
+  opacity: 0.5;
+  cursor: default;
+}
+.app-menu-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-menu-kbd {
+  margin-left: auto;
+  font-size: var(--text-caption, 11.5px);
+  color: var(--secondary);
+  flex: none;
+}
+.app-menu-chev {
+  margin-left: auto;
+  color: var(--secondary);
+  transform: rotate(-90deg);
+  flex: none;
+}
+.app-menu-sep {
+  height: 1px;
+  border: 0;
+  margin: 4px 6px;
+  background: var(--border);
+  flex: none;
+}
+.app[data-titlebar-overlay="on"] .float-header {
+  padding-right: calc(var(--win-controls-w, 138px) + 6px);
 }
 
 /* rail — fixed 54px geometry; never widen for long labels, truncate with ellipsis instead. */

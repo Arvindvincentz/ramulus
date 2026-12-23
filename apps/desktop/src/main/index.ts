@@ -1572,6 +1572,154 @@ function persistWindowChrome(next: WindowChromePrefs): void {
   flush();
 }
 
+const WIN_TITLEBAR_OVERLAY_HEIGHT = 44;
+function winTitleBarOverlay(isDark: boolean, height = WIN_TITLEBAR_OVERLAY_HEIGHT): Electron.TitleBarOverlayOptions {
+  return {
+    color: "#00000000",
+    symbolColor: isDark ? "#e6e6e8" : "#1f1f24",
+    height: Math.max(32, Math.min(72, Math.round(height))),
+  };
+}
+const lastWinOverlayHeight = new WeakMap<BrowserWindow, number>();
+
+handle("ramulus:show-app-menu", (win, anchor?: unknown) => {
+  const menu = Menu.getApplicationMenu?.();
+  if (!menu || typeof menu.popup !== "function") return;
+  const raw = anchor && typeof anchor === "object" ? (anchor as { x?: unknown; y?: unknown }) : {};
+  const zoom = win.webContents?.getZoomFactor?.() ?? 1;
+  const x = typeof raw.x === "number" && Number.isFinite(raw.x) ? Math.round(raw.x * zoom) : undefined;
+  const y = typeof raw.y === "number" && Number.isFinite(raw.y) ? Math.round(raw.y * zoom) : undefined;
+  menu.popup({
+    window: win,
+    ...(x !== undefined && y !== undefined ? { x, y } : {}),
+  });
+});
+
+interface SerializedAppMenuItem {
+  path: number[];
+  label: string;
+  type: "normal" | "separator" | "submenu" | "checkbox" | "radio";
+  accelerator?: string;
+  enabled: boolean;
+  checked?: boolean;
+  submenu?: SerializedAppMenuItem[];
+}
+
+function cleanMenuLabel(label: string): string {
+  return label.replace(/&&/g, "\0").replace(/&/g, "").replace(/\0/g, "&");
+}
+
+function formatMenuAccelerator(accel: string | null | undefined): string | undefined {
+  if (!accel) return undefined;
+  return accel
+    .replace(/CmdOrCtrl/gi, process.platform === "darwin" ? "⌘" : "Ctrl")
+    .replace(/CommandOrControl/gi, process.platform === "darwin" ? "⌘" : "Ctrl")
+    .replace(/Command/gi, "⌘")
+    .replace(/Control/gi, "Ctrl");
+}
+
+function serializeMenuItems(items: Electron.MenuItem[], prefix: number[] = []): SerializedAppMenuItem[] {
+  const out: SerializedAppMenuItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || item.visible === false) continue;
+    const path = [...prefix, i];
+    const hasSub = Boolean(item.submenu && item.submenu.items.length > 0);
+    const type: SerializedAppMenuItem["type"] =
+      item.type === "separator"
+        ? "separator"
+        : hasSub
+          ? "submenu"
+          : item.type === "checkbox"
+            ? "checkbox"
+            : item.type === "radio"
+              ? "radio"
+              : "normal";
+    const accel = formatMenuAccelerator(item.accelerator);
+    out.push({
+      path,
+      label: cleanMenuLabel(item.label ?? ""),
+      type,
+      ...(accel ? { accelerator: accel } : {}),
+      enabled: item.enabled !== false,
+      ...(type === "checkbox" || type === "radio" ? { checked: Boolean(item.checked) } : {}),
+      ...(hasSub && item.submenu ? { submenu: serializeMenuItems(item.submenu.items, path) } : {}),
+    });
+  }
+  return out;
+}
+
+handle("ramulus:get-app-menu", () => {
+  const menu = Menu.getApplicationMenu?.();
+  if (!menu) return [];
+  return serializeMenuItems(menu.items);
+});
+
+handle("ramulus:run-app-menu-item", (win, rawPath: unknown) => {
+  const menu = Menu.getApplicationMenu?.();
+  if (!menu || !Array.isArray(rawPath) || rawPath.length === 0) return;
+  let current: Electron.Menu | undefined = menu;
+  let item: Electron.MenuItem | undefined;
+  for (let i = 0; i < rawPath.length; i++) {
+    const idx = rawPath[i];
+    if (typeof idx !== "number" || !Number.isInteger(idx) || idx < 0 || !current) return;
+    item = current.items[idx];
+    if (!item || item.enabled === false) return;
+    if (i < rawPath.length - 1) current = item.submenu;
+  }
+  if (!item) return;
+  const role = typeof item.role === "string" ? item.role.toLowerCase() : "";
+  if (typeof item.click === "function") {
+    item.click(item, win, {} as Electron.KeyboardEvent);
+    return;
+  }
+  const wc = win.webContents;
+  switch (role) {
+    case "undo":
+      wc?.undo?.();
+      break;
+    case "redo":
+      wc?.redo?.();
+      break;
+    case "cut":
+      wc?.cut?.();
+      break;
+    case "copy":
+      wc?.copy?.();
+      break;
+    case "paste":
+      wc?.paste?.();
+      break;
+    case "delete":
+      wc?.delete?.();
+      break;
+    case "selectall":
+      wc?.selectAll?.();
+      break;
+    case "minimize":
+      win.minimize?.();
+      break;
+    case "zoom":
+      if (win.isMaximized?.()) win.unmaximize?.();
+      else win.maximize?.();
+      break;
+    case "togglefullscreen":
+      win.setFullScreen?.(!win.isFullScreen?.());
+      break;
+    case "toggledevtools":
+      wc?.toggleDevTools?.();
+      break;
+    case "quit":
+      app.quit?.();
+      break;
+    case "about":
+      app.showAboutPanel?.();
+      break;
+    default:
+      break;
+  }
+});
+
 handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   if (mode !== "system" && mode !== "light" && mode !== "dark") throw new Error("Invalid window appearance");
   if (nativeTheme.themeSource !== mode) {
@@ -1585,6 +1733,10 @@ handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
     if (lastWindowBgColor.get(win) !== nextBg) {
       lastWindowBgColor.set(win, nextBg);
       win.setBackgroundColor?.(nextBg);
+    }
+    if (process.platform === "win32" && !win.isDestroyed()) {
+      const h = lastWinOverlayHeight.get(win) ?? WIN_TITLEBAR_OVERLAY_HEIGHT;
+      win.setTitleBarOverlay?.(winTitleBarOverlay(resolved === "dark", h));
     }
   } else {
     material?.update(nativeTheme.prefersReducedTransparency, { bgColor: nextBg });
@@ -1645,6 +1797,12 @@ handle("ramulus:set-window-zoom", (win, factor: unknown, headerHeight?: unknown)
     if (lastWindowButtonY.get(win) !== y) {
       lastWindowButtonY.set(win, y);
       win.setWindowButtonPosition?.({ x: 14, y });
+    }
+  } else if (process.platform === "win32" && !win.isDestroyed()) {
+    const h = Math.max(32, Math.min(72, Math.round(hdr * clamped)));
+    if (lastWinOverlayHeight.get(win) !== h) {
+      lastWinOverlayHeight.set(win, h);
+      win.setTitleBarOverlay?.(winTitleBarOverlay(nativeTheme.shouldUseDarkColors, h));
     }
   }
   return clamped;
@@ -2116,8 +2274,14 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     minWidth: 390,
     minHeight: 560,
     show: false,
-    titleBarStyle: isMac ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : isWin ? "hidden" : "default",
     trafficLightPosition: { x: 14, y: 16 },
+    ...(isWin
+      ? {
+          titleBarOverlay: winTitleBarOverlay(nativeTheme.shouldUseDarkColors),
+          autoHideMenuBar: true,
+        }
+      : {}),
     ...(isMac
       ? {
           // Chromium chooses an alpha-capable compositor at creation. A window
@@ -2149,6 +2313,10 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     }
   } else {
     win = new BrowserWindow(baseWindowOptions);
+  }
+  if (isWin) {
+    win.setMenuBarVisibility?.(false);
+    lastWinOverlayHeight.set(win, WIN_TITLEBAR_OVERLAY_HEIGHT);
   }
   const contents = win.webContents;
   const registration = content.attach(win, record);
@@ -2801,7 +2969,14 @@ if (gotSingleInstanceLock) {
     if (process.platform === "darwin") {
       nativeTheme.on("updated", () => {
         const reduced = nativeTheme.prefersReducedTransparency;
-        for (const { win } of content.ordered()) windowMaterials.get(win)?.update(reduced);
+        const isDark = nativeTheme.shouldUseDarkColors;
+        for (const { win } of content.ordered()) {
+          windowMaterials.get(win)?.update(reduced);
+          if (process.platform === "win32" && !win.isDestroyed()) {
+            const h = lastWinOverlayHeight.get(win) ?? WIN_TITLEBAR_OVERLAY_HEIGHT;
+            win.setTitleBarOverlay?.(winTitleBarOverlay(isDark, h));
+          }
+        }
       });
     }
     if (typeof protocol?.handle === "function") {

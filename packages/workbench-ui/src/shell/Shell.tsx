@@ -162,6 +162,7 @@ import {
   useDisplayFullscreen,
   useFullscreenAction,
   useWebAppInstallation,
+  useWindowTitleBarOverlay,
   useWindowTrafficLights,
 } from "./window-actions.ts";
 
@@ -410,6 +411,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     };
   }, [seats.right, showRightContent]);
   const lights = useWindowTrafficLights(api.platform.window);
+  const titleBarOverlay = useWindowTitleBarOverlay(api.platform.window);
   const displayFullscreen = useDisplayFullscreen(api.platform.window?.fullscreen);
   const cornerFit = useUi((s) => s.prefs.cornerFit);
   const mobileCoversStage = seats.compact && mobileHubCoversStage(mobileView, mobileTab);
@@ -1606,6 +1608,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           data-palette={palette ? "on" : undefined}
           data-platform={api.platform.kind}
           data-lights={lights ? "on" : "off"}
+          data-titlebar-overlay={titleBarOverlay ? "on" : undefined}
           style={style}
           onPointerDown={onAppPointerDown}
           onPointerMove={onAppPointerMove}
@@ -1641,6 +1644,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <>
               <div className="hd-left">
                 <div ref={hdLeftRowRef} className="hd-row">
+                  <AppMenuButton />
                   <BrandHeader railVisible={railVisible} />
                   <LeftToggle seats={seats} shown={leftShown} onOpen={rememberOpener} />
                   <div className="navgrp hd-end tb-cluster">
@@ -1656,6 +1660,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               >
                 {seats.left !== "dock" || !leftOn ? (
                   <>
+                    <AppMenuButton inert={sheet || (seats.right === "sheet" && rightOn)} />
                     <BrandHeader railVisible={railVisible} inert={sheet || (seats.right === "sheet" && rightOn)} />
                     <div className="navgrp tb-cluster">
                       <LeftToggle
@@ -1739,7 +1744,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                 inert={!rightOn || sheet || settingsOpen ? true : undefined}
               >
                 <div ref={hdRightInRef} className="hd-right-in">
-                  {dest.right && seats.right === "dock" && rightMounted && !renderRightPeek ? (
+                  {dest.right && seats.right === "dock" && rightMounted && !renderRightPeek && !titleBarOverlay ? (
                     <RightHead key={destId} dest={dest} active={rightOn} />
                   ) : null}
                 </div>
@@ -1963,7 +1968,10 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             >
               <div ref={rbInRef} className="rb-in">
                 <div className={renderRightPeek ? "rb-peek-tabs" : "rb-tabs"}>
-                  {dest.right && ((seats.right === "sheet" && rightMounted) || renderRightPeek) ? (
+                  {dest.right &&
+                  ((seats.right === "sheet" && rightMounted) ||
+                    renderRightPeek ||
+                    (titleBarOverlay && seats.right === "dock" && rightMounted)) ? (
                     <RightHead
                       key={destId}
                       dest={dest}
@@ -2218,6 +2226,170 @@ function SettingsOverlaySlot({ open, children }: { open: boolean; children: Reac
 function rtabOf(dest: DestDef, stored: string | undefined): string {
   const tabs = dest.right?.tabs ?? [];
   return tabs.find((x) => x.id === stored)?.id ?? tabs[0]?.id ?? "";
+}
+
+function AppMenuColumn({
+  items,
+  activePath,
+  onHover,
+  onRun,
+}: {
+  items: import("../platform.ts").AppMenuItemDescriptor[];
+  activePath: number | null;
+  onHover: (index: number | null) => void;
+  onRun: (path: number[]) => void;
+}) {
+  return (
+    <div className="app-menu-col" role="menu">
+      {items.map((item, idx) => {
+        if (item.type === "separator") {
+          return <hr key={`sep-${item.path.join(".")}`} className="app-menu-sep" />;
+        }
+        const hasSub = Boolean(item.submenu && item.submenu.length > 0);
+        const isActive = activePath === idx;
+        return (
+          <button
+            key={`${item.path.join(".")}-${item.label}`}
+            type="button"
+            role="menuitem"
+            className="app-menu-item"
+            data-active={isActive ? "true" : undefined}
+            aria-haspopup={hasSub ? "menu" : undefined}
+            aria-expanded={hasSub ? isActive : undefined}
+            disabled={!item.enabled}
+            onMouseEnter={() => onHover(hasSub ? idx : null)}
+            onClick={() => {
+              if (!item.enabled) return;
+              if (hasSub) {
+                onHover(isActive ? null : idx);
+              } else {
+                onRun(item.path);
+              }
+            }}
+          >
+            <span className="app-menu-item-label">{item.label}</span>
+            {hasSub ? (
+              <Icon name="chev" cls="xs app-menu-chev" />
+            ) : item.accelerator ? (
+              <span className="app-menu-kbd">{item.accelerator}</span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AppMenuPopover({
+  close,
+  getAppMenu,
+  runAppMenuItem,
+}: {
+  close: () => void;
+  getAppMenu: () => Promise<import("../platform.ts").AppMenuItemDescriptor[]>;
+  runAppMenuItem: (path: number[]) => Promise<void>;
+}) {
+  const [items, setItems] = useState<import("../platform.ts").AppMenuItemDescriptor[]>([]);
+  const [activeCols, setActiveCols] = useState<number[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    void getAppMenu()
+      .then((next) => {
+        if (alive) setItems(next);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [getAppMenu]);
+
+  const handleRun = (path: number[]) => {
+    close();
+    void runAppMenuItem(path).catch(() => {});
+  };
+
+  // Build visible cascading columns from activeCols index chain.
+  const columns: Array<{
+    key: string;
+    items: import("../platform.ts").AppMenuItemDescriptor[];
+    activeIdx: number | null;
+  }> = [];
+  let cur = items;
+  let curKey = "root";
+  for (let depth = 0; depth <= activeCols.length; depth++) {
+    const selected = activeCols[depth] ?? null;
+    columns.push({ key: curKey, items: cur, activeIdx: selected });
+    const nextItem = selected !== null ? cur[selected] : undefined;
+    if (nextItem?.submenu && nextItem.submenu.length > 0) {
+      curKey = nextItem.path.join(".");
+      cur = nextItem.submenu;
+    } else {
+      break;
+    }
+  }
+
+  return (
+    <div className="app-menu-pop" role="menu" onMouseLeave={() => setActiveCols([])}>
+      {columns.map((col, depth) => (
+        <AppMenuColumn
+          key={col.key}
+          items={col.items}
+          activePath={col.activeIdx}
+          onHover={(idx) => {
+            setActiveCols((prev) => {
+              const base = prev.slice(0, depth);
+              return idx === null ? base : [...base, idx];
+            });
+          }}
+          onRun={handleRun}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AppMenuButton({ inert }: { inert?: boolean }) {
+  const api = useShell();
+  const t = useT();
+  const win = api.platform.window;
+  const getAppMenu = win?.getAppMenu;
+  const runAppMenuItem = win?.runAppMenuItem;
+  const showAppMenu = win?.showAppMenu;
+  if (!getAppMenu && !showAppMenu) return null;
+  return (
+    <button
+      type="button"
+      className="ibtn app-menu-btn"
+      data-act="app-menu"
+      aria-label={t("shell.appMenu")}
+      aria-haspopup="menu"
+      data-tip={t("shell.appMenu")}
+      inert={inert || undefined}
+      onClick={(e) => {
+        if (getAppMenu && runAppMenuItem) {
+          api.overlays.popover(
+            e.currentTarget,
+            (close) => (
+              <AppMenuPopover close={close} getAppMenu={getAppMenu} runAppMenuItem={runAppMenuItem} />
+            ),
+            {
+              role: "menu",
+              side: "bottom",
+              align: "start",
+              toggle: true,
+              cls: "app-menu-pop-shell",
+            },
+          );
+          return;
+        }
+        const rect = e.currentTarget.getBoundingClientRect();
+        void showAppMenu?.({ x: Math.round(rect.left), y: Math.round(rect.bottom) });
+      }}
+    >
+      <Icon name="menu" cls="sm" />
+    </button>
+  );
 }
 
 function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boolean }) {

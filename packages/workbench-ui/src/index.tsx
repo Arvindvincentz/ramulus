@@ -27,6 +27,7 @@ export {
   type DesktopDeepLinkPayload,
   type DesktopDiagnosticsExportResult,
   type DesktopKeepAwakeMode,
+  type AppMenuItemDescriptor,
   type DesktopMenuAction,
   type DesktopNotificationClickPayload,
   type DesktopOpenFilePayload,
