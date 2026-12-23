@@ -9,6 +9,7 @@ import {
   isExternalBootstrapEnvelope,
   type NativeHistoryToolSummary,
   type NativeHistoryTurn,
+  type RuntimeModel,
   type ScannedNativeSession,
   sanitizeNativeTitle,
   stripInjectedPromptEnvelopes,
@@ -745,6 +746,7 @@ interface MutableError {
 }
 
 interface MutableTurn {
+  runtimeModel?: RuntimeModel;
   turnIndex: number;
   isContinuation: boolean;
   userText: string;
@@ -759,6 +761,7 @@ interface MutableTurn {
 }
 
 class NativeTranscriptCollector {
+  private pendingCodexModel: RuntimeModel | null = null;
   readonly executor: NativeDiskExecutor;
   nativeId: string;
   cwd: string | null;
@@ -862,9 +865,12 @@ class NativeTranscriptCollector {
     const trimmed = userText.trim();
     if (!this.firstUserPrompt && trimmed) this.firstUserPrompt = trimmed;
     this.nextTurnNumber += 1;
+    const observed = this.pendingCodexModel;
+    this.pendingCodexModel = null;
     const turn: MutableTurn = {
       turnIndex: this.nextTurnNumber,
       isContinuation: false,
+      ...(observed ? { runtimeModel: observed } : {}),
       userText: trimmed,
       assistantParts: [],
       reasoningParts: [],
@@ -1153,7 +1159,10 @@ class NativeTranscriptCollector {
     }
 
     if (type === "turn_context") {
-      const model = str(payload.model);
+      const model = str(payload.model).trim();
+      // The session metadata can outlive a turn. Only the next user turn
+      // consumes this exact record, including when a page lacks a context.
+      this.pendingCodexModel = model ? { model, effort: str(payload.effort).trim() || null } : null;
       if (model) this.model = model;
       const cwd = str(payload.cwd);
       if (cwd && !this.cwd) this.cwd = cwd;
@@ -2068,6 +2077,7 @@ class NativeTranscriptCollector {
         ...(reasoning ? { reasoningText: capText(sanitizeText(reasoning), 16_384) } : {}),
         ...(tools.length > 0 ? { tools } : {}),
         ...(turn.model ? { model: turn.model } : {}),
+        ...(turn.runtimeModel ? { runtimeModel: turn.runtimeModel } : {}),
         status: turn.status,
         timestamp: turn.timestamp,
       };

@@ -92,14 +92,25 @@ export function PreviewStat({ icon, count, label }: { icon: IconName; count: num
 export function AgentModel({ agent }: { agent: Agent }) {
   const t = useT();
   const host = useHostStore();
+  const observed = useHostTree((s) => {
+    const conv = s.conversations[agent.id];
+    const turn = conv?.hasNewer ? undefined : conv?.turns.at(-1);
+    if (
+      turn?.executor !== agent.executor ||
+      ((agent.state === "running" || agent.state === "waiting") && turn.status !== "running")
+    )
+      return undefined;
+    return turn.runtimeModel;
+  });
   const option = useHostTree((s) =>
     (host.executorsForWorkspace?.(agent.workspaceId) ?? s.executors)
       .find((e) => e.id === agent.executor)
-      ?.readiness.models.find((m) => m.id === agent.model),
+      ?.readiness.models.find((m) => m.id === (observed?.model ?? agent.model)),
   );
   const name = modelDisplayName(option, agent.model, "");
-  const label = name === agent.model ? unscopeIdentifier(name).split("/").pop() : name;
-  const { badge } = modelEffortBadge(t, option, agent.effort);
+  const label =
+    observed?.model ?? (name ? t("model.nextTurn", { name: unscopeIdentifier(name) }) : t("model.defaultBadge"));
+  const { badge } = modelEffortBadge(t, option, observed ? observed.effort : agent.effort);
   if (!label && !badge) return null;
   return (
     <div className="sb-preview-model">

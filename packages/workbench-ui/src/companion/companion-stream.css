@@ -6,7 +6,7 @@
 .companion-talk-stage {
   --companion-measure: var(--reading-width, 780px);
   --companion-col-width: var(--companion-measure);
-  --companion-bubble-width: min(80%, 560px);
+  --companion-bubble-width: min(74%, 604px);
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -27,11 +27,11 @@
 /* Keep the standard chat a little tighter than a document. Other reading
    widths retain their configured limit, including the full-width option. */
 :root[data-reading-width="standard"] .app:not([data-tier="mobile"]) .companion-talk-stage {
-  --companion-measure: 768px;
+  --companion-measure: 816px;
 }
 
 :root:is([data-reading-width="wide"], [data-reading-width="full"]) .companion-talk-stage {
-  --companion-bubble-width: min(85%, 760px);
+  --companion-bubble-width: min(76%, 760px);
 }
 
 .companion-talk-stage > :not(.companion-backdrop-layer):not(.companion-stage-drop-overlay) {
@@ -372,7 +372,7 @@
   overflow-x: hidden;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  padding-block: 12px 28px;
+  padding-block: 12px 46px;
 }
 @media (hover: hover) and (pointer: fine) {
   .companion-stream-scroll {
@@ -837,7 +837,7 @@
 /* ── 3. Date Dividers & Ramulbot-Inspired Companion Chat Bubbles ──────────── */
 .companion-vrow,
 .companion-outbox-entry {
-  padding: 8px 0;
+  padding: 10px 0;
   width: 100%;
 }
 
@@ -859,23 +859,26 @@
   padding-top: 20px;
 }
 
-.companion-vrow[data-group-prev="true"] {
-  padding-top: 2px;
+/* The entire row already enters together. Avoid fading its embedded
+   surface from transparent a second time. */
+.companion-stream-scroll .genui-shell {
+  animation: none;
+}
+.companion-stream-scroll .genui-frame {
+  transition-duration: var(--motion-feedback);
 }
 
-.companion-vrow[data-group-next="true"] {
-  padding-bottom: 2px;
-}
-
-/* Never park a reply on an invisible first frame while the app is in the background. */
-:root:not([data-page-hidden="true"]) .companion-vrow[data-fresh="true"] .companion-msg.is-companion {
-  animation: companion-msg-arrive var(--motion-surface) var(--ease-expo);
+/* Animate the local insertion once. The Host echo takes over at rest. */
+@media (prefers-reduced-motion: no-preference) {
+  .companion-vrow[data-fresh="true"] .companion-msg.is-companion,
+  .companion-outbox-entry {
+    animation: companion-msg-arrive var(--motion-feedback) var(--ease-expo);
+  }
 }
 
 @keyframes companion-msg-arrive {
   from {
-    opacity: 0.85;
-    transform: translateY(4px);
+    opacity: 0.92;
   }
 }
 
@@ -1468,7 +1471,7 @@ div.companion-worker-card .companion-worker-name {
 
 .companion-msg-user-bubble.is-pending[data-state="sending"],
 .companion-msg-user-bubble.is-pending[data-state="queued_offline"] {
-  opacity: 0.78;
+  opacity: 0.94;
 }
 
 .companion-msg-user-bubble.is-pending[data-state="unconfirmed"] {
@@ -1718,46 +1721,86 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .companion-artifacts-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: min(74%, 600px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 360px);
+  max-width: var(--companion-bubble-width);
+  gap: 6px;
+  min-width: 0;
 }
 
+.companion-artifacts-grid:has(.companion-artifact-media ~ .companion-artifact-media) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 480px);
+}
+.companion-artifacts-grid:has(:nth-child(5 of .companion-artifact-media)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 540px);
+}
 .companion-artifacts-grid.is-user {
-  justify-content: flex-end;
+  justify-items: end;
 }
-
+/* A strip of three would make phone thumbnails hard to inspect. */
+.companion-artifacts-grid:has(> .companion-artifact-media:nth-child(3):last-child):not(:has(.companion-artifact-file))
+  > .companion-artifact-media:first-child {
+  grid-column: 1 / -1;
+}
+.companion-artifacts-grid:has(> .companion-artifact-media:nth-child(3):last-child):not(:has(.companion-artifact-file))
+  > .companion-artifact-media:first-child
+  .companion-artifact-thumb-btn {
+  aspect-ratio: 2 / 1;
+}
 .companion-artifact-media {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-width: 300px;
+  min-width: 0;
+  width: 100%;
 }
-
 .companion-artifact-thumb-btn {
-  display: block;
+  display: grid;
+  place-items: center;
   border-radius: var(--radius-card);
   overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--raised);
-  min-width: 180px;
-  min-height: 135px;
-  max-height: 210px;
+  border: 1px solid var(--hairline);
+  background: var(--inset);
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: var(--image-ratio, 4 / 3);
+  max-height: 340px;
   cursor: zoom-in;
 }
-.companion-artifact-thumb-btn.is-placeholder {
-  width: 220px;
+.companion-artifacts-grid:has(.companion-artifact-media ~ .companion-artifact-media) .companion-artifact-thumb-btn {
   aspect-ratio: 4 / 3;
+  border-radius: var(--radius-nav);
+}
+.companion-artifact-thumb-btn.is-placeholder:not(button) {
   cursor: default;
 }
-
 .companion-artifact-thumb {
   display: block;
   width: 100%;
-  max-height: 210px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
   object-fit: cover;
-  transition: transform 280ms var(--ease-expo);
+  transition: transform var(--motion-surface) var(--ease-expo);
+}
+.companion-artifact-media[data-tall] .companion-artifact-thumb {
+  object-position: top;
+}
+.companion-msg-user-group:empty {
+  display: none;
+}
+.companion-vrow[data-group-prev="true"],
+.companion-outbox-entry[data-group-prev="true"] {
+  padding-top: 2px;
+}
+.companion-vrow[data-group-next="true"],
+.companion-outbox-entry[data-group-next="true"] {
+  padding-bottom: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1781,7 +1824,9 @@ div.companion-worker-card .companion-worker-name {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 240px;
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
   max-width: 380px;
   padding: 6px 8px 6px 6px;
   border-radius: var(--radius-card);
@@ -1805,6 +1850,9 @@ div.companion-worker-card .companion-worker-name {
   }
 }
 
+.companion-outbox-entry .companion-artifact-file-main {
+  cursor: default;
+}
 .companion-artifact-file-main {
   flex: 1;
   min-width: 0;
@@ -2350,18 +2398,11 @@ div.companion-worker-card .companion-worker-name {
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
   .cbar
   .r
-  > :is(.voice-btn, .send:not(.queue-send), .stopb) {
+  > :is(.voice-btn, .send, .stopb) {
   width: var(--companion-capsule-ctl);
   height: var(--companion-capsule-ctl);
   min-width: var(--companion-capsule-ctl);
   min-height: var(--companion-capsule-ctl);
-}
-
-.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
-  .cbar
-  .r
-  > .send.queue-send {
-  height: var(--companion-capsule-ctl);
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
@@ -2409,20 +2450,6 @@ div.companion-worker-card .companion-worker-name {
   color: var(--tertiary);
 }
 
-.composer.companion-composer[data-companion-capsule="true"][data-has-draft="true"]:not([data-companion-expanded="true"])
-  .cbar
-  .chip.icon[data-composer-add]::after {
-  content: "";
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-round);
-  background: var(--brand-accent);
-  box-shadow: 0 0 0 1.5px var(--raised);
-}
-
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
   .cbar
   .l
@@ -2430,7 +2457,7 @@ div.companion-worker-card .companion-worker-name {
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
   .cbar
   .r
-  > :not(.voice-btn, .send, .send-split, .stopb) {
+  > :not(.voice-btn, .send, .stopb) {
   display: none;
 }
 
@@ -2895,7 +2922,7 @@ div.companion-worker-card .companion-worker-name {
   .companion-msg-side-tools {
     order: 10;
     align-self: flex-end;
-    min-height: 22px;
+    min-height: 24px;
     padding: 0 2px;
     margin-top: -4px;
     transform: translateY(2px);
@@ -2980,10 +3007,12 @@ div.companion-worker-card .companion-worker-name {
     .companion-outbox-entry {
       padding: 6px 0 2px;
     }
-    .companion-vrow[data-group-prev="true"] {
+    .companion-vrow[data-group-prev="true"],
+    .companion-outbox-entry[data-group-prev="true"] {
       padding-top: 2px;
     }
-    .companion-vrow[data-group-next="true"] {
+    .companion-vrow[data-group-next="true"],
+    .companion-outbox-entry[data-group-next="true"] {
       padding-bottom: 0;
     }
     .companion-reply-status[data-continuing="true"] {
@@ -2993,7 +3022,7 @@ div.companion-worker-card .companion-worker-name {
 }
 
 :root[data-tier="mobile"] .companion-stream-scroll {
-  padding: 18px calc(12px + var(--sar)) 28px calc(12px + var(--sal));
+  padding: 18px calc(12px + var(--sar)) 36px calc(12px + var(--sal));
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 14px, black 100%);
   mask-image: linear-gradient(to bottom, transparent 0, black 14px, black 100%);
 }
@@ -3566,7 +3595,6 @@ div.companion-worker-card .companion-worker-name {
   .companion-computer-live-dot::after,
   .companion-empty-chat,
   .companion-empty-aura,
-  :root:not([data-page-hidden="true"]) .companion-vrow[data-fresh="true"] .companion-msg.is-companion,
   .companion-stream-dots > span {
     animation: none;
   }

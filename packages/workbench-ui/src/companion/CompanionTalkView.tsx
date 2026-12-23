@@ -1,3 +1,4 @@
+import type { CompanionUpload } from "@ramulus/client";
 import "./companion-dest-styles.ts";
 import { resolveCompanionPalette } from "@ramulus/companion";
 import type {
@@ -81,7 +82,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
   const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
-  const jumpToLatestRef = useRef<(() => void) | null>(null);
+  const followOnSendRef = useRef<(() => void) | null>(null);
 
   const backToInbox = useContext(MobileCompanionBack);
   const hidden = useTabHidden();
@@ -258,8 +259,8 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const registerDropIngest = useCallback((fn: ((files: FileList | readonly File[]) => void) | null) => {
     dropIngestRef.current = fn;
   }, []);
-  const registerJumpToLatest = useCallback((fn: (() => void) | null) => {
-    jumpToLatestRef.current = fn;
+  const registerFollowOnSend = useCallback((fn: (() => void) | null) => {
+    followOnSendRef.current = fn;
   }, []);
 
   const handleStageDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
@@ -285,6 +286,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const handleStageDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
     dragDepthRef.current = 0;
     setStageDragging(false);
+    if (e.defaultPrevented) return;
     const files = e.dataTransfer?.files;
     if (!files || files.length === 0) return;
     e.preventDefault();
@@ -406,24 +408,30 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
       text,
       matterId,
       mode,
+      upload,
       attachments,
       refs,
     }: {
       text: string;
       matterId: string | null;
       mode: "queue" | "steer";
+      upload?: CompanionUpload;
       attachments: AttachmentRef[];
       refs: CompanionMessageRef[];
     }) => {
-      // Focus may be a follow-up about an older turn. Only a send opts back into following.
-      jumpToLatestRef.current?.();
-      return stream.sendMessage({
-        text,
-        matterId: matterId ?? undefined,
-        mode,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        refs: refs.length > 0 ? refs : undefined,
-      });
+      // Arm following before the outbox publishes. The stream measures the committed DOM.
+      followOnSendRef.current?.();
+      return stream.sendMessage(
+        {
+          text,
+          matterId: matterId ?? undefined,
+          mode,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          refs: refs.length > 0 ? refs : undefined,
+        },
+        undefined,
+        upload,
+      );
     },
     [stream.sendMessage],
   );
@@ -739,7 +747,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           searchMatchIds={searchMatches}
           activeSearchMsgId={activeSearchMsgId}
           stageHandlesBackdrop
-          onRegisterJumpToLatest={registerJumpToLatest}
+          onRegisterFollowOnSend={registerFollowOnSend}
         />
       </div>
 
@@ -751,6 +759,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         config={selectedConfig.config}
         hostDefaults={selectedConfig.hostDefaults}
         runningTurnId={activeTurnId}
+        observed={turns.find((turn) => turn.turnId === activeTurnId)?.runtimeModel}
         pendingApprovals={permissions.length}
         isEmpty={isEmptyChat}
         onStop={activeTurnId ? handleStop : undefined}

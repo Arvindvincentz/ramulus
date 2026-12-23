@@ -3,7 +3,7 @@
 // `.composer` commits its new box once, while `.composer-surface` and persistent controls animate strictly
 // on the GPU compositor thread via `transform` (`translate3d` + `scale`) and `opacity`, using dock-relative
 // geometry so simultaneous keyboard lift on tablets composes cleanly at 60/120fps.
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { getActiveCssZoom } from "../shell/context.ts";
 import { findDockThread, threadContentHeight } from "../shell/dock-thread.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
@@ -28,7 +28,7 @@ const KB_BLUR_DEFER_MS = 65;
 
 interface CapsuleSnapshot {
   surface: { left: number; top: number; width: number; height: number };
-  controls: Map<HTMLElement, { left: number; top: number }>;
+  controls: Map<HTMLElement, { left: number; top: number; width: number; height: number }>;
   shown: Set<Element>;
 }
 
@@ -40,13 +40,15 @@ function measureCapsule(box: HTMLElement): CapsuleSnapshot | null {
   const dock = box.closest<HTMLElement>(".dock");
   const dockRect = dock?.getBoundingClientRect();
   const originLeft = dockRect ? dockRect.left : 0;
-  const originTop = dockRect ? dockRect.top : 0;
-  const controls = new Map<HTMLElement, { left: number; top: number }>();
+  // The bottom of the dock stays put as a multiline draft folds. Measuring
+  // from the moving top sent the toolbar below the window during submission.
+  const originTop = dockRect ? dockRect.bottom : 0;
+  const controls = new Map<HTMLElement, { left: number; top: number; width: number; height: number }>();
   for (const el of box.querySelectorAll<HTMLElement>(PERSISTENT_CONTROLS)) {
     if (el.getClientRects().length === 0) continue;
     if (el.parentElement?.closest(PERSISTENT_CONTROLS)) continue;
     const r = el.getBoundingClientRect();
-    controls.set(el, { left: r.left - originLeft, top: r.top - originTop });
+    controls.set(el, { left: r.left - originLeft, top: r.top - originTop, width: r.width, height: r.height });
   }
   const shown = new Set<Element>();
   for (const el of box.querySelectorAll(TOOLBAR_CONTROLS)) {
@@ -80,7 +82,7 @@ export interface UseCompanionCapsuleMotionOptions {
 export function useCompanionCapsuleMotion(
   boxRef: RefObject<HTMLDivElement | null>,
   { enabled, expandOnFocus = true, forceExpanded, resetKey, onExpand }: UseCompanionCapsuleMotionOptions,
-): { expanded: boolean } {
+): { expanded: boolean; interruptMotion: () => void } {
   const [engaged, setEngaged] = useState(false);
   const expanded = !enabled || forceExpanded || engaged;
 
@@ -376,9 +378,12 @@ export function useCompanionCapsuleMotion(
     }
 
     const sx = to.surface.width > 0 ? from.surface.width / to.surface.width : 1;
-    const sy = to.surface.height > 0 ? from.surface.height / to.surface.height : 1;
+    // The sent bubble already occupies the vacated editor. Keep the folding
+    // rim inside the gap below it instead of stretching across the new text.
+    const startHeight = expanded ? from.surface.height : Math.min(from.surface.height, to.surface.height + 6 * zoom);
+    const sy = to.surface.height > 0 ? startHeight / to.surface.height : 1;
     const dx = (from.surface.left - to.surface.left) / zoom;
-    const dy = (from.surface.top - to.surface.top) / zoom;
+    const dy = (from.surface.top + from.surface.height - startHeight - to.surface.top) / zoom;
 
     const promoted: HTMLElement[] = [surface];
     composer.dataset.morphing = "true";
@@ -430,6 +435,8 @@ export function useCompanionCapsuleMotion(
     }
 
     for (const [el, oldPos] of from.controls) {
+      const editor = el.matches(".composer-editor-wrap");
+      if (!expanded && editor) continue;
       const nextPos = to.controls.get(el);
       if (!nextPos || typeof el.animate !== "function") continue;
       const cx = (oldPos.left - nextPos.left) / zoom;
@@ -437,12 +444,17 @@ export function useCompanionCapsuleMotion(
       if (Math.abs(cx) > 0.75 || Math.abs(cy) > 0.75) {
         el.style.willChange = "transform";
         promoted.push(el);
-        nextAnims.push(
-          el.animate(
-            [{ transform: `translate3d(${cx}px, ${cy}px, 0)` }, { transform: "translate3d(0, 0, 0)" }],
-            timing,
-          ),
-        );
+        const start: Keyframe = { transform: `translate3d(${cx}px, ${cy}px, 0)` };
+        const end: Keyframe = { transform: "translate3d(0, 0, 0)" };
+        if (editor) {
+          // A multiline paste lays out all lines before the rim expands. Reveal
+          // only the space the toolbar has already vacated, without scaling type.
+          const right = Math.max(0, nextPos.width - oldPos.width) / zoom;
+          const bottom = Math.max(0, nextPos.height - oldPos.height) / zoom;
+          start.clipPath = `inset(0 ${right}px ${bottom}px 0)`;
+          end.clipPath = "inset(0 0px 0px 0)";
+        }
+        nextAnims.push(el.animate([start, end], timing));
       }
     }
 
@@ -495,7 +507,8 @@ export function useCompanionCapsuleMotion(
         !opts?.skipScrollScrollers?.has(scroller)
       ) {
         scroller.dataset.kbScrollWriteAt = String(Date.now());
-        scroller.scrollTop = scroller.scrollHeight;
+        if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1)
+          scroller.scrollTop = scroller.scrollHeight;
       }
       releaseMorphCount();
       if (!opts?.aborted) settledSnapshotRef.current = measureCapsule(composer);
@@ -519,5 +532,6 @@ export function useCompanionCapsuleMotion(
     surfaceAnim.oncancel = () => clearFinished({ aborted: true });
   }, [boxRef, enabled, expanded]);
 
-  return { expanded };
+  const interruptMotion = useCallback(() => finishActiveRef.current?.({ aborted: true }), []);
+  return { expanded, interruptMotion };
 }

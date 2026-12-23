@@ -243,6 +243,8 @@ export const Assignment = z.object({
   rootAgent: AgentRef,
   parentAssignmentId: Id.nullable(),
   fromAgent: AgentRef,
+  /** Display provenance only, scoped by fromAgent.hostId and dataEpoch. */
+  fromCompanionId: Id.optional(),
   toAgent: AgentRef.nullable(),
   targetHostId: Id,
   targetWorkspaceId: Id,

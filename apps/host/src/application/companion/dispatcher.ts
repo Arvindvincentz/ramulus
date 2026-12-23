@@ -23,6 +23,7 @@ import { basename, join } from "node:path";
 import { classifyCompanionFailure, isCompanionProgressUpdate } from "@ramulus/companion";
 import {
   type AgentEvent,
+  AgentFailure,
   type AgentSession,
   type AttachmentRef,
   automaticApprovalOption,
@@ -436,6 +437,8 @@ export class CompanionDispatcher {
         createdAt: ts,
       });
     }
+    if (artifacts.length !== refs.length)
+      throw new CommandError("invalid", "Could not prepare all Companion attachments");
     return artifacts;
   }
 
@@ -708,7 +711,9 @@ export class CompanionDispatcher {
 
   // ── Public Command Entry Points ──
 
-  sendUserMessage(cmd: CommandOf<"companion.send">): { messageId: string; turnId: string; queued: boolean } {
+  async sendUserMessage(
+    cmd: CommandOf<"companion.send">,
+  ): Promise<{ messageId: string; turnId: string; queued: boolean }> {
     const companion = this.registry.checkAvailability(cmd.companionId, { throwIfUnavailable: true });
     if (companion.status === "paused") {
       throw new CommandError("invalid_state", "Companion is paused; resume it before sending messages");
@@ -740,32 +745,45 @@ export class CompanionDispatcher {
       (active.sourceKind === "chat" || active.sourceKind === "cli") &&
       this.repo.companionTurn(warm.tokenTurnId)?.publicDelivery === null
     ) {
+      const turnId = warm.tokenTurnId;
       const ts = this.now();
       const messageId = newId("cmsg");
       const userArtifacts = this.materializeUserAttachments(
         companion.companionId,
-        warm.tokenTurnId,
+        turnId,
         messageId,
         cmd.attachments,
         ts,
       );
       const resolvedAtts = this.resolveTurnAttachments(cmd.attachments);
-      this.repo.write(() => {
-        const seq = this.repo.nextCompanionMessageSeq(companion.companionId);
-        const nextLastRead = Math.max(updatedCompanion.lastReadSeq ?? 0, seq);
-        if (
-          synced.runtimeRevision !== companion.runtimeRevision ||
-          synced.memoryRevision !== companion.memoryRevision ||
-          nextLastRead !== (companion.lastReadSeq ?? 0)
-        ) {
-          this.repo.saveCompanion({ ...updatedCompanion, lastReadSeq: nextLastRead });
+      try {
+        await untilCancelled(
+          warm.session.steer({
+            text: cmd.text,
+            mentions: [],
+            ...(resolvedAtts.length ? { attachments: resolvedAtts } : {}),
+          }),
+          AbortSignal.any([active.abortController.signal, AbortSignal.timeout(30_000)]),
+        );
+      } catch (error) {
+        // Only a definite refusal may start a new turn. A lost native reply
+        // cannot prove that the input was not already consumed.
+        if (error instanceof AgentFailure && error.code === "unsupported") {
+          return this.sendUserMessage({ ...cmd, mode: "queue" });
         }
+        throw new CommandError("outcome_unknown", "Could not confirm native Companion steering");
+      }
+      this.repo.write(() => {
+        const latest = this.repo.companion(companion.companionId);
+        if (!latest) throw new CommandError("outcome_unknown", "Companion removed while steering");
+        const seq = this.repo.nextCompanionMessageSeq(companion.companionId);
+        this.repo.saveCompanion({ ...latest, lastReadSeq: Math.max(latest.lastReadSeq ?? 0, seq) });
         const msg: CompanionPublicMessage = {
           messageId,
           seq,
           companionId: companion.companionId,
           hostId: this.hostId,
-          turnId: warm.tokenTurnId,
+          turnId: turnId,
           role: "user",
           intent: null,
           mood: null,
@@ -784,16 +802,7 @@ export class CompanionDispatcher {
         this.repo.saveCompanionMessage(msg);
         for (const art of userArtifacts) this.repo.saveCompanionArtifact(art);
       });
-      void warm.session
-        .steer({
-          text: cmd.text,
-          mentions: [],
-          ...(resolvedAtts.length > 0 ? { attachments: resolvedAtts } : {}),
-        })
-        .catch((err) => {
-          console.error("[companion-dispatcher] steer failed:", err);
-        });
-      return { messageId, turnId: warm.tokenTurnId, queued: false };
+      return { messageId, turnId, queued: false };
     }
 
     const ts = this.now();
@@ -2705,6 +2714,14 @@ export class CompanionDispatcher {
           if (ev.type === "reasoning.done") finishReasoningSpan();
           if (ev.type === "text.done") setFallbackDone(ev.key, ev.text);
           appendTraceLine({ type: ev.type, key: ev.key, text: ev.text });
+          continue;
+        }
+
+        if (ev.type === "turn.nativeAnchor" && ev.runtimeModel) {
+          const current = this.repo.companionTurn(turnId);
+          if (current?.status === "running" && current.companionId === companionId) {
+            this.repo.write(() => this.repo.saveCompanionTurn({ ...current, runtimeModel: ev.runtimeModel }));
+          }
           continue;
         }
 

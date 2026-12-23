@@ -72,6 +72,7 @@ function Harness({
   exec = CODEX_EXEC,
   locale = "zh-CN",
   modelId = "gemini-4-hydrogen",
+  conversation,
   effort = "medium",
   fast,
   pinnedDefault,
@@ -83,6 +84,7 @@ function Harness({
   exec?: ExecutorInfo;
   locale?: "en" | "zh-CN";
   modelId?: string | null;
+  conversation?: ModelChipProps["conversation"];
   effort?: string | null;
   fast?: boolean;
   pinnedDefault?: ModelChipProps["pinnedDefault"];
@@ -110,6 +112,7 @@ function Harness({
           exec={exec}
           workspaceId="ws-1"
           modelId={modelId}
+          conversation={conversation}
           effort={effort}
           {...(fast !== undefined ? { fast } : {})}
           pinnedDefault={pinnedDefault}
@@ -267,6 +270,21 @@ describe("model cache expiry", () => {
 });
 
 describe("<ModelChip> & ModelPopover", () => {
+  it("separates an observed runtime from the next default without guessing an effort", () => {
+    const { container, rerender } = render(<Harness locale="en" conversation={{ useDefault: true }} />);
+    const label = () => container.querySelector(".chip.model")!;
+    expect(label().textContent).toBe("Default");
+    expect(label().getAttribute("aria-label")).toContain("Unknown");
+    rerender(
+      <Harness
+        locale="en"
+        conversation={{ useDefault: true, observed: { model: "route/observed", effort: "high" } }}
+      />,
+    );
+    expect(label().textContent).toContain("route/observed");
+    expect(label().textContent).toContain("High");
+    expect(label().getAttribute("aria-label")).toContain("Next turn · Default");
+  });
   it("drops late shortcut reads after switching conversations and skips single-level models", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const levels = { efforts: ["low", "high"], defaultEffort: "low" };

@@ -856,5 +856,6 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     surfaceAnim.oncancel = () => finish();
   }, [compact, expanded]);
 
-  return { box, compact, expanded };
+  const interruptMotion = useCallback(() => motion.current?.stop({ aborted: true }), []);
+  return { box, compact, expanded, interruptMotion };
 }

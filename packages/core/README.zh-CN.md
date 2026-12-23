@@ -62,6 +62,10 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 
 `AgentAccessSummary.depth` 和 `Assignment.depth` 记录委派层级。Agent 树的深度、直属子 Agent 数和树内总数均无固定上限。
 
+可选字段 `Assignment.fromCompanionId` 记录发起委派的伙伴，其所属主机和数据世代由 `fromAgent` 确定。该字段仅用于展示，不授予任何 Agent 权限。
+
+原生锚点、导入历史、会话回合及伙伴回合的可选字段 `runtimeModel` 记录观测到的运行模型和推理强度。客户端将其与模型选择分开，缺少运行信息时显示未知。
+
 可选的 `Agent.nativeTasks` 快照和适配器事件 `tasks.updated` 通过原生会话、任务 ID 和可选的工具调用 ID 标识后台任务，不包含命令文本或输出。空列表会清除快照。
 
 `Agent.nativeGoal` 保存当前原生会话最近一次确认的目标。可选的 `goals` 能力要求适配器实现 `AgentSession.updateGoal` 并发送 `goal.updated` 事件。仅有斜杠命令不足以声明该能力。

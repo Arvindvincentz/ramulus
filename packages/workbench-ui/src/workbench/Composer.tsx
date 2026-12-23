@@ -21,6 +21,7 @@ import type {
   ProfilePackage,
   Receipt,
   ReviewTarget,
+  RuntimeModel,
   SkillPackage,
   SlashCommand,
   SuitePackage,
@@ -211,7 +212,14 @@ export interface ComposerProps {
   /** Origin executor ID of a staged uncommitted switch (clicking it reverts at zero cost). */
   revertExecutor?: string | null | undefined;
   /** Conversation settings shown on the chips (Agent record); drafts use local prefs. */
-  current?: { executor?: string; model: string | null; effort: string | null; perm: PermissionMode; fast?: boolean };
+  current?: {
+    observed?: RuntimeModel | undefined;
+    executor?: string;
+    model: string | null;
+    effort: string | null;
+    perm: PermissionMode;
+    fast?: boolean;
+  };
   /** Active-conversation Suite & Profile switcher rendered in `.cbar > .l` (NewAgent uses DraftOrchBar in the tray). */
   orch?: {
     suite: string | null;
@@ -3501,6 +3509,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 exec={exec as ExecutorInfo}
                 workspaceId={p.workspaceId}
                 modelId={model.modelId}
+                conversation={
+                  p.current ? { observed: p.current.observed, useDefault: p.current.model === null } : undefined
+                }
                 effort={model.effort}
                 fast={fastActive}
                 resolveTierForModel={

@@ -378,6 +378,8 @@
 
 /* ── 5. Full-Stage Turn Detail Inspector (Shared Agent Message Stream) ──────── */
 .companion-turn-detail {
+  container: trace / inline-size;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -390,11 +392,8 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border);
-  background: var(--raised);
-  box-shadow: var(--elevation-raised);
+  padding: 2px 0 14px;
+  border-bottom: 1px solid var(--hairline);
 }
 
 .companion-turn-bar-main {
@@ -450,21 +449,21 @@
 }
 
 .companion-turn-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--inset);
-  border: 1px solid var(--hairline);
-  font-size: var(--text-micro);
+  display: block;
+  font-size: var(--text-caption);
   color: var(--secondary);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
+.companion-turn-chip + .companion-turn-chip {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+}
+.companion-turn-inline-meta {
+  flex: 1 1 180px;
+}
 .companion-turn-hero-acts {
   display: inline-flex;
   align-items: center;
@@ -497,18 +496,69 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 200px;
-  max-width: 360px;
-}
-
-.companion-trace-input {
-  height: 32px;
-  font-size: var(--text-caption);
-  flex: 1;
+  flex: 1 1 290px;
+  max-width: 390px;
   min-width: 0;
 }
-
-/* Shared Workbench ThreadView container inside Turn Details */
+.companion-trace-filter-bar .seg {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.companion-trace-filter-bar .seg button {
+  flex: none;
+}
+.companion-trace-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 12px;
+  background: var(--inset);
+  color: var(--secondary);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  min-width: 0;
+  flex: 1;
+}
+.companion-trace-search:focus-within {
+  border-color: var(--brand-accent);
+}
+.companion-trace-input {
+  height: 32px;
+  font-size: var(--text-nav);
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+@container trace (max-width: 740px) {
+  .companion-trace-search-wrap {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .companion-turn-bar .companion-turn-hero-acts {
+    max-width: 100%;
+  }
+  .companion-trace-filter-bar .seg {
+    flex-wrap: wrap;
+    border-radius: var(--radius-nav);
+  }
+}
+@container trace (max-width: 480px) {
+  .companion-turn-bar-main {
+    flex-basis: 100%;
+  }
+  .companion-turn-bar .companion-turn-hero-acts {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .companion-turn-thread .col.companion-turn-col {
+    padding: 12px;
+  }
+}
 .companion-turn-thread.conv {
   height: auto;
   border-radius: var(--radius-card);
@@ -564,7 +614,7 @@
   line-height: 1.55;
   color: var(--text);
   overflow: auto;
-  max-height: 360px;
+  max-height: min(52dvh, 480px);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -654,9 +704,7 @@
   .companion-linked-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .companion-turn-bar {
-    padding: 10px 12px;
-  }
+
   .col.companion-turn-col {
     padding: 14px 14px 18px;
   }

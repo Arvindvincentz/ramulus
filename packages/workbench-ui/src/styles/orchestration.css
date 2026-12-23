@@ -562,6 +562,16 @@
   color: var(--secondary);
   background: color-mix(in oklab, var(--text) 6%, transparent);
 }
+.sb-orch-pill.is-in:has(.sb-source-avatar) {
+  min-width: 68px;
+  font-family: inherit;
+}
+.sb-orch-pill > .sb-source-avatar {
+  display: grid;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
 .sb-orch-pill.is-done {
   color: var(--secondary);
   background: color-mix(in oklab, var(--text) 6%, transparent);

@@ -7,7 +7,16 @@ import { AgentSoftwareStatus } from "./agent-software.ts";
 import { ApprovalRiskView } from "./approval.ts";
 import { TurnOrigin } from "./auto-resume.ts";
 import { LibraryAdoption, type LibraryLaunch } from "./library.ts";
-import { ExecutorId, Id, NativeGoal, type NativeGoalAction, NativeRef, NativeTasks, PermissionMode } from "./model.ts";
+import {
+  ExecutorId,
+  Id,
+  NativeGoal,
+  type NativeGoalAction,
+  NativeRef,
+  NativeTasks,
+  PermissionMode,
+  RuntimeModel,
+} from "./model.ts";
 import { SkillInjectionMode } from "./skills.ts";
 
 export const ReadinessStatus = z.enum([
@@ -535,6 +544,7 @@ export const NativeHistoryToolSummary = z.object({
 export type NativeHistoryToolSummary = z.infer<typeof NativeHistoryToolSummary>;
 
 export const NativeHistoryTurn = z.object({
+  runtimeModel: RuntimeModel.optional(),
   turnIndex: z.number().int().positive().optional(),
   userText: z.string(),
   assistantText: z.string(),
@@ -714,6 +724,7 @@ export const AgentEvent = z.discriminatedUnion("type", [
   /** Native turn/entry anchor captured from the Agent protocol for turn-level fork. */
   z.object({
     type: z.literal("turn.nativeAnchor"),
+    runtimeModel: RuntimeModel.optional(),
     goalContinuation: z.boolean().optional(),
     nativeTurnId: z.string().min(1).nullable().optional(),
     nativeEntryId: z.string().min(1).nullable().optional(),

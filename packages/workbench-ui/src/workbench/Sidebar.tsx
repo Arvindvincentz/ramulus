@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { assignmentCompanion } from "../companion/companion-ref.ts";
 import { formatUserError } from "../errors.ts";
 import { sourceDisplayName, useConnectionOverview } from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
@@ -499,6 +500,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const terminals = useHostTree((s) => s.terminals);
   const browserSessions = useHostTree((s) => s.browserSessions);
   const computerSessions = useHostTree((s) => s.computerSessions);
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const assignments = useHostTree((s) => s.assignments);
   const worktreeOps = useHostTree((s) => s.worktreeOps);
   const schedules = useHostTree((s) => s.schedules);
@@ -563,7 +565,8 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     const outgoing = new Map<string, Assignment[]>();
     const incoming = new Map<string, Assignment>();
     for (const assignment of assignments ?? []) {
-      if (assignment.scope === "same-workspace" || assignment.status === "cancelled") continue;
+      if ((assignment.scope === "same-workspace" && !assignment.fromCompanionId) || assignment.status === "cancelled")
+        continue;
       const from = assignment.fromAgent.agentId;
       const list = outgoing.get(from);
       if (list) list.push(assignment);
@@ -1764,7 +1767,8 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
           crossOutTone={crossOutTone}
           crossOutCount={crossOutCount}
           coordinationId={(crossOutActive?.[0] ?? crossOut?.[0])?.coordinationId}
-          supervisorId={crossIn?.fromAgent.agentId}
+          supervisorId={crossInParent?.id}
+          supervisorCompanion={crossIn && !crossInParent ? assignmentCompanion(crossIn, companions) : undefined}
           supervisorTitle={crossInParent?.title}
           collapsedSessions={!expanded && ownedSessions.length ? summarizeOwnedSessions(ownedSessions) : undefined}
           hasFreshOwnedSession={hasFreshOwnedSession}

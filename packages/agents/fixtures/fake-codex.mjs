@@ -904,7 +904,8 @@ onFrames((frame) => {
       }
       return reply({
         thread: { id: threadId, ...(threadName ? { name: threadName } : {}) },
-        model: params.model ?? "m-a",
+        model: params.model ?? process.env.FAKE_THREAD_MODEL ?? "m-a",
+        reasoningEffort: process.env.FAKE_THREAD_EFFORT ?? null,
         approvalPolicy: params.approvalPolicy,
       });
     case "thread/resume":

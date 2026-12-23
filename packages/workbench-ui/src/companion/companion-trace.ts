@@ -2,8 +2,8 @@
 // coalesces fragmented `text.delta` / `reasoning.delta` chunks, pairs `tool.started` + `tool.done`
 // by `callId`, infers semantic ToolKind & readable titles/locations, extracts token usage, and
 // projects the turn into standard Workbench `Entry[]` for unified `<ThreadView>` rendering.
-import type { CompanionPublicMessage, CompanionTurn, ItemOf, Location, ToolKind, Turn, TurnUsage } from "@ramulus/core";
-import { type Activity, type Entry, type ToolCallItem, textExcerpt } from "../workbench/model/entries.ts";
+import type { CompanionPublicMessage, CompanionTurn, Item, ItemOf, Location, ToolKind, Turn } from "@ramulus/core";
+import { buildEntries, type Entry, formatToolInput } from "../workbench/model/entries.ts";
 
 export type TraceFilterKind = "all" | "thinking" | "tools" | "replies" | "errors";
 type NormalizedTraceStepKind = "thinking" | "tool" | "reply" | "error" | "event";
@@ -24,6 +24,7 @@ export interface NormalizedTraceStep {
   spillRelPath?: string | null;
   text?: string | null;
   code?: string | null;
+  streaming?: boolean;
   raw: Record<string, unknown>;
 }
 
@@ -60,26 +61,6 @@ function cleanToolTitle(raw: string): string {
   const shellMatch = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-[a-z]*c\s+(['"])([\s\S]+)\1$/.exec(trimmed);
   if (shellMatch?.[2]) return shellMatch[2].trim();
   return trimmed;
-}
-
-function formatInputPreview(input: unknown): string | null {
-  if (input === undefined || input === null) return null;
-  if (typeof input === "string") {
-    const trimmed = input.trim();
-    return trimmed || null;
-  }
-  if (typeof input === "object" && !Array.isArray(input)) {
-    const obj = input as Record<string, unknown>;
-    const command = typeof obj.command === "string" ? obj.command : typeof obj.cmd === "string" ? obj.cmd : null;
-    if (command && Object.keys(obj).length <= 2) return command;
-    const path = typeof obj.path === "string" ? obj.path : typeof obj.file_path === "string" ? obj.file_path : null;
-    if (path && Object.keys(obj).length <= 2) return path;
-  }
-  try {
-    return JSON.stringify(input, null, 2);
-  } catch {
-    return String(input);
-  }
 }
 
 function normalizeExplicitToolKind(rawKind?: string | null): ToolKind | null {
@@ -164,7 +145,7 @@ function shortenPathsInText(text: string, companionWorkspacePath?: string | null
 function extraStructuredShellInput(rawInputObj: Record<string, unknown> | null): unknown {
   if (!rawInputObj) return null;
   const extraKeys = Object.keys(rawInputObj).filter((k) => k !== "command" && k !== "cmd");
-  return extraKeys.length > 0 ? rawInputObj : null;
+  return extraKeys.length ? Object.fromEntries(extraKeys.map((k) => [k, rawInputObj[k]])) : null;
 }
 
 function resolveSemanticTool(
@@ -274,7 +255,68 @@ function resolveSemanticTool(
   };
 }
 
-export function normalizeCompanionTraceEntries(entries: readonly Record<string, unknown>[]): NormalizedCompanionTrace {
+// The Host publishes a separate chat message. Only reconcile the closing output
+// with its own delivery, before filtering so hidden tools never change identity.
+function reconcileReplies(
+  steps: NormalizedTraceStep[],
+  turn: CompanionTurn,
+  messages: readonly CompanionPublicMessage[],
+) {
+  const published = messages
+    .filter(
+      (m) => m.role === "companion" && m.turnId === turn.turnId && m.companionId === turn.companionId && m.text.trim(),
+    )
+    .sort((a, b) => a.seq - b.seq);
+  const answer = published.at(-1);
+  const last = steps.at(-1);
+  if (answer?.intent === "answer" && last?.kind === "reply" && turn.status === "completed") {
+    const toolIndex = steps.findLastIndex((step) => step.kind === "tool");
+    const tool = steps[toolIndex];
+    if (turn.publicDelivery === "fallback_published") {
+      // Dispatcher joins all final post-tool text blocks in order.
+      const parts = steps.slice(toolIndex + 1).filter((step) => step.kind === "reply");
+      if (parts.map((step) => step.text?.trim()).join("\n\n") === answer.text.trim()) {
+        steps = steps.filter((step, i) => i <= toolIndex || step.kind !== "reply");
+      }
+    } else if (
+      turn.publicDelivery === "published" &&
+      tool?.status === "completed" &&
+      last.text?.trim() === answer.text.trim() &&
+      toolIndex === steps.length - 2
+    ) {
+      const command = cleanToolTitle(tool.inputText ?? tool.title);
+      const receipt = /Published answer \(([^,)]+)/.exec(tool.outputText ?? "")?.[1];
+      const publishedDuringCall =
+        tool.ts != null && tool.endedAt != null && answer.createdAt >= tool.ts && answer.createdAt <= tool.endedAt;
+      if (
+        (receipt ? receipt === answer.messageId : publishedDuringCall) &&
+        [tool.title, command].some((value) =>
+          /^(?:["']?\$RAMULUS_CLI_BIN["']?|ramulus)\s+companion\s+publish\s+(?!receipt\b)/.test(value),
+        )
+      ) {
+        steps = steps.slice(0, -1);
+      }
+    }
+  }
+  return steps.concat(
+    published.map(
+      (m): NormalizedTraceStep => ({
+        id: `pub:${m.messageId}`,
+        kind: "reply",
+        title: "Output",
+        ts: m.createdAt,
+        text: m.text,
+        raw: m,
+      }),
+    ),
+  );
+}
+
+export function normalizeCompanionTraceEntries(
+  entries: readonly Record<string, unknown>[],
+  turn?: CompanionTurn,
+  messages: readonly CompanionPublicMessage[] = [],
+): NormalizedCompanionTrace {
   const steps: NormalizedTraceStep[] = [];
   const textByKey = new Map<string, NormalizedTraceStep>();
   const reasoningByKey = new Map<string, NormalizedTraceStep>();
@@ -356,6 +398,7 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
       const existing = reasoningByKey.get(key);
       if (existing) {
         if (lower === "reasoning.done") {
+          existing.streaming = false;
           if (piece) existing.text = piece;
           reasoningByKey.delete(key);
         } else {
@@ -369,6 +412,7 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
           title: "Reasoning",
           ts,
           endedAt: ts,
+          streaming: lower.endsWith(".delta"),
           text: piece,
           raw: entry,
         };
@@ -386,6 +430,7 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
       const existing = textByKey.get(key);
       if (existing) {
         if (lower === "text.done") {
+          existing.streaming = false;
           if (piece) existing.text = piece;
           textByKey.delete(key);
         } else {
@@ -399,6 +444,7 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
           title: "Output",
           ts,
           endedAt: ts,
+          streaming: lower.endsWith(".delta"),
           text: piece,
           raw: entry,
         };
@@ -424,14 +470,14 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
         "Tool";
       const title = cleanToolTitle(rawTitle);
       const step: NormalizedTraceStep = {
-        id: `tool:${callId}`,
+        id: `tool:${callId}:${i}`,
         kind: "tool",
         title,
         ts,
         toolKind,
         status: "running",
         rawInput: entry.input,
-        inputText: formatInputPreview(entry.input),
+        inputText: formatToolInput(entry.input),
         outputText: null,
         spillRelPath: null,
         raw: entry,
@@ -521,7 +567,7 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
         ts,
         status: "completed",
         rawInput: entry.input,
-        inputText: formatInputPreview(entry.input),
+        inputText: formatToolInput(entry.input),
         outputText: typeof entry.output === "string" ? entry.output : null,
         raw: entry,
       });
@@ -550,11 +596,12 @@ export function normalizeCompanionTraceEntries(entries: readonly Record<string, 
   }
 
   // Drop empty coalesced reasoning/reply placeholders
-  const cleaned = steps.filter((s) => {
+  const nonempty = steps.filter((s) => {
     if ((s.kind === "thinking" || s.kind === "reply") && !(s.text ?? "").trim()) return false;
     return true;
   });
 
+  const cleaned = turn ? reconcileReplies(nonempty, turn, messages) : nonempty;
   const counts = {
     all: cleaned.length,
     thinking: cleaned.filter((s) => s.kind === "thinking").length,
@@ -580,303 +627,136 @@ export function matchesTraceQuery(step: NormalizedTraceStep, query: string): boo
   return hay.includes(q);
 }
 
-/** Projects a Companion turn + filtered trace steps into Workbench `Entry[]` for direct `<ThreadView>` reuse. */
+/** Keep Companion-specific trace interpretation here. Workbench owns the timeline. */
 export function buildCompanionTurnThreadEntries(input: {
   turn: CompanionTurn;
   steps: readonly NormalizedTraceStep[];
-  publishedMessages?: readonly CompanionPublicMessage[];
   usage?: NormalizedTraceUsage | null;
   companionWorkspacePath?: string | null;
-  includePrompt?: boolean;
-  isLive?: boolean;
+  filterKind?: TraceFilterKind;
+  query?: string;
 }): Entry[] {
-  const {
-    turn,
-    steps,
-    publishedMessages = [],
-    usage,
-    companionWorkspacePath,
-    includePrompt = true,
-    isLive = false,
-  } = input;
+  const { turn, steps, usage, companionWorkspacePath, filterKind = "all", query = "" } = input;
   const agentId = `companion-turn:${turn.turnId}`;
   const turnId = turn.turnId;
   const baseTs = turn.startedAt ?? turn.queuedAt;
-  const entries: Entry[] = [];
-  let order = 0;
+  const isLive = turn.status === "running" || turn.status === "queued";
+  const items: Item[] = [];
+  const base = (id: string, createdAt = baseTs) => ({
+    id: `${turnId}:${id}`,
+    agentId,
+    turnId,
+    order: items.length,
+    createdAt,
+  });
 
-  if (includePrompt && turn.inputPreview?.trim()) {
-    const userItem: ItemOf<"user_message"> = {
-      id: `${turnId}:user`,
-      agentId,
-      turnId,
-      order: order++,
-      createdAt: turn.queuedAt,
-      kind: "user_message",
-      text: turn.inputPreview.trim(),
-      mentions: [],
-    };
-    entries.push({ k: "user", id: userItem.id, item: userItem });
+  if (turn.inputPreview?.trim()) {
+    items.push({ ...base("user", turn.queuedAt), kind: "user_message", text: turn.inputPreview.trim(), mentions: [] });
   }
-
-  if (turn.plan && turn.plan.length > 0) {
-    const planItem: ItemOf<"plan"> = {
-      id: `${turnId}:plan`,
-      agentId,
-      turnId,
-      order: order++,
-      createdAt: baseTs,
-      kind: "plan",
-      entries: turn.plan.map((p) => ({
-        text: p.label,
-        status: p.status === "completed" ? "completed" : p.status === "in_progress" ? "in_progress" : "pending",
-      })),
-    };
-    entries.push({ k: "plan", id: planItem.id, item: planItem });
-  }
-
-  const normalizedPublished = publishedMessages.filter((m) => m.role === "companion" && m.text.trim().length > 0);
-  const lastReplyIdx = steps.reduce((acc, s, idx) => (s.kind === "reply" ? idx : acc), -1);
-  // Pre-tool commentary must never carry the turn-closing footer (`usage` + copy/TTS): only a trailing
-  // reply (with no subsequent tools/thinking) or a published Companion message at the bottom receives `foot`.
-  const hasWorkAfterLastTraceReply =
-    lastReplyIdx >= 0 && steps.slice(lastReplyIdx + 1).some((s) => s.kind === "tool" || s.kind === "thinking");
-  const footOnTraceReplyIdx =
-    !isLive && normalizedPublished.length === 0 && lastReplyIdx >= 0 && !hasWorkAfterLastTraceReply ? lastReplyIdx : -1;
-  const turnStatus: Turn["status"] =
-    turn.status === "completed"
-      ? "completed"
-      : turn.status === "failed"
-        ? "failed"
-        : turn.status === "cancelled"
-          ? "interrupted"
-          : turn.status === "unknown"
-            ? "unknown"
-            : "running";
-
-  const mappedUsage: TurnUsage | null = usage
+  const plan: ItemOf<"plan"> | null = turn.plan?.length
     ? {
-        turnId: turn.turnId,
-        agentId: `companion:${turn.companionId}`,
-        executor: turn.executor ?? "companion",
-        model: turn.model ?? null,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        cacheReadTokens: usage.cachedTokens ?? 0,
-        cacheWriteTokens: usage.cacheWriteTokens ?? 0,
-        ...(usage.reasoningTokens ? { reasoningTokens: usage.reasoningTokens } : {}),
-        contextWindow: usage.contextWindow ?? null,
-        costUsd: usage.costUsd ?? null,
-        updatedAt: turn.endedAt ?? turn.startedAt ?? turn.queuedAt,
+        ...base("plan"),
+        kind: "plan",
+        entries: turn.plan.map((p) => ({ text: p.label, status: p.status })),
       }
     : null;
+  if (plan) items.push(plan);
 
-  const toolItemsForLive: ToolCallItem[] = [];
-  let lastRunningTool: ToolCallItem | null = null;
-  let lastStreamingReasoning: ItemOf<"reasoning"> | undefined;
-
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i];
-    if (!step) continue;
-    const createdAt = step.ts ?? baseTs;
-
-    if (step.kind === "thinking") {
-      const streaming = isLive && i === steps.length - 1;
-      const text = step.text ?? "";
-      const reasoningItem: ItemOf<"reasoning"> = {
-        id: `${turnId}:${step.id}`,
-        agentId,
-        turnId,
-        order: order++,
-        createdAt,
-        kind: "reasoning",
-        text,
-        streaming,
-      };
-      if (streaming) lastStreamingReasoning = reasoningItem;
-      const seconds =
-        step.ts !== null && step.endedAt && step.endedAt > step.ts
-          ? Math.max(1, Math.round((step.endedAt - step.ts) / 1000))
-          : null;
-      entries.push({
-        k: "think",
-        id: reasoningItem.id,
-        item: reasoningItem,
-        seconds,
-        preview: textExcerpt(text),
-      });
-      continue;
+  for (const step of steps) {
+    const common = base(step.id, step.ts ?? baseTs);
+    const streaming = isLive && step === steps.at(-1) && step.streaming === true;
+    switch (step.kind) {
+      case "thinking":
+        items.push({ ...common, kind: "reasoning", text: step.text ?? "", streaming });
+        break;
+      case "reply":
+        items.push({ ...common, kind: "agent_message", text: step.text ?? "", streaming });
+        break;
+      case "tool":
+        items.push({
+          ...common,
+          kind: "tool_call",
+          callId: typeof step.raw.callId === "string" ? step.raw.callId : step.id,
+          ...resolveSemanticTool(step, companionWorkspacePath),
+          output: [step.outputText, step.spillRelPath].filter(Boolean).join("\n"),
+          status: step.status === "failed" ? "failed" : step.status === "running" && isLive ? "running" : "completed",
+          exitCode: step.exitCode ?? null,
+          diffs: [],
+          completedAt: step.endedAt ?? null,
+        });
+        break;
+      case "error":
+        items.push({
+          ...common,
+          kind: "error",
+          code: step.code ?? "error",
+          message: step.text ?? step.title,
+          retryable: true,
+        });
+        break;
+      case "event":
+        items.push({ ...common, kind: "note", text: step.text ? `${step.title} · ${step.text}` : step.title });
+        break;
     }
-
-    if (step.kind === "tool") {
-      const resolved = resolveSemanticTool(step, companionWorkspacePath);
-      const status: ToolCallItem["status"] =
-        step.status === "failed" ? "failed" : step.status === "running" && isLive ? "running" : "completed";
-      const outputParts = [step.outputText ?? "", step.spillRelPath ? `Spill: ${step.spillRelPath}` : ""].filter(
-        Boolean,
-      );
-      const toolItem: ToolCallItem = {
-        id: `${turnId}:${step.id}`,
-        agentId,
-        turnId,
-        order: order++,
-        createdAt,
-        kind: "tool_call",
-        callId: step.id,
-        toolKind: resolved.toolKind,
-        title: resolved.title,
-        input: resolved.input,
-        output: outputParts.join("\n"),
-        status,
-        exitCode: step.exitCode ?? null,
-        locations: resolved.locations,
-        diffs: [],
-        completedAt: step.endedAt ?? (step.durationMs ? createdAt + step.durationMs : null),
-      };
-      toolItemsForLive.push(toolItem);
-      if (status === "running") lastRunningTool = toolItem;
-      // Emit each tool as a flat single-step entry so ThreadView renders them cleanly inside one connected
-      // `.activity-stack` timeline where every step is directly scannable and 1-click expandable.
-      entries.push({
-        k: "tool",
-        id: toolItem.id,
-        item: toolItem,
-        live: status === "running",
-      });
-      continue;
-    }
-
-    if (step.kind === "reply") {
-      const streaming = isLive && i === steps.length - 1 && normalizedPublished.length === 0;
-      const msgItem: ItemOf<"agent_message"> = {
-        id: `${turnId}:${step.id}`,
-        agentId,
-        turnId,
-        order: order++,
-        createdAt,
-        kind: "agent_message",
-        text: step.text ?? "",
-        streaming,
-      };
-      const attachFoot = i === footOnTraceReplyIdx;
-      entries.push({
-        k: "prose",
-        id: msgItem.id,
-        item: msgItem,
-        foot: attachFoot
-          ? {
-              latest: true,
-              status: turnStatus,
-              message: turn.error ?? null,
-              usage: mappedUsage,
-            }
-          : null,
-      });
-      continue;
-    }
-
-    if (step.kind === "error") {
-      const errItem: ItemOf<"error"> = {
-        id: `${turnId}:${step.id}`,
-        agentId,
-        turnId,
-        order: order++,
-        createdAt,
-        kind: "error",
-        code: step.code ?? "error",
-        message: step.text ?? step.title,
-        retryable: true,
-      };
-      entries.push({ k: "fail", id: errItem.id, item: errItem });
-      continue;
-    }
-
-    const noteText = step.text ? `${step.title} · ${step.text}` : step.title;
-    const noteItem: ItemOf<"note"> = {
-      id: `${turnId}:${step.id}`,
-      agentId,
-      turnId,
-      order: order++,
-      createdAt,
-      kind: "note",
-      text: noteText,
-    };
-    entries.push({ k: "note", id: noteItem.id, item: noteItem });
   }
 
-  // Dual-plane published Companion replies belong at the closing end of the turn timeline, carrying the turn footer.
-  for (let i = 0; i < normalizedPublished.length; i++) {
-    const pub = normalizedPublished[i];
-    if (!pub) continue;
-    const msgItem: ItemOf<"agent_message"> = {
-      id: `${turnId}:pub:${pub.messageId}`,
-      agentId,
-      turnId,
-      order: order++,
-      createdAt: pub.createdAt,
-      kind: "agent_message",
-      text: pub.text,
-      streaming: false,
-    };
-    const isFinalPublished = i === normalizedPublished.length - 1 && !isLive;
-    entries.push({
-      k: "prose",
-      id: msgItem.id,
-      item: msgItem,
-      foot: isFinalPublished
-        ? {
-            latest: true,
-            status: turnStatus,
-            message: turn.error ?? null,
-            usage: mappedUsage,
-          }
-        : null,
-    });
+  const coreTurn: Turn = {
+    id: turnId,
+    agentId,
+    index: 1,
+    startedAt: baseTs,
+    endedAt: turn.endedAt ?? null,
+    message: turn.error ?? null,
+    executor: turn.executor ?? null,
+    model: turn.model ?? null,
+    status: turn.status === "cancelled" ? "interrupted" : turn.status === "queued" ? "running" : turn.status,
+    usage: usage
+      ? {
+          turnId,
+          agentId,
+          executor: turn.executor ?? "companion",
+          model: turn.model ?? null,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cacheReadTokens: usage.cachedTokens ?? 0,
+          cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+          ...(usage.reasoningTokens ? { reasoningTokens: usage.reasoningTokens } : {}),
+          contextWindow: usage.contextWindow ?? null,
+          costUsd: usage.costUsd,
+          updatedAt: turn.endedAt ?? baseTs,
+        }
+      : null,
+  };
+  const entries = buildEntries([coreTurn], items);
+  // Companion has its own failure/recovery panel and no separate live PlanDock.
+  const result = entries.filter((e) => e.k !== "unknownTurn" && e.k !== "turnEnd");
+  if (isLive && plan) result.splice(items.indexOf(plan), 0, { k: "plan", id: plan.id, item: plan });
+  const live = result.at(-1);
+  if (live?.k === "live" && live.activity.kind === "working") {
+    if (turn.status === "queued") live.activity = { kind: "sending" };
+    else if (turn.activeTool)
+      live.activity = { kind: "tool", title: turn.activeTool, toolKind: "execute", detail: null };
   }
-
-  if (isLive) {
-    const activity: Activity = lastRunningTool
-      ? { kind: "tool", title: lastRunningTool.title, toolKind: lastRunningTool.toolKind, detail: null }
-      : lastStreamingReasoning
-        ? { kind: "thinking", preview: textExcerpt(lastStreamingReasoning.text, true, 72) }
-        : turn.activeTool
-          ? { kind: "tool", title: turn.activeTool, toolKind: "execute", detail: null }
-          : turn.status === "queued"
-            ? { kind: "sending" }
-            : { kind: "working" };
-
-    const coreTurn: Turn = {
-      id: turnId,
-      agentId,
-      index: 1,
-      status: "running",
-      startedAt: baseTs,
-      endedAt: null,
-      message: null,
-      executor: turn.executor ?? null,
-      model: turn.model ?? null,
-    };
-
-    entries.push({
-      k: "live",
-      id: `${turnId}:live`,
-      turn: coreTurn,
-      activity,
-      ...(lastStreamingReasoning ? { reasoning: lastStreamingReasoning } : {}),
-      startedAt: baseTs,
-      stats: {
-        counts: [],
-        stepCount: toolItemsForLive.length,
-        diffStats: { add: 0, del: 0 },
-      },
-    });
-  }
-
-  return entries;
-}
-
-export function matchesTraceQueryForPrompt(prompt: string | null | undefined, query: string): boolean {
   const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return Boolean(prompt && prompt.toLowerCase().includes(q));
+  if (!q && filterKind === "all") return result;
+
+  // Filter after projecting so a search can never promote narration to the final answer.
+  const visible = new Set<string>();
+  if (filterKind === "all") {
+    if (turn.inputPreview?.toLowerCase().includes(q)) visible.add(`${turnId}:user`);
+    if (plan?.entries.some((p) => p.text.toLowerCase().includes(q))) visible.add(plan.id);
+  }
+  for (const step of steps) {
+    if (filterKind === "thinking" && step.kind !== "thinking") continue;
+    if (filterKind === "tools" && step.kind !== "tool") continue;
+    if (filterKind === "replies" && step.kind !== "reply") continue;
+    if (filterKind === "errors" && step.kind !== "error" && step.status !== "failed") continue;
+    if (matchesTraceQuery(step, q)) visible.add(`${turnId}:${step.id}`);
+  }
+  return result.flatMap((e): Entry[] => {
+    if (e.k !== "process") return visible.has(e.id) ? [e] : [];
+    return e.steps
+      .filter((s) => visible.has(s.id))
+      .map((s) => (s.k === "tool" ? { ...s, live: s.item.status === "running" } : s));
+  });
 }

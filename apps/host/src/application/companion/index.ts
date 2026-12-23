@@ -428,10 +428,10 @@ export function createCompanionHostModule(options: {
   publication.attachCallbacks({
     hasWorkerFollowUp: (workerId) => dispatcher.hasWorkerFollowUp(workerId),
     onWorkerReported: (worker, status, turnId) => dispatcher.workerReported(worker, status, turnId),
-    onChoiceAnswered: (companionId, label, matterId) => {
+    onChoiceAnswered: async (companionId, label, matterId) => {
       const companion = registry.getCompanion(companionId);
       if (!companion || companion.status !== "active") return;
-      dispatcher.sendUserMessage({
+      await dispatcher.sendUserMessage({
         type: "companion.send",
         commandId: `choice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         companionId,
@@ -605,7 +605,7 @@ export function createCompanionHostModule(options: {
           return { ruleId: rule.ruleId };
         }
         case "companion.send": {
-          const sent = dispatcher.sendUserMessage(cmd);
+          const sent = await dispatcher.sendUserMessage(cmd);
           return { messageId: sent.messageId, turnId: sent.turnId, queued: String(sent.queued) };
         }
         case "companion.turn.cancel":

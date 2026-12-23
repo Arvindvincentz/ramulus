@@ -1,4 +1,4 @@
-import type { Agent } from "@ramulus/core";
+import type { Agent, CompanionSummary } from "@ramulus/core";
 import {
   type CSSProperties,
   type DragEvent,
@@ -10,18 +10,25 @@ import {
   useRef,
 } from "react";
 import { shallow } from "zustand/vanilla/shallow";
+import { openCompanionViewTab } from "../companion/keys.ts";
 import type { T } from "../i18n.tsx";
 import { AgentMark, ExecLogo, Icon } from "../icons.tsx";
 import { agentForList } from "../model/tree.ts";
 import { useShell } from "../shell/context.ts";
 import { type AncestorGuide, buildRowRails } from "../shell/rails.ts";
 import { treeRowKeyDown } from "../shell/TreeRow.tsx";
+import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { agentMenuItems, forkLineageLabel } from "./actions.tsx";
 import { agentKey, graphKey } from "./keys.ts";
 import type { useAgentLabel } from "./labels.ts";
 import type { OwnedSessionSummary } from "./model/agent-ownership.ts";
 import { AgentExcerpt, AgentModel, SidebarPreviewRow } from "./SidebarPreviewRow.tsx";
+
+const CompanionAvatar = deferredSurface(
+  () => import("../companion/CompanionAvatar.tsx").then((m) => ({ default: m.CompanionAvatar })),
+  null,
+);
 
 interface AgentRowActions {
   label: ReturnType<typeof useAgentLabel>;
@@ -58,6 +65,7 @@ interface AgentRowProps {
   crossOutTone: string;
   crossOutCount: number;
   coordinationId: string | undefined;
+  supervisorCompanion?: CompanionSummary | undefined;
   supervisorId: string | undefined;
   supervisorTitle: string | undefined;
   collapsedSessions: OwnedSessionSummary | undefined;
@@ -193,6 +201,7 @@ const AgentRowView = memo(function AgentRowView({
   crossOutCount,
   coordinationId,
   supervisorId,
+  supervisorCompanion,
   supervisorTitle,
   collapsedSessions,
   hasFreshOwnedSession,
@@ -240,6 +249,10 @@ const AgentRowView = memo(function AgentRowView({
     .join(" ");
 
   const subRole = nativeSub?.role?.trim() || null;
+  const sourceLabel =
+    supervisorCompanion || supervisorTitle
+      ? t("orch.fromSupervisor", { title: supervisorCompanion?.name ?? supervisorTitle ?? "" })
+      : undefined;
   const showSubRole = Boolean(subRole && subRole.toLowerCase() !== agent.title.trim().toLowerCase());
   const showSubBg = Boolean(nativeSub?.background && agent.state === "running");
 
@@ -271,17 +284,39 @@ const AgentRowView = memo(function AgentRowView({
           <span className="num">{crossOutCount}</span>
         </button>
       ) : null}
-      {supervisorId ? (
+      {supervisorId || supervisorCompanion ? (
         <button
           type="button"
           className="sb-orch-pill is-in"
-          title={t("orch.fromSupervisor", { title: supervisorTitle ?? supervisorId })}
+          onPointerDown={(ev) => ev.stopPropagation()}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " " || ev.key === "Space") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (!ev.repeat) ev.currentTarget.click();
+            }
+          }}
+          title={sourceLabel}
+          aria-label={sourceLabel}
           onClick={(ev) => {
             ev.stopPropagation();
-            api.openTab(agentKey(supervisorId), { dest: "workbench", beside: true });
+            if (supervisorCompanion)
+              openCompanionViewTab(api, "talk", { companionId: supervisorCompanion.companionId, matterSlug: null });
+            else if (supervisorId) api.openTab(agentKey(supervisorId), { dest: "workbench", beside: true });
           }}
         >
-          <span>{t("orch.fromSupervisor", { title: supervisorTitle ?? supervisorId })}</span>
+          {supervisorCompanion ? (
+            <span className="sb-source-avatar" aria-hidden="true">
+              <CompanionAvatar
+                size={16}
+                motion="calm"
+                state="idle"
+                appearance={supervisorCompanion.appearance}
+                companionId={supervisorCompanion.companionId}
+              />
+            </span>
+          ) : null}
+          <span>{supervisorCompanion?.name ?? sourceLabel}</span>
         </button>
       ) : null}
       {forkTitle !== undefined ? (

@@ -1840,6 +1840,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.pushFetch ? { fetchImpl: options.pushFetch } : {}),
   });
   const orchestration = new OrchestrationService({
+    wakeCompanion: (companionId, promptText) => {
+      companion.dispatcher.enqueueMainTurn({ companionId, promptText, sourceKind: "internal_wake", priority: "P2" });
+    },
     policyProvider: options.policyProvider,
     repo,
     executors,
@@ -2860,7 +2863,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             );
         const assignments = health.safeSlice(
           "assignments",
-          () => repo.assignments(),
+          () => repo.snapshotAssignments(hostId, dataEpoch),
           () => [],
         );
         const reports = deferHeavy

@@ -935,10 +935,15 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
       return need(ctx.orchestration, "Orchestration service").prepareDelegate(
         cmd,
         ctx.authority?.agentPrincipal ?? null,
+        ctx.authority?.companionPrincipal?.companionId,
       );
     }
     case "assignment.apply":
-      return need(ctx.orchestration, "Orchestration service").applyDag(cmd, ctx.authority?.agentPrincipal ?? null);
+      return need(ctx.orchestration, "Orchestration service").applyDag(
+        cmd,
+        ctx.authority?.agentPrincipal ?? null,
+        ctx.authority?.companionPrincipal?.companionId,
+      );
     case "assignment.approve":
       return need(ctx.orchestration, "Orchestration service").approveAssignment(
         cmd.assignmentId,

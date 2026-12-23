@@ -26,6 +26,7 @@ import {
   ForkMode,
   Id,
   NativeRef,
+  RuntimeModel,
   TurnUsage,
 } from "./model.ts";
 import { AssignmentStatus, ReportArtifact, ReportFinding, WorktreeDeliverable } from "./orchestration.ts";
@@ -61,6 +62,7 @@ export const Turn = z.object({
   usage: TurnUsage.nullable().optional(),
   /** Executor that ran this turn (preserved across mid-conversation executor switches). */
   executor: ExecutorId.nullable().optional(),
+  runtimeModel: RuntimeModel.optional(),
   /** Model configured/reported for this turn. */
   model: z.string().nullable().optional(),
   /** Native turn identifier captured from the runtime (e.g. Codex `turn.id`, Claude `assistant.uuid`). */

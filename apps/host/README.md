@@ -205,6 +205,10 @@ Queued and running Workers occupy concurrency slots. A partial report keeps the 
 
 Companion sends use the running native turn for steering only after it accepts a chat or CLI prompt and while it is still receiving events. A follow-up arriving during setup, background work or teardown enters the regular queue. Cancelling a quiet session releases its slot after teardown without waiting for a new event. A post-turn skill inventory refresh can finish in the background. Its result is discarded if the session was replaced, reused or closed.
 
+The Host waits for native steering acknowledgement before recording the follow-up. An explicit unsupported result starts a new queued turn. A lost acknowledgement leaves the original command outcome unknown and never triggers automatic replay.
+
+For workspace delegations the Host verifies the original Companion turn against the creation receipt, current access and target identity before queuing a private Main wake. Only references enter the wake. Report details remain behind scoped reads. Internal wakes cannot recursively trigger this path.
+
 Cancelling during startup releases the queue slot and closes any late native session. Ordinary progress updates retain their message IDs for turn history. They leave the final chat or CLI reply pending so the existing post-tool fallback can deliver it.
 
 ## History and full-stack search

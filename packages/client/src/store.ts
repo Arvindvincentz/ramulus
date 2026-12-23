@@ -9,6 +9,7 @@ import {
   type AgentReport,
   type AgentSoftwareStatus,
   type Assignment,
+  type AttachmentRef,
   type AutoResumeSettings,
   agentCursorIdleMs,
   assignmentReportIds,
@@ -350,6 +351,11 @@ export interface StoreChange {
   companionIds?: readonly string[];
 }
 
+export interface CompanionUpload {
+  files: readonly File[];
+  prepare: () => Promise<AttachmentRef[]>;
+}
+
 export interface HostStore {
   readonly client: HostClient;
   /** Resolved performance rollout switches used by this Host projection. */
@@ -412,9 +418,14 @@ export interface HostStore {
     companionId: string,
     input: Omit<CommandInput<"companion.send">, "companionId">,
     commandId?: string,
+    upload?: CompanionUpload,
   ): Promise<CompanionOutboxItem>;
   reconcileCompanionOutbox?(companionId: string, commandId?: string): Promise<CompanionOutboxItem[]>;
-  retryCompanionOutboxItem?(companionId: string, commandId: string): Promise<CompanionOutboxItem>;
+  retryCompanionOutboxItem?(
+    companionId: string,
+    commandId: string,
+    options?: { resubmitRejected: boolean },
+  ): Promise<CompanionOutboxItem>;
   dismissCompanionOutboxItem?(companionId: string, commandId: string): Promise<void>;
   /** Restore only the local draft for an inbox preview, without opening or observing a thread. */
   restoreCachedCompanionDraft?(companionId: string): void;
@@ -2831,6 +2842,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   >();
   const companionScrollAnchors = new Map<string, number>();
+  // Preparation is parallel. Serialize only delivery to one conversation, until
+  // either the authoritative push or the HTTP response resolves each send.
+  const sendTails = new Map<string, Promise<void>>();
+  const releaseSend = new Map<string, () => void>();
+  const uploads = new Map<string, CompanionUpload>();
   const awaitingCompanionEcho = new Map<string, ReturnType<typeof setTimeout>>();
   const dirtyCompanionConversations = new Set<string>();
   const convLastAccess = new Map<string, number>();
@@ -4568,6 +4584,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     companionDetailReads.clear();
     for (const timer of awaitingCompanionEcho.values()) clearTimeout(timer);
     awaitingCompanionEcho.clear();
+    for (const release of releaseSend.values()) release();
+    uploads.clear();
     companionTurnReads.clear();
     companionWorkerReads.clear();
     companionPermissionReads.clear();
@@ -5075,6 +5093,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   ) => {
     const prevOutbox = state.companionOutbox ?? {};
     const currentList = prevOutbox[companionId] ?? [];
+    const incoming = nextItem;
+    if (
+      incoming &&
+      state.companionConversations?.[companionId]?.messages.some((m) => isCompanionOutboxSettledByMessage(incoming, m))
+    ) {
+      removeCommandId = incoming.commandId;
+      nextItem = null;
+    }
     if (nextItem?.status === "accepted") {
       const conv = state.companionConversations?.[companionId];
       const awaitingEcho =
@@ -5082,23 +5108,31 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         conv?.status === "ready" &&
         !conv.hasNewer &&
         companionObserved(companionId) &&
-        currentList.some((row) => row.commandId === nextItem.commandId && row.status === "sending") &&
-        !conv.messages.some((m) => isCompanionOutboxSettledByMessage(nextItem, m));
+        currentList.some((row) => row.commandId === incoming?.commandId && row.status === "sending");
       if (!awaitingEcho) {
         removeCommandId = nextItem.commandId;
       } else {
         const { commandId } = nextItem;
         const timer = setTimeout(() => {
           awaitingCompanionEcho.delete(commandId);
-          if (disposed || !state.companionOutbox?.[companionId]?.includes(nextItem)) return;
-          // A missed SSE event needs a read, never another send. Do not let a
-          // stale bubble survive a closed window or interrupted connection.
-          setCompanionOutboxInState(companionId, null, commandId);
+          if (
+            disposed ||
+            !state.companionOutbox?.[companionId]?.some(
+              (row) => row.commandId === commandId && row.status === "accepted",
+            )
+          )
+            return;
+          // A missed SSE event needs a read. Keep the bubble until its echo arrives.
           dirtyCompanionConversations.add(companionId);
           revalidateObservedCompanionMessages();
         }, 1500);
         awaitingCompanionEcho.set(commandId, timer);
       }
+    }
+    if (removeCommandId) uploads.delete(removeCommandId);
+    if (nextItem) {
+      const files = uploads.get(nextItem.commandId)?.files;
+      if (files) nextItem = { ...nextItem, files };
     }
     if (removeCommandId && !currentList.some((item) => item.commandId === removeCommandId)) return;
     const nextList = removeCommandId
@@ -5161,8 +5195,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     };
     inFlightCompanionOutboxIds.add(item.commandId);
     setCompanionOutboxInState(item.companionId, sending);
-    await cache.putCompanionOutboxItem?.(scope, sending);
     try {
+      try {
+        await cache.putCompanionOutboxItem?.(scope, sending);
+      } catch (error) {
+        const failed: CompanionOutboxItem = {
+          ...sending,
+          status: "rejected",
+          errorCode: "cache_write",
+          errorMessage: describe(error),
+          canExplicitRetry: true,
+        };
+        setCompanionOutboxInState(item.companionId, failed);
+        return failed;
+      }
       const receipt =
         item.commandType === "companion.choice.answer"
           ? await client.command(
@@ -5186,7 +5232,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             }
           : {
               ...sending,
-              status: "rejected",
+              status: receipt.error?.code === "outcome_unknown" ? "unconfirmed" : "rejected",
               receipt,
               reconciledAt: settledAt,
               updatedAt: settledAt,
@@ -5195,11 +5241,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               canExplicitRetry: false,
             };
       setCompanionOutboxInState(item.companionId, next);
-      if (next.status === "accepted") await cache.deleteCompanionOutboxItem?.(scope, next.commandId);
-      else await cache.putCompanionOutboxItem?.(scope, next);
+      if (next.status === "accepted") {
+        uploads.delete(next.commandId);
+        await cache.deleteCompanionOutboxItem?.(scope, next.commandId).catch(() => {});
+      } else await cache.putCompanionOutboxItem?.(scope, next).catch(() => {});
       return next;
     } catch (err) {
       const settledAt = Date.now();
+      if (
+        state.companionConversations?.[item.companionId]?.messages.some((m) =>
+          isCompanionOutboxSettledByMessage(item, m),
+        )
+      ) {
+        return { ...sending, status: "accepted", updatedAt: settledAt };
+      }
       if (err instanceof HostRequestError) {
         if (err.status === 401 || err.code.startsWith("host_identity_")) {
           invalidate(err.message);
@@ -6153,6 +6208,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                   const scope = currentScope();
                   if (scope) {
                     for (const cid of prunedIds) {
+                      releaseSend.get(cid)?.();
+                      uploads.delete(cid);
                       void cache.deleteCompanionOutboxItem?.(scope, cid);
                     }
                   }
@@ -7965,6 +8022,79 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
+  const sendCompanionOutbox: NonNullable<HostStore["sendCompanionOutbox"]> = async (
+    companionId,
+    input,
+    commandId = newCommandId(),
+    upload,
+  ) => {
+    const scope = currentScope() ?? {
+      hostId: state.host?.id ?? "pending",
+      dataEpoch: state.host?.dataEpoch ?? "",
+      grantId: options.grantId ?? null,
+    };
+    const now = Date.now();
+    const payload: CommandInput<"companion.send"> = { companionId, ...input };
+    const offline = state.connection !== "live" || isBrowserOffline();
+    const baseItem: CompanionOutboxItem = {
+      commandId,
+      companionId,
+      commandType: "companion.send",
+      payload: payload as Record<string, unknown>,
+      status: offline ? "queued_offline" : "sending",
+      createdAt: now,
+      updatedAt: now,
+      attemptCount: 0,
+      errorCode: null,
+      errorMessage: null,
+      receipt: null,
+      reconciledAt: null,
+      canExplicitRetry: false,
+    };
+    const previous = sendTails.get(companionId);
+    const tail = new Promise<void>((resolve) => {
+      releaseSend.set(commandId, () => {
+        releaseSend.delete(commandId);
+        if (sendTails.get(companionId) === tail) sendTails.delete(companionId);
+        resolve();
+      });
+    });
+    sendTails.set(companionId, tail);
+    if (upload) uploads.set(commandId, upload);
+    if (upload || previous || offline) setCompanionOutboxInState(companionId, baseItem);
+    try {
+      if (upload) {
+        try {
+          baseItem.payload = { ...payload, attachments: await upload.prepare() };
+        } catch (error) {
+          const failed: CompanionOutboxItem = {
+            ...baseItem,
+            status: "rejected",
+            errorCode: "attachment_upload",
+            errorMessage: describe(error),
+            canExplicitRetry: true,
+          };
+          setCompanionOutboxInState(companionId, failed);
+          if (previous) await previous;
+          return failed;
+        }
+      }
+      if (previous) await previous;
+      const activeScope = currentScope();
+      if (disposed || (activeScope && cacheScopeKey(scope) !== cacheScopeKey(activeScope)))
+        throw new Error("Companion Host changed");
+      if (state.connection !== "live" || isBrowserOffline()) {
+        const queued = { ...baseItem, status: "queued_offline" as const };
+        setCompanionOutboxInState(companionId, queued);
+        await cache.putCompanionOutboxItem?.(scope, queued);
+        return queued;
+      }
+      return await executeOutboxItem(scope, baseItem);
+    } finally {
+      releaseSend.get(commandId)?.();
+    }
+  };
+
   return {
     client,
     performanceFlags,
@@ -8251,37 +8381,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       );
       return deliveries;
     },
-    async sendCompanionOutbox(companionId, input, commandId = newCommandId()) {
-      const scope = currentScope() ?? {
-        hostId: state.host?.id ?? "pending",
-        dataEpoch: state.host?.dataEpoch ?? "",
-        grantId: options.grantId ?? null,
-      };
-      const now = Date.now();
-      const payload: CommandInput<"companion.send"> = { companionId, ...input };
-      const offline = state.connection !== "live" || isBrowserOffline();
-      const baseItem: CompanionOutboxItem = {
-        commandId,
-        companionId,
-        commandType: "companion.send",
-        payload: payload as Record<string, unknown>,
-        status: offline ? "queued_offline" : "sending",
-        createdAt: now,
-        updatedAt: now,
-        attemptCount: 0,
-        errorCode: null,
-        errorMessage: null,
-        receipt: null,
-        reconciledAt: null,
-        canExplicitRetry: false,
-      };
-      if (offline) {
-        setCompanionOutboxInState(companionId, baseItem);
-        await cache.putCompanionOutboxItem?.(scope, baseItem);
-        return baseItem;
-      }
-      return executeOutboxItem(scope, baseItem);
-    },
+    sendCompanionOutbox,
     async reconcileCompanionOutbox(companionId, commandId) {
       const scope = currentScope();
       if (!scope) return [];
@@ -8308,9 +8408,27 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
       return out;
     },
-    async retryCompanionOutboxItem(companionId, commandId) {
+    async retryCompanionOutboxItem(companionId, commandId, options) {
       const scope = currentScope();
       if (!scope) throw new Error("Cannot retry outbox item before Host scope is initialized");
+      const local = state.companionOutbox?.[companionId]?.find((i) => i.commandId === commandId);
+      if (
+        options?.resubmitRejected &&
+        local?.status === "rejected" &&
+        local.commandType === "companion.send" &&
+        local.errorCode !== "outcome_unknown"
+      ) {
+        const upload = uploads.get(commandId);
+        const next = sendCompanionOutbox(
+          companionId,
+          local.payload as CommandInput<"companion.send">,
+          undefined,
+          upload,
+        );
+        setCompanionOutboxInState(companionId, null, commandId);
+        await cache.deleteCompanionOutboxItem?.(scope, commandId);
+        return next;
+      }
       let item = await cache.getCompanionOutboxItem?.(scope, commandId);
       if (!item || item.companionId !== companionId) {
         throw new HostRequestError(404, "outbox_item_not_found", `Outbox item not found: ${commandId}`);

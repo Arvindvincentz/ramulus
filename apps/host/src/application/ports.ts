@@ -392,6 +392,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   queuedLocalAssignments(hostId: string, workspaceId: string): Assignment[];
   assignmentsByCoordination(coordinationId: string): Assignment[];
   assignment(id: string): Assignment | null;
+  assignmentCompanionOrigin(assignment: Assignment): { companionId: string; turnId: string } | null;
   saveAssignment(assignment: Assignment): void;
   reports(): AgentReport[];
   reportsByCoordination(coordinationId: string): AgentReport[];

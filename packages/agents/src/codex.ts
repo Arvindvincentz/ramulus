@@ -1330,6 +1330,8 @@ class CodexSession implements AgentSession {
   #threadId = "";
   #turnId: string | null = null;
   #emittedTurnAnchor: string | null = null;
+  #threadModel: { model: string; effort: string | null } | null = null;
+  #turnModel: { model: string; effort: string | null } | null = null;
   // Older app servers omit clientId entirely. A null ID on the initial
   // user message still advertises support for client-tagged steering.
   #hasClientIds = false;
@@ -1676,6 +1678,8 @@ class CodexSession implements AgentSession {
         throw new AgentError("session_expired", `Codex resumed a different thread (${id})`);
       }
       this.#threadId = id;
+      const model = str(result.model).trim();
+      if (model) this.#threadModel = { model, effort: str(result.reasoningEffort).trim() || null };
       this.#core.setNativeId(id);
       // Only an idle resume can restore a list without observing the launches.
       if (resumeId && obj(obj(result.thread).status).type === "idle") void this.#readTerminals(true);
@@ -1897,6 +1901,15 @@ class CodexSession implements AgentSession {
     this.#terminalCandidates.clear();
     this.#turnId = null;
     this.#emittedTurnAnchor = null;
+    // A warm session may override the launch selection on later turns.
+    // Never project the previous model or a catalog default onto that turn.
+    this.#turnModel =
+      this.#modelSelection.model === this.#options.model && this.#threadModel
+        ? {
+            model: this.#threadModel.model,
+            effort: this.#modelSelection.effort === this.#options.effort ? this.#threadModel.effort : null,
+          }
+        : null;
     this.#interruptWanted = false;
     this.#turnProducedActivity = false;
     this.#lastTurnError = null;
@@ -1972,7 +1985,11 @@ class CodexSession implements AgentSession {
   #emitTurnAnchor(turnId: string) {
     if (!turnId || this.#emittedTurnAnchor === turnId) return;
     this.#emittedTurnAnchor = turnId;
-    this.#core.emit({ type: "turn.nativeAnchor", nativeTurnId: turnId });
+    this.#core.emit({
+      type: "turn.nativeAnchor",
+      nativeTurnId: turnId,
+      ...(this.#turnModel ? { runtimeModel: this.#turnModel } : {}),
+    });
   }
 
   async steer(input: TurnInput, options?: { inputItemId: string }): Promise<void> {
@@ -3264,14 +3281,22 @@ class CodexSession implements AgentSession {
         }
         // Codex can start a turn itself after an explicit goal action or a previous turn.
         if (this.#goal?.status === "active" || this.#startingGoal) this.#finishHydration?.();
+        const nativeModel = str(obj(params.turn).model).trim();
+        const nativeEffort = str(obj(params.turn).reasoningEffort).trim() || null;
         if (!core.turnActive) {
           if (core.closing || !turnId || (!this.#startingGoal && this.#goal?.status !== "active")) return;
           this.#beginTurn();
           this.#interruptWanted = this.#cancelGoalStart;
           this.#cancelGoalStart = false;
           this.#emittedTurnAnchor = turnId;
-          core.emit({ type: "turn.nativeAnchor", nativeTurnId: turnId, goalContinuation: true });
-        }
+          if (nativeModel) this.#turnModel = { model: nativeModel, effort: nativeEffort };
+          core.emit({
+            type: "turn.nativeAnchor",
+            nativeTurnId: turnId,
+            goalContinuation: true,
+            ...(this.#turnModel ? { runtimeModel: this.#turnModel } : {}),
+          });
+        } else if (nativeModel) this.#turnModel = { model: nativeModel, effort: nativeEffort };
         this.#setTurnId(turnId);
         this.#emitTurnAnchor(turnId);
         return;
@@ -3635,6 +3660,16 @@ class CodexSession implements AgentSession {
         const fromModel = str(params.fromModel).trim();
         const toModel = str(params.toModel).trim();
         const reason = str(params.reason).trim();
+        if (
+          toModel &&
+          core.turnActive &&
+          this.#turnId &&
+          notifThreadId === this.#threadId &&
+          str(params.turnId) === this.#turnId
+        ) {
+          this.#turnModel = { model: toModel, effort: null };
+          core.emit({ type: "turn.nativeAnchor", nativeTurnId: this.#turnId, runtimeModel: this.#turnModel });
+        }
         const route = fromModel && toModel ? `${fromModel} → ${toModel}` : toModel || fromModel;
         const message = [route, reason ? `(${reason})` : ""].filter(Boolean).join(" ") || "Model was rerouted";
         core.emit({ type: "status.notice", level: "warning", title: "Model rerouted", message });

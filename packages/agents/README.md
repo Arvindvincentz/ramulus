@@ -10,6 +10,8 @@ External Agent adapters, protocols and native-session integration covering 21 bu
 
 Each adapter runs the user's installed Agent CLI and speaks the structured protocol it already provides. Ramulus does not change the Agent's configuration, and the Agent keeps its own sessions and history. See [Agent integration](../../docs/en/architecture/agent-integration.md) and [Native capabilities](../../docs/en/architecture/native-capabilities.md).
 
+Codex reports the model returned by the native thread and turn protocols and any matching reroute. A disk import associates a `turn_context` record with the following user turn. Catalog defaults never supply these observations.
+
 - Entry: `src/index.ts`
 - Workspace dependencies: `@ramulus/core` (contract: `src/agent-protocol.ts`)
 - Protocol and configuration dependencies include `@agentclientprotocol/sdk` (ACP v1) and `yaml` (MiniMax configuration).

@@ -228,6 +228,10 @@ export type AttentionKind = z.infer<typeof AttentionKind>;
 export const ExecutorId = z.string().min(1);
 export type ExecutorId = z.infer<typeof ExecutorId>;
 
+/** Observed from the native runtime, independent of the next-turn selection. */
+export const RuntimeModel = z.object({ model: z.string().trim().min(1), effort: z.string().nullable() });
+export type RuntimeModel = z.infer<typeof RuntimeModel>;
+
 /** Reference to an external Agent's native session. */
 export const NativeRef = z.object({ executor: ExecutorId, nativeId: z.string().min(1) });
 export type NativeRef = z.infer<typeof NativeRef>;

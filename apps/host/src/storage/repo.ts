@@ -3495,6 +3495,66 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       (a) => this.normalizeAssignment(a),
     );
   }
+  // Only the issuing Host can attribute a legacy operator sentinel, using
+  // the bound authority of the creation receipt. Never infer from the target.
+  snapshotAssignments(hostId: string, dataEpoch: string): Assignment[] {
+    const assignments = this.assignments();
+    const legacy = new Map(
+      assignments
+        .filter(
+          (a) =>
+            !a.fromCompanionId &&
+            a.fromAgent.agentId === "operator" &&
+            a.fromAgent.hostId === hostId &&
+            a.fromAgent.dataEpoch === dataEpoch,
+        )
+        .map((a) => [a.id, a]),
+    );
+    if (!legacy.size) return assignments;
+    const sources = this.assignmentOrigins(legacy);
+    return assignments.map((a) => {
+      const fromCompanionId = sources.get(a.id)?.companionId;
+      return fromCompanionId ? { ...a, fromCompanionId } : a;
+    });
+  }
+
+  assignmentCompanionOrigin(assignment: Assignment) {
+    return this.assignmentOrigins(new Map([[assignment.id, assignment]])).get(assignment.id) ?? null;
+  }
+
+  private assignmentOrigins(assignments: Map<string, Assignment>) {
+    const rows = this.db
+      .stmt<[], { authority_id: string; data: string }>(
+        "SELECT b.authority_id, r.data FROM receipt_bindings b JOIN receipts r ON b.command_id=r.command_id " +
+          "WHERE b.authority_id GLOB 'companion:*:*' AND json_valid(r.data) AND json_extract(r.data,'$.status')='accepted' " +
+          "AND json_extract(r.data,'$.result.coordinationId') IS NOT NULL",
+      )
+      .all();
+    const sources = new Map<string, { companionId: string; turnId: string } | null>();
+    for (const row of rows) {
+      const [, id, turnId] = /^companion:([^:]+):([^:]+)$/.exec(row.authority_id) ?? [];
+      const result = (JSON.parse(row.data) as Receipt).result;
+      if (!id || !turnId || !result) continue;
+      const ids =
+        result.assignmentId && result.status
+          ? [result.assignmentId]
+          : result.count && result.assignmentIds
+            ? result.assignmentIds.split(",")
+            : [];
+      for (const key of ids) {
+        const assignment = assignments.get(key);
+        if (!assignment || assignment.coordinationId !== result.coordinationId) continue;
+        const prev = sources.get(key);
+        sources.set(
+          key,
+          prev === undefined || (prev?.companionId === id && prev.turnId === turnId)
+            ? { companionId: id, turnId }
+            : null,
+        );
+      }
+    }
+    return sources;
+  }
   assignmentForTarget(hostId: string, agentId: string): Assignment | null {
     const row = this.db
       .stmt<[string, string], DataRow>(

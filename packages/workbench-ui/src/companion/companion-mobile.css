@@ -133,7 +133,7 @@
 /* Keep long replies under the translucent top fade while reserving the full
    first line for the reader. Operational banners must remain actionable. */
 .app[data-companion-talk] .companion-talk-stage[data-phone-talk] .companion-stream-scroll {
-  padding: var(--talk-clearance) calc(16px + var(--sar)) 18px calc(16px + var(--sal));
+  padding: var(--talk-clearance) calc(16px + var(--sar)) 36px calc(16px + var(--sal));
   scroll-padding-top: var(--talk-clearance);
   scrollbar-gutter: auto;
   --talk-mask: linear-gradient(

@@ -8989,12 +8989,12 @@ export function createHostDirectoryStore(
       const list = (await entry.store.loadCompanionNotificationDeliveries?.(value, limit)) ?? [];
       return list.map((n) => ({ ...n, companionId: scoped(source, n.companionId) }));
     },
-    async sendCompanionOutbox(companionId, input, commandId) {
+    async sendCompanionOutbox(companionId, input, commandId, upload) {
       const { entry, source, value } = resolve(companionId);
       if (!entry.store.sendCompanionOutbox) {
         throw new HostRequestError(501, "unsupported", "Companion outbox unavailable");
       }
-      const item = await entry.store.sendCompanionOutbox(value, input, commandId);
+      const item = await entry.store.sendCompanionOutbox(value, input, commandId, upload);
       return { ...item, companionId: scoped(source, item.companionId) };
     },
     async reconcileCompanionOutbox(companionId, commandId) {
@@ -9002,12 +9002,12 @@ export function createHostDirectoryStore(
       const list = (await entry.store.reconcileCompanionOutbox?.(value, commandId)) ?? [];
       return list.map((o) => ({ ...o, companionId: scoped(source, o.companionId) }));
     },
-    async retryCompanionOutboxItem(companionId, commandId) {
+    async retryCompanionOutboxItem(companionId, commandId, options) {
       const { entry, source, value } = resolve(companionId);
       if (!entry.store.retryCompanionOutboxItem) {
         throw new HostRequestError(501, "unsupported", "Companion outbox unavailable");
       }
-      const item = await entry.store.retryCompanionOutboxItem(value, commandId);
+      const item = await entry.store.retryCompanionOutboxItem(value, commandId, options);
       return { ...item, companionId: scoped(source, item.companionId) };
     },
     async dismissCompanionOutboxItem(companionId, commandId) {

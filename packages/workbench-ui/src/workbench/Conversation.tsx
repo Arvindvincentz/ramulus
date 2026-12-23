@@ -3700,15 +3700,20 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const libraryRef = useRef(library);
   libraryRef.current = library;
 
+  const observed =
+    latestTurn?.executor === agentExecutor && (!hostRunning || liveTurnId === latestTurn?.id)
+      ? latestTurn?.runtimeModel
+      : undefined;
   const composerCurrent = useMemo(
     () => ({
       executor: agentExecutor,
+      observed,
       model: agentModel,
       effort: agentEffort,
       perm: agentPerm,
       ...(agentFast !== undefined ? { fast: agentFast } : {}),
     }),
-    [agentEffort, agentExecutor, agentFast, agentModel, agentPerm],
+    [agentEffort, agentExecutor, agentFast, agentModel, agentPerm, observed],
   );
 
   const blocked = useMemo(

@@ -715,6 +715,46 @@ describe("Gate 2 Regression: Outbox reconciliation & no silent resend", () => {
     expect(await cache.getCompanionOutboxItem!(scope, "cmd-crashed-sending")).toBeNull();
     expect(commandPosts).not.toContain("cmd-crashed-sending");
 
+    // Preparation may finish later than a subsequent send. Publish both to
+    // the UI now and never let the later text overtake the first attachment.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = store.sendCompanionOutbox!("companion-1", { text: "first", mode: "steer" }, "cmd-files-1", {
+      files: [],
+      prepare: async () => {
+        await gate;
+        return [];
+      },
+    });
+    const second = store.sendCompanionOutbox!("companion-1", { text: "second", mode: "steer" }, "cmd-files-2");
+    expect(
+      store
+        .getState()
+        .companionOutbox?.["companion-1"]?.slice(-2)
+        .map((i) => i.payload.text),
+    ).toEqual(["first", "second"]);
+    expect(commandPosts).not.toContain("cmd-files-2");
+    release();
+    await Promise.all([first, second]);
+    expect(commandPosts.slice(-2)).toEqual(["cmd-files-1", "cmd-files-2"]);
+    let fail = true;
+    const failed = await store.sendCompanionOutbox!("companion-1", { text: "caption", mode: "steer" }, "cmd-upload-1", {
+      files: [],
+      prepare: async () => {
+        if (fail) throw new Error("upload");
+        return [];
+      },
+    });
+    expect(failed.status).toBe("rejected");
+    expect(commandPosts).not.toContain("cmd-upload-1");
+    fail = false;
+    const resent = await store.retryCompanionOutboxItem!("companion-1", failed.commandId, { resubmitRejected: true });
+    expect(resent.commandId).not.toBe(failed.commandId);
+    expect(resent.status).toBe("accepted");
+    expect(resent.payload.text).toBe("caption");
+
     store.dispose!();
   });
 });

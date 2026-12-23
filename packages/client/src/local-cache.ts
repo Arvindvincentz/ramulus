@@ -130,7 +130,9 @@ export const CompanionOutboxItem = z.object({
   reconciledAt: z.number().int().nullable().default(null),
   canExplicitRetry: z.boolean().default(false),
 });
-export type CompanionOutboxItem = z.infer<typeof CompanionOutboxItem>;
+export type CompanionOutboxItem = z.infer<typeof CompanionOutboxItem> & {
+  /** Session-only previews, never part of a command or cache record. */ files?: readonly File[];
+};
 
 export const CompanionLocalDraft = z.object({
   companionId: z.string(),
@@ -2357,7 +2359,7 @@ export async function reconcileCompanionOutboxItem(
     } else {
       next = {
         ...existing,
-        status: "rejected",
+        status: receipt.error?.code === "outcome_unknown" ? "unconfirmed" : "rejected",
         receipt,
         reconciledAt: now,
         updatedAt: now,

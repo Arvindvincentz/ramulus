@@ -60,6 +60,8 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 移动外壳可为 `createHostDirectoryStore` 注册 `beforeRemoteCommand`。SDK 在远程命令发出前提供当前投影与命令参数，离线 Companion 发件箱重试也会经过检查。拒绝或等待期间连接被替换会阻止本次命令。查询和文件上传使用独立接口。
 
+`sendCompanionOutbox` 支持可选的上传准备步骤。每个会话即时展示待发消息并按提交顺序发送。本地文件预览和未完成的上传只保留在当前存储实例中。准备完成后，持久发件箱接收附件引用。确认拒绝后，手动重发使用新的命令 ID。结果未知时需要先核对回执。
+
 `HostClient` 与 `HostDirectory` 暴露了 `createFileStreamTicket`、`createAttachmentStreamTicket`、`probeFilePreview`、`probeAttachment`、`readFilePreviewRange`、`readAttachmentRange`、`companion.artifactRange`、`readFileThumbnail`（支持 ETag `304` 复用）、`HostStore.isLocalResource` 与 `HostStore.routeKindForResource`，使视频、音频和 PDF 查看器可以直接通过 HTTP Range `206` 流式读取，而无需将大体积 Blob 缓冲进 32 MiB 的 `ResourceCache`（经由 Relay 时 PDF 也可按需进行 Range `206` 分片流式加载，旧版 Host 平滑回退为 Blob 读取）；本地回环 Host 直接提供原始无损的 Workspace/附件图片，远程 Host 则按需获取适配 DPR 的缩略图。
 
 没有直连流票据时，`openFileDownload` 读取一次元数据，返回原件大小和可读流。每次按需请求最多 4 MiB。SDK 校验文件版本、字节范围和长度后才返回该段数据。取消读取会中止进行中的请求。复制到剪贴板等需要完整缓冲原件的操作可向 `readFilePreview` 传入 `{ download: true }`，上限为 100 MiB。旧版 Host 可能需要直连票据才能下载压缩包。

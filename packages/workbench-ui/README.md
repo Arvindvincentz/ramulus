@@ -120,6 +120,10 @@ On tablet Web/H5, the shell fits the visible browser viewport as the soft keyboa
 
 In Chat and Companion, opening the composer keeps your place in earlier messages. The caret moves to the end of a folded draft. Sending a message or choosing Jump to latest resumes following the conversation. While you read earlier messages, the button shows the reply status or the number of new messages. A pulsing dot indicates an ongoing reply. Pending approvals take priority.
 
+Companion chat asks the Host to steer an active turn for both keyboard and button sends. The activity log projects trace events through the Workbench thread renderer while preserving the original JSON. A delegation badge opens a Companion chat only when its source identity matches a single visible Companion.
+
+Companion follows new messages after layout and on media or keyboard resize until the reader scrolls away. Model chips distinguish native runtime observations from next-turn configuration.
+
 The keyboard first takes up empty space beneath a short thread. When the latest message reaches the composer, both move together. In New Agent, the scroll area keeps the input and send controls in view as the draft grows. On a phone the compact composer folds back during keyboard dismissal.
 
 On phones, the viewport height before the keyboard opens determines header size and split direction. A portrait window keeps its layout even when typing leaves less than 500 CSS pixels above the keyboard. In short landscape windows, New Agent and expanded replies place the editor and toolbar side by side. The floating header fades in place only when the keyboard leaves less than 104 CSS pixels for both rows. When Safari updates the window and visual viewport in separate steps during rotation, the reply keeps focus and the dock trims its padding to fit. If a landscape split leaves too little room for the editor and pane headers, the active editor temporarily spans both panes. Dismissing the keyboard restores the split.

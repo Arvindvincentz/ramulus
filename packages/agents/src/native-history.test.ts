@@ -302,7 +302,7 @@ describe("native-history", () => {
       JSON.stringify({
         timestamp: "2026-11-20T08:00:01.000Z",
         type: "turn_context",
-        payload: { cwd: cwd1, model: "gpt-6-luna" },
+        payload: { cwd: cwd1, model: "gpt-6-luna", effort: "high" },
       }),
       // Bootstrap synthetic AGENTS.md + environment_context message that MUST be skipped.
       JSON.stringify({
@@ -456,6 +456,7 @@ describe("native-history", () => {
       userText: "Add trigram search to history indexer",
       assistantText: "Added conv_fts trigram table in db.ts.",
       reasoningText: "Checking SQLite FTS5 trigram options",
+      runtimeModel: { model: "gpt-6-luna", effort: "high" },
       model: "gpt-6-luna",
     });
     expect(page?.turns[0]?.tools?.[0]).toMatchObject({
@@ -463,6 +464,7 @@ describe("native-history", () => {
       files: ["apps/host/src/storage/db.ts"],
     });
     expect(page?.turns[1]?.userText).toBe("Verify tests after oversized line");
+    expect(page?.turns[1]?.runtimeModel).toBeUndefined();
   });
 
   it("discovers, extracts, and paginates Pi sessions without spawning pi --mode rpc", async () => {

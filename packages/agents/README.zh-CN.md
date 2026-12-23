@@ -10,6 +10,8 @@ Library 的目标来自已注册的外部执行器。Factory Droid 支持全局�
 
 每个适配器都会运行用户已安装的 Agent CLI，并直接通过该 CLI 已提供的结构化协议通信。Ramulus 不会修改 Agent 的原生配置，Agent 也保留自己的会话与历史记录。参见 [Agent 接入](../../docs/zh-CN/architecture/agent-integration.md) 与 [原生能力](../../docs/zh-CN/architecture/native-capabilities.md)。
 
+Codex 记录原生线程、回合协议以及匹配该回合的改道事件返回的模型。磁盘导入将 `turn_context` 记录与紧随其后的用户回合关联。运行信息不使用目录默认值填充。
+
 - 入口：`src/index.ts`
 - Workspace 依赖：`@ramulus/core`（契约：`src/agent-protocol.ts`）
 - 协议与配置依赖包括 `@agentclientprotocol/sdk`（ACP v1）和 `yaml`（MiniMax 配置）。

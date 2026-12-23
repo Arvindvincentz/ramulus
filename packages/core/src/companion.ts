@@ -10,7 +10,7 @@ import type { ExecutorInfo } from "./agent-protocol.ts";
 import { ApprovalRiskView } from "./approval.ts";
 import { ComputerScope } from "./computer.ts";
 import { degradeRamulusMarkup } from "./identifiers.ts";
-import { ExecutorId, Id, NativeRef, PermissionMode } from "./model.ts";
+import { ExecutorId, Id, NativeRef, PermissionMode, RuntimeModel } from "./model.ts";
 import { ScheduleCadence } from "./scheduling.ts";
 import { boundedNonEmptyString, boundedString, boundedTrimmedNullableString } from "./text-bounds.ts";
 
@@ -890,6 +890,7 @@ export const CompanionTurn = z.object({
   silenceReason: z.string().nullable(),
   executor: ExecutorId.nullable(),
   model: z.string().nullable(),
+  runtimeModel: RuntimeModel.optional(),
   nativeSessionId: z.string().nullable(),
   sessionResetReason: z.string().nullable(),
   /** How the underlying native executor session was obtained for this turn. */

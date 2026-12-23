@@ -33,6 +33,23 @@ async function open(extra: NodeJS.ProcessEnv = {}, mode: "ask" | "auto" | "full"
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("codex adapter", () => {
+  it("carries a native default and effort without writing the catalog default to turn/start", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs", {
+      FAKE_THREAD_MODEL: "route/observed",
+      FAKE_THREAD_EFFORT: "high",
+    });
+    const session = await createCodexAdapter({ env: fx.env }).start(
+      startOptions(fx.dir, { model: null, effort: null }),
+    );
+    sessions.push(session);
+    const events = new EventLog(session);
+    await session.send(text("hello"));
+    expect(await events.waitFor("turn.nativeAnchor")).toMatchObject({
+      runtimeModel: { model: "route/observed", effort: "high" },
+    });
+    await events.waitFor("turn.done");
+    expect(fx.inbound().find((x) => x.method === "turn/start")?.params).not.toHaveProperty("model");
+  });
   it("does not poll or publish a foreground PTY while exec_command is waiting", async () => {
     const { fx, session, events } = await open();
     await session.send(text("terminals-foreground"));
@@ -171,7 +188,7 @@ describe("codex adapter", () => {
     expect(await events.waitFor("turn.done")).toMatchObject({ status: "interrupted" });
     expect(events.of("text.delta")).toHaveLength(0);
     expect(events.of("goal.updated")).toHaveLength(1);
-    expect(events.of("turn.nativeAnchor")).toEqual([
+    expect(events.of("turn.nativeAnchor")).toMatchObject([
       { type: "turn.nativeAnchor", nativeTurnId: "turn-1", goalContinuation: true },
     ]);
     expect(
@@ -421,7 +438,7 @@ rl.on("line", (line) => {
       "usage",
       "turn.done",
     ]);
-    expect(events.of("turn.nativeAnchor")).toEqual([{ type: "turn.nativeAnchor", nativeTurnId: "turn-1" }]);
+    expect(events.of("turn.nativeAnchor")).toMatchObject([{ type: "turn.nativeAnchor", nativeTurnId: "turn-1" }]);
     expect(events.of("text.done")[0]).toEqual({ type: "text.done", key: "m1", text: "Hello" });
     expect(events.of("plan.updated")[0]?.entries).toEqual([
       { text: "Read code", status: "completed" },
@@ -1106,7 +1123,7 @@ rl.on("line", (line) => {
     const compEvents = new EventLog(compSession);
     await compSession.send(text("other"));
     await compEvents.waitFor("turn.done");
-    expect(compEvents.of("turn.nativeAnchor")).toEqual([{ type: "turn.nativeAnchor", nativeTurnId: "turn-1" }]);
+    expect(compEvents.of("turn.nativeAnchor")).toMatchObject([{ type: "turn.nativeAnchor", nativeTurnId: "turn-1" }]);
   });
 
   it.skipIf(process.platform === "win32").each([

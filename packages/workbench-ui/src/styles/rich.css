@@ -3625,7 +3625,11 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   white-space: nowrap;
 }
 /* Compact composer rest-state draft dot indicator */
-.composer[data-compact="auto"][data-has-draft="true"]:not([data-expanded], [data-morphing], [data-has-materials])
+.composer:where(:not(.companion-composer))[data-compact="auto"][data-has-draft="true"]:not(
+    [data-expanded],
+    [data-morphing],
+    [data-has-materials]
+  )
   .cbar
   .chip.icon[data-composer-add]::after {
   content: "";

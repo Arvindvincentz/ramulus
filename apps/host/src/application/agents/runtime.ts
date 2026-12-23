@@ -4920,6 +4920,8 @@ export class AgentRuntime {
           id: turnId,
           agentId,
           index: idx + 1,
+          executor,
+          ...(h.runtimeModel ? { runtimeModel: h.runtimeModel } : {}),
           status: h.status,
           startedAt: ts,
           endedAt: ts,
@@ -6490,6 +6492,8 @@ export class AgentRuntime {
       }
       case "turn.nativeAnchor": {
         const patch: Partial<Turn> = {};
+        if (ev.runtimeModel && t && (!t.turn.nativeTurnId || t.turn.nativeTurnId === ev.nativeTurnId))
+          patch.runtimeModel = ev.runtimeModel;
         if (ev.nativeTurnId !== undefined) patch.nativeTurnId = ev.nativeTurnId;
         if (ev.nativeEntryId !== undefined) patch.nativeEntryId = ev.nativeEntryId;
         if (Object.keys(patch).length === 0) return;

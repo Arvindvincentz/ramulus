@@ -421,7 +421,8 @@ function formatShortWhen(ts: number, locale: string): string {
   return d.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
-function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string {
+function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary, turn: CompanionTurn | null): string {
+  const t = useT();
   const api = useShell();
   const { config, hostDefaults } = useSelectedCompanionConfig(companion.companionId);
   const source = useHostTree((s) => s.hostSources?.find((item) => item.host?.id === companion.hostId));
@@ -438,9 +439,13 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string 
     const model = resolveModel(exec, effective.model, effective.effort);
     const execLabel = exec?.name ?? effective.executor ?? "";
     const modelOpt = exec?.readiness.models.find((m) => m.id === model.modelId);
-    const modelLabel = modelOpt?.label ?? model.modelId ?? "";
+    const modelLabel = turn?.runtimeModel
+      ? [turn.runtimeModel.model, turn.runtimeModel.effort].filter(Boolean).join(" · ")
+      : effective.model
+        ? t("model.nextTurn", { name: modelOpt?.label ?? effective.model })
+        : t("model.defaultBadge");
     return [execLabel, modelLabel].filter(Boolean).join(" · ");
-  }, [config, executors, hostDefaults]);
+  }, [config, executors, hostDefaults, t, turn?.runtimeModel]);
 }
 
 // ── Activity (Companion Overview) ─────────────────────────────────────────────
@@ -722,7 +727,7 @@ function ActivityOverview({
   const { delegations, targets, replyDelegation, cancelDelegation } = delegationState;
   const { runs: memoryRuns, resolveMemoryConflict } = useCompanionMemory(companion.companionId);
   const { permissions, answerPermission } = useCompanionPermissions(companion.companionId);
-  const runtimeLabel = useCompanionEffectiveRuntimeLabel(companion);
+  const runtimeLabel = useCompanionEffectiveRuntimeLabel(companion, activeTurn ?? null);
 
   const hostName = hostGroups.find((g) => g.hostId === companion.hostId)?.hostName ?? "";
   const showHost = hostGroups.length > 1;

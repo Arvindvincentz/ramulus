@@ -1,6 +1,6 @@
 // Model picker with a searchable catalog and a live reasoning-effort readout.
 // On phones the slider dots are the steps, so the value stays above the finger.
-import type { ExecutorInfo, ModelOption } from "@ramulus/core";
+import type { ExecutorInfo, ModelOption, RuntimeModel } from "@ramulus/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type CSSProperties,
@@ -44,6 +44,8 @@ export interface ModelChipProps {
   exec: ExecutorInfo;
   workspaceId: string;
   modelId: string | null;
+  /** Only for an existing conversation. Picker values remain next-turn settings. */
+  conversation?: { observed?: RuntimeModel | undefined; useDefault: boolean } | undefined;
   loading?: boolean;
   effort: string | null;
   effortShortcut?: string | undefined;
@@ -159,16 +161,32 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
   const latestOnPickRef = useRef(p.onPick);
   latestOnPickRef.current = p.onPick;
   const m = p.exec.readiness.models.find((x) => x.id === p.modelId);
-  const label = modelDisplayName(
+  const selection = modelDisplayName(
     m,
     p.modelId,
     t(p.loading || p.exec.readiness.status === "probing" ? "agents.store.probing" : "model.defaultBadge"),
   );
-  const { label: eff, tier, badge } = modelEffortBadge(t, m, p.effort);
-  const fastActive = p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
-  const tip = eff
-    ? t(fastActive ? "model.tipFast" : "model.tip", { model: label, effort: eff, src: p.exec.name })
-    : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: label, src: p.exec.name });
+  const observed = p.conversation?.observed;
+  const next = p.conversation?.useDefault ? t("model.defaultBadge") : selection;
+  const label =
+    observed?.model ?? (p.conversation && !p.conversation.useDefault ? t("model.nextTurn", { name: selection }) : next);
+  const option = observed ? p.exec.readiness.models.find((x) => x.id === observed.model) : m;
+  const {
+    label: eff,
+    tier,
+    badge,
+  } = modelEffortBadge(t, option, observed ? observed.effort : p.conversation?.useDefault ? null : p.effort);
+  const fastActive =
+    !observed && !p.conversation?.useDefault && p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
+  const selectionTip = eff
+    ? t(fastActive ? "model.tipFast" : "model.tip", { model: selection, effort: eff, src: p.exec.name })
+    : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: selection, src: p.exec.name });
+  const tip = p.conversation
+    ? [
+        t("model.runtime", { name: observed ? [observed.model, eff].filter(Boolean).join(" · ") : t("model.unknown") }),
+        t("model.nextTurn", { name: next }),
+      ].join(" · ")
+    : selectionTip;
 
   const openWith = (opts?: { view?: "browse" | "effort"; query?: string }) => {
     const anchor = btnRef.current;
@@ -638,7 +656,11 @@ function ModelPopover(p: ModelPopoverProps) {
       </span>
       <span className="mv-trigger-meta">
         <span className="mv-trigger-head">
-          <span className="mv-trigger-name">{modelLabel}</span>
+          <span className="mv-trigger-name">
+            {p.conversation
+              ? t("model.nextTurn", { name: p.conversation.useDefault ? t("model.defaultBadge") : modelLabel })
+              : modelLabel}
+          </span>
           {view === "effort" ? <Icon name="chev" cls="xs mv-trigger-go" /> : null}
         </span>
         <span className="mv-trigger-sub">

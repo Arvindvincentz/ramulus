@@ -2,7 +2,7 @@
 // (`.dock > .dock-in > .composer`, `ComposerEditor`, `ComposerTriggerPop`,
 // `ExecChip`, `ModelChip`, `.draft-materials`, `.cbar`,
 // `.send` / `.send-split` + `.stopb`, `.composer-voice-status`, and `useImageLightbox`).
-import type { CompanionLocalDraft } from "@ramulus/client";
+import type { CompanionLocalDraft, CompanionUpload } from "@ramulus/client";
 import type {
   AgentCapabilities,
   AttachmentRef,
@@ -13,6 +13,7 @@ import type {
   CompanionSummary,
   HostCompanionDefaults,
   PermissionMode,
+  RuntimeModel,
   Workspace,
 } from "@ramulus/core";
 import { companionFsWorkspaceId, rawExecutorKey } from "@ramulus/core";
@@ -42,7 +43,7 @@ import { type AttachMenuAction, openComposerAttachMenu } from "../workbench/Comp
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "../workbench/ComposerEditor.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "../workbench/ComposerModeBar.tsx";
 import { ComposerTriggerPop } from "../workbench/ComposerTriggerPop.tsx";
-import { ModelChip, type ModelChipProps, modelDisplayName, openModelPicker } from "../workbench/ModelPicker.tsx";
+import { ModelChip, type ModelChipProps, openModelPicker } from "../workbench/ModelPicker.tsx";
 import { defaultModel, modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "../workbench/model/composer-snippet.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
@@ -80,7 +81,7 @@ import {
 } from "./companion-composer-refs.ts";
 import { setCompanionComposerListening } from "./companion-motion.ts";
 import { type CompanionReplyQuote, formatQuotedMessage } from "./companion-reply-quote.ts";
-import { useCompanionDraft, type useCompanionVoice } from "./use-companion.ts";
+import { draftImageRatios, useCompanionDraft, type useCompanionVoice } from "./use-companion.ts";
 
 interface CompanionDraftAttachment {
   id: string;
@@ -116,6 +117,7 @@ export interface CompanionComposerProps {
   config?: CompanionInstanceConfig | null | undefined;
   hostDefaults?: HostCompanionDefaults | null | undefined;
   runningTurnId?: string | null;
+  observed?: RuntimeModel | undefined;
   pendingApprovals?: number | undefined;
   /** True when the Companion chat has no messages yet, giving the centered composer calm studio prominence. */
   isEmpty?: boolean | undefined;
@@ -137,6 +139,7 @@ export interface CompanionComposerProps {
     mode: "queue" | "steer";
     attachments: AttachmentRef[];
     refs: CompanionMessageRef[];
+    upload?: CompanionUpload;
   }) => Promise<unknown>;
 }
 
@@ -168,6 +171,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   config,
   hostDefaults,
   runningTurnId = null,
+  observed,
   isEmpty = false,
   onStop,
   onConfigureExec,
@@ -192,7 +196,6 @@ export const CompanionComposer = memo(function CompanionComposer({
   const lightbox = useImageLightbox();
   const expandKbd = useShortcutChord("expand-composer");
   const sendKeyPref = useUi((s) => s.prefs.sendKey);
-  const busyPref = useUi((s) => s.prefs.sendBusy);
   const hostSource = useHostTree((s) => s.hostSources?.find((item) => item.host?.id === companion.hostId));
   const hostOnline = useHostTree((s) => (hostSource ? hostSource.connection === "live" : s.connection === "live"));
   const rawExecutors = useHostTree((s) => s.executors);
@@ -272,6 +275,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     box: composerRef,
     compact,
     expanded: compactExpanded,
+    interruptMotion: interruptCompact,
   } = useCompactComposer(isCompactSurface, {
     alwaysCompact: true,
     forceExpanded: hasMultilineDraft,
@@ -334,10 +338,8 @@ export const CompanionComposer = memo(function CompanionComposer({
   }, [autoExpandForContent, composerRef, text]);
 
   const [attachments, setAttachments] = useState<CompanionDraftAttachment[]>([]);
-  const [sending, setSending] = useState(false);
-  // Once a text-only draft enters the outbox it has one visible home. Keep
-  // a rollback copy only until the user begins another draft or switches chats.
-  const handedOffText = useRef<string | null>(null);
+  const submission = useRef(0);
+  const uploads = useRef(new Map<string, Promise<AttachmentRef | undefined>>());
   const [stoppingTurnId, setStoppingTurnId] = useState<string | null>(null);
   const running = runningTurnId !== null;
   const stopping = running && stoppingTurnId === runningTurnId;
@@ -400,7 +402,6 @@ export const CompanionComposer = memo(function CompanionComposer({
   useEffect(() => {
     const incoming = draft?.text ?? "";
     if (syncStateRef.current.companionId !== companion.companionId) {
-      handedOffText.current = null;
       syncStateRef.current = { companionId: companion.companionId, lastDraftText: incoming };
       revokeAttachmentUrls(attachmentsRef.current);
       setText(incoming);
@@ -415,7 +416,6 @@ export const CompanionComposer = memo(function CompanionComposer({
       return;
     }
     if (incoming && incoming !== syncStateRef.current.lastDraftText) {
-      handedOffText.current = null;
       syncStateRef.current.lastDraftText = incoming;
       setText(incoming);
     }
@@ -569,10 +569,10 @@ export const CompanionComposer = memo(function CompanionComposer({
 
   const updateText = useCallback(
     (next: string) => {
-      handedOffText.current = null;
+      submission.current++;
       syncStateRef.current.lastDraftText = next;
       setText(next);
-      setDraft(next, { matterId: activeMatter?.matterId ?? null, mode: "queue" });
+      setDraft(next, { matterId: activeMatter?.matterId ?? null, mode: "steer" });
     },
     [activeMatter?.matterId, setDraft],
   );
@@ -618,7 +618,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   }, []);
 
   const uploadSingleDraft = useCallback(
-    async (draftId: string, file: File, isImg: boolean) => {
+    async (draftId: string, file: File, isImg: boolean, detached = false) => {
       const companionUploadFn = api.host.client.companion?.uploadAttachment;
       const wsUploadFn = api.host.client.uploadAttachment;
       const canUseCompanionUpload = typeof companionUploadFn === "function";
@@ -633,7 +633,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       }
       uploadControllersRef.current.get(draftId)?.abort();
       const controller = new AbortController();
-      uploadControllersRef.current.set(draftId, controller);
+      if (!detached) uploadControllersRef.current.set(draftId, controller);
       const doUpload = (payload: Parameters<NonNullable<typeof wsUploadFn>>[1]) => {
         if (typeof companionUploadFn === "function")
           return companionUploadFn(companion.companionId, payload, controller.signal);
@@ -689,7 +689,8 @@ export const CompanionComposer = memo(function CompanionComposer({
             kind: "file",
           });
         }
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
+        if (!mountedRef.current || detached || !uploadControllersRef.current.has(draftId)) return ref;
         if (ref) {
           setAttachments((prev) =>
             prev.map((item) =>
@@ -705,6 +706,7 @@ export const CompanionComposer = memo(function CompanionComposer({
                 : item,
             ),
           );
+          return ref;
         } else {
           setAttachments((prev) =>
             prev.map((item) =>
@@ -713,7 +715,8 @@ export const CompanionComposer = memo(function CompanionComposer({
           );
         }
       } catch (err) {
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (!mountedRef.current || detached || controller.signal.aborted || !uploadControllersRef.current.has(draftId))
+          return;
         setAttachments((prev) =>
           prev.map((item) =>
             item.id === draftId ? { ...item, status: "error", error: formatUserError(err, t) } : item,
@@ -751,7 +754,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       });
       setAttachments((prev) => [...prev, ...nextItems]);
       for (const item of nextItems) {
-        if (item.file) void uploadSingleDraft(item.id, item.file, item.kind === "image");
+        if (item.file) uploads.current.set(item.id, uploadSingleDraft(item.id, item.file, item.kind === "image"));
       }
     },
     [uploadSingleDraft],
@@ -770,6 +773,7 @@ export const CompanionComposer = memo(function CompanionComposer({
         ctrl.abort();
         uploadControllersRef.current.delete(item.id);
       }
+      uploads.current.delete(item.id);
       revokeAttachmentUrls([item]);
       setAttachments((prev) => prev.filter((a) => a.id !== item.id));
     },
@@ -786,7 +790,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           return { ...rest, status: "uploading" };
         }),
       );
-      void uploadSingleDraft(item.id, item.file, item.kind === "image");
+      uploads.current.set(item.id, uploadSingleDraft(item.id, item.file, item.kind === "image"));
     },
     [uploadSingleDraft],
   );
@@ -845,13 +849,16 @@ export const CompanionComposer = memo(function CompanionComposer({
       trigger ||
       voiceDictation.phase !== "idle",
   );
-  const { expanded: companionCapsuleExpanded } = useCompanionCapsuleMotion(composerRef, {
-    enabled: companionCapsuleEnabled,
-    expandOnFocus: false,
-    forceExpanded: companionCapsuleForceExpanded,
-    resetKey: companion.companionId,
-    onExpand: foldedCaretLock.onExpand,
-  });
+  const { expanded: companionCapsuleExpanded, interruptMotion: interruptCapsule } = useCompanionCapsuleMotion(
+    composerRef,
+    {
+      enabled: companionCapsuleEnabled,
+      expandOnFocus: false,
+      forceExpanded: companionCapsuleForceExpanded,
+      resetKey: companion.companionId,
+      onExpand: foldedCaretLock.onExpand,
+    },
+  );
   const mobileVisuallyCompact =
     isCompactSurface &&
     compact &&
@@ -869,14 +876,8 @@ export const CompanionComposer = memo(function CompanionComposer({
     text,
   };
 
-  const uploading = attachments.some((a) => a.status === "uploading");
-  const readyAttachments = useMemo(
-    () => attachments.flatMap((a) => (a.status === "ready" && a.ref ? [a.ref] : [])),
-    [attachments],
-  );
-  const hasSendablePayload = text.trim().length > 0 || snippets.length > 0 || readyAttachments.length > 0;
-  const showFollowUp = running && hasSendablePayload && !sending;
-  const canSend = hasSendablePayload && !sending && !disabled && !uploading;
+  const hasSendablePayload = text.trim().length > 0 || snippets.length > 0 || attachments.length > 0;
+  const canSend = hasSendablePayload && !disabled;
 
   useEffect(() => {
     if (!editorExpanded && previewMode) setPreviewMode(false);
@@ -911,10 +912,6 @@ export const CompanionComposer = memo(function CompanionComposer({
     [setSnippets, t],
   );
 
-  // Running send honors user's `prefs.sendBusy` (defaults to steer `引导` primary with queue `追加` alt), identical to Workbench.
-  const primaryHow: "steer" | "queue" = running ? (busyPref === "queue" ? "queue" : "steer") : "queue";
-  const altHow: "steer" | "queue" = primaryHow === "steer" ? "queue" : "steer";
-
   const attachmentCapabilityWarning = useMemo(() => {
     if (!activeExec || attachments.length === 0) return null;
     return resolveCompanionAttachmentCapabilityWarning(activeExec.capabilities, activeExec.name, attachments, t);
@@ -924,128 +921,130 @@ export const CompanionComposer = memo(function CompanionComposer({
     requestAnimationFrame(() => editorRef.current?.focus());
   }, []);
 
-  // The Companion editor stays mounted during sends. Keep the next edit intact even
-  // if its text eventually becomes identical to the submitted message.
-  const composerVersion = useMemo(
-    () => ({
-      companionId: companion.companionId,
-      text,
-      attachments,
-      snippets,
-      attachedRefs,
-      replyQuote,
-      matterId: activeMatter?.matterId,
-    }),
-    [companion.companionId, text, attachments, snippets, attachedRefs, replyQuote, activeMatter?.matterId],
-  );
-  const latestVersion = useRef(composerVersion);
-  latestVersion.current = composerVersion;
+  const handleSubmit = useCallback(() => {
+    const trimmed = text.trim();
+    const bodyText = [trimmed, ...snippets.map(formatSnippetForPrompt)].filter(Boolean).join("\n\n");
+    const composedText = replyQuote ? formatQuotedMessage(replyQuote, bodyText) : bodyText;
+    if (!canSend) return;
+    if (voiceDictation.phase === "listening") {
+      voiceDictation.finish();
+      return;
+    }
+    if (voiceDictation.phase === "starting" || voiceDictation.phase === "transcribing") return;
 
-  const handleSubmit = useCallback(
-    async (overrideMode?: "queue" | "steer") => {
-      const trimmed = text.trim();
-      const bodyText = [trimmed, ...snippets.map(formatSnippetForPrompt)].filter(Boolean).join("\n\n");
-      const composedText = replyQuote ? formatQuotedMessage(replyQuote, bodyText) : bodyText;
-      if ((!composedText && readyAttachments.length === 0) || sending || disabled || uploading) return;
-      if (voiceDictation.phase === "listening") {
-        voiceDictation.finish();
+    setComposerError(null);
+    try {
+      // Resolve structured CompanionMessageRef[] from inline editor tokens, explicitly attached refs, and user-selected side-pane context
+      const seenRefKeys = new Set<string>();
+      const activeRefs: CompanionMessageRef[] = [];
+      const pushRef = (mapped: CompanionMessageRef | undefined) => {
+        if (!mapped) return;
+        const k = companionRefKey(mapped);
+        if (seenRefKeys.has(k)) return;
+        seenRefKeys.add(k);
+        activeRefs.push(mapped);
+      };
+      const tokens = editorRef.current?.getTokens() ?? [];
+      for (const tok of tokens) {
+        pushRef(tokenRefMapRef.current.get(tok.ref));
+      }
+      for (const item of attachedRefs) {
+        pushRef(item.ref);
+      }
+
+      if (composedText.length > 100_000 || activeRefs.length > 32 || attachments.length > 16) {
+        setComposerError(t("err.invalidInput"));
         return;
       }
-      if (voiceDictation.phase === "starting" || voiceDictation.phase === "transcribing") return;
-      setSending(true);
-      setComposerError(null);
-      try {
-        // Resolve structured CompanionMessageRef[] from inline editor tokens, explicitly attached refs, and user-selected side-pane context
-        const seenRefKeys = new Set<string>();
-        const activeRefs: CompanionMessageRef[] = [];
-        const pushRef = (mapped: CompanionMessageRef | undefined) => {
-          if (!mapped) return;
-          const k = companionRefKey(mapped);
-          if (seenRefKeys.has(k)) return;
-          seenRefKeys.add(k);
-          activeRefs.push(mapped);
-        };
-        const tokens = editorRef.current?.getTokens() ?? [];
-        for (const tok of tokens) {
-          pushRef(tokenRefMapRef.current.get(tok.ref));
-        }
-        for (const item of attachedRefs) {
-          pushRef(item.ref);
-        }
 
-        const sendMode = overrideMode ?? (running ? primaryHow : "queue");
-        const pending = onSend({
-          text: composedText || (readyAttachments[0]?.name ?? "Attachment"),
-          matterId: activeMatter?.matterId ?? null,
-          mode: sendMode,
-          attachments: readyAttachments,
-          refs: activeRefs,
-        });
-        if (!hasExplicitMaterials && !tokens.length && !editorExpanded) {
-          handedOffText.current = text;
-          setText("");
-          setTrigger(null);
-          recallIdxRef.current = -1;
-          await pending;
-          if (!mountedRef.current || handedOffText.current === null) return;
-          handedOffText.current = null;
-          syncStateRef.current.lastDraftText = "";
-          await clearDraft();
-          return;
-        }
-        await pending;
-        if (!mountedRef.current || latestVersion.current !== composerVersion) return;
-        syncStateRef.current.lastDraftText = "";
-        editorRef.current?.clear();
-        setText("");
-        onClearReplyQuote?.();
-        revokeAttachmentUrls(attachmentsRef.current);
-        setAttachments([]);
-        setSnippets([]);
-        clearCompanionAttachedRefs(companion.companionId);
-        tokenRefMapRef.current.clear();
-        setTrigger(null);
-        setEditorExpanded(false);
-        setPreviewMode(false);
-        recallIdxRef.current = -1;
-        await clearDraft();
-      } catch (err) {
-        if (!mountedRef.current || syncStateRef.current.companionId !== companion.companionId) return;
-        if (handedOffText.current !== null) {
-          setText(handedOffText.current);
-          handedOffText.current = null;
-        }
-        setComposerError(formatUserError(err, t));
-      } finally {
-        if (mountedRef.current) setSending(false);
+      // Hand ownership to this submission. Removing the draft or leaving the
+      // conversation must no longer abort its uploads. Reuse successful refs on retry.
+      const jobs = attachments.map((item) => {
+        let ready = item.ref;
+        let pending = uploads.current.get(item.id);
+        return async () => {
+          if (ready) return ready;
+          if (!item.file) throw new Error(t("companion.err.uploadFailed"));
+          ready = await (pending ?? uploadSingleDraft(item.id, item.file, item.kind === "image", true));
+          pending = undefined;
+          if (!ready) throw new Error(t("companion.err.uploadFailed"));
+          return ready;
+        };
+      });
+      // Release the temporary dock margin before the stream measures the
+      // outgoing row. An interrupted bloom must never commit a second scroll.
+      interruptCompact();
+      interruptCapsule();
+      const pending = onSend({
+        text: composedText,
+        matterId: activeMatter?.matterId ?? null,
+        mode: "steer",
+        attachments: attachments.flatMap((item) => (item.ref ? [item.ref] : [])),
+        refs: activeRefs,
+        ...(jobs.length
+          ? {
+              upload: {
+                files: attachments.flatMap((item) => (item.file ? [item.file] : [])),
+                prepare: () => Promise.all(jobs.map((job) => job())),
+              },
+            }
+          : {}),
+      });
+      for (const item of attachments) {
+        uploads.current.delete(item.id);
+        uploadControllersRef.current.delete(item.id);
       }
-    },
-    [
-      activeMatter?.matterId,
-      attachedRefs,
-      clearDraft,
-      disabled,
-      composerVersion,
-      onClearReplyQuote,
-      onSend,
-      companion.companionId,
-      editorExpanded,
-      hasExplicitMaterials,
-      primaryHow,
-      readyAttachments,
-      replyQuote,
-      revokeAttachmentUrls,
-      running,
-      sending,
-      setSnippets,
-      snippets,
-      t,
-      text,
-      uploading,
-      voiceDictation.finish,
-      voiceDictation.phase,
-    ],
-  );
+      editorRef.current?.clear();
+      const version = ++submission.current;
+      void pending.catch((err) => {
+        if (!mountedRef.current || syncStateRef.current.companionId !== companion.companionId) return;
+        if (version === submission.current && !attachments.length && !snippets.length) setText(text);
+        setComposerError(formatUserError(err, t));
+      });
+      syncStateRef.current.lastDraftText = "";
+      setText("");
+      onClearReplyQuote?.();
+      revokeAttachmentUrls(attachmentsRef.current);
+      setAttachments([]);
+      setSnippets([]);
+      clearCompanionAttachedRefs(companion.companionId);
+      tokenRefMapRef.current.clear();
+      setTrigger(null);
+      setEditorExpanded(false);
+      setPreviewMode(false);
+      recallIdxRef.current = -1;
+      void clearDraft().catch((err) => {
+        if (mountedRef.current && syncStateRef.current.companionId === companion.companionId)
+          setComposerError(formatUserError(err, t));
+      });
+      focusEditor();
+    } catch (err) {
+      setComposerError(formatUserError(err, t));
+    }
+  }, [
+    attachments,
+    canSend,
+    interruptCompact,
+    interruptCapsule,
+    focusEditor,
+    uploadSingleDraft,
+    activeMatter?.matterId,
+    attachedRefs,
+    clearDraft,
+    onClearReplyQuote,
+    onSend,
+    companion.companionId,
+    replyQuote,
+    revokeAttachmentUrls,
+
+    setSnippets,
+    snippets,
+    t,
+    text,
+
+    voiceDictation.finish,
+    voiceDictation.phase,
+  ]);
 
   const onDragEnter = (e: DragEvent) => {
     if (disabled || !e.dataTransfer?.types.includes("Files")) return;
@@ -1068,7 +1067,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   const onDrop = (e: DragEvent) => {
     dragDepthRef.current = 0;
     setDragging(false);
-    if (disabled) return;
+    if (disabled || e.defaultPrevented) return;
     const dropped = Array.from(e.dataTransfer?.files ?? []);
     if (dropped.length === 0) return;
     e.preventDefault();
@@ -1220,7 +1219,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       settings.push({
         id: "model",
         label: t("model.label"),
-        detail: modelDisplayName(currentModelOption, resolvedModel.modelId, t("model.defaultBadge")),
+        detail: observed?.model ?? (rawModel ? t("model.nextTurn", { name: rawModel }) : t("model.defaultBadge")),
         icon: "spark",
         hasPopup: "dialog",
         run: () => openModelPicker(api.overlays, anchor, { ...modelPicker, align: "start" }),
@@ -1234,7 +1233,6 @@ export const CompanionComposer = memo(function CompanionComposer({
   const chipAttachments = attachments.filter((a) => !(a.kind === "image" && a.localUrl));
   const showExpandToggle = editorExpanded || text.split("\n").length >= 4 || text.length > 260;
   const primaryKbd = sendKeyPref === "mod-enter" ? "⌘↵" : "↵";
-  const altKbd = sendKeyPref === "mod-enter" ? "⇧⌘↵" : "⌘↵";
   const attachNode = (
     <button
       type="button"
@@ -1349,6 +1347,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           exec: activeExec,
           workspaceId: uploadWorkspaceId,
           modelId: resolvedModel.modelId,
+          conversation: { observed, useDefault: rawModel === null },
           effort: resolvedModel.effort,
           effortShortcut: effortShortcut.hint,
           fast: fastActive,
@@ -1394,12 +1393,13 @@ export const CompanionComposer = memo(function CompanionComposer({
     };
   }, [composerRef, disabled, companion.companionId]);
 
-  const modelName = modelDisplayName(currentModelOption, resolvedModel.modelId, t("model.defaultBadge"));
+  const modelName =
+    observed?.model ??
+    (rawModel ? t("model.nextTurn", { name: currentModelOption?.label ?? rawModel }) : t("model.defaultBadge"));
   const compactModelName = shortenComposerLabel(modelName, 12);
-  const voiceNode =
-    voice.sttEnabled && !sending ? (
-      <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
-    ) : null;
+  const voiceNode = voice.sttEnabled ? (
+    <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
+  ) : null;
 
   return (
     <div
@@ -1592,7 +1592,14 @@ export const CompanionComposer = memo(function CompanionComposer({
                       }
                     }}
                   >
-                    <img src={img.localUrl} alt={img.name} />
+                    <img
+                      src={img.localUrl}
+                      alt={img.name}
+                      onLoad={({ currentTarget }) => {
+                        if (img.file && currentTarget.naturalHeight)
+                          draftImageRatios.set(img.file, currentTarget.naturalWidth / currentTarget.naturalHeight);
+                      }}
+                    />
                     {img.status === "uploading" ? (
                       <span className="draft-img-veil">
                         <span className="spin" />
@@ -1991,14 +1998,12 @@ export const CompanionComposer = memo(function CompanionComposer({
                 if (sendKeyPref === "mod-enter") {
                   if (!mod) return false;
                   e.preventDefault();
-                  if (running && e.shiftKey) void handleSubmit(altHow);
-                  else void handleSubmit();
+                  handleSubmit();
                   return true;
                 }
                 if (e.shiftKey) return false;
                 e.preventDefault();
-                if (running && mod) void handleSubmit(altHow);
-                else void handleSubmit();
+                handleSubmit();
                 return true;
               }
               return false;
@@ -2067,69 +2072,24 @@ export const CompanionComposer = memo(function CompanionComposer({
                 </>
               ) : null}
               {voiceNode}
-              {running && hostOnline ? (
-                <>
-                  {showFollowUp ? (
-                    <div className="send-split has-alt">
-                      <button
-                        type="button"
-                        className="send queue-send"
-                        data-how={primaryHow}
-                        disabled={!canSend}
-                        aria-label={primaryHow === "steer" ? t("composer.steerAria") : t("composer.queueAria")}
-                        data-tip={primaryHow === "steer" ? t("composer.steerTip") : t("composer.queueTip")}
-                        data-kbd={isVirtualKb ? undefined : primaryKbd}
-                        onClick={() => void handleSubmit(primaryHow)}
-                      >
-                        <Icon name={primaryHow === "steer" ? "bolt" : "up"} />
-                        <span>{primaryHow === "steer" ? t("composer.steer") : t("composer.queue")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="send-alt"
-                        data-how={altHow}
-                        disabled={!canSend}
-                        aria-label={altHow === "steer" ? t("composer.steerAria") : t("composer.queueAria")}
-                        data-tip={altHow === "steer" ? t("composer.steerTip") : t("composer.queueTip")}
-                        data-kbd={isVirtualKb ? undefined : altKbd}
-                        onClick={() => void handleSubmit(altHow)}
-                      >
-                        <Icon name={altHow === "steer" ? "bolt" : "up"} cls="xs" />
-                        <span>{altHow === "steer" ? t("composer.steer") : t("composer.queue")}</span>
-                      </button>
-                    </div>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="stopb"
-                    data-stopping={stopping ? "true" : undefined}
-                    disabled={!onStop || stopping}
-                    data-tip={stopping ? t("composer.stopping") : t("composer.stop")}
-                    aria-label={stopping ? t("composer.stopping") : t("composer.stop")}
-                    onClick={() => {
-                      if (stopping || !onStop) return;
-                      triggerHaptic(api.platform, api.ui, "light");
-                      setStoppingTurnId(runningTurnId);
-                      void Promise.resolve(onStop()).catch(() => {
-                        if (mountedRef.current) setStoppingTurnId((id) => (id === runningTurnId ? null : id));
-                      });
-                    }}
-                  >
-                    {stopping ? <span className="spin" /> : <Icon name="stop" cls="sm" />}
-                  </button>
-                </>
-              ) : !hostOnline ? (
+              {running && hostOnline && !hasSendablePayload ? (
                 <button
                   type="button"
-                  className="send queue-send offline-queue"
-                  disabled={!canSend}
-                  aria-label={t("outbox.queueAria")}
-                  data-tip={t("outbox.queueTip")}
-                  data-kbd={isVirtualKb ? undefined : primaryKbd}
-                  onClick={() => void handleSubmit("queue")}
+                  className="stopb"
+                  data-stopping={stopping ? "true" : undefined}
+                  disabled={!onStop || stopping}
+                  data-tip={stopping ? t("composer.stopping") : t("composer.stop")}
+                  aria-label={stopping ? t("composer.stopping") : t("composer.stop")}
+                  onClick={() => {
+                    if (stopping || !onStop) return;
+                    triggerHaptic(api.platform, api.ui, "light");
+                    setStoppingTurnId(runningTurnId);
+                    void Promise.resolve(onStop()).catch(() => {
+                      if (mountedRef.current) setStoppingTurnId((id) => (id === runningTurnId ? null : id));
+                    });
+                  }}
                 >
-                  <Icon name="clock" cls="xs" />
-                  <span>{t("outbox.queueBtn")}</span>
+                  {stopping ? <span className="spin" /> : <Icon name="stop" cls="sm" />}
                 </button>
               ) : (
                 <button
@@ -2139,16 +2099,12 @@ export const CompanionComposer = memo(function CompanionComposer({
                   aria-label={t("composer.send")}
                   data-tip={t("composer.send")}
                   data-kbd={isVirtualKb ? undefined : primaryKbd}
-                  onClick={() => void handleSubmit("queue")}
+                  onClick={handleSubmit}
                 >
-                  {sending ? (
-                    <span className="spin" />
-                  ) : (
-                    <span className="sg">
-                      <Icon name="up" />
-                      <Icon name="play" />
-                    </span>
-                  )}
+                  <span className="sg">
+                    <Icon name="up" />
+                    <Icon name="play" />
+                  </span>
                 </button>
               )}
             </div>

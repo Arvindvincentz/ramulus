@@ -10,7 +10,7 @@ import {
   type RemoteHostBinding,
   redeemHostInvitation,
 } from "@ramulus/client";
-import { Command, CompanionRoutes, type HostRoute, Routes } from "@ramulus/core";
+import { AgentFailure, Command, CompanionRoutes, CompanionTokenPrincipal, type HostRoute, Routes } from "@ramulus/core";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PeerHostManagerOptions } from "../../connections/peers.ts";
@@ -228,6 +228,183 @@ describe("Companion v2.0 Concurrency, Recovery, Anti-Storm & Cascade Cleanup Reg
     expect(adapter.sessions[1]?.sent[0]?.text).toBe("follow-up");
     adapter.sessions[1]!.emit({ type: "turn.done", status: "completed", message: null });
     await waitFor(() => host.repo.companionTurn(next.result!.turnId!)?.status === "completed");
+  });
+
+  it("attributes a delegated workspace Agent to the authenticated Companion, including legacy receipts", async () => {
+    const { host, cmd } = await setupHost("source");
+    const snapshot = host.snapshot();
+    const companionId = snapshot.primaryCompanionId!;
+    const turnId = "cturn-delegation";
+    const authority = {
+      id: `companion:${companionId}:${turnId}`,
+      companionPrincipal: CompanionTokenPrincipal.parse({
+        actorKind: "companion_turn",
+        companionId,
+        turnId,
+        role: "main",
+      }),
+    };
+    const result = await cmd(
+      "agent.delegate",
+      {
+        targetWorkspaceId: snapshot.workspaces[0]!.id,
+        executor: "claude",
+        title: "Review",
+        permissionMode: "auto",
+        gate: "human",
+        dependsOn: [],
+        mentions: [],
+        context: {
+          objective: "Inspect",
+          background: "",
+          decisions: [],
+          constraints: [],
+          acceptanceCriteria: [],
+          refs: [],
+        },
+      },
+      "cmd-from-companion",
+      authority,
+    );
+    expect(result.error).toBeNull();
+    const assignment = host.repo.assignment(result.result!.assignmentId!)!;
+    expect(assignment.fromAgent.agentId).toBe("operator");
+    expect(assignment.fromCompanionId).toBe(companionId);
+    const { fromCompanionId: _, ...legacy } = assignment;
+    host.repo.write(() => host.repo.saveAssignment(legacy));
+    expect(host.snapshot().assignments?.find((a) => a.id === assignment.id)?.fromCompanionId).toBe(companionId);
+    expect(
+      host.repo.snapshotAssignments("other", "epoch").find((a) => a.id === assignment.id)?.fromCompanionId,
+    ).toBeUndefined();
+  });
+
+  it.each(["done", "failed", "blocked"] as const)(
+    "privately wakes the issuing Main once for a %s workspace report",
+    async (status) => {
+      const { host, cmd, adapter, agentApp } = await setupHost(`report-${status}`);
+      const snapshot = host.snapshot();
+      const companionId = snapshot.primaryCompanionId!;
+      const first = await cmd("companion.send", { companionId, text: "Review this", mode: "steer" });
+      const turnId = first.result!.turnId!;
+      const main = await adapter.waitForSend(1);
+      const runtimeModel = { model: "runtime/observed", effort: "high" };
+      main.emit({ type: "turn.nativeAnchor", nativeTurnId: "native-review", runtimeModel });
+      await waitFor(() => host.repo.companionTurn(turnId)?.runtimeModel?.model === runtimeModel.model);
+      const authority = {
+        id: `companion:${companionId}:${turnId}`,
+        companionPrincipal: CompanionTokenPrincipal.parse({
+          actorKind: "companion_turn",
+          companionId,
+          turnId,
+          role: "main",
+        }),
+      };
+      const result = await cmd(
+        "agent.delegate",
+        {
+          targetWorkspaceId: snapshot.workspaces[0]!.id,
+          executor: "claude",
+          title: "Review",
+          permissionMode: "auto",
+          gate: "auto",
+          dependsOn: [],
+          mentions: [],
+          context: {
+            objective: "Inspect",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+        },
+        "cmd-from-companion",
+        authority,
+      );
+      expect(result.error).toBeNull();
+      const assignment = host.repo.assignment(result.result!.assignmentId!)!;
+      const agentId = assignment.toAgent!.agentId;
+      await waitFor(() => Boolean(host.repo.latestTurn(agentId)));
+      const wakes = () =>
+        host.repo.companionTurns(companionId).filter((t) => t.turnId !== turnId && t.sourceKind === "internal_wake");
+      const payload = {
+        agentId,
+        assignmentId: assignment.id,
+        status,
+        summary: "private evidence",
+        findings: [],
+        artifacts: [],
+      };
+      if (status === "done") {
+        const { fromCompanionId: _, ...legacy } = assignment;
+        host.repo.write(() => host.repo.saveAssignment(legacy));
+      }
+      const receipt = await cmd("agent.report", payload, "cmd-report");
+      expect(receipt.error).toBeNull();
+      await cmd("agent.report", payload, "cmd-report");
+      await cmd("agent.report", payload, "cmd-report-repeated");
+      expect(wakes()).toHaveLength(1);
+      expect(wakes()[0]).toMatchObject({ priority: "P2", status: "queued", companionId });
+      expect(wakes()[0]!.inputPreview).toContain(receipt.result!.reportId);
+      expect(wakes()[0]!.inputPreview).not.toContain(payload.summary);
+      expect(JSON.stringify(host.repo.companionMessages(companionId))).not.toContain(payload.summary);
+      main.emit({ type: "turn.done", status: "completed", message: null });
+      await waitFor(() => wakes()[0]?.status === "running");
+      const original = host.repo.companionTurn(turnId)!;
+      expect(original.runtimeModel).toEqual(runtimeModel);
+      await adapter.waitForSend(1, 2);
+      const read = await agentApp.request(`${Routes.orchestrationReports}?reportId=${receipt.result!.reportId}`, {
+        headers: { authorization: `Ramulus-Agent ${main.options.env!.RAMULUS_AGENT_TOKEN!}` },
+      });
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject([{ id: receipt.result!.reportId, summary: payload.summary }]);
+      host.repo.write(() => host.repo.saveCompanionTurn({ ...original, sourceKind: "internal_wake" }));
+      await cmd("agent.report", { ...payload, summary: "recursive" }, "cmd-loop");
+      expect(wakes()).toHaveLength(1);
+      host.repo.write(() => host.repo.saveCompanionTurn(original));
+      host.repo.write(() =>
+        host.repo.saveAssignment({ ...host.repo.assignment(assignment.id)!, fromCompanionId: "different-pet" }),
+      );
+      await cmd("agent.report", { ...payload, summary: "forged" }, "cmd-forged");
+      expect(wakes()).toHaveLength(1);
+      host.repo.write(() =>
+        host.repo.saveAssignment({ ...host.repo.assignment(assignment.id)!, fromCompanionId: companionId }),
+      );
+      await cmd("companion.defaults.update", { patch: { defaultWorkspacePolicy: "deny_all" } });
+      await cmd("agent.report", { ...payload, summary: "revoked" }, "cmd-revoked");
+      expect(wakes()).toHaveLength(1);
+      await cmd("companion.defaults.update", { patch: { defaultWorkspacePolicy: "all_workspaces" } });
+      await cmd(
+        "agent.report",
+        { ...payload, summary: "revoked", nextAction: "Recheck the new evidence" },
+        "cmd-new-evidence",
+      );
+      expect(wakes()).toHaveLength(2);
+    },
+  );
+
+  it("waits for steering acknowledgement, only falling back on a definite refusal", async () => {
+    const { host, cmd, adapter } = await setupHost("steer-ack");
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "start", mode: "steer" });
+    const session = await adapter.waitForSend(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    let reject!: (error: Error) => void;
+    const gate = new Promise<void>((_, r) => {
+      reject = r;
+    });
+    const steering = vi.spyOn(session, "steer").mockImplementationOnce(() => gate);
+    const pending = cmd("companion.send", { companionId, text: "adjust", mode: "steer" }, "cmd-steer-unknown");
+    await waitFor(() => steering.mock.calls.length === 1);
+    expect(host.repo.receipt("cmd-steer-unknown")?.status).not.toBe("accepted");
+    reject(new Error("connection lost"));
+    expect((await pending).error?.code).toBe("outcome_unknown");
+    steering.mockRejectedValueOnce(new AgentFailure("unsupported", "No active turn"));
+    const next = await cmd("companion.send", { companionId, text: "continue", mode: "steer" });
+    expect(next.status).toBe("accepted");
+    expect(next.result?.turnId).not.toBe(first.result?.turnId);
+    expect(next.result?.queued).toBe("true");
+    session.emit({ type: "turn.done", status: "completed", message: null });
   });
 
   it("keeps a follow-up after a published answer out of the winding-down native turn", async () => {

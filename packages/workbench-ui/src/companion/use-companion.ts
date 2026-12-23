@@ -8,6 +8,7 @@ import {
   type CompanionOutboxItem,
   type CompanionTriggerPreviewResult,
   type CompanionTurnTracePage,
+  type CompanionUpload,
   type ConnectionStatus,
   cacheScopeKey,
   type HostSourceSummary,
@@ -51,7 +52,7 @@ import {
   type VoiceTranscribeResult,
 } from "@ramulus/core";
 import { type MessageKey, resolveLocalePreference, translateLoaded } from "@ramulus/i18n/runtime";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatUserError } from "../errors.ts";
 import { type HostDotState, sourceDotState } from "../host/use-connection-state.ts";
 import { type CommandOutcome, runCommand, useHostStore, useHostTree } from "../host.tsx";
@@ -754,11 +755,17 @@ export function useCompanionStream(
     async (
       input: Omit<CommandInput<"companion.send">, "companionId">,
       commandId?: string,
+      upload?: CompanionUpload,
     ): Promise<CompanionOutboxItem | null> => {
       if (!companionId) return null;
       return hostStore.sendCompanionOutbox
-        ? hostStore.sendCompanionOutbox(companionId, input, commandId)
-        : runCommand(hostStore, "companion.send", { companionId, ...input }, commandId).then(() => null);
+        ? hostStore.sendCompanionOutbox(companionId, input, commandId, upload)
+        : runCommand(
+            hostStore,
+            "companion.send",
+            { companionId, ...input, ...(upload ? { attachments: await upload.prepare() } : {}) },
+            commandId,
+          ).then(() => null);
     },
     [hostStore, companionId],
   );
@@ -865,7 +872,7 @@ export function useCompanionStream(
   const retryOutbox = useCallback(
     async (commandId: string) => {
       if (!companionId) return null;
-      return (await hostStore.retryCompanionOutboxItem?.(companionId, commandId)) ?? null;
+      return (await hostStore.retryCompanionOutboxItem?.(companionId, commandId, { resubmitRejected: true })) ?? null;
     },
     [hostStore, companionId],
   );
@@ -2187,7 +2194,11 @@ export function useCompanionFiles(companionId: string | null | undefined, path =
   };
 }
 
+// Reuse the dimensions decoded by the draft thumbnail before upload finishes.
+export const draftImageRatios = new WeakMap<File, number>();
+
 /** Fetches and pools a Companion artifact thumbnail or full image via `MediaFetchScheduler`. */
+
 export function useCompanionArtifactUrl(
   companionId: string | null | undefined,
   artifactId: string | null | undefined,
@@ -2203,7 +2214,7 @@ export function useCompanionArtifactUrl(
   const [retrySeq, setRetrySeq] = useState(0);
   const retry = useCallback(() => setRetrySeq((n) => n + 1), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || !companionId || !artifactId || !hostStore.client.companion) {
       setUrl(null);
       setLoading(false);
@@ -2225,32 +2236,37 @@ export function useCompanionArtifactUrl(
       }
     }
 
+    setUrl(null);
     const controller = new AbortController();
     let acquired: string | null = null;
     setLoading(true);
     setError(null);
     const scheduler = hostStore.mediaSchedulerForResource?.(companionId) ?? hostStore.mediaScheduler;
-    void hostStore.client.companion
-      .artifact(companionId, artifactId, {
-        variant,
-        signal: controller.signal,
-        ...(scheduler ? { scheduler } : {}),
-        scope,
-        priority,
-      })
-      .then((blob) => {
-        if (controller.signal.aborted) return;
-        const nextUrl = mediaUrlPool.acquire(scopeKey, poolKey, blob);
-        acquired = nextUrl;
-        setUrl(nextUrl);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        setError(formatUserError(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+    const client = hostStore.client.companion;
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void client
+        .artifact(companionId, artifactId, {
+          variant,
+          signal: controller.signal,
+          ...(scheduler ? { scheduler } : {}),
+          scope,
+          priority,
+        })
+        .then((blob) => {
+          if (controller.signal.aborted) return;
+          const nextUrl = mediaUrlPool.acquire(scopeKey, poolKey, blob);
+          acquired = nextUrl;
+          setUrl(nextUrl);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          setError(formatUserError(err));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    });
 
     return () => {
       controller.abort();

@@ -221,6 +221,14 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
     expect(companionStreamCss).toContain("@container pane (max-width: 540px)");
   });
 
+  it("keeps the compact draft marker exclusive to Workbench", () => {
+    const shared = readFileSync(resolve(import.meta.dirname, "../styles/rich.css"), "utf8");
+    const companion = readFileSync(resolve(import.meta.dirname, "companion-stream.css"), "utf8");
+    expect(shared).toContain(".composer:where(:not(.companion-composer))");
+    expect(companion).not.toMatch(/data-has-draft[^{}]*data-composer-add[^{}]*::after/);
+    expect(shared).toContain(".attach-badge");
+  });
+
   it("shares a bubble width across speakers, quoted replies and recovery actions", () => {
     const css = readFileSync(resolve(import.meta.dirname, "companion-stream.css"), "utf8");
     for (const selector of [
@@ -232,9 +240,9 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
       const rule = new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1];
       expect(rule, selector).toContain("max-width: var(--companion-bubble-width)");
     }
-    expect(css).toContain("--companion-measure: 768px");
-    expect(css).toContain("--companion-bubble-width: min(80%, 560px)");
-    expect(css).toContain("--companion-bubble-width: min(85%, 760px)");
+    expect(css).toContain("--companion-measure: 816px");
+    expect(css).toContain("--companion-bubble-width: min(74%, 604px)");
+    expect(css).toContain("--companion-bubble-width: min(76%, 760px)");
   });
 
   it("keeps the Companion file sub-tabs balanced when only Files and Artifacts are present", () => {
