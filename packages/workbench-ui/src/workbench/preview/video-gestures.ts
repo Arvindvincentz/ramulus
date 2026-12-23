@@ -1,38 +1,49 @@
+import type { VideoPreview } from "./video-preview.ts";
+
 // Also embedded in the sandbox. Keep this function independent of module scope.
 export function bindVideoGestures(
   stage: HTMLElement,
   video: HTMLVideoElement,
   controls: HTMLElement,
   closePanel: () => void,
+  preview?: VideoPreview,
 ) {
   const events = new AbortController();
   const { signal } = events;
   const badge = document.createElement("output");
   badge.className = "video-gesture-badge";
   badge.hidden = true;
+  const label = document.createElement("span");
+  badge.appendChild(label);
   stage.appendChild(badge);
   let idle: ReturnType<typeof setTimeout>;
   let flash: ReturnType<typeof setTimeout>;
   let hold: ReturnType<typeof setTimeout>;
   let tap: ReturnType<typeof setTimeout> | undefined;
+  let lastTapX = 0;
+  let lastTapY = 0;
   let heldRate: number | undefined;
   let touch: { id: number; x: number; y: number; start: number; resting: boolean; target?: number } | undefined;
   let pointerOver = false;
   let lastTouch = -Infinity;
   const fullscreen = () => stage.classList.contains("is-fullscreen");
-  const hide = () => {
-    if (fullscreen() && !video.paused && !pointerOver && !touch && !controls.querySelector('[aria-expanded="true"]')) {
-      stage.setAttribute("data-resting", "");
-    }
+  const busy = () => stage.querySelector('[aria-expanded="true"], .is-scrubbing');
+  const hide = (manual = false) => {
+    if (touch || busy()) return;
+    if (!manual && (video.paused || pointerOver || stage.querySelector(":focus-visible"))) return;
+    // Keyboard dismissal must not leave focus on an invisible transport button.
+    if (manual && stage.querySelector(":focus-visible")) stage.focus({ preventScroll: true });
+    stage.setAttribute("data-resting", "");
   };
+  // Inline players only dim the transport. In fullscreen the same timer retracts it.
   const wake = () => {
     clearTimeout(idle);
     stage.removeAttribute("data-resting");
-    if (!video.paused && fullscreen()) idle = setTimeout(hide, 2400);
+    if (!video.paused) idle = setTimeout(hide, 2400);
   };
   const show = (text: string, sticky = false) => {
     clearTimeout(flash);
-    badge.textContent = text;
+    label.textContent = text;
     badge.hidden = false;
     if (!sticky)
       flash = setTimeout(() => {
@@ -45,6 +56,10 @@ export function bindVideoGestures(
       video.playbackRate = heldRate;
       heldRate = undefined;
     }
+    if (touch?.target !== undefined) {
+      controls.style.removeProperty("--swipe-position");
+      preview?.hide();
+    }
     touch = undefined;
     badge.hidden = true;
   };
@@ -55,18 +70,63 @@ export function bindVideoGestures(
     pointerOver = false;
     wake();
   };
-  for (const event of ["play", "pause", "ended"]) video.addEventListener(event, wake, { signal });
+  for (const event of ["play", "volumechange"]) video.addEventListener(event, wake, { signal });
+  video.addEventListener(
+    "pause",
+    () => {
+      if (heldRate !== undefined) reset();
+      wake();
+    },
+    { signal },
+  );
+  for (const event of ["ended", "emptied", "error"]) video.addEventListener(event, cancel, { signal });
+  // React can commit the class after fullscreenchange. Re-arm idle hiding
+  // on entry and when the last menu closes, even without another pointer move.
+  let expanded = fullscreen();
+  const observer = new MutationObserver((changes) => {
+    if (expanded !== fullscreen()) {
+      expanded = fullscreen();
+      cancel();
+    } else if (changes.some((change) => change.attributeName === "aria-expanded")) wake();
+  });
+  observer.observe(stage, { attributes: true, attributeFilter: ["class"] });
+  observer.observe(controls, { attributes: true, subtree: true, attributeFilter: ["aria-expanded"] });
   document.addEventListener("visibilitychange", cancel, { signal });
   stage.addEventListener("toggle", cancel, { signal });
   for (const event of ["fullscreenchange", "webkitfullscreenchange"])
     document.addEventListener(event, cancel, { signal });
   window.addEventListener("blur", cancel, { signal });
+  window.addEventListener("ramulus:motionchange", cancel, { signal });
   stage.addEventListener("focusin", wake, { signal });
-  stage.addEventListener("keydown", wake, { signal });
+  stage.addEventListener("focusout", wake, { signal });
+  controls.addEventListener("pointerup", wake, { signal });
+  controls.addEventListener("pointercancel", wake, { signal });
+  stage.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (touch && touch.id !== ev.pointerId) {
+        cancel();
+        ev.stopPropagation();
+      }
+    },
+    { capture: true, signal },
+  );
+  stage.addEventListener(
+    "keydown",
+    (ev) => {
+      if (fullscreen() && ev.key.toLowerCase() === "h" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !busy()) {
+        ev.preventDefault();
+        if (ev.repeat) return;
+        if (stage.hasAttribute("data-resting")) wake();
+        else hide(true);
+      } else wake();
+    },
+    { signal },
+  );
   stage.addEventListener(
     "pointermove",
     (ev) => {
-      if (ev.pointerType !== "touch") wake();
+      if (ev.pointerType !== "touch" && !touch) wake();
     },
     { signal },
   );
@@ -82,7 +142,7 @@ export function bindVideoGestures(
     "pointerleave",
     () => {
       pointerOver = false;
-      wake();
+      if (!stage.hasAttribute("data-resting")) wake();
     },
     { signal },
   );
@@ -96,7 +156,14 @@ export function bindVideoGestures(
   video.addEventListener(
     "pointerdown",
     (ev) => {
-      if (ev.pointerType !== "touch" || !fullscreen() || !ev.isPrimary) return;
+      if (ev.pointerType !== "touch" || !fullscreen() || !ev.isPrimary || controls.querySelector(".is-scrubbing"))
+        return;
+      try {
+        video.setPointerCapture?.(ev.pointerId);
+      } catch {
+        return;
+      }
+      lastTouch = performance.now();
       touch = {
         id: ev.pointerId,
         x: ev.clientX,
@@ -104,8 +171,10 @@ export function bindVideoGestures(
         start: video.currentTime,
         resting: stage.hasAttribute("data-resting"),
       };
+      if (controls.querySelector('[aria-expanded="true"]')) return;
       if (!video.paused && video.playbackRate < 2)
         hold = setTimeout(() => {
+          if (video.paused || !fullscreen()) return;
           heldRate = video.playbackRate;
           video.playbackRate = 2;
           show("2×", true);
@@ -118,41 +187,65 @@ export function bindVideoGestures(
     (ev) => {
       if (!touch || ev.pointerId !== touch.id || heldRate !== undefined) return;
       const dx = ev.clientX - touch.x;
-      if (Math.abs(dx) < 10 && touch.target === undefined) return;
+      const dy = Math.abs(ev.clientY - touch.y);
+      if (Math.max(Math.abs(dx), dy) < 10 && touch.target === undefined) return;
       clearTimeout(hold);
-      if (!Number.isFinite(video.duration) || !video.duration) return;
-      const delta = (dx / video.getBoundingClientRect().width) * Math.min(120, video.duration);
+      clearTimeout(tap);
+      tap = undefined;
+      const width = video.getBoundingClientRect().width;
+      if (
+        (touch.target === undefined && dy > Math.abs(dx)) ||
+        dy > 60 ||
+        !(width > 0) ||
+        !Number.isFinite(video.duration) ||
+        video.duration <= 0 ||
+        controls.querySelector('[aria-expanded="true"]')
+      ) {
+        cancel();
+        return;
+      }
+      const delta = (dx / width) * Math.min(120, video.duration);
       const target = Math.min(video.duration, Math.max(0, touch.start + delta));
       touch.target = target;
-      const seconds = Math.floor(target);
-      show(
-        Math.floor(seconds / 60) +
-          ":" +
-          String(seconds % 60).padStart(2, "0") +
-          "  " +
-          (target >= touch.start ? "+" : "−") +
-          Math.round(Math.abs(target - touch.start)) +
-          "s",
-        true,
-      );
+      wake();
+      controls.style.setProperty("--swipe-position", `${(target / video.duration) * 100}%`);
+      const seconds = Math.floor(Math.round(target * 1000) / 1000);
+      const shift = seconds - Math.floor(Math.round(touch.start * 1000) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      const clock = minutes >= 60 ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : minutes;
+      const stamp = `${clock}:${String(seconds % 60).padStart(2, "0")}`;
+      show(shift === 0 ? stamp : `${stamp}  ${shift > 0 ? "+" : "−"}${Math.abs(shift)}s`, true);
+      preview?.show(badge, target);
     },
     { signal },
   );
-  video.addEventListener("pointercancel", cancel, { signal });
+  for (const event of ["pointercancel", "lostpointercapture"])
+    video.addEventListener(
+      event,
+      (ev) => {
+        if (touch?.id === (ev as PointerEvent).pointerId) cancel();
+      },
+      { signal },
+    );
   video.addEventListener(
     "pointerup",
     (ev) => {
       if (!touch || ev.pointerId !== touch.id) return;
       lastTouch = performance.now();
-      const { target, y, resting } = touch;
+      const { target, x: startX, y, resting } = touch;
       const wasHeld = heldRate !== undefined;
       reset();
-      if (wasHeld || Math.abs(ev.clientY - y) > 60) {
+      if (
+        !fullscreen() ||
+        wasHeld ||
+        Math.abs(ev.clientY - y) > 60 ||
+        (target === undefined && Math.hypot(ev.clientX - startX, ev.clientY - y) >= 10)
+      ) {
         wake();
         return;
       }
       if (target !== undefined) {
-        video.currentTime = target;
+        if (video.currentTime !== target) video.currentTime = target;
         wake();
         return;
       }
@@ -161,10 +254,12 @@ export function bindVideoGestures(
         wake();
         return;
       }
-      if (tap !== undefined) {
-        clearTimeout(tap);
-        tap = undefined;
+      const doubleTap = tap !== undefined && Math.hypot(lastTapX - ev.clientX, lastTapY - ev.clientY) < 48;
+      clearTimeout(tap);
+      tap = undefined;
+      if (doubleTap) {
         const rect = video.getBoundingClientRect();
+        if (rect.width <= 0) return;
         const x = (ev.clientX - rect.left) / rect.width;
         if (x > 0.33 && x < 0.67) {
           if (video.paused) void video.play().catch(() => {});
@@ -175,10 +270,12 @@ export function bindVideoGestures(
         }
         wake();
       } else {
+        lastTapX = ev.clientX;
+        lastTapY = ev.clientY;
         tap = setTimeout(() => {
           tap = undefined;
-          if (resting || video.paused) wake();
-          else hide();
+          if (resting) wake();
+          else hide(true);
         }, 250);
       }
     },
@@ -192,7 +289,7 @@ export function bindVideoGestures(
         if (
           fullscreen() &&
           ((ev as PointerEvent).pointerType === "touch" ||
-            (ev.type === "dblclick" && performance.now() - lastTouch < 500))
+            (!(ev as PointerEvent).pointerType && performance.now() - lastTouch < 500))
         )
           ev.stopImmediatePropagation();
       },
@@ -200,10 +297,12 @@ export function bindVideoGestures(
     );
   wake();
   return () => {
+    observer.disconnect();
     events.abort();
     cancel();
     clearTimeout(idle);
     clearTimeout(flash);
+    preview?.reset();
     badge.remove();
   };
 }

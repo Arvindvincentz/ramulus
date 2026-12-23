@@ -76,7 +76,7 @@ Nightly 更新卡片在重新连接时保留已接收的数据量，传输完成
 
 文件与媒体预览（`workbench/FileView.tsx`、`workbench/preview/`、`workbench/rich/`）在 `FileView`、挂载于 `Workbench.tsx` 顶层的全局按需懒加载 `MediaPreviewProvider`/`MediaPreviewOverlayModal`（供聊天附件、GenUI 媒体卡片及任意视图通过 `useMediaPreview()` 拉起视频/音频/PDF 浮层）、`AttachmentPreviewModal` 与 `CompanionArtifactPreviewModal` 之间共享统一的单行顶栏槽位与溢出菜单注册表（`workbench/preview/header-slot.tsx`），使所有阅读器与编辑器都仅挂载单一顶栏，避免冗余的二级工具栏与编辑器底部状态栏（以轻量的浮动 `⌃G` 跳转行浮层替代状态栏，将 `Preview`/`Source` 保持为二态切换器，并把 `Split` 及次要操作收拢进 `⋯`）。预览体系通过签名 HTTP Range 票据直接流式播放视频、音频与 PDF（绕过 32 MiB `ResourceCache`），提供带 MP4/运行时无音轨自动隐藏静音控件、播放进度接力与切后台自动暂停的 Ramulus 音视频播放器（`MediaPreview`）以及全局音视频/PDF 浮层模态框，以混合式 120fps GPU 缩放/平移手势配合静止后清晰原生布局光栅化驱动 `ImageStage`/`ImageLightbox`（限制光栅适配 `<= 100%`），通过共享离屏 `image-decode-cache.ts` + `mediaUrlPool` 预解码、零闪屏双缓冲驻留与方向性 WAAPI 滑动过渡（遵循 `prefers-reduced-motion`）、本地 Host 原始无损直读（`image-policy.ts`）与远程 DPR 缩略图提升观感，在模式切换时保持 `Preview`/`Split`/`Source` 面板常驻挂载，在 Markdown 预览中渲染 Mermaid/KaTeX/Lightbox 图库，并将大体积 CSV/Office 解析卸载至 Web Worker 池，辅以电子表格横向虚拟化与第 0 帧 Lezer 语法高亮。
 
-内嵌播放器的控制条位于画面下方。全屏时，控制条浮在画面上，播放中会自动收起。轻点可显示或隐藏控制条，双击左侧或右侧三分之一区域可后退或快进 10 秒，双击中间可播放或暂停，播放时长按可临时切换到 2 倍速。横向滑动可预览目标时间，松手后跳转。放大 GenUI 视频再关闭时，会保留进度、倍速、循环与声音设置。
+内嵌播放器的控制条位于画面下方。全屏时，控制条浮在画面上，播放中会自动收起。轻点画面或按 `H` 可显示或隐藏控制条，暂停时也可操作。双击左侧或右侧三分之一区域可后退或快进 10 秒，双击中间可播放或暂停，播放时长按可临时切换到 2 倍速。悬停或拖动进度条、全屏时横向滑动，都可预览目标画面和时间。松手后才会跳转。暂时无法读取画面时，仍会显示时间。放大 GenUI 视频再关闭时，会保留进度、倍速、循环与声音设置。
 
 封面与首帧独立加载。Host 支持分段播放且浏览器支持 MediaSource 时，GenUI 可以分段播放超过 5 MiB 的工作区视频。免费 Relay 仍会在加载大文件前请求确认，确认后不再重复探测文件大小。播放器最多同时读取两段，跳转时取消不再需要的请求，遇到临时故障会重试两次。文件大小符合 Host 预览限制时，也可直接预览原始 Blob。
 

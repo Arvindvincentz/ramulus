@@ -234,3 +234,40 @@ it("drains the last frames again when trimming an ended source reopens it", () =
   expect(source.endOfStream).toHaveBeenCalledTimes(2);
   stop();
 });
+
+it("reuses cached preview parts and gives both read slots back to playback on a distant seek", async () => {
+  const media = Object.assign(new EventTarget(), { paused: true, currentTime: 0 }) as unknown as HTMLMediaElement & {
+    previewParts?: import("./media-playback.ts").VideoPreviewParts;
+  };
+  const buffer = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: vi.fn(),
+  });
+  const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => buffer });
+  const fail = vi.fn();
+  const first = new ArrayBuffer(10);
+  const readPart = vi.fn((index: number, _signal: AbortSignal) =>
+    index === 0 ? Promise.resolve(first) : new Promise<ArrayBuffer>(() => {}),
+  );
+  const stop = attachMediaParts(
+    media,
+    source as unknown as MediaSource,
+    "video/mp4",
+    { size: 123, etag: "v1", duration: 120, partSeconds: 3.2, hasAudio: false, readPart },
+    fail,
+  );
+  const signal = new AbortController().signal;
+  await vi.waitFor(() => expect(buffer.appendBuffer).toHaveBeenCalledOnce());
+  expect(await media.previewParts?.read(0, signal)).toBe(first);
+  expect(readPart).toHaveBeenCalledOnce();
+  void media.previewParts?.read(8, signal);
+  media.currentTime = 64;
+  Object.defineProperty(media, "paused", { value: false });
+  media.dispatchEvent(new Event("seeking"));
+  expect(readPart.mock.calls[1]?.[1].aborted).toBe(true);
+  expect(await media.previewParts?.read(20, signal)).toBeUndefined();
+  expect(readPart.mock.calls.map(([index]) => index)).toEqual([0, 8, 20, 21]);
+  stop();
+  expect(media.previewParts).toBeUndefined();
+  expect(fail).not.toHaveBeenCalled();
+});
