@@ -63,6 +63,22 @@ export function useMobileUpdate() {
   return useSyncExternalStore(updates?.subscribe ?? noSubscription, updates?.getState ?? noStatus, noStatus);
 }
 
+export function OpenDownloads() {
+  const api = useShell();
+  const t = useT();
+  const show = api.platform.mobileUpdates?.showDownloads;
+  if (!show) return null;
+  return (
+    <button
+      type="button"
+      className="release-notes"
+      onClick={() => void show().catch(() => api.overlays.toast(t("updater.findApk"), { kind: "err" }))}
+    >
+      {t("updater.openDownloads")} <Icon name="externalLink" cls="xs" />
+    </button>
+  );
+}
+
 export function ReleaseNotes({
   version,
   hosted,
@@ -180,10 +196,22 @@ export function UpdateNotice({
       upgradeAttempt &&
       ["unchanged", "unexpected", "unknown"].includes(upgradeAttempt.result),
   );
-  const progress = Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const ready =
     (desktop?.state === "downloaded" || offered || downloading) && (settings || desktop.shouldNotify !== false);
   const mobileReady = mobile?.state === "available" && (settings || !mobile.deferred);
+  const apk = mobileReady ? mobile.download : undefined;
+  const active = apk?.phase === "downloading" ? apk : null;
+  const downloaded = apk?.phase === "ready";
+  const apkFailed = apk?.phase === "failed" || apk?.phase === "invalid";
+  const mobileAction = () => {
+    if (!mobileReady) return null;
+    if (downloaded) return mobile.channel === "nightly" ? "updater.installUpdate" : "updater.openDownloads";
+    if (apkFailed) return "common.retry";
+    return mobile.source === "store" ? "updater.viewUpdate" : "common.download";
+  };
+  const progress = active
+    ? Math.max(0, Math.min(99, Math.floor((100 * active.bytes) / active.total)))
+    : Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const visible =
     ready || failedInstall || mobileReady || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
   const version = (
@@ -199,8 +227,8 @@ export function UpdateNotice({
     web?.release?.summary ||
     desktop?.releaseSummary ||
     (mobileReady ? mobile.releaseSummary : null);
-  const busy = installing || downloading || web?.state === "applying";
-  const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed || failedInstall;
+  const busy = installing || downloading || !!active || web?.state === "applying";
+  const failed = apkFailed || installFailed || web?.state === "applyFailed" || desktop?.downloadFailed || failedInstall;
   const canDefer =
     !failedInstall &&
     (mobileReady
@@ -219,25 +247,30 @@ export function UpdateNotice({
       ? t("error.network_error")
       : failedInstall
         ? t("updater.applyFailed")
-        : downloading
+        : downloading || active
           ? downloadTitle
           : important
             ? t("updater.important")
-            : mobileReady || offered
+            : (mobileReady && !downloaded) || offered
               ? t("updater.newVersion")
               : t("updater.ready");
   const label = downloading && !desktop.downloadPhase ? t("updater.downloading", { percent: progress }) : title;
   const releaseKey = desktop ? `${desktop.channel}:${version}:${desktop.urgency}` : null;
   const release = web?.release ?? (mobileReady ? mobile.availableVersion : ready ? releaseKey : null);
   const collapsed = release && release === minimized;
-  const deferredHere =
-    settings && !web && (mobileReady ? mobile.deferred : deferredRelease === releaseKey && !canDefer);
+  const deferredHere = settings && !web && (mobileReady ? mobile.skipped : deferredRelease === releaseKey && !canDefer);
   const warnDirty = dirty && !offered && !downloading && !mobileReady;
-  const phase = failed ? "failed" : downloading ? "downloading" : offered || mobileReady ? "available" : "ready";
+  const phase = failed
+    ? "failed"
+    : downloading || active
+      ? "downloading"
+      : offered || (mobileReady && !downloaded)
+        ? "available"
+        : "ready";
   const size = desktop?.downloadBytes ? formatSize(desktop.downloadBytes, language) : null;
   const transfer = downloading ? desktop.transfer : null;
   const effect = mobileReady
-    ? t("updater.mobileEffect")
+    ? t(mobile.source === "download" ? "updater.downloadHint" : "updater.mobileEffect")
     : web
       ? t("updater.webEffect")
       : desktop?.installOnQuit
@@ -285,7 +318,7 @@ export function UpdateNotice({
           requestAnimationFrame(() => card.current?.focus({ preventScroll: true }));
         }}
       >
-        <Icon name={downloading ? "download" : failed ? "info" : "sparkles"} cls="sm" />
+        <Icon name={downloading || active ? "download" : failed ? "info" : "sparkles"} cls="sm" />
         <span className="ell">{label}</span>
       </button>,
       slot,
@@ -314,6 +347,14 @@ export function UpdateNotice({
     });
   };
 
+  const skip = () => {
+    api.platform.mobileUpdates?.skip?.();
+    if (!settings)
+      api.overlays.toast(t("updater.remindersOff"), {
+        action: { label: t("set.about"), run: () => api.openSettings("about", "set.desktop.updates") },
+      });
+  };
+
   const apply = async () => {
     if (busy) return;
     if (updater && ((failedInstall && desktop?.state !== "downloaded" && !offered) || needsRecheck)) {
@@ -335,9 +376,10 @@ export function UpdateNotice({
     if (mobileReady) {
       setInstalling(true);
       try {
-        await api.platform.mobileUpdates?.openUpdate();
+        if (downloaded && mobile.channel !== "nightly") await api.platform.mobileUpdates?.showDownloads?.();
+        else await api.platform.mobileUpdates?.openUpdate();
       } catch {
-        api.overlays.toast(t("updater.errorGeneric"), { kind: "err" });
+        api.overlays.toast(t(downloaded ? "updater.findApk" : "updater.errorGeneric"), { kind: "err" });
       } finally {
         setInstalling(false);
       }
@@ -376,9 +418,9 @@ export function UpdateNotice({
                 name={
                   failed
                     ? "info"
-                    : downloading
+                    : downloading || active
                       ? "download"
-                      : offered || mobileReady
+                      : offered || (mobileReady && !downloaded)
                         ? "arrowUp"
                         : web
                           ? "sparkles"
@@ -391,7 +433,7 @@ export function UpdateNotice({
             <strong role="status">{title}</strong>
             {version && !version.startsWith("0.0.0") ? <span className="num">v{version}</span> : null}
           </span>
-          {!needsRecheck && checkAgain}
+          {!needsRecheck && !active && checkAgain}
           {!settings ? (
             <>
               <button
@@ -399,7 +441,7 @@ export function UpdateNotice({
                 className="ibtn"
                 aria-label={t("set.about")}
                 data-tip={t("set.about")}
-                disabled={busy && !downloading}
+                disabled={busy && !downloading && !active}
                 onClick={() => api.openSettings("about", "set.desktop.updates")}
               >
                 <Icon name="gear" cls="sm" />
@@ -409,7 +451,7 @@ export function UpdateNotice({
                 className="ibtn"
                 aria-label={t("updater.collapse")}
                 data-tip={t("updater.collapse")}
-                disabled={busy && !downloading}
+                disabled={busy && !downloading && !active}
                 onClick={() => {
                   minimize(release);
                   requestAnimationFrame(() => expand.current?.focus({ preventScroll: true }));
@@ -420,7 +462,7 @@ export function UpdateNotice({
             </>
           ) : null}
         </div>
-        {summary ? <p className="update-summary">{summary}</p> : null}
+        {summary && !apk ? <p className="update-summary">{summary}</p> : null}
         {hosted && hosted.notes.length > 1 && (
           <Disclosure summary={t("updater.notes")}>
             {hosted.notes.slice(1).map((note) => (
@@ -428,7 +470,20 @@ export function UpdateNotice({
             ))}
           </Disclosure>
         )}
-        {savedLabel && !failedInstall ? (
+        {active ? (
+          <p className="update-stats num">
+            {formatSize(active.bytes, language)} / {formatSize(active.total, language)}
+            {active.waiting || active.stalled ? (
+              <span role="status">{t(active.waiting ? "updater.waiting" : "updater.stalled")}</span>
+            ) : null}
+          </p>
+        ) : downloaded ? (
+          <p className="update-summary">{t("updater.savedApk", { name: apk.name })}</p>
+        ) : apkFailed ? (
+          <p className="update-warning" role="alert">
+            {t(apk.phase === "invalid" ? "maintenance.integrity" : "updater.downloadFailed")}
+          </p>
+        ) : savedLabel && !failedInstall ? (
           <p className={failed ? "update-warning" : "update-stats"} role={failed ? "alert" : "status"}>
             {savedLabel}
           </p>
@@ -457,7 +512,13 @@ export function UpdateNotice({
         ) : null}
       </div>
       <div className="update-actions">
-        {mobileReady ? (
+        {active ? (
+          <button type="button" className="btn ghost" onClick={api.platform.mobileUpdates?.cancelDownload}>
+            {t("common.cancel")}
+          </button>
+        ) : downloaded && mobileReady && mobile.channel === "nightly" ? (
+          <OpenDownloads />
+        ) : mobileReady ? (
           <button type="button" className="release-notes" onClick={api.platform.mobileUpdates?.openWebsite}>
             {t("updater.openDownload")} <Icon name="externalLink" cls="xs" />
           </button>
@@ -472,7 +533,7 @@ export function UpdateNotice({
         )}
         {verifying ? (
           <span className="update-percent num">{size}</span>
-        ) : downloading ? (
+        ) : downloading || active ? (
           <div className="update-transfer">
             <div
               className="desk-upd-progress"
@@ -488,6 +549,11 @@ export function UpdateNotice({
           </div>
         ) : (
           <div className="update-choices">
+            {mobileReady && !mobile.skipped && api.platform.mobileUpdates?.skip ? (
+              <button type="button" className="btn ghost" disabled={busy} onClick={skip}>
+                {t("updater.skipVersion")}
+              </button>
+            ) : null}
             {canDefer ? (
               <button type="button" className="btn ghost" disabled={busy} onClick={later}>
                 {t("updater.later")}
@@ -503,14 +569,22 @@ export function UpdateNotice({
               {busy ? (
                 <span className="spin" aria-hidden="true" />
               ) : (
-                <Icon name={mobileReady ? "externalLink" : offered && !needsRecheck ? "download" : "reload"} cls="xs" />
+                <Icon
+                  name={
+                    mobileReady
+                      ? downloaded || (mobile.source === "store" && !apkFailed)
+                        ? "externalLink"
+                        : "download"
+                      : offered && !needsRecheck
+                        ? "download"
+                        : "reload"
+                  }
+                  cls="xs"
+                />
               )}
               {t(
-                mobileReady
-                  ? mobile.source === "store"
-                    ? "updater.viewUpdate"
-                    : "common.download"
-                  : busy
+                mobileAction() ??
+                  (busy
                     ? "updater.applying"
                     : needsRecheck
                       ? "updater.check"
@@ -522,7 +596,7 @@ export function UpdateNotice({
                             ? "common.download"
                             : web
                               ? "updater.refresh"
-                              : "updater.restartToUpdate",
+                              : "updater.restartToUpdate"),
               )}
               {offered && !needsRecheck && !savedLabel && size ? <span className="update-size num">{size}</span> : null}
             </button>

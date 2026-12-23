@@ -27,6 +27,7 @@ import {
   CORNER_FIT_DEFAULT,
   GLASS_DARK_DEFAULT,
   GLASS_DEFAULT,
+  LEGACY_DARK_GLASS_CAP,
   STAGE_SCALE_DEFAULT,
   STAGE_SCALE_MAX,
   STAGE_SCALE_MIN,
@@ -1312,8 +1313,8 @@ function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
   const sanitizedDarkGlass =
     typeof p.darkGlass === "number" && Number.isFinite(p.darkGlass)
       ? Math.max(0, Math.min(100, Math.round(p.darkGlass)))
-      : rawGlass !== null && sanitizedGlass < fallback.darkGlass
-        ? sanitizedGlass
+      : rawGlass !== null
+        ? Math.min(sanitizedGlass, LEGACY_DARK_GLASS_CAP)
         : fallback.darkGlass;
   const sanitizedStageGlass =
     p.stageGlass === null

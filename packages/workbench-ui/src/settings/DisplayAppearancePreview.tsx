@@ -51,7 +51,13 @@ export function DisplayAppearancePreview() {
   const previewStyle = {
     "--dp-stage-scale": String(isMobileTier ? 1 : stageScale),
   } as CSSProperties;
-  const deskPreset = showBackdrop ? (hasNativeTl ? "native" : backdrop) : "none";
+  const deskPreset = showBackdrop
+    ? hasNativeTl
+      ? "native"
+      : backdrop === "mica" && !api.platform.window?.setMica
+        ? "none"
+        : backdrop
+    : "none";
 
   return (
     <div className="disp-prev-wrap" data-appearance={appearance} data-mobile={isMobileTier ? "true" : undefined}>

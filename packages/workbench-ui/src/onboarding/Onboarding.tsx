@@ -45,7 +45,7 @@ import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useSystemLocale, useT } from "../i18n.tsx";
 import { BrandMark, ExecLogo, Icon, type IconName, Kbd, ProviderLogo } from "../icons.tsx";
 import { activeCloudUser, useCloudAccountState } from "../model/use-cloud-account.ts";
-import { useResolvedTheme } from "../model/use-resolved-theme.ts";
+import { usePrefersReducedTransparency, useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { openAddCredentialDialog } from "../settings/accounts/AccountsPage.tsx";
 import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
@@ -54,7 +54,7 @@ import { canManageAgentAuth } from "../settings/agents/use-agent-software.ts";
 import { useWebStepUpStatus } from "../settings/agents/use-step-up.ts";
 import { openCloudSignInDialog } from "../settings/host/CloudSignInDialog.tsx";
 import { HostNetworkGuide, HostQrCameraViewfinder, PairHostFlow } from "../settings/host/HostConnections.tsx";
-import { useCssZoom, useFormTier, useShell } from "../shell/context.ts";
+import { useCssZoom, useFormTier, useShell, useViewport } from "../shell/context.ts";
 import {
   buildDeviceEnvironment,
   DeviceEnvironmentContext,
@@ -90,7 +90,7 @@ import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs 
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePicker.tsx";
 import { canUseBrowserCameraQrScanner, decodeQrFromVideoFrame } from "../ui/qr-decode.ts";
-import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
+import { RangeSlider } from "../ui/RangeSlider.tsx";
 import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } from "../workbench/DraftOrchPickers.tsx";
 import { useExecutorInventory } from "../workbench/use-executor-catalog.ts";
 import { useListScrollFade } from "../workbench/use-list-scroll-fade.ts";
@@ -139,6 +139,11 @@ const PHONE_STEPS: readonly StepDef[] = [
 
 /** Present Ramulus's default crisp neutral palette first in onboarding. */
 const OB_PALETTES: readonly Palette[] = ["neutral", "ramulus", "paper", "rose", "iris", "slate"];
+const GLASS_STOPS = [
+  [0, "ob.atmo.solid"],
+  [50, "ob.atmo.soft"],
+  [90, "ob.atmo.clear"],
+] as const;
 const FEATURED_SPECIES = ["ramulus", "shiba", "cat", "bunny", "panda", "capybara"];
 const OB_ZOOMS = [0.9, 1, 1.1, 1.25] as const;
 
@@ -1762,13 +1767,87 @@ function LookAndCompanionStep({
   const t = useT();
   const systemLocale = useSystemLocale();
   const { appearance: resolvedAppearance } = useResolvedTheme();
-  const previewGlass = resolvedAppearance === "dark" ? prefs.darkGlass : prefs.glass;
+  const dark = resolvedAppearance === "dark";
+  const previewGlass = dark ? prefs.darkGlass : prefs.glass;
+  const reduced = usePrefersReducedTransparency();
   const selection = resolveThemeSelection(prefs, resolvedAppearance);
   const paletteGroup = useId();
   const nameId = useId();
   const cardPointer = useRef<{ palette: Palette; x: number; y: number } | null>(null);
   const isTouchProfile = profile === "phone" || profile === "tablet";
   const glassLabel = t(hasTranslucency ? "ob.atmo.glass" : "appearance.glass");
+
+  const setGlass = (value: number) => setPrefs(dark ? { darkGlass: value } : { glass: value });
+  const canApplySample = !hasTranslucency && (prefs.backdrop === "none" || prefs.backdrop === "aurora");
+  const sampleActive = prefs.backdrop === "aurora";
+  const sampleLabel = t("ob.atmo.useSample", { name: t("appearance.backdrop.aurora") });
+  // Follow the onboarding sheet’s single column breakpoint so the preview
+  // stays next to the palette controls in both reading and keyboard order.
+  const inlineMaterial = useViewport().w <= 1020 || compact;
+  const stageOverride = compact ? null : dark ? prefs.darkStageGlass : prefs.stageGlass;
+  const material = (
+    <section className="ob-material" aria-label={glassLabel} data-aurora-preview="">
+      <AtmospherePreview
+        profile={profile}
+        zoom={isTouchProfile ? TEXT_SCALE_FACTOR[prefs.textScale] : prefs.zoom}
+        trafficLights={hasTrafficLights}
+        rail={prefs.rail}
+      />
+      {reduced ? (
+        <p className="ob-plat-note">{t("set.appearance.reducedTransparency")}</p>
+      ) : (
+        <div className="ob-material-controls">
+          <div className="ob-material-head">
+            <span className="ob-label">{glassLabel}</span>
+            <fieldset className="ob-seg" aria-label={glassLabel}>
+              {GLASS_STOPS.map(([level, key]) => (
+                <button
+                  type="button"
+                  key={level}
+                  aria-pressed={previewGlass === level}
+                  data-level={level}
+                  onClick={() => {
+                    onHapticSelect();
+                    setGlass(level);
+                  }}
+                >
+                  <span className="ob-material-dot" aria-hidden="true" />
+                  {t(key)}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+          <RangeSlider
+            label={glassLabel}
+            value={previewGlass}
+            min={0}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={setGlass}
+          />
+          {canApplySample ? (
+            <label className="ob-material-sample">
+              <span className="ob-material-swatch" aria-hidden="true" />
+              <span>{sampleLabel}</span>
+              <button
+                className="switch"
+                type="button"
+                role="switch"
+                aria-checked={sampleActive}
+                aria-label={sampleLabel}
+                disabled={!sampleActive && !previewGlass && !stageOverride}
+                onClick={() => {
+                  onHapticSelect();
+                  setPrefs({ backdrop: sampleActive ? "none" : "aurora" });
+                }}
+              />
+            </label>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
 
   const modes: [Appearance, IconName, MessageKey][] = [
     ["system", "monitor", "appearance.system"],
@@ -1886,25 +1965,7 @@ function LookAndCompanionStep({
           </div>
         </div>
 
-        {/* Translucency Slider */}
-        <div className="ob-field">
-          <span className="ob-label">{glassLabel}</span>
-          <div className="ob-slider-card">
-            <TranslucencySlider label={glassLabel} />
-          </div>
-        </div>
-
-        {compact ? (
-          <div className="ob-mobile-inline-pv">
-            <AtmospherePreview
-              profile={profile}
-              zoom={TEXT_SCALE_FACTOR[prefs.textScale]}
-              glass={previewGlass}
-              trafficLights={hasTrafficLights}
-              rail={prefs.rail}
-            />
-          </div>
-        ) : null}
+        {inlineMaterial ? <div className="ob-mobile-inline-pv">{material}</div> : null}
 
         {/* Compact Companion Selector Card */}
         <section className="ob-companion-panel" aria-label={t("ob.look.companionSec")}>
@@ -2030,13 +2091,7 @@ function LookAndCompanionStep({
 
       {!compact ? (
         <aside className="ob-pv ob-look-pv" aria-label={t("ob.step.look")}>
-          <AtmospherePreview
-            profile={profile}
-            zoom={isTouchProfile ? TEXT_SCALE_FACTOR[prefs.textScale] : prefs.zoom}
-            glass={previewGlass}
-            trafficLights={hasTrafficLights}
-            rail={prefs.rail}
-          />
+          {inlineMaterial ? null : material}
           <CompanionSanctuaryArt
             appearance={appearance}
             enabled={companionEnabled}

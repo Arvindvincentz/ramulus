@@ -77,7 +77,7 @@ import {
   type MobileBuildEnvironment,
   readMobileNightlyBuildMetadata,
 } from "./build-metadata.ts";
-import { createMobileUpdates } from "./mobile-updates.ts";
+import { type AndroidApkUpdate, createMobileUpdates } from "./mobile-updates.ts";
 import {
   type CapacitorFilesystemPlugin,
   type CapacitorSharePlugin,
@@ -350,6 +350,7 @@ type CapacitorPreferencesPlugin = Partial<PreferencesPlugin> & {
 };
 
 interface CapacitorPluginsMap {
+  RamulusApkUpdate?: AndroidApkUpdate;
   RamulusNativeChrome?: RamulusNativeChromePlugin;
   RamulusLocalNetwork?: {
     ensureAccess(options: { interactive: boolean }): Promise<{ granted: boolean }>;
@@ -2476,6 +2477,7 @@ export async function startMobileWorkbench(
   const mobileUpdates =
     nativePlatform === "android" || nativePlatform === "ios"
       ? createMobileUpdates({
+          apk: nativePlatform === "android" ? getBridgePlugin("RamulusApkUpdate") : null,
           nightly: MOBILE_DISTRIBUTION === "nightly",
           buildVersion: MOBILE_BUILD_ENV.VITE_RAMULUS_RELEASE_VERSION,
           openExternal: openExternalMobile,

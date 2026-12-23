@@ -226,6 +226,7 @@ it.each(["video", "audio"] as const)(
               kind={kind}
               streamUrl={url}
               streamSize={4096}
+              hasAudioHint
               mime={kind === "video" ? "video/mp4" : "audio/mpeg"}
               name="clip"
             />
@@ -255,7 +256,20 @@ it.each(["video", "audio"] as const)(
       vi.advanceTimersByTime(30_000);
     });
     expect(load).not.toHaveBeenCalled();
+    const seek = container.querySelector<HTMLElement>(".preview-scrub")!;
+    if (kind === "video") {
+      Object.defineProperty(media, "duration", { value: 60, configurable: true });
+      fireEvent.loadedMetadata(media);
+      vi.spyOn(seek, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 44));
+      fireEvent.pointerDown(seek, { pointerId: 2, button: 0, clientX: 80 });
+      expect(seek.classList.contains("is-scrubbing")).toBe(true);
+    }
     rerender(view(true));
+    if (kind === "video") {
+      expect(seek.classList.contains("is-scrubbing")).toBe(false);
+      fireEvent.pointerUp(seek, { pointerId: 2, clientX: 10 });
+      expect(media.currentTime).toBe(43);
+    }
     act(() => {
       vi.advanceTimersByTime(30_000);
     });

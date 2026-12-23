@@ -337,6 +337,10 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useKeyboardStyles(keyboardAware, cssZoom, fitKeyboardViewport, undefined, root);
   const leftOn = seats.leftDocked;
   const rightOn = seats.right === "dock" ? seats.rightDocked : !!dest.right && rightSheet;
+  // Windows uses a separate row in the inspector. Linux shares the macOS
+  // header layout but leaves closing the dock to the title bar toggle.
+  const windowsDesktop = env.runtime === "electron" && env.os === "windows";
+  const linuxDesktop = env.runtime === "electron" && env.os === "linux";
   const leftShown = seats.left === "dock" ? leftOn : hasLeftSheet && sheet;
   const showSidebarDock = !railVisible && !seats.compact && Boolean(sidebar.SidebarBody);
   const sidebarDockDocked = showSidebarDock && seats.left === "dock" && leftOn;
@@ -482,6 +486,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightPeek = canPeekRight && rightPeekCtl.peek;
   const renderLeftPeek = !leftShown && leftPeekCtl.peekRendered;
   const renderRightPeek = !rightOn && rightPeekCtl.peekRendered;
+  const headerInTitleBar = seats.right === "dock" && !windowsDesktop && !renderRightPeek;
+  const dockHeaderInSidebar = seats.right === "dock" && windowsDesktop && !renderRightPeek;
   // An idle hover target must not replace a sheet's closed position or
   // disable its transition. Live peeks still own their full retract glide.
   const useLeftPeekFrame = canPeekLeft && !leftDockExiting && (seats.left === "dock" || renderLeftPeek);
@@ -1733,17 +1739,19 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                   <AvatarButton placement="topbar" inert={sheet || (seats.right === "sheet" && rightOn)} />
                 ) : null}
               </header>
-              <div
-                className="hd-right"
-                aria-hidden={!rightOn || settingsOpen ? true : undefined}
-                inert={!rightOn || sheet || settingsOpen ? true : undefined}
-              >
-                <div ref={hdRightInRef} className="hd-right-in">
-                  {dest.right && seats.right === "dock" && rightMounted && !renderRightPeek ? (
-                    <RightHead key={destId} dest={dest} active={rightOn} />
-                  ) : null}
+              {!windowsDesktop ? (
+                <div
+                  className="hd-right"
+                  aria-hidden={!rightOn || settingsOpen ? true : undefined}
+                  inert={!rightOn || sheet || settingsOpen ? true : undefined}
+                >
+                  <div ref={hdRightInRef} className="hd-right-in">
+                    {dest.right && rightMounted && headerInTitleBar ? (
+                      <RightHead key={destId} dest={dest} active={rightOn} hideClose={linuxDesktop} />
+                    ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : null}
               {railVisible ? (
                 <Rail compact={false} sheet={sheet} browsing={browsing} choose={chooseDestination} />
               ) : null}
@@ -1962,12 +1970,13 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               {...rightPeekCtl.sidebarHandlers}
             >
               <div ref={rbInRef} className="rb-in">
-                <div className={renderRightPeek ? "rb-peek-tabs" : "rb-tabs"}>
-                  {dest.right && ((seats.right === "sheet" && rightMounted) || renderRightPeek) ? (
+                <div className={renderRightPeek ? "rb-peek-tabs" : dockHeaderInSidebar ? "rb-dock-tabs" : "rb-tabs"}>
+                  {dest.right && rightMounted && !headerInTitleBar ? (
                     <RightHead
                       key={destId}
                       dest={dest}
                       active={rightInteractive}
+                      hideClose={dockHeaderInSidebar}
                       onPin={renderRightPeek ? toggleRight : null}
                       pinKbd={renderRightPeek ? rightKbd : undefined}
                     />
@@ -2581,11 +2590,13 @@ function MultiTag() {
 const RightHead = memo(function RightHead({
   dest,
   active = true,
+  hideClose = false,
   onPin,
   pinKbd,
 }: {
   dest: DestDef;
   active?: boolean;
+  hideClose?: boolean;
   onPin?: (() => void) | null;
   pinKbd?: string | undefined;
 }) {
@@ -2601,7 +2612,7 @@ const RightHead = memo(function RightHead({
   });
 
   const label = t(onPin ? "shell.pinSidebar" : "shell.closeRight");
-  const panelAction = (
+  const panelAction = hideClose ? null : (
     <button
       type="button"
       className={onPin ? "ibtn sm rclose peek-pin-btn" : "ibtn sm rclose"}

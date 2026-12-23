@@ -7,7 +7,12 @@ import { createAcpAdapter } from "../acp.ts";
 import { additionalAcpAgents } from "../acp-agents.ts";
 import { fixtureEnv } from "../testing/harness.ts";
 import { acpCatalogEnvironment } from "./acp-catalog.ts";
-import { isolateAgyDiscovery, isolateDshDiscovery, isolateOmpDiscovery } from "./acp-discovery.ts";
+import {
+  AGY_API_KEY_MODE_ENV,
+  isolateAgyDiscovery,
+  isolateDshDiscovery,
+  isolateOmpDiscovery,
+} from "./acp-discovery.ts";
 import { linkDirectory, linkInput } from "./isolation-links.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -42,6 +47,67 @@ function denySymlinks() {
   if (process.platform !== "win32") vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
   vi.mocked(symlink).mockRejectedValue(denied("EPERM"));
 }
+it("keeps the macOS login home for native agy discovery while redirecting session data", async () => {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  const env = { HOME: home, USERPROFILE: home };
+  for (const purpose of ["catalog", "commands", "history"] as const) {
+    const directory = join(dest, purpose);
+    const view = await isolateAgyDiscovery(directory, root, { env, extraArgs: [] }, purpose);
+    expect(view.env).toMatchObject({ ...env, ANTIGRAVITY_APP_DATA_DIR: join(directory, ".gemini", "antigravity-cli") });
+    expect(view.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    expect(view.extraArgs).toEqual(["--gemini-dir", join(directory, ".gemini"), "--app-data-dir", "antigravity-cli"]);
+  }
+});
+
+it.each([
+  { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" },
+  { [AGY_API_KEY_MODE_ENV]: "1", GEMINI_API_KEY: "fixture" },
+  { ANTIGRAVITY_APP_DATA_DIR: "different-account" },
+])("never pairs a temporary macOS agy home with Keychain storage", async (overrides) => {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  const env = { HOME: home, ...overrides };
+  const view = await isolateAgyDiscovery(dest, root, { env, extraArgs: [] }, "catalog");
+  expect(view.env).toMatchObject({ HOME: dest, USERPROFILE: dest, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" });
+  expect(view.env[AGY_API_KEY_MODE_ENV]).toBeUndefined();
+});
+
+it("defers native agy startup, passive quotas and prewarming on macOS, then discovers on demand", async () => {
+  const fx = fixtureEnv("agy", "fake-acp.mjs", { FAKE_ACP_AGY_STYLE: "1", FAKE_ACP_CLOSE: "1" });
+  fixtures.push(fx.dir);
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  const app = join(gemini, "antigravity-cli");
+  mkdirSync(app);
+  writeFileSync(join(app, "antigravity-oauth-token"), "fixture");
+  const env = {
+    ...fx.env,
+    HOME: home,
+    ANTIGRAVITY_APP_DATA_DIR: app,
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: undefined,
+    [AGY_API_KEY_MODE_ENV]: undefined,
+  };
+  const readRateLimits = vi.fn(async () => null);
+  const adapter = createAcpAdapter({ ...agy, readRateLimits }, { env });
+  expect(await adapter.probeBackground?.()).toMatchObject({
+    status: "partial",
+    auth: { state: "unknown" },
+    models: [],
+    version: null,
+  });
+  expect(await adapter.auth?.readRateLimits?.({}, undefined, undefined, { background: true })).toBeNull();
+  await adapter.prewarmModelEfforts?.({ models: ["m1"], onBatch: vi.fn() });
+  expect(fx.log()).toEqual([]);
+  expect(readRateLimits).not.toHaveBeenCalled();
+  // Launch the fixture with the test machine's actual process and executable conventions.
+  vi.unstubAllGlobals();
+  expect(await adapter.probe()).toMatchObject({
+    status: "ready",
+    auth: { state: "authenticated" },
+    models: expect.arrayContaining([expect.objectContaining({ id: "gemini-4-neon" })]),
+  });
+  expect(readRateLimits).toHaveBeenCalledTimes(1);
+  expect(fx.inbound().some((frame) => frame.method === "session/new")).toBe(true);
+});
+
 it("projects only safe agy preferences after settings symlink denial and keeps account files linked", async () => {
   denySymlinks();
   writeFileSync(join(gemini, "oauth_creds.json"), "native account");

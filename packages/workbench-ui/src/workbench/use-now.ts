@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { useTabHidden } from "../shell/context.ts";
+import { use, useEffect, useState, useSyncExternalStore } from "react";
+import { TabVisibilityContext, useTabHidden } from "../shell/context.ts";
 
 interface Clock {
   listeners: Set<(time: number) => void>;
@@ -90,7 +90,8 @@ const visible = () => false;
 const readStreamHidden = () => readPageHidden() || readWindowInactive();
 
 export function useStreamHidden(active = true): boolean {
-  const tabHidden = useTabHidden();
+  // Settled tool groups and code blocks don't need to render on every tab switch.
+  const tabHidden = active && use(TabVisibilityContext);
   const observe = active && !tabHidden;
   const hidden = useSyncExternalStore(
     observe ? subscribeStreamVisibility : skipVisibility,

@@ -546,6 +546,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       },
       trafficLights: bridge.platform === "darwin",
       translucency: bridge.platform === "darwin",
+      ...(bridge.micaSupported ? { setMica: bridge.setWindowTranslucency } : {}),
       draggableTitleBar: true,
       setAppearance: (appearance, bgColor) => bridge.setWindowAppearance(appearance, bgColor),
       setTranslucency: (enabled, bgColor) => bridge.setWindowTranslucency(enabled, bgColor),

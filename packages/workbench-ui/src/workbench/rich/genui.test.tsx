@@ -105,8 +105,10 @@ function renderInWorkbench(
 describe("ramulus-genui Workbench rendering, live theme kit, security invariants & bridge", () => {
   it.each(["light", "dark"] as const)("uses Workbench defaults before %s CSS is ready", (appearance) => {
     const snapshot = readRamulusVisualSnapshot({ appearance });
-    expect(snapshot.glassSurface).toBe(0.75);
-    expect(snapshot.tokens["--stage-tl"]).toBe("0.4");
+    expect(snapshot.glassSurface).toBe(0);
+    expect(snapshot.glass).toBe("off");
+    expect(snapshot.tokens["--glass-blur"]).toBe("none");
+    expect(snapshot.tokens["--stage-tl"]).toBe("0");
     expect(snapshot.tokens["--stage-card"]).toContain("var(--raised)");
   });
 
@@ -168,6 +170,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
   it("updates embedded cards when native transparency or the backdrop changes without inline style edits", async () => {
     const root = document.documentElement;
+    root.style.setProperty("--glass-surface", "0.75");
     const notify = vi.fn();
     const unsubscribe = subscribeRamulusVisualTheme(notify);
     try {
@@ -195,6 +198,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       );
     } finally {
       unsubscribe();
+      root.style.removeProperty("--glass-surface");
       delete root.dataset.nativeReducedTransparency;
       delete root.dataset.backdropActive;
     }
@@ -238,18 +242,22 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
   it("keeps code on the reading stage when only the window chrome is opaque", () => {
     const root = document.documentElement;
     try {
+      root.style.setProperty("--stage-tl", "0.4");
       root.dataset.glass = "off";
       const stageOnly = readRamulusVisualSnapshot();
       expect(stageOnly.tokens["--control-fill"]).toBe("var(--raised)");
       expect(stageOnly.tokens["--code-fill"]).toContain("--stage-tl-curve");
       expect(stageOnly.tokens["--stage-inset"]).toContain("--stage-tl-curve");
       delete root.dataset.glass;
+      root.style.setProperty("--glass-surface", "0.75");
       root.dataset.stageGlass = "off";
       const chromeOnly = readRamulusVisualSnapshot();
       expect(chromeOnly.tokens["--code-fill"]).toBe("var(--code-surface)");
       expect(chromeOnly.tokens["--stage-inset"]).toBe("var(--inset)");
       expect(chromeOnly.tokens["--control-fill"]).toContain("--glass-surface-curve");
     } finally {
+      root.style.removeProperty("--glass-surface");
+      root.style.removeProperty("--stage-tl");
       delete root.dataset.glass;
       delete root.dataset.stageGlass;
     }
@@ -291,7 +299,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain(".rm-media-stage:focus:not(:focus-visible){box-shadow:none;}");
     expect(doc).toMatch(/\.rm-media-stage,\.rm-audio-inline[^}]+user-select:none;[^}]+tap-highlight-color:transparent/);
     expect(doc).toContain(".rm-media-cover:focus-visible");
-    expect(doc).toContain("inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent)");
+    expect(doc).toContain(".rm-media-hud .rm-media-scrub:focus-visible{box-shadow:inset 0 0 0 2px var(--text)");
+    expect(doc).toContain(".rm-media-hud .rm-media-scrub-fill{background:var(--text);box-shadow:none;}");
+    expect(doc).not.toContain("0 0 10px color-mix(in oklab,var(--brand-accent) 34%,transparent)");
     expect(doc).toContain(".rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}");
     expect(doc).toContain("global.ramulus");
     expect(doc).toContain("ramulus:theme");
@@ -335,6 +345,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
   it("keeps GenUI reading cards stage-adaptive and restores a solid card when stage transparency is disabled", () => {
     const root = document.documentElement;
+    root.style.setProperty("--stage-tl", "0.4");
     const initial = readRamulusVisualSnapshot();
     expect(initial.tokens["--stage-card"]).toContain("var(--raised)");
     expect(initial.tokens["--stage-card"]).toContain("var(--stage-tl-curve)");
@@ -344,6 +355,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(solid.tokens["--stage-card"]).toBe("var(--raised)");
     expect(solid.tokens["--stage-panel"]).toBe("var(--surface)");
     delete root.dataset.stageGlass;
+    root.style.removeProperty("--stage-tl");
   });
 
   it("lazily loads all 6 offline GenUI libraries with syntactically valid JS and without network fetches", async () => {
@@ -2827,6 +2839,23 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     },
   );
 
+  it("gives centered video cards a width within their grid column and respects the author's cap", async () => {
+    const html =
+      '<div class="rm-grid"><div data-rm-video="data:video/mp4;base64,AAAA" style="max-width:225px;margin:auto"></div></div>';
+    const doc = buildGenuiSrcDoc(html, { nonce: "video-grid", snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = doc.match(/<style>[\s\S]*?<\/style>/i)![0] + html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(document.querySelector(".rm-media-stage")).toBeTruthy());
+      const card = document.querySelector<HTMLElement>(".rm-media-card")!;
+      expect(getComputedStyle(card).width).toBe("100%");
+      expect(getComputedStyle(card).maxWidth).toBe("225px");
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("fits the decoded picture, previews the timeline and seeks only on release", async () => {
     const html = '<div data-rm-video="data:video/mp4;base64,AAAA"></div>';
     const doc = buildGenuiSrcDoc(html, { nonce: "video-fit", snapshot: readRamulusVisualSnapshot() });
@@ -2867,6 +2896,18 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       await new Promise<number>((resolve) => requestAnimationFrame(resolve));
       expect(video.currentTime).toBe(95);
       expect(rail.classList.contains("is-scrubbing")).toBe(false);
+      fireEvent.pointerDown(rail, point(40));
+      fireEvent.timeUpdate(video);
+      expect(rail.querySelector<HTMLElement>(".rm-media-scrub-fill")?.style.width).toBe("15%");
+      fireEvent(window, new Event("blur"));
+      fireEvent.pointerUp(rail, point(30));
+      expect(rail.classList.contains("is-scrubbing")).toBe(false);
+      expect(rail.querySelector(".rm-media-time-preview.is-show")).toBeNull();
+      expect(video.currentTime).toBe(95);
+      fireEvent.keyDown(rail, { key: "Home" });
+      expect(video.currentTime).toBe(0);
+      fireEvent.keyDown(rail, { key: "End" });
+      expect(video.currentTime).toBe(100);
     } finally {
       document.body.innerHTML = prevHtml;
     }

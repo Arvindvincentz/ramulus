@@ -44,8 +44,10 @@ const native = vi.hoisted(() => {
     once: vi.fn(),
     loadFile: vi.fn<(path: string) => void>(),
     setWindowButtonPosition: vi.fn<(pos: { x: number; y: number }) => void>(),
+    setTitleBarOverlay: vi.fn(),
     setVibrancy: vi.fn<(type: string | null) => void>(),
     setBackgroundColor: vi.fn<(color: string) => void>(),
+    setBackgroundMaterial: vi.fn(),
     flashFrame: vi.fn(),
     setOverlayIcon: vi.fn(),
   };
@@ -413,12 +415,25 @@ describe("Desktop renderer bridge", () => {
     if (process.platform === "darwin") {
       expect(options).toMatchObject({
         transparent: true,
-        backgroundColor: "#00000000",
-        vibrancy: "popover",
+        backgroundColor: "#f4f5f7",
         visualEffectState: "active",
       });
+      expect(options).not.toHaveProperty("vibrancy");
     } else {
       expect(options).not.toHaveProperty("transparent", true);
+    }
+  });
+
+  it("overlays caption buttons on Windows and Linux and keeps the macOS inset", () => {
+    const [options] = native.createWindow.mock.calls[0] ?? [];
+    if (process.platform === "win32" || process.platform === "linux") {
+      expect(options).toMatchObject({
+        titleBarStyle: "hidden",
+        titleBarOverlay: { color: "#00000000", symbolColor: "#000000", height: 44 },
+      });
+    } else {
+      expect(options).not.toHaveProperty("titleBarOverlay");
+      expect(options).toHaveProperty("titleBarStyle", process.platform === "darwin" ? "hiddenInset" : "default");
     }
   });
 
@@ -470,6 +485,7 @@ describe("Desktop renderer bridge", () => {
   });
 
   it("connects the preload methods to their intended main-process effects", async () => {
+    expect(bridge.micaSupported).toBe(false);
     expect(Object.keys(bridge).sort()).toEqual([
       "applyLocalHost",
       "browser",
@@ -487,6 +503,7 @@ describe("Desktop renderer bridge", () => {
       "loadHostBindings",
       "localHostOperation",
       "localHostStatus",
+      "micaSupported",
       "notify",
       "onDeepLink",
       "onMenuAction",
@@ -629,7 +646,11 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-appearance", "neon")).rejects.toThrow("Invalid window appearance");
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
-    // The new window already has the default material. Renderer hydration must not reattach it.
+    // The first window is opaque. The first opt-in attaches vibrancy just once.
+    await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
+    if (process.platform === "darwin") expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("popover");
+    native.win.setVibrancy.mockClear();
+    native.win.setBackgroundColor.mockClear();
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
     if (process.platform === "darwin") {
       expect(native.win.setVibrancy).not.toHaveBeenCalled();
@@ -674,6 +695,8 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-window-zoom", 1.5, 44)).resolves.toBe(1.5);
     if (process.platform === "darwin") {
       expect(native.win.setWindowButtonPosition).toHaveBeenCalledWith({ x: 14, y: 27 });
+    } else if (process.platform === "win32" || process.platform === "linux") {
+      expect(native.win.setTitleBarOverlay).toHaveBeenCalledWith({ height: 66 });
     }
     await expect(native.invoke("ramulus:set-window-zoom", "bad")).rejects.toThrow("Invalid window zoom factor");
   });

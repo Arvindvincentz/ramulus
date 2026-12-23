@@ -330,7 +330,9 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       }
       measure();
     };
-    measure();
+    // Mobile Create measures the reply capsule in a microtask for its handoff.
+    // Elsewhere the observer's initial delivery avoids forcing layout during send.
+    if (app?.dataset.tier === "mobile") measure();
     const observer = new ResizeObserver(onResize);
     observer.observe(composer);
     if (pane) observer.observe(pane);

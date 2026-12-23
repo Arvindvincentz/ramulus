@@ -2,5 +2,6 @@
 -keep class dev.ramulus.mobile.MainActivity { *; }
 -keep class dev.ramulus.mobile.RamulusNativeChromePlugin { *; }
 -keep class dev.ramulus.mobile.RamulusLocalNetworkPlugin { *; }
+-keep class dev.ramulus.mobile.RamulusApkUpdatePlugin { *; }
 -keep class com.getcapacitor.** { *; }
 -keep class com.capacitorjs.** { *; }

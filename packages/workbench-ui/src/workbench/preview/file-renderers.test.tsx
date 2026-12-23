@@ -907,6 +907,7 @@ describe("performance & virtualization regressions", () => {
         <ShellContext.Provider value={shell}>
           <TabVisibilityContext.Provider value={false}>
             <MediaPreview
+              hasAudioHint
               streamUrl="http://127.0.0.1:4312/media-stream/test-ticket"
               streamSize={4_194_304}
               mime="video/mp4"
@@ -933,6 +934,7 @@ describe("performance & virtualization regressions", () => {
         <ShellContext.Provider value={shell}>
           <TabVisibilityContext.Provider value={true}>
             <MediaPreview
+              hasAudioHint
               streamUrl="http://127.0.0.1:4312/media-stream/test-ticket"
               streamSize={4_194_304}
               mime="video/mp4"
@@ -1131,6 +1133,8 @@ describe("performance & virtualization regressions", () => {
     expect(video.currentTime).toBe(9);
     fireEvent.pointerMove(seek, { pointerId: 1, clientX: 120 });
     expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:12");
+    fireEvent.timeUpdate(video);
+    expect(seek.querySelector<HTMLElement>(".preview-scrub-fill")?.style.width).toBe("60%");
     expect(video.currentTime).toBe(9);
     fireEvent.pointerUp(seek, { pointerId: 1, clientX: 140 });
     expect(video.currentTime).toBe(14);
@@ -1138,6 +1142,15 @@ describe("performance & virtualization regressions", () => {
     expect(play).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(seek, { pointerId: 2, button: 0, clientX: 120 });
     fireEvent.pointerCancel(seek, { pointerId: 2 });
+    expect(play).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(seek, { pointerId: 3, button: 0, clientX: 65 });
+    fireEvent(window, new Event("blur"));
+    fireEvent.pointerUp(seek, { pointerId: 3, clientX: 10 });
+    expect(video.currentTime).toBe(14);
+    expect(document.querySelector(".preview-scrub-tip")).toBeNull();
+    fireEvent.pointerDown(seek, { pointerId: 4, button: 0, clientX: 120 });
+    fireEvent.pointerUp(seek, { pointerId: 4, clientX: 250 });
+    expect(video.currentTime).toBe(20);
     expect(play).toHaveBeenCalledTimes(1);
     fireEvent.click(document.querySelector(".preview-hud-pill")!);
     fireEvent.click(screen.getByRole("button", { name: "1.25×" }));

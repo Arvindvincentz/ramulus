@@ -31,12 +31,11 @@ import { sourceDisplayName, useConnectionOverview } from "../host/use-connection
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useHostTree, useVisibleHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
-import { AgentMark, ExecLogo, Icon, Kbd } from "../icons.tsx";
+import { Icon, Kbd } from "../icons.tsx";
 import { createStableAgentSelector } from "../model/agent-projection.ts";
 import { agentMatchesNativeSession } from "../model/native-sessions.ts";
 import {
   type AgentIndex,
-  agentForList,
   agentStatusFilter,
   descendantAttention,
   formatWorkspacePath,
@@ -62,7 +61,7 @@ import {
 } from "../shell/SidebarPrimitives.tsx";
 import { SubagentList } from "../shell/SubagentList.tsx";
 import { SidebarFilter, TreeRow } from "../shell/TreeRow.tsx";
-import { activeKey, paneOfKey } from "../state/layout.ts";
+import { activeKey } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import {
   AGENT_SORTS,
@@ -78,25 +77,21 @@ import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import {
-  agentMenuItems,
   browserSessionMenuItems,
   computerSessionMenuItems,
   deleteWorktreeImmediately,
   deviceCapabilityReason,
-  forkLineageLabel,
   formatAgentArchiveBlocker,
   killTerminalTab,
   projectMenuItems,
   switchWorkspace,
   terminalMenuItems,
   toggleArchive,
-  workspaceMenuItems,
 } from "./actions.tsx";
-import { agentKey, graphKey, keyArg, keyType, termKey } from "./keys.ts";
+import { agentKey, keyArg, keyType, termKey } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import {
   buildAgentOwnershipIndex,
-  formatWorktreeCreator,
   formatWorktreeOwnershipTooltip,
   sidebarAgentWorktrees,
   summarizeOwnedSessions,
@@ -127,7 +122,9 @@ import {
   workspaceMoveFlags,
 } from "./model/sidebar-order.ts";
 import { useWorktreeDiscovery } from "./model/worktree-telemetry.ts";
-import { AgentExcerpt, AgentModel, PreviewStat, SidebarPreviewRow } from "./SidebarPreviewRow.tsx";
+import { SidebarAgentRow } from "./SidebarAgentRow.tsx";
+import { PreviewStat, SidebarPreviewRow } from "./SidebarPreviewRow.tsx";
+import { SidebarWorkspaceRow } from "./SidebarWorkspaceRow.tsx";
 import { useSettledRecentTimestamps } from "./use-settled-recent.ts";
 import { useSidebarScroll } from "./use-sidebar-scroll.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
@@ -439,6 +436,30 @@ function subtreeHasActive(
   return false;
 }
 
+// The visible forest is in preorder. Walk it backwards once, keeping the
+// following siblings at each rail column. Missing means no sibling, false
+// means there is a sibling but its subtree does not contain the selection.
+function workspacePaths(rows: readonly { wsD: number; ownActiveIdx: number; ownSessionActive: boolean }[]) {
+  const paths: { active: boolean; later: boolean | undefined; ancestors: AncestorGuide[] }[] = [];
+  const following: (boolean | undefined)[] = [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (!row) continue;
+    const depth = row.wsD;
+    const active = row.ownActiveIdx >= 0 || row.ownSessionActive || Boolean(following[depth + 1]);
+    const later = depth > 1 ? following[depth] : undefined;
+    const ancestors: AncestorGuide[] = [];
+    for (let g = 2; g < depth; g++) {
+      const path = following[g];
+      if (path !== undefined) ancestors.push({ g, path });
+    }
+    paths[i] = { active, later, ancestors };
+    following.length = depth + 1;
+    following[depth] = active || Boolean(later);
+  }
+  return paths;
+}
+
 export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   const agents = useSidebarAgents();
   const hidden = useTabHidden();
@@ -465,6 +486,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     });
   return <WorkspaceTree agents={sameRows ? deferred : agents} />;
 });
+
+// Cover a desktop sidebar at compact density before deferring offscreen leaf controls.
+const EAGER_AGENT_ROWS = 32;
 
 const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly Agent[] }) {
   const api = useShell();
@@ -773,9 +797,44 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   );
   const filtering = Boolean(q || status !== "all");
   const scrollRef = useRef<HTMLElement | null>(null);
-  const attachHeader = useCallback((node: HTMLDivElement | null) => {
-    scrollRef.current = node?.closest<HTMLElement>(".sbb") ?? null;
+  // Scroll can retarget pointerenter without any mouse movement. Only a move
+  // starts a dwell, and the scroller cancels it even if the row stays under the pointer.
+  const prefetchRef = useRef<{ agentId: string; timer: ReturnType<typeof setTimeout> | null } | null>(null);
+  const cancelAgentPrefetch = useCallback(() => {
+    if (!prefetchRef.current) return;
+    if (prefetchRef.current.timer !== null) clearTimeout(prefetchRef.current.timer);
+    prefetchRef.current = null;
   }, []);
+  const scheduleAgentPrefetch = useCallback(
+    (agentId: string, row: HTMLElement) => {
+      if (prefetchRef.current?.agentId === agentId) return;
+      cancelAgentPrefetch();
+      const timer = setTimeout(() => {
+        if (prefetchRef.current?.timer !== timer) return;
+        prefetchRef.current.timer = null;
+        if (!row.isConnected || row.hasAttribute("aria-current") || row.closest("[inert]")) {
+          cancelAgentPrefetch();
+          return;
+        }
+        void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "hover" });
+      }, 80);
+      prefetchRef.current = { agentId, timer };
+    },
+    [api.host, cancelAgentPrefetch],
+  );
+  const attachHeader = useCallback(
+    (node: HTMLDivElement | null) => {
+      const list = node?.closest<HTMLElement>(".sbb") ?? null;
+      scrollRef.current = list;
+      list?.addEventListener("scroll", cancelAgentPrefetch, { passive: true });
+      return () => {
+        list?.removeEventListener("scroll", cancelAgentPrefetch);
+        scrollRef.current = null;
+        cancelAgentPrefetch();
+      };
+    },
+    [cancelAgentPrefetch],
+  );
   useSidebarScroll(scrollRef, "workbench", status, q, !useTabHidden());
   const hasCustomOrder = useMemo(() => hasCustomSidebarOrder(sidebarOrder), [sidebarOrder]);
 
@@ -823,30 +882,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     },
     [setDropTarget],
   );
-
-  // Hover / pointer-down conversation prefetch gives 80–200ms free lead time before click completes.
-  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelAgentPrefetch = useCallback(() => {
-    if (prefetchTimerRef.current !== null) {
-      clearTimeout(prefetchTimerRef.current);
-      prefetchTimerRef.current = null;
-    }
-  }, []);
-  const scheduleAgentPrefetch = useCallback(
-    (agentId: string, immediate = false) => {
-      cancelAgentPrefetch();
-      if (immediate) {
-        void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "commit" });
-        return;
-      }
-      prefetchTimerRef.current = setTimeout(() => {
-        prefetchTimerRef.current = null;
-        void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "hover" });
-      }, 80);
-    },
-    [api.host, cancelAgentPrefetch],
-  );
-  useEffect(() => cancelAgentPrefetch, [cancelAgentPrefetch]);
 
   const commitProjectOrder = useCallback(
     (visibleIds: readonly string[], nextIds: readonly string[]) => {
@@ -909,18 +944,40 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     [api, t],
   );
 
-  const withTouchReorder = (
-    items: MenuItem[],
-    onMoveUp: (() => void) | null,
-    onMoveDown: (() => void) | null,
-  ): MenuItem[] => {
-    const reorderEntry = foldSubmenu(t("wb.reorder.menu"), "sort", [
-      ...(onMoveUp ? [{ label: t("wb.reorder.up"), icon: "up" as const, run: onMoveUp }] : []),
-      ...(onMoveDown ? [{ label: t("wb.reorder.down"), icon: "down" as const, run: onMoveDown }] : []),
-    ]);
-    if (!reorderEntry.length) return items;
-    return [...items, { sep: true }, ...reorderEntry];
-  };
+  const withTouchReorder = useCallback(
+    (items: MenuItem[], onMoveUp: (() => void) | null, onMoveDown: (() => void) | null): MenuItem[] => {
+      const reorderEntry = foldSubmenu(t("wb.reorder.menu"), "sort", [
+        ...(onMoveUp ? [{ label: t("wb.reorder.up"), icon: "up" as const, run: onMoveUp }] : []),
+        ...(onMoveDown ? [{ label: t("wb.reorder.down"), icon: "down" as const, run: onMoveDown }] : []),
+      ]);
+      if (!reorderEntry.length) return items;
+      return [...items, { sep: true }, ...reorderEntry];
+    },
+    [t],
+  );
+
+  const agentRowActions = useMemo(
+    () => ({
+      t,
+      label,
+      startDrag,
+      clearDrag,
+      scheduleAgentPrefetch,
+      cancelAgentPrefetch,
+      withTouchReorder,
+      archive(agent: Agent) {
+        setArchivingIds((prev) => new Set(prev).add(agent.id));
+        void toggleArchive(api, agent).finally(() => {
+          setArchivingIds((prev) => {
+            const next = new Set(prev);
+            next.delete(agent.id);
+            return next;
+          });
+        });
+      },
+    }),
+    [api, t, label, startDrag, clearDrag, scheduleAgentPrefetch, cancelAgentPrefetch, withTouchReorder],
+  );
 
   const folded = folds !== null && !filtering;
   // Workspaces with visible activity stay open while their other rows disappear.
@@ -1163,8 +1220,19 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
       <SidebarInlineEmpty d={1} text={formatUserError(src.error, t)} />
     ) : null;
 
-  // Memoize structural project/workspace/worktree projections and reorder flags independently of
-  // `current`/`activeWsId` so switching tabs or workspaces skips full tree + nudge recomputation.
+  // Agent activity can change row order and badges, but never the worktree
+  // forest or which workspace families can be moved.
+  const projectFamilies = useMemo(
+    () =>
+      orderedProjects.map((project) => {
+        const familyEntries = orderWorkspacesAsFamilies(
+          workspacesOf(project.id, workspaces, sidebarOrder.workspaces[project.id]),
+        );
+        return { project, familyEntries, wsCanMove: workspaceMoveFlags(familyEntries) };
+      }),
+    [orderedProjects, workspaces, sidebarOrder.workspaces],
+  );
+
   const visibleProjects = useMemo(() => {
     const out: {
       project: Project;
@@ -1182,10 +1250,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
       wsCanMove: Map<string, { up: boolean; down: boolean }>;
     }[] = [];
 
-    for (const project of orderedProjects) {
-      // Keep Worktree Family members grouped recursively beneath their parent/primary workspace
-      const rawWs = workspacesOf(project.id, workspaces, sidebarOrder.workspaces[project.id]);
-      const familyEntries = orderWorkspacesAsFamilies(rawWs);
+    for (const { project, familyEntries, wsCanMove } of projectFamilies) {
       const matchedWorkspaces: (typeof out)[number]["workspaces"] = [];
       const wsFamilyEntries: WorkspaceFamilyEntry[] = [];
       // The forest is in preorder. Hidden parents pass their nearest visible ancestor
@@ -1237,23 +1302,11 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
         wsFamilyEntries,
         visibleWsIds,
         topLevelWsCount,
-        wsCanMove: filtering ? new Map() : workspaceMoveFlags(wsFamilyEntries),
+        wsCanMove,
       });
     }
     return out;
-  }, [
-    orderedProjects,
-    workspaces,
-    sidebarOrder.workspaces,
-    idx,
-    showArchived,
-    filterSessionList,
-    runtimeSessionsByWs,
-    filtering,
-    status,
-    filterText,
-    q,
-  ]);
+  }, [projectFamilies, idx, showArchived, filterSessionList, runtimeSessionsByWs, filtering, status, filterText, q]);
 
   const getMountedSessions = useCallback(
     (agentId: string): RuntimeSessionView[] => filterSessionList(ownership.sessionsByAgent.get(agentId) ?? []),
@@ -1477,7 +1530,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     siblings,
     containerKey,
     d,
-    index,
     hasNextSibling,
     isSelfOnPath,
     isAboveActiveSibling,
@@ -1488,7 +1540,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     siblings: readonly Agent[];
     containerKey: string;
     d: number;
-    index: number;
     hasNextSibling: boolean;
     isSelfOnPath: boolean;
     isAboveActiveSibling: boolean;
@@ -1577,26 +1628,13 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     const canAgentUp = canReorderAgent && bucketPos > 0;
     const canAgentDown = canReorderAgent && bucketPos >= 0 && bucketPos < sameBucketIds.length - 1;
 
-    const rowRails = buildRowRails({
-      d,
-      hasNextSibling,
-      isSelfOnPath,
-      isAboveActiveSibling,
-      hasExpandedChildren: expanded && hasAttachedChildren,
-      childrenContainActive,
-      ancestors,
-    });
-
     const childAncestors: AncestorGuide[] = hasNextSibling
       ? [...ancestors, { g: d, path: isAboveActiveSibling }]
       : [...ancestors];
 
-    const crossOut = crossAssignments.outgoing.get(agent.id) ?? [];
-    const crossOutNonCancelled = crossOut.filter((asgn) => asgn.status !== "cancelled");
-    const crossOutActive = crossOutNonCancelled.filter(
-      (asgn) => asgn.status !== "completed" && asgn.status !== "failed",
-    );
-    const crossOutAttention = crossOutNonCancelled.some((asgn) => {
+    const crossOut = crossAssignments.outgoing.get(agent.id);
+    const crossOutActive = crossOut?.filter((asgn) => asgn.status !== "completed" && asgn.status !== "failed");
+    const crossOutAttention = crossOut?.some((asgn) => {
       if (
         asgn.status === "pending_gate" ||
         asgn.status === "blocked" ||
@@ -1609,129 +1647,12 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
       const target = asgn.toAgent?.agentId ? idx.byId.get(asgn.toAgent.agentId) : undefined;
       return Boolean(target && !target.archived && agentStatusFilter(target) === "needs");
     });
-    const crossOutTone = crossOutAttention ? "is-att" : crossOutActive.length > 0 ? "is-run" : "is-done";
-    const crossOutCount = crossOutActive.length > 0 ? crossOutActive.length : crossOutNonCancelled.length;
+    const crossOutTone = crossOutAttention ? "is-att" : crossOutActive?.length ? "is-run" : "is-done";
+    const crossOutCount = crossOutActive?.length || crossOut?.length || 0;
     const crossIn = crossAssignments.incoming.get(agent.id);
     const crossInParent = crossIn ? idx.byId.get(crossIn.fromAgent.agentId) : undefined;
 
-    const nativeSub = agent.nativeSubagent ?? null;
-    const subRole = nativeSub?.role?.trim() || null;
-    const showSubRole = Boolean(subRole && subRole.toLowerCase() !== agent.title.trim().toLowerCase());
-    const showSubBg = Boolean(nativeSub?.background && agent.state === "running");
-
-    const sub = (
-      <>
-        {d > 5 && agent.parentId && idx.byId.get(agent.parentId) ? (
-          <span className="apath">← {idx.byId.get(agent.parentId)?.title}</span>
-        ) : null}
-        {showSubRole ? (
-          <span className="sb-subagent-pill mono" data-tip={t("orch.subagent.badge")}>
-            {subRole}
-          </span>
-        ) : null}
-        {showSubBg ? (
-          <span className="sb-subagent-pill is-bg" data-tip={t("orch.subagent.background")}>
-            <Icon name="clock" cls="xs" />
-          </span>
-        ) : null}
-        {crossOutNonCancelled.length > 0 && crossOutNonCancelled[0] ? (
-          <button
-            type="button"
-            className={`sb-orch-pill ${crossOutTone}`}
-            title={t("orch.crossTreeMeta", { n: crossOutCount })}
-            aria-label={t("orch.crossTreeMeta", { n: crossOutCount })}
-            onClick={(ev) => {
-              ev.stopPropagation();
-              const first = crossOutActive[0] ?? crossOutNonCancelled[0];
-              if (first) api.openTab(graphKey(first.coordinationId), { dest: "workbench", beside: true });
-            }}
-          >
-            <Icon name="diagram" cls="xs" />
-            <span className="num">{crossOutCount}</span>
-          </button>
-        ) : null}
-        {crossIn ? (
-          <button
-            type="button"
-            className="sb-orch-pill is-in"
-            title={t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}
-            onClick={(ev) => {
-              ev.stopPropagation();
-              api.openTab(agentKey(crossIn.fromAgent.agentId), { dest: "workbench", beside: true });
-            }}
-          >
-            <span>{t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}</span>
-          </button>
-        ) : null}
-        {fork ? (
-          <span
-            className="sb-meta-ic"
-            role="img"
-            data-tip={forkLineageLabel(t, agent, fork.title)}
-            aria-label={forkLineageLabel(t, agent, fork.title)}
-          >
-            <Icon name="branch" cls="xs" />
-          </span>
-        ) : null}
-        {agent.pinned ? (
-          <span className="sb-meta-ic is-pin" role="img" data-tip={t("agent.pinned")} aria-label={t("agent.pinned")}>
-            <Icon name="pin" cls="xs" />
-          </span>
-        ) : null}
-        {!expanded && ownedSessions.length > 0
-          ? (() => {
-              const sum = summarizeOwnedSessions(ownedSessions);
-              const toneCls = sum.error ? " is-err" : sum.attention ? " is-att" : "";
-              return (
-                <span
-                  className={`sb-agent-sess-summary${toneCls}`}
-                  data-fresh={hasFreshOwnedSession ? "true" : undefined}
-                  data-tip={t("sessions.mountedSummaryTip", { n: ownedSessions.length })}
-                >
-                  {sum.terminals > 0 ? (
-                    <span className="sb-agent-sess-badge num">
-                      <Icon name="term" cls="xs" />
-                      <span>{sum.terminals}</span>
-                    </span>
-                  ) : null}
-                  {sum.browsers > 0 ? (
-                    <span className="sb-agent-sess-badge num">
-                      <Icon name="globe" cls="xs" />
-                      <span>{sum.browsers}</span>
-                    </span>
-                  ) : null}
-                  {sum.computers > 0 ? (
-                    <span className="sb-agent-sess-badge num">
-                      <Icon name="monitor" cls="xs" />
-                      <span>{sum.computers}</span>
-                    </span>
-                  ) : null}
-                </span>
-              );
-            })()
-          : null}
-      </>
-    );
-
-    const displayAgent = agentForList(agent);
-    const stateCls = [
-      "agent",
-      hasAttachedChildren ? "has-kids" : "",
-      d >= 3 ? "is-child" : "",
-      d >= 4 ? "is-deep" : "",
-      nativeSub ? "is-native-subagent" : "",
-      agent.archived ? "archived" : "",
-      !agent.archived && agent.unread ? "is-unread" : "",
-      displayAgent.state === "running" ? "is-running" : "",
-      !agent.archived && agent.attention ? "is-attn" : "",
-      displayAgent.state === "failed" ? "is-failed" : "",
-      isForkingSource ? "is-forking-source" : "",
-      isFreshFork ? "is-fresh-fork" : "",
-      hasFreshOwnedSession ? "has-fresh-child" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
+    const nativeSub = agent.nativeSubagent;
     const collapsedKidsMeta = kids.length > 0 && !expanded ? String(kids.length) : undefined;
 
     return (
@@ -1813,120 +1734,47 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
             aria-hidden="true"
           />
         ) : null}
-        <SidebarPreviewRow
+        <SidebarAgentRow
+          agent={agent}
+          deferDetails={
+            bucketPos >= EAGER_AGENT_ROWS &&
+            !filtering &&
+            !isSelfActive &&
+            !hasAttachedChildren &&
+            !agent.pinned &&
+            !agent.attention &&
+            !isFreshFork
+          }
+          actions={agentRowActions}
           d={d}
-          index={index}
-          leaf
-          rails={rowRails}
-          title={agent.title}
-          node={`a:${agent.id}`}
-          cls={stateCls}
-          expandable={hasAttachedChildren}
-          chevron={hasAttachedChildren}
-          open={expanded}
-          branchActive={childrenContainActive}
-          onToggle={() => toggle(`a:${agent.id}`)}
-          onOpen={() => api.openTab(key, { dest: "workbench" })}
-          preview={() => ({
-            icon: <ExecLogo executor={agent.executor} />,
-            summary: (
-              <span className="sb-preview-state" data-s={displayAgent.state}>
-                {label.state(displayAgent)}
-              </span>
-            ),
-            detail: (
-              <>
-                <AgentModel agent={agent} />
-                <AgentExcerpt id={agent.id} title={agent.title} />
-              </>
-            ),
-            action: { label: t("hover.openSession"), open: () => api.openTab(key, { dest: "workbench" }) },
-          })}
-          onPointerEnter={() => {
-            if (!isSelfActive) scheduleAgentPrefetch(agent.id);
-          }}
-          onPointerLeave={() => {
-            if (!isSelfActive) cancelAgentPrefetch();
-          }}
-          onPointerDown={() => {
-            if (!isSelfActive) scheduleAgentPrefetch(agent.id, true);
-          }}
-          id={
-            <AgentMark agent={displayAgent} label={label.mark(displayAgent)} stateLabel={label.state(displayAgent)} />
-          }
-          count={n}
-          {...(collapsedKidsMeta ? { meta: collapsedKidsMeta, metaCls: "kid-count" } : {})}
-          sub={sub}
-          current={isSelfActive}
-          aria={label.row(displayAgent, n)}
-          tabKey={key}
-          onDragStart={
-            canReorderAgent
-              ? (e) =>
-                  startDrag(e, {
-                    kind: "agent",
-                    id: agent.id,
-                    containerKey,
-                    archived: agent.archived,
-                    pinned: agent.pinned,
-                  })
-              : undefined
-          }
-          onDragEnd={clearDrag}
-          onMove={canReorderAgent ? moveAgent : undefined}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            api.overlays.menu(e.currentTarget, agentMenuItems(api, agent), { point: { x: e.clientX, y: e.clientY } });
-          }}
-          onLongPress={({ x, y }, anchor) => {
-            api.overlays.menu(
-              anchor,
-              withTouchReorder(
-                agentMenuItems(api, agent),
-                canAgentUp ? () => moveAgent("up") : null,
-                canAgentDown ? () => moveAgent("down") : null,
-              ),
-              { point: { x, y } },
-            );
-          }}
-          hov={
-            <>
-              <button
-                type="button"
-                className="ibtn"
-                data-tip={archiveWhy || (agent.archived ? t("agent.restore") : t("agent.archive"))}
-                aria-label={agent.archived ? t("agent.restore") : t("agent.archive")}
-                aria-disabled={archiveWhy ? true : undefined}
-                disabled={archivingIds.has(agent.id)}
-                onClick={() => {
-                  if (archivingIds.has(agent.id)) return;
-                  setArchivingIds((prev) => new Set(prev).add(agent.id));
-                  void toggleArchive(api, agent).finally(() => {
-                    setArchivingIds((prev) => {
-                      const next = new Set(prev);
-                      next.delete(agent.id);
-                      return next;
-                    });
-                  });
-                }}
-              >
-                {archivingIds.has(agent.id) ? (
-                  <span className="spin" />
-                ) : (
-                  <Icon name={agent.archived ? "reset" : "archive"} />
-                )}
-              </button>
-              <button
-                type="button"
-                className="ibtn"
-                aria-label={t("agent.actions")}
-                aria-haspopup="menu"
-                onClick={(e) => api.overlays.menu(e.currentTarget, agentMenuItems(api, agent), { align: "end" })}
-              >
-                <Icon name="more" />
-              </button>
-            </>
-          }
+          ancestors={ancestors}
+          hasNextSibling={hasNextSibling}
+          isSelfOnPath={isSelfOnPath}
+          isAboveActiveSibling={isAboveActiveSibling}
+          isForkingSource={isForkingSource}
+          isFreshFork={isFreshFork}
+          expanded={expanded}
+          hasAttachedChildren={hasAttachedChildren}
+          childrenContainActive={childrenContainActive}
+          isSelfActive={isSelfActive}
+          attentionCount={n}
+          collapsedKidsMeta={collapsedKidsMeta}
+          parentTitle={d > 5 && agent.parentId ? idx.byId.get(agent.parentId)?.title : undefined}
+          forkTitle={fork?.title}
+          crossOutTone={crossOutTone}
+          crossOutCount={crossOutCount}
+          coordinationId={(crossOutActive?.[0] ?? crossOut?.[0])?.coordinationId}
+          supervisorId={crossIn?.fromAgent.agentId}
+          supervisorTitle={crossInParent?.title}
+          collapsedSessions={!expanded && ownedSessions.length ? summarizeOwnedSessions(ownedSessions) : undefined}
+          hasFreshOwnedSession={hasFreshOwnedSession}
+          containerKey={containerKey}
+          canAgentUp={canAgentUp}
+          canAgentDown={canAgentDown}
+          archiving={archivingIds.has(agent.id)}
+          archiveWhy={archiveWhy}
+          toggle={toggle}
+          moveAgent={moveAgent}
         />
         <SidebarCollapse open={expanded && hasAttachedChildren} instant={filtering}>
           {() => (
@@ -1974,7 +1822,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                       siblings: kids,
                       containerKey: agentContainerKey(kid.workspaceId, agent.id, true),
                       d: d + 1,
-                      index: ki,
                       hasNextSibling: hasNext || ownedSessions.length > 0,
                       isSelfOnPath: ki === activeChildIdx,
                       isAboveActiveSibling:
@@ -2357,21 +2204,11 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                         : -1;
                       const nextEntry = wsEntries[wi + 1];
                       const hasDirectChildWt = nextEntry !== undefined && nextEntry.depth > d0;
-                      let hasNextWtSibling = false;
-                      if (d0 > 0) {
-                        for (let wj = wi + 1; wj < wsEntries.length; wj++) {
-                          const dj = wsEntries[wj]?.depth;
-                          if (dj === undefined || dj < d0) break;
-                          if (dj === d0) {
-                            hasNextWtSibling = true;
-                            break;
-                          }
-                        }
-                      }
                       return {
                         wsD,
                         showContents,
                         hasSessions: standalone.length > 0,
+                        sessionAttention: allWsSessions.some((session) => session.needsAttention),
                         totalItems: allItems.length,
                         entryItems,
                         entrySessions,
@@ -2379,48 +2216,19 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                         ownActiveIdx,
                         ownSessionActive,
                         hasDirectChildWt,
-                        hasNextWtSibling,
                       };
                     });
-                    const subtreeActiveFlags = wsEntries.map((entry, wi) => {
-                      if ((wtTreeMeta[wi]?.ownActiveIdx ?? -1) >= 0 || wtTreeMeta[wi]?.ownSessionActive) return true;
-                      const d0 = entry.depth;
-                      for (let wj = wi + 1; wj < wsEntries.length; wj++) {
-                        const dj = wsEntries[wj]?.depth;
-                        if (dj === undefined || dj <= d0) break;
-                        if ((wtTreeMeta[wj]?.ownActiveIdx ?? -1) >= 0 || wtTreeMeta[wj]?.ownSessionActive) return true;
-                      }
-                      return false;
-                    });
-                    const laterSiblingActiveAt = (wi: number, targetDepth: number): boolean => {
-                      if (targetDepth <= 0) return false;
-                      for (let wj = wi + 1; wj < wsEntries.length; wj++) {
-                        const dj = wsEntries[wj]?.depth;
-                        if (dj === undefined || dj < targetDepth) break;
-                        if (dj === targetDepth && subtreeActiveFlags[wj]) return true;
-                      }
-                      return false;
-                    };
-                    const hasLaterSiblingAt = (wi: number, targetDepth: number): boolean => {
-                      if (targetDepth <= 0) return false;
-                      for (let wj = wi + 1; wj < wsEntries.length; wj++) {
-                        const dj = wsEntries[wj]?.depth;
-                        if (dj === undefined || dj < targetDepth) break;
-                        if (dj === targetDepth) return true;
-                      }
-                      return false;
-                    };
-
+                    const paths = workspacePaths(wtTreeMeta);
                     return wsEntries.map(({ ws, isFamilyChild, depth, parentBranch, filteredRows }, wi) => {
                       const meta = wtTreeMeta[wi];
-                      if (!meta) return null;
+                      const path = paths[wi];
+                      if (!meta || !path) return null;
                       const wsD = meta.wsD;
                       const source = api.host.directory?.sourceForWorkspace(ws.id);
                       const remote = source ? !source.local : isRemote(ws, host);
                       const hostName =
                         remote && !opts?.hideWorkspaceHostPrefix ? sourceDisplayName(source) || ws.hostId : null;
                       const expanded = meta.entryExpanded;
-                      const signals = workspaceSignals(idx, ws.id);
                       const roots = meta.entryItems;
                       const wsSessions = meta.entrySessions;
                       const activeItemIdx = meta.ownActiveIdx;
@@ -2447,58 +2255,28 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                           showEmptyRow,
                       );
                       const descendantWtActive =
-                        meta.hasDirectChildWt &&
-                        Boolean(subtreeActiveFlags[wi]) &&
-                        activeItemIdx < 0 &&
-                        !ownSessionActive;
-                      const laterSelfActive = laterSiblingActiveAt(wi, depth);
-                      const wtAncestors: { g: number; path: boolean }[] = [];
-                      for (let ancLevel = 1; ancLevel < depth; ancLevel++) {
-                        if (hasLaterSiblingAt(wi, ancLevel)) {
-                          wtAncestors.push({ g: 1 + ancLevel, path: laterSiblingActiveAt(wi, ancLevel) });
-                        }
-                      }
-                      const childAncestors = meta.hasNextWtSibling
-                        ? [...wtAncestors, { g: wsD, path: laterSelfActive }]
-                        : wtAncestors;
+                        meta.hasDirectChildWt && path.active && activeItemIdx < 0 && !ownSessionActive;
+                      const laterSelfActive = Boolean(path.later);
+                      const wtAncestors = path.ancestors;
+                      const childAncestors =
+                        path.later !== undefined ? [...wtAncestors, { g: wsD, path: laterSelfActive }] : wtAncestors;
                       const childDepth = wsD + 1;
 
                       const wsRails = buildRowRails({
                         d: wsD,
-                        hasNextSibling: meta.hasNextWtSibling,
-                        isSelfOnPath: Boolean(subtreeActiveFlags[wi]),
+                        hasNextSibling: path.later !== undefined,
+                        isSelfOnPath: path.active,
                         isAboveActiveSibling: laterSelfActive,
                         hasExpandedChildren: (meta.showContents && wsOwnChildren) || meta.hasDirectChildWt,
                         childrenContainActive: activeItemIdx >= 0 || ownSessionActive || descendantWtActive,
                         ancestors: wtAncestors,
                       });
                       const compactPath = formatWorkspacePath(ws.path);
-                      const allWsSessionsForSignals = filterSessionList(runtimeSessionsByWs.get(ws.id) ?? []);
-                      const sessHasAttention = allWsSessionsForSignals.some((s) => s.needsAttention);
-                      const wsCollapsedAtt = !expanded && (signals.attention > 0 || sessHasAttention);
+                      const wsCollapsedAtt =
+                        !expanded && (meta.sessionAttention || workspaceSignals(idx, ws.id).attention > 0);
                       const hasMountedInWs = (mountedCountByWs.get(ws.id) ?? 0) > 0;
                       const wtOwner = ws.worktree && !ws.primary ? ownership.worktreeInfo.get(ws.id) : undefined;
                       const creator = wtOwner?.linkedAgent ?? wtOwner?.creatorAgent;
-                      const creatorTip = creator
-                        ? `${wtOwner?.linkedAgent ? t("wt.owner.linked", { name: creator.title }) : formatWorktreeCreator(creator, t)} · ${t("orch.openAgent")}`
-                        : undefined;
-                      const creatorShortcut = creator ? (
-                        <button
-                          type="button"
-                          className={creator.archived ? "ws-wt-owner-dot is-archived" : "ws-wt-owner-dot"}
-                          aria-label={creatorTip}
-                          data-tip={creatorTip}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const key = agentKey(creator.id);
-                            const pane = paneOfKey(api.group(), key);
-                            api.openTab(key, { dest: "workbench", ...(pane ? { paneId: pane.id } : {}) });
-                          }}
-                        >
-                          <AgentMark agent={creator} label={label.mark(creator)} stateLabel={label.state(creator)} />
-                        </button>
-                      ) : null;
-
                       const unavHasNext =
                         roots.length > 0 || wsPendingForks.length > 0 || wsSessions.length > 0 || meta.hasDirectChildWt;
                       const unavRails = ws.unavailable
@@ -2616,29 +2394,44 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                               aria-hidden="true"
                             />
                           ) : null}
-                          <SidebarPreviewRow
-                            d={wsD}
+                          <SidebarWorkspaceRow
+                            ws={ws}
+                            projectName={project.name}
+                            remote={remote}
+                            hostName={hostName}
+                            depth={depth}
                             rails={wsRails}
-                            title={ws.name}
-                            node={`w:${ws.id}`}
-                            cls={`ws${ws.unavailable ? " unav" : ""}${isFamilyChild ? " is-wt-child" : ""}`}
                             expandable={wsOwnChildren}
-                            chevron={wsOwnChildren}
+                            expanded={expanded}
                             current={activeWsId === ws.id && activeItemIdx < 0 && !ownSessionActive}
                             branchActive={activeItemIdx >= 0 || ownSessionActive}
-                            {...(wsOwnChildren
-                              ? { open: expanded, onToggle: () => toggle(`w:${ws.id}`) }
-                              : { onOpen: () => switchWorkspace(api, ws.id) })}
-                            draggable={canReorderWs}
-                            onDragStart={
-                              canReorderWs
-                                ? (e) =>
-                                    startDrag(e, { kind: "workspace", id: ws.id, projectId: project.id, isFamilyChild })
-                                : undefined
-                            }
-                            onDragEnd={clearDrag}
-                            onMove={canReorderWs ? moveWorkspace : undefined}
-                            aria={joinLocalizedClauses([ws.name, project.name, hostName], locale)}
+                            total={meta.totalItems}
+                            attention={wsCollapsedAtt}
+                            creator={creator}
+                            linked={Boolean(wtOwner?.linkedAgent)}
+                            label={label}
+                            newAgentKbd={newAgentKbd}
+                            removing={removingWorktreeIds.has(ws.id)}
+                            removeDisabled={Boolean(
+                              ws.worktree && !ws.primary && deviceCapabilityReason(t, source, "operate"),
+                            )}
+                            canReorderWs={canReorderWs}
+                            canWsUp={canWsUp}
+                            canWsDown={canWsDown}
+                            clearDrag={clearDrag}
+                            withTouchReorder={withTouchReorder}
+                            commands={{
+                              toggle: () => toggle(`w:${ws.id}`),
+                              remove: () => void handleQuickDeleteWorktree(ws),
+                              move: moveWorkspace,
+                              startDrag: (event) =>
+                                startDrag(event, {
+                                  kind: "workspace",
+                                  id: ws.id,
+                                  projectId: project.id,
+                                  isFamilyChild,
+                                }),
+                            }}
                             preview={() => ({
                               icon: <WorkspaceAvatar workspace={ws} size="lg" />,
                               summary: (
@@ -2670,106 +2463,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                 ? undefined
                                 : { label: t("project.openWorkspace"), open: () => switchWorkspace(api, ws.id) },
                             })}
-                            signals={creatorShortcut}
-                            meta={meta.totalItems ? String(meta.totalItems) : ""}
-                            metaCls={wsCollapsedAtt ? "ws-count is-att" : "ws-count"}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              api.overlays.menu(e.currentTarget, workspaceMenuItems(api, ws), {
-                                point: { x: e.clientX, y: e.clientY },
-                              });
-                            }}
-                            onLongPress={({ x, y }, anchor) => {
-                              api.overlays.menu(
-                                anchor,
-                                withTouchReorder(
-                                  workspaceMenuItems(api, ws),
-                                  canWsUp ? () => moveWorkspace("up") : null,
-                                  canWsDown ? () => moveWorkspace("down") : null,
-                                ),
-                                { point: { x, y } },
-                              );
-                            }}
-                            two={
-                              <span className="ws-two">
-                                <span className="l1">
-                                  <span
-                                    className={`wim${ws.role === "home" ? " is-home" : ws.role === "companion" ? " is-companion" : remote ? " is-remote" : ""}`}
-                                    aria-hidden="true"
-                                  >
-                                    <WorkspaceAvatar workspace={ws} size="sm" />
-                                  </span>
-                                  <span className="n">{ws.name}</span>
-                                  {ws.primary && ws.name !== t("ws.primary") ? (
-                                    <span className="tag">{t("ws.primary")}</span>
-                                  ) : null}
-                                  {!ws.worktree && ws.git?.repoSubpath ? (
-                                    <span className="tag mono">{ws.git.repoSubpath}</span>
-                                  ) : null}
-                                  {ws.role === "companion" ? (
-                                    <span className="tag">{t("ws.companionSpace")}</span>
-                                  ) : null}
-                                </span>
-                                <span className="l2">
-                                  {hostName ? (
-                                    <span className="ws-host" title={hostName}>
-                                      {hostName}
-                                    </span>
-                                  ) : !isFamilyChild && depth >= 2 && parentBranch ? (
-                                    <span className="tag mono wt-lineage-pill" title={parentBranch}>
-                                      {t("wt.lineageFrom", { branch: parentBranch })}
-                                    </span>
-                                  ) : ws.branch && (!ws.worktree || ws.name !== ws.branch) ? (
-                                    <span className="ws-br">
-                                      <Icon name="branch" />
-                                      <span className="br">{ws.branch}</span>
-                                    </span>
-                                  ) : !ws.worktree ? (
-                                    <span className="br">{compactPath}</span>
-                                  ) : null}
-                                </span>
-                              </span>
-                            }
-                            hov={
-                              <>
-                                <button
-                                  type="button"
-                                  className="ibtn"
-                                  data-tip={t("ws.newAgentIn", { name: ws.name })}
-                                  data-kbd={newAgentKbd}
-                                  aria-label={t("wb.newAgent")}
-                                  onClick={() => api.actions.newAgent(ws.id)}
-                                >
-                                  <Icon name="plus" />
-                                </button>
-                                {ws.worktree && !ws.primary ? (
-                                  <button
-                                    type="button"
-                                    className="ibtn danger"
-                                    data-tip={t("wt.remove.oneClick")}
-                                    aria-label={t("wt.remove.oneClick")}
-                                    disabled={
-                                      Boolean(deviceCapabilityReason(t, source, "operate")) ||
-                                      removingWorktreeIds.has(ws.id)
-                                    }
-                                    onClick={() => void handleQuickDeleteWorktree(ws)}
-                                  >
-                                    {removingWorktreeIds.has(ws.id) ? <span className="spin" /> : <Icon name="trash" />}
-                                  </button>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  className="ibtn"
-                                  aria-label={t("ws.actions")}
-                                  aria-haspopup="menu"
-                                  onClick={(e) =>
-                                    api.overlays.menu(e.currentTarget, workspaceMenuItems(api, ws), { align: "end" })
-                                  }
-                                >
-                                  <Icon name="more" />
-                                </button>
-                              </>
-                            }
                           />
                           {wsOwnChildren ? (
                             <SidebarCollapse open={meta.showContents} instant={filtering}>
@@ -2821,7 +2514,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                           siblings: roots,
                                           containerKey: agentContainerKey(ws.id, null, false),
                                           d: childDepth,
-                                          index: ri,
                                           hasNextSibling:
                                             ri < filteredRows.length - 1 ||
                                             wsSessions.length > 0 ||
@@ -2874,7 +2566,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                             siblings: roots,
                                             containerKey: agentContainerKey(ws.id, null, false),
                                             d: childDepth,
-                                            index: ri,
                                             hasNextSibling:
                                               ri < roots.length - 1 || wsSessions.length > 0 || meta.hasDirectChildWt,
                                             isSelfOnPath: ri === activeItemIdx,
@@ -2917,7 +2608,9 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                             </span>
                                           }
                                           meta={String(wsSessions.length)}
-                                          metaCls={!sessExpanded && sessHasAttention ? "ws-count is-att" : "ws-count"}
+                                          metaCls={
+                                            !sessExpanded && meta.sessionAttention ? "ws-count is-att" : "ws-count"
+                                          }
                                         />
                                         <SidebarCollapse open={sessExpanded} instant={filtering}>
                                           {() => {

@@ -1,10 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { normalizeBackdropImage } from "./backdrop-image.ts";
+import { canCachePhotoBlur, normalizeBackdropImage } from "./backdrop-image.ts";
 
 describe("backdrop image normalization", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("does not freeze animated backgrounds or assume unsupported images are static", async () => {
+    const photo = (type: string) => new Blob(["sample"], { type });
+    const close = vi.fn();
+    let animated = true;
+    vi.stubGlobal(
+      "ImageDecoder",
+      class {
+        tracks = { ready: Promise.resolve(), selectedTrack: { animated } };
+        close = close;
+      },
+    );
+    expect(await canCachePhotoBlur(photo("image/jpeg"))).toBe(true);
+    expect(await canCachePhotoBlur(photo("image/gif"))).toBe(false);
+    expect(await canCachePhotoBlur(photo("image/svg+xml"))).toBe(false);
+    expect(await canCachePhotoBlur(photo("image/webp"))).toBe(false);
+    expect(await canCachePhotoBlur(photo("image/png"))).toBe(false);
+    animated = false;
+    expect(await canCachePhotoBlur(photo("image/png"))).toBe(true);
+    expect(close).toHaveBeenCalledTimes(3);
+    vi.stubGlobal("ImageDecoder", undefined);
+    expect(await canCachePhotoBlur(photo("image/webp"))).toBe(false);
   });
 
   it("downsizes oversized static raster images to the configured edge budget", async () => {

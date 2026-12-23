@@ -18,6 +18,7 @@ import {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -27,11 +28,11 @@ function setViewport(width: number, height: number) {
   window.dispatchEvent(new Event("resize"));
 }
 
-async function mountWorkbench(width = 1440, height = 900) {
+async function mountWorkbench(width = 1440, height = 900, kind: "desktop" | "web" = "web") {
   setViewport(width, height);
   const client = createFixtureClient({ script: false, latencyMs: 0 });
   const store = createHostStore(client, { reconnectDelayMs: 50 });
-  render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+  render(<Workbench store={store} platform={{ ...webPlatform(), kind }} storageKey={null} synthetic />);
   await waitFor(() => expect(store.getState().connection).toBe("live"));
   const app = document.querySelector<HTMLElement>(".app");
   if (!app) throw new Error("Expected .app shell root");
@@ -70,6 +71,67 @@ function moveOffEdge() {
 }
 
 describe("sidebar hover-peek when collapsed", () => {
+  it.each([
+    ["desktop", "Win32", "#right-sidebar .rb-dock-tabs", false],
+    ["desktop", "Linux x86_64", ".hd-right", false],
+    ["desktop", "MacIntel", ".hd-right", true],
+    ["web", "Win32", ".hd-right", true],
+    ["web", "Linux x86_64", ".hd-right", true],
+  ] as const)("places the docked inspector controls on %s / %s", async (kind, platform, selector, hasClose) => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
+    const { app, dispose } = await mountWorkbench(1440, 900, kind);
+    try {
+      const toggle = app.querySelector<HTMLButtonElement>('.topbar [data-act="toggle-right"]');
+      if (!toggle) throw new Error("Expected the right sidebar toggle");
+      fireEvent.click(toggle);
+      const head = app.querySelector(selector);
+      if (!head) throw new Error("Expected the inspector header");
+      expect(head.querySelectorAll('[data-act="rtab"]')).toHaveLength(4);
+      expect(app.querySelectorAll(".rtab-track")).toHaveLength(1);
+      expect(!!head.querySelector(".rclose")).toBe(hasClose);
+      expect(app.querySelectorAll('[data-act="toggle-right"]')).toHaveLength(hasClose ? 2 : 1);
+      if (hasClose) return;
+
+      const changes = head.querySelectorAll<HTMLButtonElement>('[data-act="rtab"]')[1];
+      if (!changes) throw new Error("Expected the Changes tab");
+      fireEvent.click(changes);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      expect(changes.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => setViewport(820, 1180));
+      fireEvent.click(toggle);
+      const close = app.querySelector<HTMLButtonElement>("#right-sidebar .rb-tabs .rclose");
+      if (!close) throw new Error("Expected a close button on the sheet");
+      fireEvent.click(close);
+      expect(app.dataset.right).toBe("off");
+      await act(async () => setViewport(1440, 900));
+      expect(app.querySelector(`${selector} .rclose`)).toBeNull();
+      expect(app.querySelector(`${selector} [aria-pressed="true"]`)?.getAttribute("aria-label")).toBe(
+        changes.getAttribute("aria-label"),
+      );
+      vi.useFakeTimers();
+      fireEvent.click(toggle);
+      act(() => vi.advanceTimersByTime(PEEK_COLLAPSE_COOLDOWN_MS + 20));
+      mockEdge("right");
+      hoverEdge("right");
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
+      const pin = app.querySelector<HTMLButtonElement>('.rb-peek-tabs [data-act="pin-right"]');
+      if (!pin) throw new Error("Expected a pin button on the preview");
+      fireEvent.click(pin);
+      expect(app.dataset.right).toBe("on");
+      expect(app.querySelectorAll(`${selector} .rtab-track`)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      setViewport(prevW, prevH);
+      dispose();
+    }
+  });
+
   it("keeps idle hover targets out of sheet transitions and allows immediate reopening", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;

@@ -191,7 +191,7 @@ describe("Desktop renderer boot shell", () => {
     }
   });
 
-  it.each(["light", "dark"])("boots %s with 75% window and 40% stage translucency", async (appearance) => {
+  it.each(["light", "dark"])("boots %s with an opaque window and stage", async (appearance) => {
     const setWindowTranslucency = vi.fn(async () => true);
     const h = createHarness({
       bridge: {
@@ -215,13 +215,13 @@ describe("Desktop renderer boot shell", () => {
     expect(h.documentElement.dataset.appearance).toBe(appearance);
     expect(h.documentElement.dataset.backdrop).toBe("none");
     expect(h.documentElement.dataset.backdropActive).toBeUndefined();
-    expect(h.documentElement.dataset.glass).toBeUndefined();
-    expect(h.documentElement.dataset.stageGlass).toBeUndefined();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.75");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
-    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
+    expect(h.documentElement.dataset.glass).toBe("off");
+    expect(h.documentElement.dataset.stageGlass).toBe("off");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0");
     expect(h.documentElement.style.getPropertyValue("--stage-scale")).toBe("1");
-    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, appearance === "dark" ? "#131418" : "#f4f5f7");
+    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(false, appearance === "dark" ? "#131418" : "#f4f5f7");
   });
 
   it.each([
@@ -238,7 +238,7 @@ describe("Desktop renderer boot shell", () => {
           host: vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4317", token: null })),
           loadHostBindings: vi.fn(async () => null),
         },
-        savedPrefs: backdrop === undefined ? undefined : { state: { prefs: { backdrop } } },
+        savedPrefs: backdrop === undefined ? undefined : { state: { prefs: { backdrop, glass: 75 } } },
       });
       const ok = await runDesktopBoot({
         elements: h.elements,
@@ -252,8 +252,8 @@ describe("Desktop renderer boot shell", () => {
       expect(h.documentElement.dataset.backdropActive).toBe(active);
       expect(h.documentElement.getAttribute("data-native-translucency")).toBeNull();
       expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
-      expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
-      expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
+      expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe(backdrop ? "0.75" : "0");
+      expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe(backdrop ? "0.4" : "0");
     },
   );
 
@@ -340,7 +340,9 @@ describe("Desktop renderer boot shell", () => {
         setWindowTranslucency,
         platform: "darwin",
       },
-      savedPrefs: { state: { prefs: { theme: "neutral", appearance: "dark", customThemeId: "ct-pine" } } },
+      savedPrefs: {
+        state: { prefs: { theme: "neutral", appearance: "dark", darkGlass: 60, customThemeId: "ct-pine" } },
+      },
     });
     const customCss = ':root[data-theme][data-appearance="dark"][data-custom-theme="true"]{--surface:#141d19;}';
     const injectedStyles: Array<{ id: string; textContent: string }> = [];
@@ -397,7 +399,7 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(false);
     expect(h.documentElement.dataset.theme).toBe("neutral");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
     expect(loadApp).not.toHaveBeenCalled();
     expect(h.shell.dataset.bootState).toBe("error");
     expect(h.status.textContent).toBe("Desktop bridge is unavailable.");
@@ -456,8 +458,8 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(loadHostBindings).not.toHaveBeenCalled();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.75");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
     expect(startDesktopWorkbench).toHaveBeenCalledWith(
       expect.objectContaining({
         savedBindings: null,

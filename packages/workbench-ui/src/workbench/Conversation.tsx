@@ -734,7 +734,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const autoNewerCursorRef = useRef<number | null>(null);
   const lastAutoOlderAtRef = useRef(0);
   const lastAutoNewerAtRef = useRef(0);
-  const prevPinnedForAutoRef = useRef(true);
   const aroundReqRef = useRef<{ turn: number; controller: AbortController } | null>(null);
   const [jumpRead, setJumpRead] = useState<{ turn: number; error: string | null } | null>(null);
   const lastFindTargetRef = useRef<string | null>(null);
@@ -2234,10 +2233,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   };
 
   // Trigger an adjacent page when a user explicitly detaches into the top edge or reaches the bottom of a historical window.
+  // Remounting a reader at its bookmark is not an upward gesture.
+  const prevPinnedForAutoRef = useRef(pinned);
   useEffect(() => {
     const justDetachedFromTail = prevPinnedForAutoRef.current && !pinned;
     const justReachedBottom = !prevPinnedForAutoRef.current && pinned;
     prevPinnedForAutoRef.current = pinned;
+    if (!justDetachedFromTail && !justReachedBottom) return;
     const el = scrollRef.current;
     if (!el || hidden || !live || !convReady || conv?.cached) return;
     if (
@@ -5042,7 +5044,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         <div
           className="scroll"
           ref={scrollRef}
-          data-align-tail={(convReady && entries.length > 0 && !conv?.hasNewer && !conv?.hasMore) || undefined}
           data-auto-scroll={(pinned && !conv?.hasNewer) || undefined}
           data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}
         >

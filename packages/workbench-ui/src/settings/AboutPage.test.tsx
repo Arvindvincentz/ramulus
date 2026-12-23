@@ -10,7 +10,7 @@ import { I18nProvider } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
-import { hasWebUpdateAttention, UpdateNotice } from "../shell/UpdateNotice.tsx";
+import { hasMobileUpdateAttention, hasWebUpdateAttention, UpdateNotice } from "../shell/UpdateNotice.tsx";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
@@ -102,18 +102,70 @@ describe("AboutPage official cross-links", () => {
       openUpdate,
       openWebsite: vi.fn(),
       defer: vi.fn(),
+      skip: vi.fn(),
     };
     render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), kind: "mobile", mobileUpdates }} />);
 
     expect(screen.getByText("v1.2.3")).toBeTruthy();
     expect(screen.getByText("v1.2.4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "跳过此版本" }));
+    expect(mobileUpdates.skip).toHaveBeenCalledOnce();
+    expect(mobileUpdates.defer).not.toHaveBeenCalled();
+    expect(hasMobileUpdateAttention({ ...state, deferred: true, skipped: true })).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "下载" }));
     expect(openUpdate).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "官网下载页" }));
     expect(mobileUpdates.openWebsite).toHaveBeenCalledOnce();
   });
 
-  it("keeps the official download fallback available when Mobile manifest checking fails", () => {
+  it("keeps a paused APK cancellable and separates installation from viewing the saved file", async () => {
+    const state = {
+      state: "available" as const,
+      currentVersion: "1.2.3-nightly.7",
+      availableVersion: "1.2.3-nightly.8",
+      channel: "nightly" as const,
+      source: "download" as const,
+      releaseSummary: null,
+      deferred: false,
+    };
+    const running = {
+      ...state,
+      download: { phase: "downloading" as const, bytes: 100, total: 100, stalled: false, waiting: true },
+    };
+    const mobileUpdates = {
+      getState: () => running,
+      subscribe: () => () => {},
+      check: vi.fn(async () => state),
+      openUpdate: vi.fn(async () => {}),
+      openWebsite: vi.fn(),
+      cancelDownload: vi.fn(async () => {}),
+      showDownloads: vi.fn(async () => {}),
+      defer: vi.fn(),
+    };
+    const view = render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), kind: "mobile", mobileUpdates }} />);
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("99");
+    expect(screen.getByText("系统将在稍后自动重试。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "安装更新" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(mobileUpdates.cancelDownload).toHaveBeenCalledOnce();
+    const ready = { ...state, download: { phase: "ready" as const, name: "update.apk" } };
+    view.rerender(
+      <AboutHarness
+        locale="zh-CN"
+        platform={{ ...webPlatform(), kind: "mobile", mobileUpdates: { ...mobileUpdates, getState: () => ready } }}
+      />,
+    );
+    expect(screen.getByText(/update\.apk/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "打开下载目录" }));
+    expect(mobileUpdates.showDownloads).toHaveBeenCalledOnce();
+    expect(mobileUpdates.openUpdate).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "安装更新" }));
+    });
+    expect(mobileUpdates.openUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the system downloads and website available when the manifest check fails", () => {
     const openUpdate = vi.fn(async () => {});
     const state = {
       state: "error" as const,
@@ -127,10 +179,13 @@ describe("AboutPage official cross-links", () => {
       check: vi.fn(async () => state),
       openUpdate,
       openWebsite: vi.fn(),
+      showDownloads: vi.fn(async () => {}),
       defer: vi.fn(),
     };
     render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), kind: "mobile", mobileUpdates }} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "打开下载目录" }));
+    expect(mobileUpdates.showDownloads).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "官网下载页" }));
     expect(mobileUpdates.openWebsite).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();

@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TabVisibilityContext } from "../shell/context.ts";
-import { setWindowInactive, useNow, WINDOW_INACTIVE_TICK_FLOOR_MS } from "./use-now.ts";
+import { setWindowInactive, useNow, useStreamHidden, WINDOW_INACTIVE_TICK_FLOOR_MS } from "./use-now.ts";
 
 afterEach(() => {
   setWindowInactive(false);
@@ -13,6 +13,31 @@ afterEach(() => {
 function Reading() {
   return <output>{useNow(true)}</output>;
 }
+
+it("only wakes streaming rows on tab switches", () => {
+  const seen = vi.fn();
+  function Row({ active }: { active: boolean }) {
+    seen(active, useStreamHidden(active));
+    return null;
+  }
+  const rows = (
+    <>
+      <Row active={false} />
+      <Row active />
+    </>
+  );
+  const view = (hidden: boolean) => (
+    <TabVisibilityContext.Provider value={hidden}>{rows}</TabVisibilityContext.Provider>
+  );
+  const { rerender } = render(view(false));
+  seen.mockClear();
+  rerender(view(true));
+  rerender(view(false));
+  expect(seen.mock.calls).toEqual([
+    [true, true],
+    [true, false],
+  ]);
+});
 
 function Readings({ hidden }: { hidden: boolean }) {
   return (

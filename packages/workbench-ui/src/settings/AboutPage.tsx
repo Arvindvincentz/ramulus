@@ -10,7 +10,7 @@ import type { DesktopShellPreferences, DesktopUpdateMode, DesktopUpdateStatus } 
 import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
-import { ReleaseNotes, UpdateNotice, useMobileUpdate, useWebUpdate } from "../shell/UpdateNotice.tsx";
+import { OpenDownloads, ReleaseNotes, UpdateNotice, useMobileUpdate, useWebUpdate } from "../shell/UpdateNotice.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { WizardFooter, WizardHead, WizardStep } from "../ui/Wizard.tsx";
 import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
@@ -329,6 +329,7 @@ export function AboutPage({
                 {checkFailed && updateStatus?.message && (
                   <Disclosure summary={t("error.details")}>{updateStatus.message}</Disclosure>
                 )}
+                {(mobile?.state === "error" || mobile?.state === "idle") && <OpenDownloads />}
                 {mobile?.state === "error" && (
                   <button type="button" className="release-notes" onClick={mobileUpdater?.openWebsite}>
                     {t("updater.openDownload")} <Icon name="externalLink" cls="xs" />

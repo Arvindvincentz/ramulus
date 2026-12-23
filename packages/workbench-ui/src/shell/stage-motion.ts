@@ -406,6 +406,17 @@ export function animateJoinedTabs(strip: HTMLElement, previous: ReadonlyMap<stri
   }
 }
 
+/** Read new positions after layout and before paint. A fresh observer also
+ * delivers when siblings swap places without resizing their container. */
+export function measureAfterLayout(element: HTMLElement, measure: () => void) {
+  const observer = new ResizeObserver(() => {
+    observer.disconnect();
+    measure();
+  });
+  observer.observe(element);
+  return () => observer.disconnect();
+}
+
 /** Captures current scroll-independent tab offsets without starting any animations. */
 export function measureTabStripOffsets(stripEl: HTMLElement): Map<string, TabOffsetSnap> {
   const nextOffsets = new Map<string, TabOffsetSnap>();
@@ -475,6 +486,9 @@ export function animateTabStripFlip(
  * `<webview>` / `<iframe>` surfaces or columns already running a cold-load crossfade.
  */
 export function animateTabPanelReveal(panelEl: HTMLElement | null): void {
+  // A kept conversation is already painted in place. Fading the entire
+  // transcript and composer again makes rapid switches flash.
+  if (panelEl?.dataset.tabPanel?.startsWith("agent:")) return;
   if (!panelEl || !canAnimateStage() || hasEmbeddedSurface(panelEl)) return;
   if (panelEl.querySelector('.col[data-reveal="fade"]')) return;
   const app = panelEl.closest<HTMLElement>('.app[data-tier="mobile"]');

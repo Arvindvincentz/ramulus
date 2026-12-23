@@ -2,7 +2,7 @@ import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { RAMULUS_URLS } from "@ramulus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMobileUpdates } from "./mobile-updates.ts";
+import { type AndroidApkUpdate, createMobileUpdates } from "./mobile-updates.ts";
 
 vi.mock("@capacitor/app", () => ({ App: { getInfo: vi.fn() } }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: vi.fn() } }));
@@ -160,7 +160,18 @@ describe("mobile update fallback chain", () => {
     expect(openExternal).toHaveBeenCalledWith("https://ramulus.dev/zh-CN/download/nightly/#mobile");
   });
 
-  it("deduplicates checks, recovers on reconnect, and defers only one release", async () => {
+  it("defers for this session and keeps a manual update available", async () => {
+    stable(android);
+    const updates = createMobileUpdates(options);
+    await updates.check();
+    updates.defer();
+    expect(await updates.check()).toMatchObject({ deferred: true, skipped: false });
+    expect(await createMobileUpdates(options).check()).toMatchObject({ deferred: false, skipped: false });
+    await updates.openUpdate();
+    expect(Browser.open).toHaveBeenCalledWith({ url: apk.url });
+  });
+
+  it("deduplicates checks, recovers on reconnect, and skips only one release across restarts", async () => {
     vi.useFakeTimers();
     fetchRelease.mockRejectedValueOnce(Error("offline"));
     const updates = createMobileUpdates(options);
@@ -175,8 +186,12 @@ describe("mobile update fallback chain", () => {
     window.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(2000);
     expect(updates.getState()).toMatchObject({ state: "available", deferred: false });
-    updates.defer();
-    expect(await createMobileUpdates(options).check()).toMatchObject({ state: "available", deferred: true });
+    updates.skip();
+    expect(await createMobileUpdates(options).check()).toMatchObject({
+      state: "available",
+      deferred: true,
+      skipped: true,
+    });
     expect(fetchRelease).toHaveBeenCalledTimes(3);
     window.dispatchEvent(new Event("ramulus:app-resume"));
     expect(fetchRelease).toHaveBeenCalledTimes(3);
@@ -187,5 +202,120 @@ describe("mobile update fallback chain", () => {
     await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
     window.dispatchEvent(new Event("ramulus:app-resume"));
     expect(fetchRelease).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("Android system downloads", () => {
+  function setup() {
+    vi.useFakeTimers();
+    stable(android);
+    const bridge = {
+      start: vi.fn<AndroidApkUpdate["start"]>().mockResolvedValue({ phase: "downloading", bytes: 0 }),
+      status: vi.fn<AndroidApkUpdate["status"]>().mockResolvedValue({ phase: "idle" }),
+      cancel: vi.fn<AndroidApkUpdate["cancel"]>().mockResolvedValue(undefined),
+      showDownloads: vi.fn<AndroidApkUpdate["showDownloads"]>().mockResolvedValue(undefined),
+    };
+    return { bridge, updates: createMobileUpdates({ ...options, apk: bridge }) };
+  }
+
+  it("only hands off an explicitly requested download, follows progress and preserves a manual fallback", async () => {
+    const { bridge, updates } = setup();
+    await updates.check();
+    const expected = { version: android.version, sha256: apk.sha256, size: apk.size, github: true };
+    expect(bridge.status).toHaveBeenCalledWith({ ...expected, open: false });
+    expect(bridge.start).not.toHaveBeenCalled();
+    await Promise.all([updates.openUpdate(), updates.openUpdate()]);
+    expect(bridge.start).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(Browser.open).not.toHaveBeenCalled();
+    bridge.status
+      .mockResolvedValueOnce({ phase: "downloading", bytes: 512 })
+      .mockResolvedValue({ phase: "ready", name: apk.name });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await updates.check()).toMatchObject({ download: { phase: "downloading", bytes: 512, total: apk.size } });
+    expect(fetchRelease).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.status).toHaveBeenCalledTimes(3);
+    expect(bridge.status).toHaveBeenLastCalledWith({ ...expected, open: true });
+    expect(updates.getState()).toMatchObject({ download: { phase: "ready", name: apk.name } });
+    await updates.openUpdate();
+    expect(bridge.start).toHaveBeenCalledOnce();
+    await updates.showDownloads?.();
+    expect(bridge.showDownloads).toHaveBeenCalledOnce();
+    const restored = createMobileUpdates({ ...options, apk: bridge });
+    expect(await restored.check()).toMatchObject({ download: { phase: "ready" } });
+    expect(bridge.status).toHaveBeenLastCalledWith({ ...expected, open: false });
+  });
+
+  it("resumes a pending system task without an unsolicited launch or another download", async () => {
+    const { bridge, updates } = setup();
+    bridge.status.mockResolvedValueOnce({ phase: "downloading", bytes: 0, waiting: true });
+    updates.start();
+    expect(await updates.check()).toMatchObject({ download: { waiting: true } });
+    bridge.status.mockResolvedValue({ phase: "ready", name: apk.name });
+    window.dispatchEvent(new Event("ramulus:app-resume"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(updates.getState()).toMatchObject({ download: { phase: "ready" } });
+    expect(bridge.status).toHaveBeenCalledTimes(2);
+    expect(bridge.status).toHaveBeenLastCalledWith(expect.objectContaining({ open: false }));
+    expect(bridge.start).not.toHaveBeenCalled();
+    updates.dispose();
+  });
+
+  it("uses only validated mirrors when retrying an Android download", async () => {
+    const { bridge, updates } = setup();
+    stable({ ...android, apk: { ...apk, fallbackUrl: `${RAMULUS_URLS.releases}/v1.2.4/${apk.name}` } });
+    await updates.check();
+    bridge.start.mockRejectedValueOnce(Error("Unavailable"));
+    await updates.openUpdate();
+    expect(updates.getState()).toMatchObject({ download: { phase: "failed" } });
+    await updates.openUpdate();
+    expect(bridge.start.mock.calls.map(([target]) => target.github)).toEqual([true, false]);
+    expect(Browser.open).not.toHaveBeenCalled();
+    updates.dispose();
+  });
+
+  it("keeps a full byte count cancellable until Android confirms success, then allows retry", async () => {
+    const { bridge, updates } = setup();
+    await updates.check();
+    bridge.status.mockResolvedValue({ phase: "downloading", bytes: apk.size });
+    await updates.openUpdate();
+    await vi.advanceTimersByTimeAsync(62_000);
+    expect(updates.getState()).toMatchObject({ download: { phase: "downloading", stalled: true } });
+    await updates.cancelDownload();
+    expect(bridge.cancel).toHaveBeenCalledOnce();
+    expect(updates.getState()).toMatchObject({ download: undefined });
+    await updates.openUpdate();
+    bridge.status.mockResolvedValue({ phase: "invalid" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(updates.getState()).toMatchObject({ download: { phase: "invalid" } });
+    expect(bridge.start).toHaveBeenCalledTimes(2);
+    expect(bridge.showDownloads).not.toHaveBeenCalled();
+  });
+
+  it("ignores late answers after cancellation and recovers from an unresponsive bridge", async () => {
+    const { bridge, updates } = setup();
+    await updates.check();
+    await updates.openUpdate();
+    let complete!: () => void;
+    bridge.status.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = () => resolve({ phase: "ready", name: apk.name });
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await updates.cancelDownload();
+    complete();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(updates.getState()).toMatchObject({ download: undefined });
+    bridge.start.mockReturnValueOnce(new Promise(() => {}));
+    const work = updates.openUpdate();
+    await vi.advanceTimersByTimeAsync(10_001);
+    await work;
+    expect(updates.getState()).toMatchObject({ download: { phase: "failed" } });
+    await updates.openUpdate();
+    updates.dispose();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.status).toHaveBeenCalledTimes(2);
   });
 });

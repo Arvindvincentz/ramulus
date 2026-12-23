@@ -53,3 +53,173 @@ it("keeps fullscreen touches local, restores held speed and commits a swipe once
   expect(video.playbackRate).toBe(1.25);
   expect(stage.querySelector("output")).toBeNull();
 });
+
+function fullscreenPlayer(paused: boolean) {
+  const stage = document.createElement("div");
+  const video = document.createElement("video");
+  const controls = document.createElement("div");
+  const button = document.createElement("button");
+  controls.append(button);
+  stage.append(video, controls);
+  stage.className = "is-fullscreen";
+  Object.defineProperties(video, {
+    duration: { value: 60, configurable: true },
+    paused: { value: paused, configurable: true },
+    currentTime: { value: 10, writable: true },
+  });
+  vi.spyOn(video, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 640));
+  const preview = { show: vi.fn(), hide: vi.fn(), reset: vi.fn() };
+  const closePanel = vi.fn(() => button.setAttribute("aria-expanded", "false"));
+  const unbind = bindVideoGestures(stage, video, controls, closePanel, preview);
+  const touch = (type: string, x = 500, y = 300, id = 1) =>
+    video.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: id,
+        isPrimary: id === 1,
+        pointerType: "touch",
+        clientX: x,
+        clientY: y,
+      }),
+    );
+  const tap = (x = 500) => {
+    touch("pointerdown", x);
+    touch("pointerup", x);
+  };
+  return { stage, video, controls, button, preview, closePanel, unbind, touch, tap };
+}
+
+it("toggles paused controls, closes menus first and suppresses compatibility clicks", () => {
+  vi.useFakeTimers();
+  const { stage, button, video, tap, closePanel, unbind } = fullscreenPlayer(true);
+  const click = vi.fn();
+  video.addEventListener("click", click);
+  try {
+    button.setAttribute("aria-expanded", "true");
+    tap();
+    expect(closePanel).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(300);
+    expect(stage.hasAttribute("data-resting")).toBe(false);
+    tap();
+    video.dispatchEvent(new MouseEvent("click"));
+    expect(click).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(stage.hasAttribute("data-resting")).toBe(true);
+    tap();
+    vi.advanceTimersByTime(3000);
+    expect(stage.hasAttribute("data-resting")).toBe(false);
+    stage.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
+    expect(stage.hasAttribute("data-resting")).toBe(true);
+    stage.dispatchEvent(new KeyboardEvent("keydown", { key: "H" }));
+    expect(stage.hasAttribute("data-resting")).toBe(false);
+    stage.classList.remove("is-fullscreen");
+    video.click();
+    expect(click).toHaveBeenCalledOnce();
+  } finally {
+    unbind();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps menus, mouse hover and active drags visible then re-arms the fullscreen timer", async () => {
+  vi.useFakeTimers();
+  const { stage, button, controls, unbind } = fullscreenPlayer(false);
+  const resting = () => stage.hasAttribute("data-resting");
+  try {
+    button.setAttribute("aria-expanded", "true");
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(false);
+    button.setAttribute("aria-expanded", "false");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(resting()).toBe(true);
+    controls.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(false);
+    controls.dispatchEvent(new PointerEvent("pointerleave"));
+    button.className = "is-scrubbing";
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(false);
+    button.className = "";
+    controls.dispatchEvent(new PointerEvent("pointerup"));
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(true);
+    stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(resting()).toBe(false);
+  } finally {
+    unbind();
+    vi.useRealTimers();
+  }
+});
+
+it("discards vertical, multi-touch and interrupted swipes without committing the thumb", () => {
+  vi.useFakeTimers();
+  const { stage, video, controls, preview, touch, unbind } = fullscreenPlayer(false);
+  try {
+    touch("pointerdown");
+    touch("pointermove", 503, 318);
+    vi.advanceTimersByTime(500);
+    expect(video.playbackRate).toBe(1);
+    touch("pointermove", 800, 320);
+    touch("pointerup", 800, 320);
+    expect(preview.show).not.toHaveBeenCalled();
+    for (const interrupt of [
+      () => touch("pointercancel"),
+      () => touch("lostpointercapture"),
+      () => touch("pointerdown", 600, 300, 2),
+      () => window.dispatchEvent(new Event("blur")),
+      () => document.dispatchEvent(new Event("visibilitychange")),
+    ]) {
+      touch("pointerdown");
+      touch("pointermove", 250);
+      expect(preview.show).toHaveBeenLastCalledWith(stage.querySelector("output"), 0);
+      expect(controls.style.getPropertyValue("--swipe-position")).toBe("0%");
+      interrupt();
+      touch("pointerup", 250);
+      expect(controls.style.getPropertyValue("--swipe-position")).toBe("");
+      expect(video.currentTime).toBe(10);
+    }
+    expect(preview.hide).toHaveBeenCalledTimes(5);
+  } finally {
+    unbind();
+    vi.useRealTimers();
+  }
+  expect(preview.reset).toHaveBeenCalledOnce();
+});
+
+it("separates distant taps, clamps both ends, and limits long video swipes to two minutes", () => {
+  vi.useFakeTimers();
+  const { stage, video, tap, touch, unbind } = fullscreenPlayer(true);
+  const play = vi.spyOn(video, "play").mockResolvedValue();
+  try {
+    tap(80);
+    tap(910);
+    expect(video.currentTime).toBe(10);
+    vi.advanceTimersByTime(300);
+    tap(500);
+    tap(503);
+    expect(play).toHaveBeenCalledOnce();
+    tap(80);
+    tap(80);
+    expect(video.currentTime).toBe(0);
+    video.currentTime = 58;
+    tap(910);
+    tap(910);
+    expect(video.currentTime).toBe(60);
+    video.currentTime = 2;
+    touch("pointerdown", 500);
+    touch("pointermove", 560);
+    expect(stage.querySelector("output")?.textContent).toBe("0:05  +3s");
+    touch("pointerup", 560);
+    expect(video.currentTime).toBeCloseTo(5.6);
+    Object.defineProperty(video, "duration", { value: 7200 });
+    video.currentTime = 3590;
+    touch("pointerdown", 10);
+    touch("pointermove", 510);
+    expect(stage.querySelector("output")?.textContent).toContain("1:00:50");
+    touch("pointerup", 510);
+    expect(video.currentTime).toBe(3650);
+  } finally {
+    unbind();
+    vi.useRealTimers();
+  }
+});

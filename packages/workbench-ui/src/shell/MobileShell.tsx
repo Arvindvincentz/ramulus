@@ -67,7 +67,7 @@ import {
   openCloudSignInDialog,
   startCloudOAuthProvider,
 } from "../settings/host/CloudSignInDialog.tsx";
-import { AMBIENT_BACKDROP_META, type AmbientBackdropPreset } from "../state/ambient-backdrop.ts";
+import { AMBIENT_BACKDROP_META, MICA_BACKDROP_META } from "../state/ambient-backdrop.ts";
 import { activeKey as activeGroupKey, panes, selectTab } from "../state/layout.ts";
 import { answerScope, outboxStore, useOutboxAnswersForAgent } from "../state/outbox-store.ts";
 import {
@@ -3428,7 +3428,8 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const moreCloudDisabled = Boolean(moreCloudAcct.hostStatus && !moreCloudAcct.hostStatus.enabled);
   const updateAttention = useUpdateAttention();
 
-  const activeBackdropMeta = AMBIENT_BACKDROP_META.find((m) => m.id === prefs.backdrop) ?? AMBIENT_BACKDROP_META[0];
+  const backdrops = api.platform.window?.setMica ? MICA_BACKDROP_META : AMBIENT_BACKDROP_META;
+  const activeBackdropMeta = backdrops.find((m) => m.id === prefs.backdrop) ?? backdrops[0];
   const settingsSummary = [t("set.agents"), t("set.providers"), t("set.voice"), t("set.notifications")].join(" · ");
   const activeMobileTextScale = MOBILE_TEXT_SCALES.some((s) => s.id === prefs.textScale) ? prefs.textScale : null;
   const segMeasureDeps = `${resolvedLocale}:${prefs.textScale}`;
@@ -3759,21 +3760,23 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
                 <span className="mob-pref-val ell">{activeBackdropMeta ? t(activeBackdropMeta.labelKey) : ""}</span>
               </div>
               <fieldset className="mob-backdrop-dots mob-swatch-strip" aria-label={t("appearance.backdrop")}>
-                {AMBIENT_BACKDROP_META.filter((m) => m.id !== "custom").map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="mob-backdrop-dot"
-                    data-preset={preset.id}
-                    aria-pressed={prefs.backdrop === preset.id}
-                    aria-label={t(preset.labelKey)}
-                    title={t(preset.labelKey)}
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      setPrefs({ backdrop: preset.id as AmbientBackdropPreset });
-                    }}
-                  />
-                ))}
+                {backdrops
+                  .filter((m) => m.id !== "custom")
+                  .map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="mob-backdrop-dot"
+                      data-preset={preset.id}
+                      aria-pressed={activeBackdropMeta?.id === preset.id}
+                      aria-label={t(preset.labelKey)}
+                      title={t(preset.labelKey)}
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        setPrefs({ backdrop: preset.id });
+                      }}
+                    />
+                  ))}
               </fieldset>
             </div>
           ) : null}
