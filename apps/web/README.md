@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md) · [Releases and app updates](../../docs/en/engineering/releases.md)
 
+The shared HTML shell opts out of indexing on every origin, including pairing, invitations, shares and previews. Serve `/robots.txt` as plain text and allow navigation requests so crawlers can read the directive. Keep canonical URLs, social previews and public documentation on ramulus.dev. Authorization remains the Host’s responsibility.
+
 The [hosted Web procedure](../../docs/en/engineering/releases.md#hosted-web) uses a neutral remote CI build. Add bilingual notes in [changes](changes) for visible changes. The installed page reads `ramulus-web-release` from its document. The waiting worker supplies its own metadata, so an older tab keeps its installed version while a newer release is available. Quiet updates remain actionable in Settings. Tagged and self-hosted builds keep their existing version and release links.
 
 The production build writes project licenses, brand terms, third-party notices and dependency and font grants to `dist/legal/`. Preserve this directory when deploying and check that `/legal/dependencies.txt` returns the original text.

@@ -3,6 +3,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
+it.each(["index.html", "fixtures.html"])("keeps every %s navigation private before boot", (page) => {
+  const html = readFileSync(resolve(import.meta.dirname, "..", page), "utf8");
+  const { head } = new DOMParser().parseFromString(html, "text/html");
+  expect(head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow, nosnippet");
+  expect(head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+  expect(head.querySelector('link[rel="canonical"], meta[property="og:url"]')).toBeNull();
+});
+
 it.each(["index.html", "fixtures.html"])("resizes the layout with the keyboard in %s", (page) => {
   const html = readFileSync(resolve(import.meta.dirname, "..", page), "utf8");
   const doc = new DOMParser().parseFromString(html, "text/html");

@@ -9,6 +9,7 @@ const catalogs = new Map();
 const baseHeaders = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex, nofollow, nosnippet",
   "referrer-policy": "no-referrer",
   "cross-origin-opener-policy": "same-origin",
   "permissions-policy": "camera=(self), microphone=(self), clipboard-read=(self), clipboard-write=(self)",
@@ -50,6 +51,12 @@ async function serve(request, bucket, ctx) {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response(null, {status:405, headers:{...baseHeaders,allow:"GET, HEAD"}});
   const path = new URL(request.url).pathname;
+  // Independent of the release archive so withdrawn and older builds share the policy.
+  if (path === "/robots.txt") {
+    return new Response(request.method === "HEAD" ? null : "User-agent: *\nAllow: /\n", {
+      headers: { ...baseHeaders, "content-type": "text/plain; charset=utf-8" },
+    });
+  }
   const name = navigation.test(path) ? "index.html" : path.slice(1);
   const type = webContentType(name);
   if (!type || !/^(?:(?:assets|legal)\/)?[a-zA-Z0-9_+@.-]+$/.test(name)) return missing();

@@ -142,7 +142,17 @@ test("Nightly shares a verified pointer for hosted Web, downloads and rollback",
     /HTTP 404/,
   );
   assert.equal((await site("/sw.js")).headers.get("cache-control"), "no-store");
-  assert.equal((await site("/s/share")).headers.get("content-type"), "text/html; charset=utf-8");
+  for (const path of ["/", "/s/share", "/pair", "/invite", "/auth/callback", "/auth/device", "/demo"]) {
+    const entry = await site(path);
+    assert.equal(entry.status, 200);
+    assert.equal(entry.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(entry.headers.get("x-robots-tag"), "noindex, nofollow, nosnippet");
+    assert.equal(entry.headers.get("referrer-policy"), "no-referrer");
+  }
+  const robots = await site("/robots.txt");
+  assert.match(robots.headers.get("content-type"), /^text\/plain/);
+  assert.equal(await robots.text(), "User-agent: *\nAllow: /\n");
+  assert.equal((await site("/robots.txt", { method: "HEAD" })).body, null);
   for (const path of [
     "/api/snapshot",
     "/assets/unavailable.js",

@@ -25,6 +25,7 @@ const SHELL_PRECACHE = [
 
 function isBypassPath(pathname) {
   return (
+    pathname === "/robots.txt" ||
     pathname === "/api" ||
     pathname.startsWith("/api/") ||
     pathname.startsWith("/legal/") ||

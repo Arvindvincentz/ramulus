@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus**는 사용자의 컴퓨터에서 에이전트와 터미널을 실행합니다. 데스크톱, iOS, Android, 웹에서 프로젝트와 대화를 공유하며 명령 실행, 파일 작업, Git 변경 사항 검토, 작업 승인을 지원합니다.
+## 휴대폰으로 코딩 에이전트에 작업을 맡길 수 있나요?
 
-[npm으로 로컬 PWA를 시작](getting-started/quickstart.md#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
+네. Ramulus Host를 실행하는 컴퓨터와 휴대폰을 페어링하세요. [Codex와 Claude Code](agents/overview.md)에 서로 다른 Git 작업 트리에서 [병렬로 작업을 맡기고](guides/orchestration.md) 휴대폰으로 변경 사항을 검토하고 명령을 승인할 수 있습니다.
+
+## 코드는 어디서 실행되나요?
+
+에이전트 CLI와 터미널은 Host 컴퓨터에서 실행됩니다. 연결을 유지하고 절전 모드를 꺼 두세요. 에이전트가 프롬프트, 코드, 도구 출력을 [설정한 모델 제공업체](reference/security-and-privacy.md)에 보낼 수 있습니다.
+
+## 어떻게 시작하나요?
+
+[npm으로 로컬 PWA를 시작](getting-started/quickstart.md#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요.
 
 ## 워크벤치 기능
 
@@ -39,4 +47,4 @@ order: 1
 
 ## 오픈 소스와 자체 호스팅
 
-Ramulus의 전체 소스 코드는 [GitHub](https://github.com/ramulus-ai/ramulus)에 공개되어 있습니다. Host, 클라이언트, 릴레이는 Apache 2.0 라이선스이며 [Cua](https://github.com/trycua/cua)에서 포크한 네이티브 드라이버는 MIT 라이선스입니다. LAN, Tailscale 또는 직접 호스팅하는 종단 간 암호화 릴레이로 여러 컴퓨터를 연결할 수 있습니다.
+Ramulus의 전체 소스 코드는 [GitHub](https://github.com/ramulus-ai/ramulus)에 공개되어 있습니다. Host, 클라이언트, 릴레이는 [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE) 라이선스이며 [Cua](https://github.com/trycua/cua)에서 포크한 네이티브 드라이버는 [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md) 라이선스입니다. LAN, Tailscale 또는 직접 호스팅하는 종단 간 암호화 릴레이로 여러 컴퓨터를 연결할 수 있습니다.

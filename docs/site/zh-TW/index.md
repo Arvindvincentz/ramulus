@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** 在自己的電腦上執行 Agent 和終端機。桌面版、iOS、Android 和網頁版共享專案與對話，都能執行指令、存取檔案、檢視 Git 差異及核准操作。
+## 能用手機指派工作給程式開發 Agent 嗎？
 
-可以[用 npm 啟動本機 PWA](getting-started/quickstart.md#npm)，也可以先開啟 [ramulus.app](https://ramulus.app) 連接電腦，或下載桌面版。專案和 Agent 都在你連接的電腦上執行。
+可以。將手機與執行 Ramulus Host 的電腦配對，讓 [Codex 和 Claude Code](agents/overview.md) 在各自的 Git 工作樹中[平行處理任務](guides/orchestration.md)，再用手機檢視程式碼差異、核准指令。
+
+## 程式碼在哪裡執行？
+
+Agent 的命令列工具和終端機在 Host 電腦上執行。請讓電腦保持連線且不要休眠。Agent 可能會將提示詞、程式碼和工具輸出傳給[你設定的模型供應商](reference/security-and-privacy.md)。
+
+## 如何開始使用？
+
+可以[用 npm 啟動本機 PWA](getting-started/quickstart.md#npm)，也可以先開啟 [ramulus.app](https://ramulus.app) 連接電腦，或下載桌面版。
 
 ## 工作台功能
 
@@ -39,4 +47,4 @@ order: 1
 
 ## 開放原始碼與自行部署
 
-Ramulus 整套系統的原始碼都公開在 [GitHub](https://github.com/ramulus-ai/ramulus)。Host、用戶端和中繼服務採用 Apache 2.0 授權，原生電腦操作驅動程式從 [Cua](https://github.com/trycua/cua) 分支而來，沿用 MIT 授權。你可以透過區域網路、Tailscale 或自架的端對端加密中繼服務連接多台電腦。
+Ramulus 整套系統的原始碼都公開在 [GitHub](https://github.com/ramulus-ai/ramulus)。Host、用戶端和中繼服務採用 [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE) 授權，原生電腦操作驅動程式從 [Cua](https://github.com/trycua/cua) 分支而來，沿用 [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md) 授權。你可以透過區域網路、Tailscale 或自架的端對端加密中繼服務連接多台電腦。

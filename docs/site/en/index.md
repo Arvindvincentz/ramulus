@@ -9,9 +9,17 @@ order: 1
 
 [简体中文](../zh-CN/index.md)
 
-**Ramulus** runs agents and terminals on a computer you control. Desktop, iOS, Android and web clients share the same projects, conversations, commands, file access, Git diffs and approvals.
+## Can I run coding agents from my phone?
 
-Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
+Yes. Pair your phone with the computer running Ramulus Host. You can [assign work in parallel](guides/orchestration.md) to [Codex and Claude Code](agents/overview.md) in separate Git worktrees, review the diffs on your phone and approve a command.
+
+## Where does my code run?
+
+The Host computer runs the agent CLIs and terminals. Keep it awake and connected. An agent may send prompts, code and tool output to its [configured model provider](reference/security-and-privacy.md).
+
+## How do I get started?
+
+Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop.
 
 ## Workbench features
 
@@ -41,4 +49,4 @@ Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramul
 
 ## Open source and self-hosting
 
-The entire Ramulus stack is open source on [GitHub](https://github.com/ramulus-ai/ramulus). The Host, clients and relay use Apache 2.0. The native Computer driver is an MIT-licensed fork of [Cua](https://github.com/trycua/cua). Connect your machines over LAN, Tailscale or a self-hosted end-to-end encrypted relay.
+The entire Ramulus stack is open source on [GitHub](https://github.com/ramulus-ai/ramulus). The Host, clients and relay use [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE). The native Computer driver is an [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md)-licensed fork of [Cua](https://github.com/trycua/cua). Connect your machines over LAN, Tailscale or a self-hosted end-to-end encrypted relay.

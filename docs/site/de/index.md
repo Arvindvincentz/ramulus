@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** führt Agenten und Terminals auf dem eigenen Rechner aus. Desktop, iOS, Android und Web teilen Projekte und Gespräche. Alle vier unterstützen Befehle, Dateizugriff, Git-Diffs und Freigaben.
+## Kann ich Coding-Agenten vom Smartphone aus steuern?
 
-Sie können [eine lokale PWA mit npm starten](getting-started/quickstart.md#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
+Ja. Koppeln Sie Ihr Smartphone mit dem Rechner, auf dem Ramulus Host läuft. Lassen Sie [Codex und Claude Code](agents/overview.md) in getrennten Git-Worktrees [parallel arbeiten](guides/orchestration.md). Am Smartphone können Sie Änderungen prüfen und Befehle freigeben.
+
+## Wo läuft mein Code?
+
+Die Kommandozeilenprogramme der Agenten und die Terminals laufen auf dem Host. Lassen Sie ihn verbunden und deaktivieren Sie den Ruhezustand. Ein Agent kann Prompts, Code und Werkzeugausgaben an den [gewählten Modellanbieter](reference/security-and-privacy.md) senden.
+
+## Wie fange ich an?
+
+Sie können [eine lokale PWA mit npm starten](getting-started/quickstart.md#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen.
 
 ## Funktionen der Arbeitsumgebung
 
@@ -39,4 +47,4 @@ Sie können [eine lokale PWA mit npm starten](getting-started/quickstart.md#npm)
 
 ## Open Source und eigener Betrieb
 
-Der gesamte Quellcode von Ramulus ist auf [GitHub](https://github.com/ramulus-ai/ramulus) verfügbar. Host, Clients und Relay stehen unter Apache 2.0. Der native Treiber ist ein Fork von [Cua](https://github.com/trycua/cua) unter der MIT-Lizenz. Verbinden Sie mehrere Rechner über LAN, Tailscale oder ein selbst gehostetes Relay mit Ende-zu-Ende-Verschlüsselung.
+Der gesamte Quellcode von Ramulus ist auf [GitHub](https://github.com/ramulus-ai/ramulus) verfügbar. Host, Clients und Relay stehen unter [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE). Der native Treiber ist ein Fork von [Cua](https://github.com/trycua/cua) unter der [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md)-Lizenz. Verbinden Sie mehrere Rechner über LAN, Tailscale oder ein selbst gehostetes Relay mit Ende-zu-Ende-Verschlüsselung.

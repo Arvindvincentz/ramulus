@@ -1,0 +1,7 @@
+# Let crawlers see the shell's noindex on every navigation route.
+User-agent: *
+Disallow: /api/
+Disallow: /media-stream/
+Disallow: /v1/
+Disallow: /push/
+Disallow: /hooks/

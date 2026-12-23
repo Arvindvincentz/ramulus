@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** exécute les agents et les terminaux sur votre ordinateur. Les applications de bureau, iOS, Android et Web partagent les projets et les conversations. Toutes permettent d’exécuter des commandes, de gérer des fichiers, de consulter les différences Git et d’autoriser des actions.
+## Puis-je piloter les agents depuis mon téléphone ?
 
-Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
+Oui. Associez votre téléphone à l’ordinateur qui exécute Ramulus Host. Confiez des [tâches en parallèle](guides/orchestration.md) à [Codex et Claude Code](agents/overview.md) dans des arbres de travail Git distincts. Vous pouvez examiner les modifications et approuver des commandes sur votre téléphone.
+
+## Où mon code s’exécute-t-il ?
+
+Les interfaces en ligne de commande des agents et les terminaux fonctionnent sur le Host. Gardez cet ordinateur connecté et évitez la mise en veille. Un agent peut transmettre vos instructions, du code et les résultats des outils au [fournisseur du modèle choisi](reference/security-and-privacy.md).
+
+## Comment démarrer ?
+
+Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau.
 
 ## Fonctionnalités
 
@@ -39,4 +47,4 @@ Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm),
 
 ## Code source ouvert et auto-hébergement
 
-Tout le code de Ramulus est disponible sur [GitHub](https://github.com/ramulus-ai/ramulus). Le Host, les clients et le relais sont sous licence Apache 2.0. Le pilote natif, dérivé de [Cua](https://github.com/trycua/cua), conserve la licence MIT. Reliez plusieurs machines par réseau local, Tailscale ou un relais auto-hébergé chiffré de bout en bout.
+Tout le code de Ramulus est disponible sur [GitHub](https://github.com/ramulus-ai/ramulus). Le Host, les clients et le relais sont sous licence [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE). Le pilote natif, dérivé de [Cua](https://github.com/trycua/cua), conserve la licence [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md). Reliez plusieurs machines par réseau local, Tailscale ou un relais auto-hébergé chiffré de bout en bout.

@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** ejecuta los agentes y terminales en tu ordenador. Las aplicaciones de escritorio, iOS, Android y web comparten proyectos y conversaciones. En todas se pueden ejecutar comandos, trabajar con archivos, revisar cambios de Git y aprobar acciones.
+## ¿Puedo dirigir a los agentes desde el móvil?
 
-Puedes [iniciar una PWA local con npm](getting-started/quickstart.md#npm), conectar un ordenador desde [ramulus.app](https://ramulus.app) o descargar la aplicación de escritorio. Los proyectos y los Agents se ejecutan en el ordenador que conectes.
+Sí. Empareja el móvil con el ordenador que ejecuta Ramulus Host. Asigna [tareas en paralelo](guides/orchestration.md) a [Codex y Claude Code](agents/overview.md) en árboles de trabajo de Git distintos. Desde el móvil puedes revisar cambios y aprobar comandos.
+
+## ¿Dónde se ejecuta mi código?
+
+Las CLI de los agentes y las terminales se ejecutan en el Host. Mantenlo conectado y sin suspender. Un agente puede enviar instrucciones, código y resultados de herramientas al [proveedor del modelo elegido](reference/security-and-privacy.md).
+
+## ¿Cómo empiezo?
+
+Puedes [iniciar una PWA local con npm](getting-started/quickstart.md#npm), conectar un ordenador desde [ramulus.app](https://ramulus.app) o descargar la aplicación de escritorio.
 
 ## Funciones del entorno de trabajo
 
@@ -39,4 +47,4 @@ Puedes [iniciar una PWA local con npm](getting-started/quickstart.md#npm), conec
 
 ## Código abierto y alojamiento propio
 
-Todo el código de Ramulus está disponible en [GitHub](https://github.com/ramulus-ai/ramulus). El Host, los clientes y el servicio de retransmisión usan la licencia Apache 2.0. El controlador nativo deriva de [Cua](https://github.com/trycua/cua) y conserva la licencia MIT. Conecta varios equipos por red local, Tailscale o un servidor de retransmisión propio con cifrado de extremo a extremo.
+Todo el código de Ramulus está disponible en [GitHub](https://github.com/ramulus-ai/ramulus). El Host, los clientes y el servicio de retransmisión usan la licencia [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE). El controlador nativo deriva de [Cua](https://github.com/trycua/cua) y conserva la licencia [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md). Conecta varios equipos por red local, Tailscale o un servidor de retransmisión propio con cifrado de extremo a extremo.

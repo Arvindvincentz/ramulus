@@ -9,9 +9,17 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** は手元のコンピューターでエージェントとターミナルを実行します。デスクトップ版、iOS 版、Android 版、Web 版でプロジェクトと会話を共有し、コマンドの実行、ファイル操作、Git 差分の確認、操作の承認ができます。
+## スマートフォンからエージェントに作業を頼めますか？
 
-[npm でローカル PWA を起動](getting-started/quickstart.md#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
+はい。Ramulus Host を実行するパソコンとペアリングすると、[Codex と Claude Code](agents/overview.md) に別々の Git ワークツリーで[並行して作業を依頼](guides/orchestration.md)できます。スマートフォンで差分を確認し、コマンドの実行を承認できます。
+
+## コードはどこで実行されますか？
+
+エージェントの CLI とターミナルは Host 側で動きます。接続を保ち、スリープを解除しておいてください。エージェントはプロンプト、コード、ツールの出力を[設定したモデル提供元](reference/security-and-privacy.md)に送信する場合があります。
+
+## どうすれば始められますか？
+
+[npm でローカル PWA を起動](getting-started/quickstart.md#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。
 
 ## ワークベンチの機能
 
@@ -39,4 +47,4 @@ order: 1
 
 ## オープンソースとセルフホスティング
 
-Ramulus の全コンポーネントのソースコードを [GitHub](https://github.com/ramulus-ai/ramulus) で公開しています。Host、クライアント、リレーは Apache 2.0、[Cua](https://github.com/trycua/cua) からフォークしたネイティブドライバーは MIT ライセンスです。LAN、Tailscale、または自前のエンドツーエンド暗号化リレーで複数のマシンを接続できます。
+Ramulus の全コンポーネントのソースコードを [GitHub](https://github.com/ramulus-ai/ramulus) で公開しています。Host、クライアント、リレーは [Apache 2.0](https://github.com/ramulus-ai/ramulus/blob/main/LICENSE)、[Cua](https://github.com/trycua/cua) からフォークしたネイティブドライバーは [MIT](https://github.com/ramulus-ai/ramulus/blob/main/native/computer/LICENSE.md) ライセンスです。LAN、Tailscale、または自前のエンドツーエンド暗号化リレーで複数のマシンを接続できます。

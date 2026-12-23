@@ -1955,11 +1955,18 @@ exit 7
     mkdirSync(join(dist, "assets"), { recursive: true });
     writeFileSync(join(dist, "index.html"), "<main>Ramulus</main>");
     writeFileSync(join(dist, "assets", "app.js"), "export {};");
+    writeFileSync(join(dist, "robots.txt"), "User-agent: *");
     writeFileSync(join(dist, "manifest.webmanifest"), '{"name":"Ramulus"}');
     writeFileSync(join(dist, "apple-touch-icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     writeFileSync(join(dist, "favicon.ico"), Buffer.from([0x00, 0x00, 0x01, 0x00]));
     const fallbackPaths = ["/", "/pair", "/pair/host.local", "/workbench/deep-link"];
-    const missingAssetPaths = ["/assets/missing.js", "/assets/DocumentPreview-DU-pBqmP.js", "/assets/", "/missing.css"];
+    const missingAssetPaths = [
+      "/assets/missing.js",
+      "/assets/DocumentPreview-DU-pBqmP.js",
+      "/assets/",
+      "/missing.css",
+      "/missing.txt",
+    ];
     if (process.platform !== "win32") {
       const marker = join(h.dir, "marker.js");
       writeFileSync(marker, "outside the build");
@@ -1985,6 +1992,9 @@ exit 7
     expect(plain.headers.has("content-encoding")).toBe(false);
     expect(plain.headers.get("content-length")).toBe(String(large.length));
     expect(Buffer.from(await plain.arrayBuffer()).equals(large)).toBe(true);
+    const robots = await app.request("/robots.txt");
+    expect(robots.headers.get("content-type")).toContain("text/plain");
+    expect(await robots.text()).toBe("User-agent: *");
     const manifest = await app.request("/manifest.webmanifest");
     expect(manifest.status).toBe(200);
     expect(manifest.headers.get("content-type")).toContain("application/manifest+json");
@@ -1999,6 +2009,7 @@ exit 7
       const page = await app.request(path);
       expect(page.status).toBe(200);
       expect(page.headers.get("cache-control")).toBe("no-cache");
+      expect(page.headers.get("x-robots-tag")).toContain("noindex");
       expect(await page.text()).toBe("<main>Ramulus</main>");
     }
     for (const path of missingAssetPaths) {

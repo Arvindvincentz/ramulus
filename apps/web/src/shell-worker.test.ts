@@ -80,7 +80,7 @@ it("keeps the previous shell if the server returns an SPA fallback for a require
   expect(caches.delete).toHaveBeenCalledExactlyOnceWith("ramulus-shell-next");
 });
 
-it("allows direct navigation to the license files without replacing them with the app shell", () => {
+it("allows direct navigation to robots.txt, pairing, invitations and licenses without replacing them with the app shell", () => {
   const origin = "https://ramulus.example";
   const respondWith = vi.fn();
   let onFetch!: (event: { request: object; respondWith: typeof respondWith }) => void;
@@ -92,13 +92,16 @@ it("allows direct navigation to the license files without replacing them with th
   };
   runInNewContext(source, { self, URL });
   for (const file of [
-    "LICENSE",
-    "computer-LICENSE.md",
-    "THIRD_PARTY_NOTICES.md",
-    "TRADEMARKS.md",
-    "dependencies.txt",
+    "robots.txt",
+    "pair",
+    "invite",
+    "legal/LICENSE",
+    "legal/computer-LICENSE.md",
+    "legal/THIRD_PARTY_NOTICES.md",
+    "legal/TRADEMARKS.md",
+    "legal/dependencies.txt",
   ]) {
-    const request = { method: "GET", mode: "navigate", url: `${origin}/legal/${file}`, headers: new Headers() };
+    const request = { method: "GET", mode: "navigate", url: `${origin}/${file}`, headers: new Headers() };
     onFetch({ request, respondWith });
   }
   expect(respondWith).not.toHaveBeenCalled();
