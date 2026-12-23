@@ -35,7 +35,16 @@ const NON_SPAWN_TOOL_NAMES = new Set([
   "listagents",
   "manage_subagents",
   "define_subagent",
+  "wait_agent",
+  "waitagent",
+  "send_input",
+  "sendinput",
   "send_message",
+  "sendmessage",
+  "followup_task",
+  "followuptask",
+  "resume_agent",
+  "resumeagent",
   "close_agent",
   "closeagent",
   "interrupt_agent",
@@ -77,9 +86,15 @@ function normalizeToolName(raw: string | null | undefined): string {
   return stripped.toLowerCase();
 }
 
+function toolTitleToken(title: string | null | undefined): string {
+  const target = (title ?? "").trim().replace(/^run\s+/i, "");
+  const token = target.replace(TOOL_NAMESPACE_PREFIX_RE, "").split(/[\s:(]/)[0];
+  return normalizeToolName(token);
+}
+
 /** True when a tool name is explicitly known not to spawn a subagent (e.g. `codemode`, `run_code`, `bash`, `read`). */
-export function isNonSpawnToolName(raw: string | null | undefined): boolean {
-  const norm = normalizeToolName(raw);
+export function isNonSpawnToolName(raw: string | null | undefined, title?: string | null): boolean {
+  const norm = normalizeToolName(raw) || toolTitleToken(title);
   return norm !== "" && NON_SPAWN_TOOL_NAMES.has(norm);
 }
 
@@ -117,11 +132,7 @@ export function detectSubagentToolCall(
 ): DetectedSubagentTool | null {
   const input = obj(tool.input);
   const normName = normalizeToolName(tool.name);
-  const rawTitle = (tool.title ?? "").trim();
-  const titleFirstToken = normalizeToolName(rawTitle.split(/[\s:(]/)[0]);
-  const runTargetMatch = /^run\s+([a-z0-9_.:/-]+)/i.exec(rawTitle);
-  const titleRunToken = runTargetMatch?.[1] ? normalizeToolName(runTargetMatch[1]) : "";
-  const effectiveTitleToken = titleFirstToken === "run" && titleRunToken ? titleRunToken : titleFirstToken;
+  const effectiveTitleToken = toolTitleToken(tool.title);
 
   if (NON_SPAWN_TOOL_NAMES.has(normName) || (!normName && NON_SPAWN_TOOL_NAMES.has(effectiveTitleToken))) {
     return null;

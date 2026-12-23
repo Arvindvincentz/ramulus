@@ -222,6 +222,11 @@ function scenario(text) {
       result: { content: [{ type: "text", text: "Config verified OK." }] },
       isError: false,
     });
+    send({
+      type: "message_end",
+      parentToolCallId: "pi-sub-1",
+      message: { role: "assistant", content: [{ type: "text", text: "Config verified OK." }], stopReason: "stop" },
+    });
     upd({ type: "text_start", contentIndex: 0 });
     upd({ type: "text_delta", contentIndex: 0, delta: "Done." });
     upd({ type: "text_end", contentIndex: 0, content: "Done." });

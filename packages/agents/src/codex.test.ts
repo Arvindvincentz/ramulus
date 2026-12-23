@@ -1307,6 +1307,103 @@ rl.on("line", (line) => {
     );
   });
 
+  it("binds late spawn IDs once and keeps control calls separate from child identity and outcome", async () => {
+    const { session, events } = await open();
+    await session.send(text("subagent-delayed-ids"));
+    await events.waitFor("turn.done");
+    const starts = events.of("subagent.started");
+    expect(new Set(starts.map((e) => e.subagentId))).toEqual(new Set(["thread-a", "thread-b"]));
+    expect(starts.filter((e) => e.subagentId === "thread-a")).toMatchObject([
+      { title: "Review A", model: "gpt-6-luna", parentToolCallId: "exec-a", prompt: "Review A\nDetails" },
+      { title: "Review A", parentToolCallId: "exec-a" },
+    ]);
+    expect(starts).toContainEqual(
+      expect.objectContaining({
+        subagentId: "thread-b",
+        title: "Review B",
+        prompt: "Review B",
+        parentToolCallId: "exec-b",
+      }),
+    );
+    expect(events.of("subagent.updated").flatMap((e) => e.title ?? [])).not.toContain("More instructions");
+    expect(
+      events
+        .of("subagent.done")
+        .map((e) => [e.subagentId, e.status, e.summary])
+        .sort(),
+    ).toEqual([
+      ["thread-a", "completed", "A again"],
+      ["thread-a", "completed", "A result"],
+      ["thread-b", "completed", "B result"],
+    ]);
+    expect(
+      events
+        .of("tool.done")
+        .filter((e) => e.status === "failed")
+        .map((e) => e.callId),
+    ).toEqual(["exec-fail", "wait-fail"]);
+    expect(
+      events
+        .of("tool.started")
+        .filter((e) => e.title.startsWith("wait"))
+        .map((e) => e.callId),
+    ).toEqual(["wait-fail"]);
+  });
+
+  it("treats sendInput's completed state as the previous result and retains the new brief", async () => {
+    const { session, events } = await open();
+    await session.send(text("subagent-collab"));
+    await events.waitFor("turn.done");
+    await session.send(text("subagent-followup"));
+    await vi.waitFor(() => expect(events.of("turn.done")).toHaveLength(2));
+    expect(events.of("subagent.started").at(-1)).toMatchObject({
+      parentToolCallId: "collab-1",
+      title: "Migration Auditor",
+      prompt: "Check again",
+    });
+    expect(events.of("subagent.done").map((e) => e.summary)).toEqual(["All migrations valid.", "New result"]);
+  });
+
+  it.each(["missing", "same", "late", "fallback"])(
+    "keeps only the new child output with %s history timing",
+    async (mode) => {
+      const { session, events } = await open({
+        FAKE_HISTORY_CLOCK: mode,
+        FAKE_LATE_CHILD_START: mode === "late" ? "1" : "",
+      });
+      await session.send(text("subagent-reattach"));
+      await events.waitFor("turn.done");
+      expect(
+        events
+          .of("text.done")
+          .filter((e) => e.subagentId)
+          .map((e) => e.text),
+      ).toEqual(["New result"]);
+      expect(events.of("subagent.done").map((e) => e.summary)).toEqual(["New result"]);
+    },
+  );
+
+  it("falls back to the wait result if the newest page is still stale", async () => {
+    const { session, events } = await open({ FAKE_HISTORY_CLOCK: "stale" });
+    await session.send(text("subagent-reattach"));
+    await events.waitFor("turn.done");
+    expect(events.of("text.done").filter((e) => e.subagentId)).toEqual([]);
+    expect(events.of("subagent.done").map((e) => e.output)).toEqual(["New result"]);
+  });
+
+  it("does not replay the preview or settled turns when reattaching after restart", async () => {
+    const { session, events } = await open();
+    await session.send(text("subagent-reattach"));
+    await events.waitFor("turn.done");
+    expect(events.of("subagent.started").flatMap((e) => e.prompt ?? [])).toEqual(["New brief"]);
+    expect(
+      events
+        .of("text.done")
+        .filter((e) => e.subagentId)
+        .map((e) => e.text),
+    ).toEqual(["New result"]);
+  });
+
   it("reads a reopened child in chronological pages when its new turn has no pushed messages", async () => {
     const { fx, session, events } = await open({ FAKE_PAGED_CHILD: "1", FAKE_REOPEN_CHILD: "1" });
     await session.send(text("subagent-collab"));

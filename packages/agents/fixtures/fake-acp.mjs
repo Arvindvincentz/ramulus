@@ -968,6 +968,70 @@ function scenario(text, promptId) {
         }),
       300,
     );
+  } else if (text.startsWith("child-order-")) {
+    const toolCallId = "spawn-1";
+    const subagentSessionId = "native-1";
+    const spawn = () =>
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "Task",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { subagent_type: "review", prompt: "Review A" },
+      });
+    const announce = () =>
+      update({
+        sessionUpdate: "subagent_spawned",
+        subagentSessionId,
+        name: "Reviewer",
+        task: "Review A",
+        _meta: { cursor: { toolCallId } },
+      });
+    const chunk = () =>
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Child result" },
+        _meta: { parentToolCallId: toolCallId },
+      });
+    if (text === "child-order-wait") {
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: process.env.FAKE_WAIT_TITLE || "wait",
+        kind: "other",
+        status: "in_progress",
+      });
+      chunk();
+    } else {
+      if (text === "child-order-native") announce();
+      spawn();
+      if (text === "child-order-early-stream") chunk();
+      if (text === "child-order-result") update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+      if (text !== "child-order-native") announce();
+      if (text !== "child-order-early-stream") chunk();
+      const finish = {
+        sessionUpdate: "subagent_state_update",
+        subagentSessionId,
+        state: "completed",
+        summary: "Child result",
+      };
+      update(finish);
+      update(finish);
+      update({ sessionUpdate: "subagent_update", sessionId: subagentSessionId, description: "A description" });
+      update({ sessionUpdate: "subagent_update", sessionId: subagentSessionId, title: "Final review" });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: subagentSessionId,
+          update: { sessionUpdate: "session_info_update", title: "Title after completion" },
+        },
+      });
+    }
+    if (text !== "child-order-result") update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All done" } });
+    end("end_turn");
   } else if (text === "subagent-acp-all") {
     // 1. Standard ACP subagent_update + child sessionId stream (Devin / ACP v2)
     update({

@@ -1391,7 +1391,11 @@ class CodexSession implements AgentSession {
   #backgroundTerminals = new Map<string, string>();
   #suppressedWaitTools = new Set<string>();
   #fileChanges = new Map<string, { paths: string[]; hasDelete: boolean }>();
-  /** Native Codex subagents keyed by child threadId (or fallback collab tool call id). */
+  // A spawn call can precede its child ID. Only thread IDs may become durable subagents.
+  #collabInputs = new Map<string, { prompt: string; model: string }>();
+  // When attaching to an existing thread we have no in-memory turn cursor.
+  #resumedAt = new Map<string, number>();
+  #settledChildren = new Set<string>();
   #subagents = new Map<
     string,
     {
@@ -1400,10 +1404,8 @@ class CodexSession implements AgentSession {
       model: string | null;
       parentToolCallId: string | null;
       parentSubagentId: string | null;
-      isRealThreadId: boolean;
       status: "running" | "completed" | "failed" | "interrupted";
       streamed: boolean;
-      hydrated: boolean;
       promptEmitted: boolean;
       poll: Promise<string | null> | null;
       pollDelay: number;
@@ -1903,6 +1905,9 @@ class CodexSession implements AgentSession {
     this.#seenReviewItems.clear();
     this.#seenQuestionMessages.clear();
     this.#startedTools.clear();
+    this.#collabInputs.clear();
+    this.#settledChildren.clear();
+    this.#suppressedWaitTools.clear();
     this.#fileChanges.clear();
   }
 
@@ -2293,7 +2298,7 @@ class CodexSession implements AgentSession {
     if (params.threadId !== undefined && params.threadId !== this.#threadId) {
       const reqThreadId = typeof params.threadId === "string" ? params.threadId : "";
       const child = reqThreadId ? this.#subagents.get(reqThreadId) : undefined;
-      if (!child?.isRealThreadId) return reject();
+      if (!child) return reject();
       subagentId = reqThreadId;
     }
     const subProp = subagentId ? { subagentId } : {};
@@ -2519,7 +2524,6 @@ class CodexSession implements AgentSession {
       model?: string | null;
       parentToolCallId?: string | null;
       parentSubagentId?: string | null;
-      isRealThreadId: boolean;
     },
   ) {
     if (!subagentId || (this.#threadId && subagentId === this.#threadId)) return;
@@ -2536,10 +2540,8 @@ class CodexSession implements AgentSession {
         model: nextModel,
         parentToolCallId: nextParentToolCallId,
         parentSubagentId: nextParentSubId,
-        isRealThreadId: opts.isRealThreadId,
         status: "running",
         streamed: false,
-        hydrated: false,
         promptEmitted: Boolean(opts.prompt?.trim()),
         poll: null,
         pollDelay: CODEX_SUBAGENT_POLL_MS,
@@ -2566,18 +2568,24 @@ class CodexSession implements AgentSession {
       return;
     }
     const reopened = existing.status !== "running";
+    const enriched =
+      (!existing.promptEmitted && Boolean(opts.prompt?.trim())) ||
+      (!existing.parentToolCallId && Boolean(nextParentToolCallId));
     existing.title = nextTitle;
     existing.role = nextRole;
     existing.model = nextModel;
     existing.parentToolCallId = nextParentToolCallId;
-    if (opts.prompt?.trim()) existing.promptEmitted = true;
-    if (opts.isRealThreadId) existing.isRealThreadId = true;
+    if (reopened || opts.prompt?.trim()) existing.promptEmitted = Boolean(opts.prompt?.trim());
+    existing.parentSubagentId = nextParentSubId;
     existing.status = "running";
     if (reopened) {
       existing.streamed = false;
-      existing.hydrated = false;
       existing.generation++;
+      existing.lastAssistantText = null;
       existing.pollDelay = CODEX_SUBAGENT_POLL_MS;
+    }
+    // The Host upserts the same child and parent card when a late spawn supplies the brief or call link.
+    if (reopened || enriched) {
       this.#core.emit({
         type: "subagent.started",
         subagentId,
@@ -2620,7 +2628,6 @@ class CodexSession implements AgentSession {
     const entry = this.#subagents.get(subagentId);
     if (
       !entry ||
-      !entry.isRealThreadId ||
       entry.status !== "running" ||
       entry.streamed ||
       entry.pollTimer ||
@@ -2653,10 +2660,10 @@ class CodexSession implements AgentSession {
 
   #finishCodexSubagent(subagentId: string, status: "completed" | "failed" | "interrupted", rawOutput: string | null) {
     const entry = this.#subagents.get(subagentId);
-    if (!entry) return;
+    if (!entry || entry.status !== "running") return;
     this.#stopSubagentPoll(subagentId);
-    if (entry.status === status && entry.hydrated) return;
     entry.status = status;
+    this.#settledChildren.add(subagentId);
     const emitDone = (effectiveOutput: string | null) => {
       this.#core.emit({
         type: "subagent.done",
@@ -2666,12 +2673,11 @@ class CodexSession implements AgentSession {
         ...(effectiveOutput ? { output: effectiveOutput } : {}),
       });
     };
-    if (entry.isRealThreadId && !entry.streamed && !entry.hydrated && !this.#core.closing && !this.#proc.hasExited) {
-      entry.hydrated = true;
+    if (!entry.streamed && !this.#core.closing && !this.#proc.hasExited) {
       let hydratedOutput: string | null = null;
       const generation = entry.generation;
       const task = Promise.resolve(entry.poll)
-        .then(() => this.#readChild(subagentId, true, generation))
+        .then(() => this.#readChild(subagentId, true, generation, rawOutput))
         .then((text) => {
           hydratedOutput = text;
         })
@@ -2684,11 +2690,15 @@ class CodexSession implements AgentSession {
       this.#pendingHydrations.add(task);
       return;
     }
-    entry.hydrated = true;
     emitDone(rawOutput ?? entry.lastAssistantText);
   }
 
-  async #readChild(childThreadId: string, final: boolean, generation: number): Promise<string | null> {
+  async #readChild(
+    childThreadId: string,
+    final: boolean,
+    generation: number,
+    expectedOutput: string | null = null,
+  ): Promise<string | null> {
     if (this.#core.closing) return this.#subagents.get(childThreadId)?.lastAssistantText ?? null;
     let acquiredSlot = false;
     if (this.#activeChildReads >= MAX_CHILD_READS) {
@@ -2707,7 +2717,7 @@ class CodexSession implements AgentSession {
       acquiredSlot = true;
     }
     try {
-      return await this.#hydrateCodexSubagent(childThreadId, final, generation);
+      return await this.#hydrateCodexSubagent(childThreadId, final, generation, expectedOutput);
     } finally {
       if (acquiredSlot) {
         const next = this.#finalReadWaiters.shift();
@@ -2717,7 +2727,12 @@ class CodexSession implements AgentSession {
     }
   }
 
-  async #hydrateCodexSubagent(childThreadId: string, final: boolean, generation: number): Promise<string | null> {
+  async #hydrateCodexSubagent(
+    childThreadId: string,
+    final: boolean,
+    generation: number,
+    expectedOutput: string | null = null,
+  ): Promise<string | null> {
     const entry = this.#subagents.get(childThreadId);
     if (!entry) return null;
     const obsolete = () =>
@@ -2727,6 +2742,16 @@ class CodexSession implements AgentSession {
       generation !== entry.generation ||
       (!final && entry.status !== "running");
     if (obsolete()) return entry.lastAssistantText;
+    const resumedAt = this.#resumedAt.get(childThreadId);
+    // A fresh attachment has no cursor. Only the newest turn can belong to
+    // the current request, even if several history entries share a timestamp.
+    const attaching = resumedAt !== undefined && !entry.settledThrough;
+    const alreadySeen = (turn: JsonObject) => {
+      if (entry.settledThrough && turn.id === entry.settledThrough) return true;
+      if (resumedAt === undefined || turn.status === "inProgress" || turn.status === "running") return false;
+      const ended = num(turn.completedAt) ?? num(turn.startedAt);
+      return ended !== null && ended < resumedAt;
+    };
     let turns: JsonObject[] = [];
     if (this.#pagedChildReads) {
       let cursor: string | null = null;
@@ -2735,15 +2760,16 @@ class CodexSession implements AgentSession {
         do {
           const page: JsonObject = await this.#rpc.request(
             "thread/turns/list",
-            { threadId: childThreadId, itemsView: "full", sortDirection: "desc", limit: 4, cursor },
+            { threadId: childThreadId, itemsView: "full", sortDirection: "desc", limit: attaching ? 1 : 4, cursor },
             2_500,
           );
           if (obsolete()) return entry.lastAssistantText;
-          const data = arr(page.data).map(obj);
-          const anchor = entry.settledThrough ? data.findIndex((turn) => turn.id === entry.settledThrough) : -1;
+          const rows = arr(page.data);
+          const data = (attaching ? rows.slice(0, 1) : rows).map(obj);
+          const anchor = data.findIndex(alreadySeen);
           turns.push(...(anchor < 0 ? data : data.slice(0, anchor)));
           cursor = str(page.nextCursor) || null;
-          if (anchor >= 0 || !cursor) break;
+          if (anchor >= 0 || !cursor || (attaching && data.length)) break;
           if (seen.has(cursor)) throw new Error("Codex returned a repeated child-turn cursor");
           seen.add(cursor);
         } while (cursor);
@@ -2756,11 +2782,28 @@ class CodexSession implements AgentSession {
     if (!this.#pagedChildReads) {
       const res = await this.#rpc.request("thread/read", { threadId: childThreadId, includeTurns: true }, 2_500);
       if (obsolete()) return entry.lastAssistantText;
-      turns = arr(obj(res.thread).turns).map(obj);
-      const anchor = entry.settledThrough ? turns.findIndex((turn) => turn.id === entry.settledThrough) : -1;
+      const rows = arr(obj(res.thread).turns);
+      turns = (attaching ? rows.slice(-1) : rows).map(obj);
+      const anchor = turns.findLastIndex(alreadySeen);
       if (anchor >= 0) turns = turns.slice(anchor + 1);
     }
-    if (turns.length === 0) return entry.lastAssistantText;
+    const latest = turns.at(-1);
+    if (!latest) return entry.lastAssistantText;
+    // A poll can beat the first new turn. Don't publish a settled, undated
+    // (or same-second) snapshot until the live result confirms completion.
+    if (attaching && !final) {
+      if (latest.status !== "running" && latest.status !== "inProgress" && (num(latest.startedAt) ?? 0) <= resumedAt)
+        return entry.lastAssistantText;
+    }
+    // A stale page may still be the only page. Prefer the authoritative wait
+    // result over an unrelated completed turn until the history catches up.
+    if (attaching && expectedOutput && latest.status === "completed") {
+      const answer = arr(latest.items)
+        .map(obj)
+        .findLast((item) => item.type === "agentMessage");
+      const text = answer && (str(answer.text) || contentText(answer.content));
+      if (text && text.trim() !== expectedOutput.trim()) return entry.lastAssistantText;
+    }
     const subProp = { subagentId: childThreadId };
     let seq = 0;
     for (const rawTurn of turns) {
@@ -3013,15 +3056,16 @@ class CodexSession implements AgentSession {
       ) {
         const nickname = str(thread.agentNickname) || str(spawnSrc.agent_nickname) || null;
         const role = str(thread.agentRole) || str(spawnSrc.agent_role) || nickname;
-        const preview = str(thread.preview) || null;
-        const title = str(thread.name) || nickname || role || (preview ? preview.slice(0, 80) : "Subagent");
+        const preview = this.#resumedAt.has(childId) ? null : str(thread.preview) || null;
+        const existing = this.#subagents.get(childId);
+        if (existing && existing.status !== "running") return;
+        const title = str(thread.name) || nickname || existing?.title || role || preview?.slice(0, 80) || null;
         this.#ensureCodexSubagent(childId, {
           title,
           role,
           prompt: preview,
           model: str(thread.model) || null,
           parentSubagentId: parentTid === this.#threadId ? null : parentTid,
-          isRealThreadId: true,
         });
       }
       return;
@@ -3048,7 +3092,7 @@ class CodexSession implements AgentSession {
         const stType = str(obj(params.status).type) || str(params.status);
         if (stType === "systemError") {
           this.#finishCodexSubagent(notifThreadId, "failed", null);
-        } else if (stType === "active") {
+        } else if (stType === "active" && child.status === "running") {
           this.#core.emit({ type: "subagent.updated", subagentId: notifThreadId, status: "running" });
         }
         return;
@@ -3104,6 +3148,8 @@ class CodexSession implements AgentSession {
           this.#itemStarted(obj(params.item), notifThreadId);
           return;
         case "item/completed":
+          // Polling a later turn must not replay a turn already delivered by the live stream.
+          if (str(params.turnId)) child.settledThrough = str(params.turnId);
           this.#markSubagentStreamed(notifThreadId);
           this.#itemCompleted(obj(params.item), notifThreadId);
           return;
@@ -3612,39 +3658,110 @@ class CodexSession implements AgentSession {
     }
   }
 
+  #subagentActivity(item: JsonObject, parentSubagentId: string | null, completed: boolean) {
+    const childId = str(item.agentThreadId);
+    const path = str(item.agentPath);
+    if (!childId || childId === this.#threadId || childId === parentSubagentId || path === "/root") return;
+    const kind = str(item.kind);
+    const existing = this.#subagents.get(childId);
+    const terminal = kind === "completed" || kind === "interrupted";
+    if (!terminal && kind !== "started") return;
+    // An activity echo must not invalidate an in-flight final read. Explicit
+    // follow-ups and resumes can still start another generation in this turn.
+    if (kind === "started" && this.#settledChildren.has(childId)) return;
+    if (!existing || (!completed && kind === "started" && existing.status !== "running")) {
+      const { title, role } = parseCodexAgentPath(path);
+      this.#ensureCodexSubagent(childId, {
+        title: existing?.title ?? title,
+        role: str(item.agentRole) || role,
+        model: str(item.model) || null,
+        parentSubagentId,
+      });
+    }
+    if (terminal) this.#finishCodexSubagent(childId, kind, null);
+  }
+
+  #collabCall(item: JsonObject, parentSubagentId: string | null, completed: boolean) {
+    const id = str(item.id);
+    const tool = str(item.tool);
+    const spawn = tool === "spawnAgent" || !tool;
+    const followUp = tool === "sendInput" || tool === "followupTask";
+    const pending = this.#collabInputs.get(id);
+    if (completed) this.#collabInputs.delete(id);
+    else if (spawn || followUp) this.#collabInputs.set(id, { prompt: str(item.prompt), model: str(item.model) });
+    if (!completed && !spawn && tool !== "resumeAgent") return;
+    const prompt = str(item.prompt) || pending?.prompt || null;
+
+    const states = obj(item.agentsStates);
+    const failed = toolFailed(item) || item.status === "interrupted";
+    const receivers = new Set(arr(item.receiverThreadIds).map(str));
+    // Some wait completions carry only a state map. It can settle known threads,
+    // but cannot establish a new child.
+    if (tool === "wait" || tool === "waitAgent") {
+      for (const rid of Object.keys(states)) receivers.add(rid);
+    }
+    for (const rid of receivers) {
+      if (!rid || rid === this.#threadId || rid === parentSubagentId) continue;
+      const child = this.#subagents.get(rid);
+      if (!child && !failed && (tool === "resumeAgent" || followUp) && !this.#resumedAt.has(rid)) {
+        this.#resumedAt.set(rid, Math.floor(Date.now() / 1000));
+      }
+      const state = obj(states[rid]);
+      const status = str(state.status);
+      // sendInput returns the receiver's *previous* state. Its result cannot
+      // settle the new turn or replace the title and original spawn link.
+      if (followUp) {
+        if (
+          !failed &&
+          status !== "notFound" &&
+          (child || status === "running" || status === "pendingInit" || status === "completed") &&
+          (child?.status !== "running" || !child.promptEmitted)
+        ) {
+          this.#ensureCodexSubagent(rid, { parentSubagentId, prompt });
+        }
+        continue;
+      }
+      if (spawn && !failed && (!child || child.status === "running")) {
+        const title = prompt?.trim().split(/\r?\n/, 1)[0]?.slice(0, 80);
+        this.#ensureCodexSubagent(rid, {
+          title: child?.parentToolCallId ? child.title : (title ?? null),
+          prompt,
+          model: str(item.model) || pending?.model || null,
+          parentToolCallId: id,
+          parentSubagentId,
+        });
+      } else if (
+        completed &&
+        !failed &&
+        (status === "running" || status === "pendingInit") &&
+        tool === "resumeAgent" &&
+        child?.status !== "running"
+      ) {
+        this.#ensureCodexSubagent(rid, {
+          parentSubagentId,
+          prompt,
+        });
+      }
+
+      // Control calls address existing threads. A wait error belongs to the call, and
+      // a missing receiver, late shutdown or repeated result must not start another turn.
+      if (!completed || this.#subagents.get(rid)?.status !== "running") continue;
+      const message = str(state.message) || null;
+      if (status === "completed") this.#finishCodexSubagent(rid, "completed", message);
+      else if (status === "errored" || status === "notFound") this.#finishCodexSubagent(rid, "failed", message);
+      else if (status === "interrupted" || status === "shutdown")
+        this.#finishCodexSubagent(rid, "interrupted", message);
+      else if (message && status === "running") {
+        this.#core.emit({ type: "subagent.updated", subagentId: rid, summary: compactSubagentSummary(message) });
+      }
+    }
+  }
+
   #itemStarted(item: JsonObject, subagentId: string | null = null) {
     const type = str(item.type);
     const id = str(item.id);
     if (type === "subAgentActivity") {
-      const childId = str(item.agentThreadId);
-      const rawAgentPath = str(item.agentPath) || null;
-      if (!childId || childId === this.#threadId || rawAgentPath === "/root") return;
-      const kind = str(item.kind);
-      const { title: pathTitle, role: pathRole } = parseCodexAgentPath(rawAgentPath);
-      const explicitRole = str(item.agentRole) || pathRole;
-      const model = str(item.model) || null;
-      const existing = this.#subagents.get(childId);
-      if (kind === "completed" || kind === "interrupted") {
-        if (existing?.status === kind) return;
-        if (!existing) {
-          this.#ensureCodexSubagent(childId, {
-            title: pathTitle,
-            role: explicitRole,
-            model,
-            parentSubagentId: subagentId,
-            isRealThreadId: true,
-          });
-        }
-        this.#finishCodexSubagent(childId, kind, null);
-      } else {
-        this.#ensureCodexSubagent(childId, {
-          title: pathTitle,
-          role: explicitRole,
-          model,
-          parentSubagentId: subagentId,
-          isRealThreadId: true,
-        });
-      }
+      this.#subagentActivity(item, subagentId, false);
       return;
     }
     if (type === "userMessage" && subagentId) {
@@ -3698,37 +3815,7 @@ class CodexSession implements AgentSession {
     }
     if (type === "collabAgentToolCall") {
       const tool = str(item.tool);
-      const receiverIds = arr(item.receiverThreadIds).map(str).filter(Boolean);
-      const prompt = str(item.prompt) || null;
-      const model = str(item.model) || null;
-      const title = prompt
-        ? prompt
-            .split(/\r?\n/)
-            .find((l) => l.trim())
-            ?.trim()
-            .slice(0, 80) || toolTitle(item)
-        : toolTitle(item);
-      if (receiverIds.length > 0) {
-        for (const rid of receiverIds) {
-          this.#ensureCodexSubagent(rid, {
-            title,
-            prompt,
-            model,
-            parentToolCallId: id,
-            parentSubagentId: subagentId,
-            isRealThreadId: true,
-          });
-        }
-      } else if (!tool || tool === "spawnAgent" || tool === "resumeAgent") {
-        this.#ensureCodexSubagent(id, {
-          title,
-          prompt,
-          model,
-          parentToolCallId: id,
-          parentSubagentId: subagentId,
-          isRealThreadId: false,
-        });
-      }
+      this.#collabCall(item, subagentId, false);
       if ((tool === "wait" || tool === "waitAgent") && this.#subagents.size > 0) {
         this.#suppressedWaitTools.add(id);
         return;
@@ -3748,27 +3835,7 @@ class CodexSession implements AgentSession {
     const id = str(item.id);
     const subProp = subagentId ? { subagentId } : {};
     if (type === "subAgentActivity") {
-      const childId = str(item.agentThreadId);
-      const rawAgentPath = str(item.agentPath) || null;
-      if (!childId || childId === this.#threadId || rawAgentPath === "/root") return;
-      const kind = str(item.kind);
-      const { title: pathTitle, role: pathRole } = parseCodexAgentPath(rawAgentPath);
-      const explicitRole = str(item.agentRole) || pathRole;
-      const model = str(item.model) || null;
-      const existing = this.#subagents.get(childId);
-      if (kind === "completed" || kind === "interrupted") {
-        if (existing?.status === kind) return;
-        if (!existing) {
-          this.#ensureCodexSubagent(childId, {
-            title: pathTitle,
-            role: explicitRole,
-            model,
-            parentSubagentId: subagentId,
-            isRealThreadId: true,
-          });
-        }
-        this.#finishCodexSubagent(childId, kind, null);
-      }
+      this.#subagentActivity(item, subagentId, true);
       return;
     }
     if (type === "userMessage" && subagentId) {
@@ -3896,56 +3963,11 @@ class CodexSession implements AgentSession {
       return;
     }
     if (!TOOL_ITEMS.has(type)) return;
-    const failed = toolFailed(item);
+    const failed = toolFailed(item) || (type === "collabAgentToolCall" && item.status === "interrupted");
     const output = toolOutput(item, this.#options.cwd);
     if (type === "collabAgentToolCall") {
-      const receiverIds = arr(item.receiverThreadIds).map(str).filter(Boolean);
-      const agentsStates = obj(item.agentsStates);
-      const prompt = str(item.prompt) || null;
-      const model = str(item.model) || null;
-      const title = prompt
-        ? prompt
-            .split(/\r?\n/)
-            .find((l) => l.trim())
-            ?.trim()
-            .slice(0, 80) || toolTitle(item)
-        : toolTitle(item);
-      if (receiverIds.length > 0) {
-        // Reconcile each real child thread reported by Codex app-server.
-        for (const rid of receiverIds) {
-          this.#ensureCodexSubagent(rid, {
-            title,
-            prompt,
-            model,
-            parentToolCallId: id,
-            parentSubagentId: subagentId,
-            isRealThreadId: true,
-          });
-          const st = obj(agentsStates[rid]);
-          const stStatus = str(st.status);
-          const stMsg = str(st.message) || null;
-          if (stStatus === "completed") {
-            this.#finishCodexSubagent(rid, "completed", stMsg);
-          } else if (stStatus === "errored" || stStatus === "notFound" || failed) {
-            this.#finishCodexSubagent(rid, "failed", stMsg || output);
-          } else if (stStatus === "interrupted" || stStatus === "shutdown") {
-            this.#finishCodexSubagent(rid, "interrupted", stMsg || output);
-          } else if (stMsg) {
-            this.#core.emit({
-              type: "subagent.updated",
-              subagentId: rid,
-              status: "running",
-              summary: compactSubagentSummary(stMsg),
-            });
-          }
-        }
-        // If we had created a placeholder under tool call `id` before `receiverThreadIds` arrived, close it cleanly.
-        if (this.#subagents.has(id) && !receiverIds.includes(id)) {
-          this.#finishCodexSubagent(id, failed ? "failed" : "completed", output);
-        }
-      } else if (this.#subagents.has(id)) {
-        this.#finishCodexSubagent(id, failed ? "failed" : "completed", output);
-      }
+      if (!this.#startedTools.has(id)) this.#itemStarted(item, subagentId);
+      this.#collabCall(item, subagentId, true);
     }
     if (this.#suppressedWaitTools.delete(id)) {
       if (!failed) return;

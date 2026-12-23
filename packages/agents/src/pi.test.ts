@@ -693,6 +693,8 @@ describe("pi adapter", () => {
     const { session, events } = await open();
     await session.send(text("subagent-flow"));
     await events.waitFor("turn.done");
+    expect(events.of("subagent.started")).toHaveLength(1);
+    expect(events.of("subagent.done")).toHaveLength(1);
     expect(events.of("subagent.started")).toContainEqual(
       expect.objectContaining({
         subagentId: "pi-sub-1",

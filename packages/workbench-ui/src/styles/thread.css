@@ -229,6 +229,24 @@
   height: 1px;
   background: var(--hairline);
 }
+/* Keep a native child's parent, role and sibling controls on a single rail.
+   The parent label yields first. Extra controls can scroll in very narrow panes. */
+.conv-lineage[data-native-subagent] {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.conv-lineage[data-native-subagent] .conv-lineage-chip {
+  min-width: 7em;
+}
+.conv-lineage[data-native-subagent] .conv-lineage-meta,
+.conv-lineage[data-native-subagent] .conv-lineage-stepper {
+  flex: none;
+}
+.conv-lineage[data-native-subagent] .conv-lineage-meta {
+  max-width: 30%;
+}
 .conv-lineage-chip {
   min-height: 24px;
   max-width: 100%;
@@ -248,6 +266,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.conv-lineage-short {
+  display: none;
 }
 .conv-lineage-chip:active {
   transform: scale(0.97);
@@ -8530,6 +8551,12 @@ button.fv-wt-pill:active {
   }
   .conv-lineage {
     padding-inline: 0;
+  }
+  .conv-lineage-short + span {
+    display: none;
+  }
+  .conv-lineage-short {
+    display: block;
   }
   .dock {
     padding: 0 12px 8px;

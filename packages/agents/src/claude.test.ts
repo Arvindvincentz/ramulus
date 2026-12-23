@@ -614,6 +614,31 @@ describe("claude adapter", () => {
     expect(events.of("subagent.started")).toEqual([]);
   });
 
+  it("keeps concurrent identical tasks separate until Claude supplies the links", async () => {
+    const { session, events } = await open();
+    await session.send(text("parallel-agent-tasks"));
+    await events.waitFor("turn.done");
+    expect(events.of("subagent.started").map((e) => e.subagentId)).toEqual(["a", "b"]);
+    expect(events.of("subagent.done").map((e) => [e.subagentId, e.summary])).toEqual([
+      ["b", "one"],
+      ["a", "two"],
+    ]);
+  });
+
+  it("links a task_started missing its tool_use_id when task_progress provides both IDs", async () => {
+    const fx = fixtureEnv("claude", "fake-claude.mjs", { FAKE_LATE_TASK_LINK: "1" });
+    const session = await createClaudeAdapter({ env: fx.env }).start(startOptions(fx.dir));
+    sessions.push(session);
+    const events = new EventLog(session);
+    await session.send(text("subagent-flow"));
+    await events.waitFor("turn.done");
+    expect(events.of("subagent.started").map((e) => e.subagentId)).toEqual(["tu_agent_1"]);
+    expect(events.of("subagent.updated")).toContainEqual(
+      expect.objectContaining({ subagentId: "tu_agent_1", summary: "Verified token TTL" }),
+    );
+    expect(events.of("subagent.done")).toHaveLength(1);
+  });
+
   it("streams enriched native subagent lifecycle (started, child text, task_progress, done)", async () => {
     const { session, events } = await open();
     await session.send(text("subagent-flow"));

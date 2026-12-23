@@ -139,6 +139,10 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 Codex 手动与自动压缩均从 `thread/tokenUsage/updated` 读取重新计算的窗口用量。输入和输出均为零时，`last.totalTokens` 给出窗口用量，累计值可能保持不变。适配器将生成摘要的请求消耗与压缩后的窗口用量分开处理。
 
+Codex 以原生线程 ID 标识子任务。如果线程 ID 延迟返回，适配器会按调用 ID 暂存创建时的指令和模型，收到线程 ID 后再关联。等待、列举和关闭操作不会创建子任务或更改其名称。即使追加指令的回执包含上一次的结果，子任务也会保留原标题并单独记录新指令。
+
+当 ACP 同时提供启动调用和子会话时，后续消息按会话 ID 归属。如果内容先以调用 ID 到达，Host 会沿用原来的卡片和会话。元数据更新和迟到的 Pi 消息结束通知不会启动新回合。Claude Code 只在同一父级下存在唯一匹配的活跃启动调用时补全缺失的工具 ID。相同任务并发时，适配器会等待明确的关联信息。
+
 当 Host 事件队列达到高水位线时，原生适配器会暂停 stdout 或 ACP 输入流，并在队列排空后恢复。Codex 在子代理没有实时事件时会使用分页子回合读取，并在同一父会话的所有子代理之间共享两个读取槽位。Antigravity（`agy`）异步启动 `invoke_subagent` 且不会通过 ACP 流式推送子步骤；`AgySubagentTracker`（`src/internal/agy-subagents.ts`）通过父会话的 `transcript_full.jsonl` / `transcript.jsonl` 将父级 `invoke_subagent` 启动关联到子 `conversationId`，并增量追踪每个子对话记录（推理、工具调用、差异、计划、嵌套子代理、后台任务以及发回父级的 `send_message` 报告），同时具备有界的回合结束前排空与清理机制。
 
 原生目录同时返回 `priority` 和 `fast` 时，适配器只提供一个 `supportsFast` 标志。仅由适配器把 `fast` 转为原生请求格式。运行中的 Codex 会话关闭加速时，会发送一次 `default`。

@@ -2558,6 +2558,35 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return this.db.stmt<[], { n: number }>("SELECT COUNT(*) AS n FROM agents").get()?.n ?? 0;
   }
 
+  /** Read only subagent cards of parents with a potential call-ID placeholder. Never load entire transcripts. */
+  legacyCodexSubagentCards(): Extract<Item, { kind: "subagent" }>[] {
+    const rows = this.db
+      .stmt<[], DataRow>(
+        `SELECT data FROM items WHERE kind = 'subagent' AND agent_id IN (
+         SELECT json_extract(data, '$.parentId') FROM agents
+         WHERE executor = 'codex' AND archived = 0 AND pinned = 0 AND native_id IS NULL AND turn_count = 1
+           AND CASE WHEN json_valid(data) THEN
+             json_extract(data, '$.nativeSubagent.nativeId') = json_extract(data, '$.nativeSubagent.parentToolCallId')
+           END
+       )`,
+      )
+      .all();
+    return this.parseRows<Extract<Item, { kind: "subagent" }>>(rows, "items");
+  }
+
+  /** Verify a lost spawn link without deserializing other tool inputs or outputs. */
+  hasCodexSpawn(agentId: string, turnId: string, callId: string, order: number): boolean {
+    return !!this.db
+      .stmt<[string, string, string, string, number]>(
+        `SELECT 1 FROM items WHERE agent_id = ? AND turn_id = ? AND kind = 'tool_call'
+        AND instr(data, ?) > 0 AND CASE WHEN json_valid(data) THEN
+          json_extract(data, '$.callId') = ? AND json_extract(data, '$.order') = ?
+          AND json_extract(data, '$.title') = 'spawnAgent' AND json_extract(data, '$.status') = 'completed'
+        END LIMIT 1`,
+      )
+      .get(agentId, turnId, callId, callId, order);
+  }
+
   nativeSubagentAgent(ownerAgentId: string, nativeId: string): Agent | null {
     const row = this.db
       .stmt<[string, string], DataRow>(

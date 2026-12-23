@@ -424,6 +424,122 @@ function scenario(text, turnId) {
       },
       () => complete(turnId, "completed"),
     );
+  } else if (text === "subagent-delayed-ids") {
+    const call = (phase, id, tool, receivers, extra = {}) =>
+      notify(`item/${phase}`, {
+        ...base,
+        item: {
+          type: "collabAgentToolCall",
+          id,
+          tool,
+          senderThreadId: threadId,
+          receiverThreadIds: receivers,
+          status: phase === "started" ? "inProgress" : "completed",
+          agentsStates: {},
+          ...extra,
+        },
+      });
+    const [a, b] = ["thread-a", "thread-b"];
+    call("started", "exec-a", "spawnAgent", [], { prompt: "Review A\nDetails", model: "gpt-6-luna" });
+    call("started", "exec-b", "spawnAgent", [], { prompt: "Review B" });
+    notify("item/started", {
+      ...base,
+      item: { type: "subAgentActivity", id: "activity-b", agentThreadId: b, agentPath: "/root/b", kind: "started" },
+    });
+    call("completed", "exec-b", "spawnAgent", [b]);
+    call("completed", "exec-a", "spawnAgent", [a, a]);
+    notify("item/completed", {
+      threadId: a,
+      turnId: "child-turn-1",
+      item: { type: "agentMessage", id: "msg-a", text: "A result" },
+    });
+    call("started", "exec-fail", "spawnAgent", [], { prompt: "Never launched" });
+    call("completed", "exec-fail", "spawnAgent", [], { status: "failed" });
+    call("started", "wait-fail", "wait", [a]);
+    call("completed", "wait-fail", "wait", [a], { status: "failed" });
+    for (const tool of ["sendInput", "sendMessage", "listAgents", "followupTask"]) {
+      call("started", tool, tool, [a, "unknown"], { prompt: "More instructions" });
+      call("completed", tool, tool, [a, "unknown"], { prompt: "More instructions" });
+    }
+    for (const tool of ["wait", "waitAgent"]) {
+      call("started", tool, tool, [a, b]);
+      call("completed", tool, tool, [a, b], {
+        agentsStates: {
+          [a]: { status: "completed", message: "A result" },
+          [b]: { status: "completed", message: "B result" },
+        },
+      });
+    }
+    for (const tool of ["closeAgent", "interruptAgent"]) {
+      call("started", tool, tool, [b]);
+      call("completed", tool, tool, [b], { agentsStates: { [b]: { status: "shutdown" } } });
+    }
+    call("started", "resume", "resumeAgent", []);
+    call("completed", "resume", "resumeAgent", [a], { agentsStates: { [a]: { status: "running" } } });
+    call("completed", "last", "wait", [], { agentsStates: { [a]: { status: "completed", message: "A again" } } });
+    complete(turnId, "completed");
+  } else if (text === "subagent-reattach") {
+    const rid = "reattached";
+    const call = { type: "collabAgentToolCall", id: "resume", tool: "resumeAgent", receiverThreadIds: [rid] };
+    notify("item/started", { ...base, item: { ...call, status: "inProgress" } });
+    notify("thread/started", { thread: { id: rid, parentThreadId: threadId, preview: "Old prompt" } });
+    notify("item/completed", {
+      ...base,
+      item: { ...call, status: "completed", agentsStates: { [rid]: { status: "running" } } },
+    });
+    notify("item/completed", {
+      ...base,
+      item: { ...call, tool: "sendInput", id: "follow", prompt: "New brief", status: "completed" },
+    });
+    notify("item/completed", {
+      ...base,
+      item: {
+        ...call,
+        tool: "wait",
+        id: "wait",
+        status: "completed",
+        agentsStates: { [rid]: { status: "completed", message: "New result" } },
+      },
+    });
+    if (process.env.FAKE_LATE_CHILD_START) {
+      notify("item/started", {
+        ...base,
+        item: { type: "subAgentActivity", id: "late", kind: "started", agentThreadId: rid, agentPath: "/root/audit" },
+      });
+    }
+    complete(turnId, "completed");
+  } else if (text === "subagent-followup") {
+    const child = "019a0000-0000-7000-8000-0000000000bb";
+    const call = { type: "collabAgentToolCall", id: "input-1", tool: "sendInput", receiverThreadIds: [child] };
+    notify("item/started", { ...base, item: { ...call, prompt: "Check again", status: "inProgress" } });
+    notify("item/completed", {
+      ...base,
+      item: {
+        ...call,
+        status: "completed",
+        agentsStates: { [child]: { status: "completed", message: "Old result" } },
+      },
+    });
+    notify("item/completed", {
+      threadId: child,
+      turnId: "child-turn-2",
+      item: {
+        type: "agentMessage",
+        id: "cm2",
+        text: "New result",
+      },
+    });
+    notify("item/completed", {
+      ...base,
+      item: {
+        ...call,
+        id: "wait-2",
+        tool: "wait",
+        status: "completed",
+        agentsStates: { [child]: { status: "completed", message: "New result" } },
+      },
+    });
+    complete(turnId, "completed");
   } else if (text === "subagent-collab") {
     const childThreadId = "019a0000-0000-7000-8000-0000000000bb";
     notify("item/started", {
@@ -943,6 +1059,32 @@ onFrames((frame) => {
       return;
     }
     case "thread/turns/list": {
+      if (params.threadId === "reattached") {
+        if (process.env.FAKE_HISTORY_CLOCK === "fallback")
+          return send({ id, error: { code: -32601, message: "method not found" } });
+        const turn = (name, completedAt) => ({
+          id: name,
+          completedAt,
+          status: "completed",
+          items: [{ type: "agentMessage", id: name, text: name }],
+        });
+        if (process.env.FAKE_HISTORY_CLOCK === "stale")
+          return reply({ data: [turn("Old result", null)], nextCursor: null });
+        return reply({
+          data: [
+            turn("New result", Math.floor(Date.now() / 1000)),
+            turn(
+              "Old result",
+              process.env.FAKE_HISTORY_CLOCK === "missing"
+                ? null
+                : process.env.FAKE_HISTORY_CLOCK === "same"
+                  ? Math.floor(Date.now() / 1000)
+                  : 1,
+            ),
+          ],
+          nextCursor: null,
+        });
+      }
       if (!process.env.FAKE_PAGED_CHILD) return send({ id, error: { code: -32601, message: "method not found" } });
       const older = params.cursor === "older";
       return reply({
@@ -963,6 +1105,17 @@ onFrames((frame) => {
       });
     }
     case "thread/read":
+      if (params.threadId === "reattached") {
+        return reply({
+          thread: {
+            turns: ["Old result", "New result"].map((text) => ({
+              id: text,
+              status: "completed",
+              items: [{ type: "agentMessage", id: text, text }],
+            })),
+          },
+        });
+      }
       return reply({
         thread: {
           id: params.threadId,
