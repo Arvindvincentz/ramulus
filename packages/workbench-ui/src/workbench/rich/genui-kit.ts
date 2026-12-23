@@ -456,9 +456,9 @@ export function readRamulusVisualSnapshot(opts?: {
   const reducedTransparency =
     root?.dataset.nativeReducedTransparency === "true" ||
     !!globalThis.matchMedia?.("(prefers-reduced-transparency: reduce)")?.matches;
-  const glass = reducedTransparency ? "off" : root?.dataset.glass || "on";
+  const surfaceGlass = reducedTransparency ? "off" : root?.dataset.glass || "on";
   const styleSig = root?.style?.cssText ?? "";
-  const cacheKey = `${appearance}|${palette}|${density}|${glass}|${stageGlass}|${material}|${themeTransition}|${tier}|${vhBand}|${fontSmoothing}|${codeLigatures}|${locale}|${reducedMotion ? 1 : 0}|${reducedTransparency ? 1 : 0}|${styleSig}`;
+  const cacheKey = `${appearance}|${palette}|${density}|${surfaceGlass}|${stageGlass}|${material}|${themeTransition}|${tier}|${vhBand}|${fontSmoothing}|${codeLigatures}|${locale}|${reducedMotion ? 1 : 0}|${reducedTransparency ? 1 : 0}|${styleSig}`;
   if (cachedVisualSnapshot && cachedVisualSnapshotKey === cacheKey) {
     return cachedVisualSnapshot;
   }
@@ -473,6 +473,9 @@ export function readRamulusVisualSnapshot(opts?: {
     if (val) tokens[name] = val;
   }
 
+  // Before ThemeSync mounts there are no data flags yet. The fallback
+  // tokens must still suppress blur for the default solid frame and stage.
+  const glass = tokens["--glass-surface"] === "0" ? "off" : surfaceGlass;
   if (glass === "off") {
     tokens["--tl"] = "0";
     tokens["--tl-curve"] = "0";
@@ -500,7 +503,7 @@ export function readRamulusVisualSnapshot(opts?: {
     tokens["--control-fill"] = "var(--raised)";
   }
 
-  if (stageGlass === "off" || reducedTransparency) {
+  if (stageGlass === "off" || reducedTransparency || tokens["--stage-tl"] === "0") {
     tokens["--stage-tl"] = "0";
     tokens["--stage-tl-curve"] = "0";
     tokens["--stage-card"] = "var(--raised)";

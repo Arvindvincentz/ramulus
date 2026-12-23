@@ -1350,12 +1350,133 @@
   transform: scale(1);
 }
 
-/* Translucency Slider Container */
-.ob-slider-card {
-  padding: 8px 13px;
-  border-radius: var(--radius-control);
+/* Keep the backdrop, stops and slider together even in a scrolled phone step. */
+.ob-material {
+  --ambient-strength: 1;
+  container: ob-material / inline-size;
+  min-width: 0;
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 82%, var(--inset));
+  border-radius: var(--radius-dialog);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.ob-material .ob-pv-backdrop {
+  background: var(--wallpaper);
+  border: 0;
+  border-radius: 0;
+  padding: 19px;
+}
+
+.ob-material-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.ob-material-head,
+.ob-material-sample {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ob-material-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.ob-material-head .ob-label {
+  color: var(--text);
+  font-size: var(--text-control);
+}
+
+.ob-material-head .ob-seg > button {
+  flex: 1 1 auto;
+  padding-inline: 10px;
+}
+
+.ob-material-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--hairline);
+  background:
+    linear-gradient(135deg, var(--text) 50%, color-mix(in srgb, var(--text) var(--dot-fill, 100%), transparent) 50%),
+    var(--wallpaper);
+}
+
+.ob-material [data-level="50"] {
+  --dot-fill: 50%;
+}
+.ob-material [data-level="90"] {
+  --dot-fill: 0%;
+}
+
+.ob-material .sl {
+  max-width: none;
+}
+
+.ob-material .sl-value {
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+
+.ob-material-sample {
+  padding: 10px 0 0;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-caption);
+  text-align: start;
+  color: var(--secondary);
+}
+
+.ob-material-sample .switch {
+  margin-inline-start: auto;
+}
+
+.ob-material-sample .switch::after {
+  pointer-events: none;
+}
+
+.ob-material-sample:has(:enabled) {
+  cursor: pointer;
+}
+
+.ob-material-swatch {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  background: var(--wallpaper);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--hairline);
+}
+
+.ob-material .ob-plat-note {
+  margin: 12px;
+}
+
+@container ob-material (max-width: 375px) {
+  .ob-material-controls {
+    padding: 12px 14px;
+    gap: 7px;
+  }
+
+  .ob-material-head .ob-seg {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+
+  .ob-material-head .ob-seg > button {
+    padding-inline: 6px;
+  }
+}
+
+@container ob-material (max-width: 310px) {
+  .ob-material-dot {
+    display: none;
+  }
 }
 
 /* Companion Selector Panel */
@@ -1464,8 +1585,7 @@
   gap: 9px;
 }
 
-/* Subtle architectural wallpaper behind the miniature window so dragging the 0–100%
-   translucency slider visibly frosts & clarifies Tier-1 chrome while Tier-2 stage stays opaque. */
+/* Background for the navigation layout preview. */
 .ob-pv-backdrop {
   position: relative;
   padding: 16px;
@@ -1490,39 +1610,68 @@
   padding: 16px 24px;
 }
 
-.ob-pv-cap {
-  margin: 0;
-  text-align: center;
-  font-size: var(--text-caption);
-  color: var(--secondary);
+/* The preview follows the same two root curves as the real window. Tint the
+   frame and reading area independently, with no live blur over a static gradient. */
+.ob-material {
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--glass-surface-curve) * 82%), transparent);
+  --pv-reading-bg: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 66%), transparent);
+}
+
+:root[data-appearance="dark"] .ob-material {
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--glass-surface-curve) * 74%), transparent);
+  --pv-reading-bg: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 56%), transparent);
+}
+
+.ob-material :is(.ob-pv-rail, .ob-pv-side, .ob-pv-t-top) {
+  background: var(--pv-chrome-bg);
+}
+
+.ob-material :is(.ob-pv-main, .ob-pv-pane2) {
+  background: var(--pv-reading-bg);
+}
+
+.ob-material :is(.ob-pv-main, .ob-pv-pane2, .ob-pv-t-sheet) {
+  box-shadow: 0 0 0 var(--radius-card) var(--pv-chrome-bg);
+}
+
+/* Split the 6px gutter between the two tints so it never doubles up. */
+.ob-material .ob-pv-panes {
+  gap: 6px;
+}
+
+.ob-material .ob-pv-panes .ob-pv-main {
+  clip-path: inset(-6px -3px -6px 0);
+}
+
+.ob-material .ob-pv-t-sheet {
+  background: color-mix(in srgb, var(--raised) 40%, var(--pv-chrome-bg));
+  clip-path: inset(-6px -3px -6px -6px);
+}
+
+.ob-material :is(.ob-pv-pane2, .ob-pv-t-main) {
+  clip-path: inset(-6px -6px -6px -3px);
+}
+
+.ob-material .ob-pv-phone {
+  background: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 52%), transparent);
+}
+
+.ob-material .ob-pv-p-bnav {
+  background: var(--pv-chrome-bg);
 }
 
 /* Desktop Miniature Window Preview */
 .ob-pv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 32px 104px minmax(0, 1fr);
   min-height: 224px;
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
-  background: var(--pv-chrome-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--elevation-overlay);
   overflow: hidden;
   font-size: calc(11px * var(--ob-pz, 1));
   transition: grid-template-columns var(--motion-surface) var(--ease-expo);
 }
-:root[data-appearance="dark"] .ob-pv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.44), transparent);
-}
-
-.ob-pv-frame[data-glass="off"] {
-  background: var(--sidebar);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
 .ob-pv-frame[data-rail="off"] {
   grid-template-columns: 0px 106px minmax(0, 1fr);
 }
@@ -1630,7 +1779,7 @@
   min-width: 0;
 }
 
-/* Tier-2 Opaque Reading Stage (intentionally opaque even at 100% translucency) */
+/* Reading stage */
 .ob-pv-main {
   display: flex;
   flex-direction: column;
@@ -1738,24 +1887,16 @@
 
 /* Tablet Miniature Preview */
 .ob-pv-tablet {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
   min-height: 214px;
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
-  background: var(--pv-chrome-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--elevation-overlay);
   overflow: hidden;
   font-size: calc(11px * var(--ob-pz, 1));
   transition: grid-template-columns var(--motion-surface) var(--ease-expo);
 }
-:root[data-appearance="dark"] .ob-pv-tablet {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.44), transparent);
-}
-
 .ob-pv-tablet[data-rail="off"] {
   grid-template-columns: 0px minmax(0, 1fr);
 }
@@ -1916,7 +2057,7 @@
   padding: 5px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--raised) calc(100% - var(--ob-glass-pct, 75%) * 0.4), transparent);
+  background: var(--raised);
 }
 
 .ob-pv-p-bnav span {
@@ -2624,7 +2765,7 @@
 
 /* Interactive Live Rail Layout Preview */
 .ob-rpv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.72), transparent);
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 0%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
   min-height: 296px;
@@ -2638,7 +2779,7 @@
   transition: grid-template-columns var(--motion-surface) var(--ease-expo);
 }
 :root[data-appearance="dark"] .ob-rpv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 75%) * 0.44), transparent);
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 0%) * 0.44), transparent);
 }
 
 .ob-rpv-frame[data-glass="off"] {
@@ -3480,6 +3621,36 @@
     position: static;
   }
 
+  .ob:not([data-profile="phone"]) .ob-material {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .ob:not([data-profile="phone"]) .ob-material-controls {
+    container: ob-material / inline-size;
+  }
+
+  .ob-material .ob-pv-backdrop {
+    padding: 14px;
+  }
+
+  .ob-material :is(.ob-pv-tablet, .ob-pv-frame) {
+    min-height: 176px;
+  }
+
+  .ob-material .ob-pv-pane2 {
+    display: none;
+  }
+
+  .ob-material .ob-pv-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ob-material .ob-pv-panes .ob-pv-main {
+    clip-path: inset(-6px -6px -6px 0);
+  }
+
   .ob-hero-canvas {
     max-width: 480px;
     width: 100%;
@@ -3726,19 +3897,14 @@
   }
 
   .ob-mobile-inline-pv .ob-pv-backdrop.is-phone {
-    padding: 12px;
-    border-radius: var(--radius-card);
+    padding: 10px;
   }
 
   .ob-mobile-inline-pv .ob-pv-phone {
-    width: 196px;
-    min-height: 184px;
+    width: min(220px, 100%);
+    min-height: 150px;
     padding: 9px;
     gap: 6px;
-  }
-
-  .ob-mobile-inline-pv .ob-pv-cap {
-    margin-top: 6px;
   }
 
   .ob-companion-panel {
@@ -3932,6 +4098,17 @@
     justify-content: flex-start;
   }
 }
+@media (720px < width <= 1020px) and (max-height: 740px) {
+  .ob-look-split .ob-themes {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .ob-look-split .ob-theme-card {
+    padding: 6px;
+  }
+}
+
 @media (max-height: 660px) and (width > 720px) {
   .ob-stage {
     padding-bottom: calc(8px + var(--sab-eff));
@@ -3972,6 +4149,10 @@
 
 /* Coarse-pointer touch targets (mirrored under :root[data-pointer="coarse"] for hybrid tablets) */
 @media (pointer: coarse) {
+  .ob-material-sample {
+    min-height: 44px;
+  }
+
   .ob-seg > button,
   .ob-rail-chip,
   .ob-welcome-account .btn,
@@ -4216,6 +4397,9 @@
   }
 
   .ob-step-pill,
+  .ob-material .ob-seg > button,
+  .ob-material .switch,
+  .ob-material .switch::after,
   .ob-pv-frame,
   .ob-pv-tablet,
   .ob-rpv-frame,

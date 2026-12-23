@@ -678,6 +678,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "appearance.stageGlass": "Stage translucency",
   "appearance.backdrop": "Ambient backdrop",
   "appearance.backdrop.desktop": "Desktop",
+  "appearance.backdrop.mica": "Mica",
   "appearance.backdrop.palette": "Palette mist",
   "appearance.backdrop.aurora": "Mist aurora",
   "appearance.backdrop.dusk": "Dusk silk",
@@ -4419,6 +4420,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.appearance.stageSurfaceGlassSub":
     "Lets the ambient backdrop show softly through chrome, overlays and stage; 0% is opaque.",
   "set.appearance.nativeBackdropSub": "Blend a tint or a local photo with the frosted desktop.",
+  "set.appearance.micaSub":
+    "Mica uses colors from your desktop wallpaper. Windows may use a solid background to save power.",
   "set.appearance.backdropSub": "Choose a color or a local photo behind translucent surfaces.",
   "set.appearance.backdropOpacity": "Photo opacity",
   "set.appearance.backdropBlur": "Photo blur",
@@ -4426,7 +4429,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropTemporary": "The photo is only available for this session.",
   "set.appearance.reducedTransparency":
     "Reduce Transparency is on in system settings. Your choices are saved and take effect when you turn it off.",
-  "set.appearance.backdropOff": "Turn on translucency to see your photo.",
+  "set.appearance.backdropOff": "Increase translucency to see the backdrop.",
   "set.appearance.backdropUpload": "Choose photo",
   "set.appearance.backdropReplace": "Change photo",
   "set.appearance.backdropClear": "Remove",
@@ -5219,7 +5222,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "ob.atmo.zoomHelp": "Scale the entire workbench to your comfort; adjust anytime with keyboard shortcuts.",
   "ob.atmo.mobileNote":
     "Mobile automatically adapts touch targets, safe areas, and bottom navigation without manual zoom.",
-  "ob.atmo.pvCaption": "Live preview · updates instantly as you tune",
+  "ob.atmo.solid": "Solid",
+  "ob.atmo.soft": "Soft",
+  "ob.atmo.clear": "Airy",
+  "ob.atmo.useSample": "Use the {name} backdrop shown above",
   "ob.atmo.pvUser": "Why did the release script fail on CI?",
   "ob.atmo.pvAgent":
     "The packaging step picked up the ambient Node version. I will pin it first and re-run verification.",

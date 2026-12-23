@@ -665,14 +665,12 @@ const PREVIEW_RAIL_DOT_IDS = ["rail-dot-1", "rail-dot-2", "rail-dot-3", "rail-do
 /** Step 2 · Live Workbench atmosphere preview over an architectural ambient backdrop so 0–100% translucency is tangibly felt. */
 export function AtmospherePreview({
   zoom,
-  glass,
   trafficLights,
   profile,
   mobilePreview = false,
   rail,
 }: {
   zoom: number;
-  glass: number;
   trafficLights: boolean;
   profile?: OnboardingProfile;
   mobilePreview?: boolean;
@@ -685,13 +683,12 @@ export function AtmospherePreview({
   const visibleDots = PREVIEW_RAIL_DOT_IDS.slice(0, visibleDotCount);
   const style = {
     "--ob-pz": Math.max(0.86, Math.min(1.22, zoom)),
-    "--ob-glass-pct": `${glass}%`,
   } as CSSProperties;
 
   if (effectiveProfile === "phone") {
     return (
       <div className="ob-pv-wrap">
-        <div className="ob-pv-backdrop is-phone" style={style} data-glass={glass > 0 ? "on" : "off"}>
+        <div className="ob-pv-backdrop is-phone" style={style}>
           <div className="ob-pv-phone" data-preview="phone" aria-hidden="true">
             <div className="ob-pv-p-top">
               <span className="ob-pv-p-pill">
@@ -719,7 +716,6 @@ export function AtmospherePreview({
             </div>
           </div>
         </div>
-        <p className="ob-pv-cap">{t("ob.atmo.pvCaption")}</p>
       </div>
     );
   }
@@ -727,7 +723,7 @@ export function AtmospherePreview({
   if (effectiveProfile === "tablet") {
     return (
       <div className="ob-pv-wrap">
-        <div className="ob-pv-backdrop" style={style} data-glass={glass > 0 ? "on" : "off"}>
+        <div className="ob-pv-backdrop" style={style}>
           <div className="ob-pv-tablet" data-preview="tablet" data-rail={railOn ? "on" : "off"} aria-hidden="true">
             <div className="ob-pv-rail">
               <span className="ob-pv-brand">
@@ -761,19 +757,17 @@ export function AtmospherePreview({
             </div>
           </div>
         </div>
-        <p className="ob-pv-cap">{t("ob.atmo.pvCaption")}</p>
       </div>
     );
   }
 
   return (
     <div className="ob-pv-wrap">
-      <div className="ob-pv-backdrop" style={style} data-glass={glass > 0 ? "on" : "off"}>
+      <div className="ob-pv-backdrop" style={style}>
         <div
           className="ob-pv-frame"
           data-preview={effectiveProfile}
           data-rail={railOn ? "on" : "off"}
-          data-glass={glass > 0 ? "on" : "off"}
           aria-hidden="true"
         >
           <div className="ob-pv-rail">
@@ -828,7 +822,6 @@ export function AtmospherePreview({
           </div>
         </div>
       </div>
-      <p className="ob-pv-cap">{t("ob.atmo.pvCaption")}</p>
     </div>
   );
 }

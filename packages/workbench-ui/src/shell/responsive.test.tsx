@@ -1573,18 +1573,19 @@ describe("responsive shell transitions and mobile-native UX", () => {
       ...webPlatform(),
       kind: "desktop" as const,
       window: {
-        titleBarOverlay: true,
-        getAppMenu: async () => [
-          {
-            path: [3],
-            type: "submenu" as const,
-            label: "File",
-            enabled: true,
-            submenu: [{ path: [3, 7], type: "normal" as const, label: "New Window", enabled: true }],
-          },
-        ],
-        showAppMenu,
-        runAppMenuItem,
+        appMenu: {
+          getItems: async () => [
+            {
+              path: [3],
+              type: "submenu" as const,
+              label: "File",
+              enabled: true,
+              submenu: [{ path: [3, 7], type: "normal" as const, label: "New Window", enabled: true }],
+            },
+          ],
+          showNative: showAppMenu,
+          runItem: runAppMenuItem,
+        },
         fullscreen: {
           isActive: () => fullscreen,
           subscribe(onChange: () => void) {
@@ -1598,11 +1599,15 @@ describe("responsive shell transitions and mobile-native UX", () => {
         },
       },
     };
+    const os = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
     try {
       setViewport(1440, 900);
       const { container } = render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
       const app = container.querySelector(".app");
-      expect(app?.getAttribute("data-titlebar-overlay")).toBe("on");
+      expect(app?.getAttribute("data-os")).toBe("windows");
+      expect(app?.querySelectorAll('[data-act="app-menu"]')).toHaveLength(1);
+      expect(app?.querySelector(".hd-right")).toBeNull();
       expect(app?.getAttribute("data-lights")).toBe("off");
       fireEvent.click(await screen.findByRole("button", { name: "应用菜单" }));
       const file = await screen.findByRole("menuitem", { name: "File" });
@@ -1611,13 +1616,17 @@ describe("responsive shell transitions and mobile-native UX", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "New Window" }));
       expect(runAppMenuItem).toHaveBeenCalledExactlyOnceWith([3, 7]);
       await act(() => platform.window.fullscreen.toggle());
-      expect(app?.hasAttribute("data-titlebar-overlay")).toBe(false);
+      expect(document.documentElement.dataset.fullscreen).toBe("true");
+      expect(app?.querySelectorAll('[data-act="app-menu"]')).toHaveLength(1);
+      await act(async () => setViewport(390, 844));
+      expect(app?.querySelector('[data-act="app-menu"]')).toBeNull();
       await act(() => platform.window.fullscreen.toggle());
-      expect(app?.getAttribute("data-titlebar-overlay")).toBe("on");
-      act(() => setViewport(390, 844));
+      expect(document.documentElement.dataset.fullscreen).toBeUndefined();
       fireEvent.click(await screen.findByRole("button", { name: "应用菜单" }));
       expect(showAppMenu).toHaveBeenCalledTimes(1);
     } finally {
+      os.mockRestore();
+      ua.mockRestore();
       setViewport(prevW, prevH);
       store.stop();
       client.dispose();
@@ -2304,7 +2313,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       fireEvent.change(glass(), { target: { value: "0" } });
       expect(glass().getAttribute("aria-valuetext")).toBe("0%");
       fireEvent.click(menu.getByRole("button", { name: "深色" }));
-      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("75%"));
+      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("0%"));
       fireEvent.change(glass(), { target: { value: "80" } });
       expect(glass().getAttribute("aria-valuetext")).toBe("80%");
       fireEvent.click(menu.getByRole("button", { name: "浅色" }));

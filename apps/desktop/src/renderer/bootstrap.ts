@@ -545,13 +545,10 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         toggle: bridge.toggleWindowFullscreen,
       },
       trafficLights: bridge.platform === "darwin",
-      titleBarOverlay: bridge.platform === "win32",
       translucency: bridge.platform === "darwin",
+      ...(bridge.micaSupported ? { setMica: bridge.setWindowTranslucency } : {}),
       draggableTitleBar: true,
-      ...(bridge.platform === "win32" && bridge.showAppMenu ? { showAppMenu: bridge.showAppMenu } : {}),
-      ...(bridge.platform === "win32" && bridge.getAppMenu && bridge.runAppMenuItem
-        ? { getAppMenu: bridge.getAppMenu, runAppMenuItem: bridge.runAppMenuItem }
-        : {}),
+      ...(bridge.appMenu ? { appMenu: bridge.appMenu } : {}),
       setAppearance: (appearance, bgColor) => bridge.setWindowAppearance(appearance, bgColor),
       setTranslucency: (enabled, bgColor) => bridge.setWindowTranslucency(enabled, bgColor),
       setZoomFactor: (factor, headerHeight) => bridge.setWindowZoomFactor?.(factor, headerHeight),

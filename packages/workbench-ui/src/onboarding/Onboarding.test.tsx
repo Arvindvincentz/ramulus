@@ -131,11 +131,26 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(screen.getByRole("button", { name: /开启引导之旅/ }));
       expect(dialog.dataset.step).toBe("look");
       expect(screen.getByRole("heading", { level: 1, name: "调好氛围，认识你的伙伴" })).toBeTruthy();
-      expect(screen.getByText("窗口通透度")).toBeTruthy();
+      const glass = within(dialog).getByRole("slider", { name: "窗口通透度" });
+      expect(glass.getAttribute("aria-valuetext")).toBe("0%");
+      expect(document.documentElement.dataset.stageGlass).toBe("off");
+      expect(document.documentElement.hasAttribute("data-native-translucency")).toBe(false);
+      expect(within(dialog).queryByRole("switch", { name: /晨雾极光/ })).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: "轻透" }));
+      expect(glass.getAttribute("aria-valuetext")).toBe("50%");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+      expect(document.documentElement.hasAttribute("data-native-translucency")).toBe(true);
 
       // Switch dark appearance live
       fireEvent.click(screen.getByRole("button", { name: "深色" }));
       await waitFor(() => expect(document.documentElement.dataset.appearance).toBe("dark"));
+
+      expect(glass.getAttribute("aria-valuetext")).toBe("0%");
+      fireEvent.click(within(dialog).getByRole("button", { name: "通透" }));
+      expect(glass.getAttribute("aria-valuetext")).toBe("90%");
+      fireEvent.click(within(dialog).getByRole("button", { name: "实色" }));
+      expect(document.documentElement.dataset.glass).toBe("off");
+      expect(document.documentElement.dataset.stageGlass).toBe("off");
 
       // Select another companion species right on the same step
       fireEvent.click(screen.getByRole("button", { name: /小柴|Shiba/ }));
@@ -554,12 +569,23 @@ describe("streamlined full-window onboarding", () => {
       expect(screen.getByRole("heading", { level: 1, name: "调好氛围，认识你的伙伴" })).toBeTruthy();
       expect(screen.queryByText("界面缩放")).toBeNull();
       const glass = within(mobileDialog).getByRole("slider", { name: "透明度" });
+      const sample = within(mobileDialog).getByRole("switch", { name: /晨雾极光/ });
+      expect(sample.hasAttribute("disabled")).toBe(true);
+      expect(glass.getAttribute("aria-valuetext")).toBe("0%");
       fireEvent.change(glass, { target: { value: "80" } });
+      expect(document.documentElement.dataset.backdrop).toBe("none");
+      fireEvent.click(sample);
+      expect(document.documentElement.dataset.backdrop).toBe("aurora");
+      expect(document.documentElement.dataset.backdropActive).toBe("true");
       expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.8");
       expect(document.documentElement.style.getPropertyValue("--tl")).toBe("0");
       fireEvent.change(glass, { target: { value: "0" } });
       expect(document.documentElement.dataset.glass).toBe("off");
       expect(mobileDialog.querySelector('.ob-mobile-inline-pv [data-preview="phone"]')).toBeTruthy();
+      expect(document.documentElement.dataset.backdropActive).toBeUndefined();
+      expect(sample.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(sample);
+      expect(document.documentElement.dataset.backdrop).toBe("none");
       expect(mobileDialog.querySelector(".ob-look-pv")).toBeNull();
       const companionPanel = mobileDialog.querySelector<HTMLElement>(".ob-companion-panel");
       const companionCard = companionPanel?.querySelector<HTMLElement>(".ob-companion-studio-card.is-mobile");

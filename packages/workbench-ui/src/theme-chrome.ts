@@ -52,8 +52,10 @@ export const PALETTE_CHROME_COLORS: Record<BootPalette, Record<BootAppearance, P
   },
 };
 
-export const GLASS_DEFAULT = 75;
-export const GLASS_DARK_DEFAULT = 75;
+export const GLASS_DEFAULT = 0;
+export const GLASS_DARK_DEFAULT = 0;
+// Profiles saved before per-appearance controls used a shared slider capped at 75% in dark mode.
+export const LEGACY_DARK_GLASS_CAP = 75;
 export const DEFAULT_SURFACE_GLASS = GLASS_DEFAULT / 100;
 export const DEFAULT_DARK_SURFACE_GLASS = GLASS_DARK_DEFAULT / 100;
 /** Subtle follow ratio applied when stage translucency follows the master translucency slider (`stageGlass === null`). */
@@ -261,7 +263,7 @@ export function generateWorkbenchBootScript(): string {
     '  r.style.setProperty("--editor-font-size", editorFontSize + "px");',
     '  r.style.setProperty("--editor-line-height", String(editorLineHeight));',
     '  r.style.setProperty("--reading-width", readingWidths[readingWidth] || "780px");',
-    '  const effectiveGlass = resolved === "dark" ? (hasDarkGlass ? darkGlass : hasGlass && glass < darkGlass ? glass : darkGlass) : glass;',
+    `  const effectiveGlass = resolved === "dark" ? (hasDarkGlass || !hasGlass ? darkGlass : Math.min(glass, ${LEGACY_DARK_GLASS_CAP})) : glass;`,
     "  const effW = window.innerWidth / zoom;",
     "  const effH = window.innerHeight / zoom;",
     "  const isMobileVp = effW < 720 || (effW <= 900 && effH <= 500);",

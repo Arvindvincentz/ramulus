@@ -430,7 +430,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       ctrl.setTheme({ theme: "paper", darkGlass: 72 });
       expect(payload()).toMatchObject({ material: { theme: "paper", glass: 72 } });
       expect(capsuleMaterial({ glass: 100 }, false, true).glass).toBe(0);
-      expect(capsuleMaterial({}, false, false).glass).toBe(75);
+      expect(capsuleMaterial({}, false, false).glass).toBe(0);
       expect(w.focus).toHaveBeenCalledOnce();
       expect(w.loadURL).toHaveBeenCalledOnce();
       ctrl.dispose();

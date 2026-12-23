@@ -675,6 +675,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "appearance.stageGlass": "Hauptbereichs-Transparenz",
   "appearance.backdrop": "Hintergrund-Atmosphäre",
   "appearance.backdrop.desktop": "Schreibtisch",
+  "appearance.backdrop.mica": "Mica",
   "appearance.backdrop.palette": "Palettennebel",
   "appearance.backdrop.aurora": "Polarlicht",
   "appearance.backdrop.dusk": "Abendseide",
@@ -4527,6 +4528,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.appearance.stageGlassFollowing": "Auto",
   "set.appearance.stageGlassFollowAction": "Auto",
   "set.appearance.nativeBackdropSub": "Farbe oder ein lokales Foto über den weichgezeichneten Schreibtisch legen.",
+  "set.appearance.micaSub":
+    "Mica übernimmt Farben vom Desktophintergrund. Im Energiesparmodus kann Windows eine einfarbige Fläche anzeigen.",
   "set.appearance.backdropSub": "Eine Farbe oder ein lokales Foto für den durchscheinenden Hintergrund wählen.",
   "set.appearance.backdropOpacity": "Deckkraft des Fotos",
   "set.appearance.backdropBlur": "Weichzeichnung",
@@ -4535,7 +4538,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropTemporary": "Das Foto ist nur in dieser Sitzung verfügbar.",
   "set.appearance.reducedTransparency":
     "Die Systemoption „Transparenz reduzieren“ ist aktiv. Deine Einstellungen bleiben gespeichert und werden wirksam, sobald du die Option deaktivierst.",
-  "set.appearance.backdropOff": "Aktiviere Transparenz, um das Foto zu sehen.",
+  "set.appearance.backdropOff": "Erhöhe die Transparenz, um den Hintergrund zu sehen.",
   "set.appearance.backdropUpload": "Foto wählen",
   "set.appearance.backdropReplace": "Foto ändern",
   "set.appearance.backdropClear": "Entfernen",
@@ -5339,7 +5342,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "ob.atmo.zoomHelp": "Skaliere die gesamte Workbench nach deinen Wünschen; jederzeit über Tastenkürzel anpassbar.",
   "ob.atmo.mobileNote":
     "Die mobile Ansicht passt Touch-Ziele, Safe Areas und die untere Navigation automatisch an – ganz ohne manuellen Zoom.",
-  "ob.atmo.pvCaption": "Live-Vorschau · aktualisiert sich sofort beim Anpassen",
+  "ob.atmo.solid": "Deckend",
+  "ob.atmo.soft": "Sanft",
+  "ob.atmo.clear": "Luftig",
+  "ob.atmo.useSample": "Hintergrund „{name}“ aus der Vorschau verwenden",
   "ob.atmo.pvUser": "Warum ist das Release-Skript in der CI fehlgeschlagen?",
   "ob.atmo.pvAgent":
     "Der Paketierungsschritt hat die lokale Node-Version verwendet. Ich fixiere sie zuerst und führe die Prüfung erneut aus.",

@@ -675,6 +675,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "appearance.stageGlass": "Translucidez del área principal",
   "appearance.backdrop": "Fondo ambiental",
   "appearance.backdrop.desktop": "Escritorio",
+  "appearance.backdrop.mica": "Mica",
   "appearance.backdrop.palette": "Bruma de paleta",
   "appearance.backdrop.aurora": "Aurora suave",
   "appearance.backdrop.dusk": "Seda crepuscular",
@@ -4516,6 +4517,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.appearance.stageGlassFollowing": "Automático",
   "set.appearance.stageGlassFollowAction": "Automático",
   "set.appearance.nativeBackdropSub": "Añade un tono o una foto local al escritorio difuminado.",
+  "set.appearance.micaSub":
+    "Mica usa colores del fondo de escritorio. Windows puede mostrar un color uniforme para ahorrar energía.",
   "set.appearance.backdropSub": "Elige un color o una foto local para el fondo translúcido.",
   "set.appearance.backdropOpacity": "Opacidad de la foto",
   "set.appearance.backdropBlur": "Desenfoque de la foto",
@@ -4523,7 +4526,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropTemporary": "La foto solo estará disponible durante esta sesión.",
   "set.appearance.reducedTransparency":
     "La opción Reducir transparencia está activada en el sistema. Tus ajustes se guardan y se aplicarán cuando la desactives.",
-  "set.appearance.backdropOff": "Activa la translucidez para ver tu foto.",
+  "set.appearance.backdropOff": "Aumenta la transparencia para ver el fondo.",
   "set.appearance.backdropUpload": "Elegir foto",
   "set.appearance.backdropReplace": "Cambiar foto",
   "set.appearance.backdropClear": "Quitar",
@@ -5329,7 +5332,10 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Ajusta la escala de todo el Workbench a tu gusto; puedes cambiarla en cualquier momento con atajos de teclado.",
   "ob.atmo.mobileNote":
     "En móvil se adaptan automáticamente las áreas táctiles, los márgenes seguros y la barra de navegación inferior sin necesidad de zoom manual.",
-  "ob.atmo.pvCaption": "Vista previa en vivo · se actualiza al instante",
+  "ob.atmo.solid": "Opaco",
+  "ob.atmo.soft": "Suave",
+  "ob.atmo.clear": "Diáfano",
+  "ob.atmo.useSample": "Usar el fondo «{name}» de la vista previa",
   "ob.atmo.pvUser": "¿Por qué falló el script de publicación en CI?",
   "ob.atmo.pvAgent":
     "El paso de empaquetado tomó la versión de Node del entorno. Primero la fijaré y volveré a ejecutar la verificación.",

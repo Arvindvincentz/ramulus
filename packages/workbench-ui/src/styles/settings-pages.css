@@ -1191,6 +1191,19 @@
 .backdrop-grid[data-native] {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
+.backdrop-grid[data-mica] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container settings (min-width: 800px) {
+  .backdrop-grid[data-mica] {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+@container settings (max-width: 400px) {
+  .backdrop-grid[data-mica] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container settings (max-width: 560px) or (width <= 43em) {
   .backdrop-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25em), 1fr));
@@ -1239,7 +1252,9 @@
   color: var(--secondary);
   overflow: hidden;
 }
-.backdrop-swatch[data-preset="desktop"] {
+.backdrop-swatch[data-preset="desktop"],
+.backdrop-swatch[data-preset="mica"],
+.disp-prev-desk[data-backdrop-preview="mica"] {
   background: linear-gradient(145deg, var(--sidebar), var(--selection), var(--surface));
 }
 .backdrop-swatch[data-preset="palette"] {
@@ -1328,9 +1343,6 @@
 }
 .backdrop-card.is-active .backdrop-label {
   color: var(--text);
-}
-:root:not([data-glass="off"][data-stage-glass="off"]) .backdrop-off-hint {
-  display: none;
 }
 .backdrop-custom-bar {
   display: flex;

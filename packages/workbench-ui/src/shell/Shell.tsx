@@ -31,7 +31,6 @@ import {
   useCloudAccountState,
 } from "../model/use-cloud-account.ts";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
-import type { AppMenuItemDescriptor } from "../platform.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import {
   GitHubMark,
@@ -68,6 +67,7 @@ import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { toggleArchive } from "../workbench/actions.tsx";
 import { requestHistoryFocus } from "../workbench/model/conversation-jump.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
+import { AppMenuButton } from "./AppMenuButton.tsx";
 import { keyArg, keyType } from "./api.ts";
 import {
   canKeyboardAffectTier,
@@ -163,7 +163,6 @@ import {
   useDisplayFullscreen,
   useFullscreenAction,
   useWebAppInstallation,
-  useWindowTitleBarOverlay,
   useWindowTrafficLights,
 } from "./window-actions.ts";
 
@@ -339,6 +338,10 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useKeyboardStyles(keyboardAware, cssZoom, fitKeyboardViewport, undefined, root);
   const leftOn = seats.leftDocked;
   const rightOn = seats.right === "dock" ? seats.rightDocked : !!dest.right && rightSheet;
+  // Windows uses a separate row in the inspector. Linux shares the macOS
+  // header layout but leaves closing the dock to the title bar toggle.
+  const windowsDesktop = env.runtime === "electron" && env.os === "windows";
+  const linuxDesktop = env.runtime === "electron" && env.os === "linux";
   const leftShown = seats.left === "dock" ? leftOn : hasLeftSheet && sheet;
   const showSidebarDock = !railVisible && !seats.compact && Boolean(sidebar.SidebarBody);
   const sidebarDockDocked = showSidebarDock && seats.left === "dock" && leftOn;
@@ -412,7 +415,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     };
   }, [seats.right, showRightContent]);
   const lights = useWindowTrafficLights(api.platform.window);
-  const titleBarOverlay = useWindowTitleBarOverlay(api.platform.window);
   const displayFullscreen = useDisplayFullscreen(api.platform.window?.fullscreen);
   const cornerFit = useUi((s) => s.prefs.cornerFit);
   const mobileCoversStage = seats.compact && mobileHubCoversStage(mobileView, mobileTab);
@@ -485,6 +487,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightPeek = canPeekRight && rightPeekCtl.peek;
   const renderLeftPeek = !leftShown && leftPeekCtl.peekRendered;
   const renderRightPeek = !rightOn && rightPeekCtl.peekRendered;
+  const headerInTitleBar = seats.right === "dock" && !windowsDesktop && !renderRightPeek;
+  const dockHeaderInSidebar = seats.right === "dock" && windowsDesktop && !renderRightPeek;
   // An idle hover target must not replace a sheet's closed position or
   // disable its transition. Live peeks still own their full retract glide.
   const useLeftPeekFrame = canPeekLeft && !leftDockExiting && (seats.left === "dock" || renderLeftPeek);
@@ -1609,7 +1613,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           data-palette={palette ? "on" : undefined}
           data-platform={api.platform.kind}
           data-lights={lights ? "on" : "off"}
-          data-titlebar-overlay={titleBarOverlay ? "on" : undefined}
           style={style}
           onPointerDown={onAppPointerDown}
           onPointerMove={onAppPointerMove}
@@ -1628,11 +1631,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <FloatHeader api={api} identity={floating} title={desktopWindow.title} />
           ) : seats.compact ? (
             <>
-              {titleBarOverlay ? (
-                <div className="win-compact-bar">
-                  <AppMenuButton native />
-                </div>
-              ) : null}
+              {windowsDesktop && !displayFullscreen ? <AppMenuButton native /> : null}
               <LazyMobileTopBar
                 updateSlot={setUpdateSlot}
                 companionTalk={companionTalk}
@@ -1650,7 +1649,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <>
               <div className="hd-left">
                 <div ref={hdLeftRowRef} className="hd-row">
-                  {seats.left === "dock" && (leftOn || settingsOpen) ? <AppMenuButton /> : null}
+                  {windowsDesktop && seats.left === "dock" && (leftOn || settingsOpen) ? <AppMenuButton /> : null}
                   <BrandHeader railVisible={railVisible} />
                   <LeftToggle seats={seats} shown={leftShown} onOpen={rememberOpener} />
                   <div className="navgrp hd-end tb-cluster">
@@ -1666,7 +1665,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               >
                 {seats.left !== "dock" || !leftOn ? (
                   <>
-                    {!settingsOpen ? <AppMenuButton inert={sheet || (seats.right === "sheet" && rightOn)} /> : null}
+                    {windowsDesktop && !settingsOpen ? (
+                      <AppMenuButton inert={sheet || (seats.right === "sheet" && rightOn)} />
+                    ) : null}
                     <BrandHeader railVisible={railVisible} inert={sheet || (seats.right === "sheet" && rightOn)} />
                     <div className="navgrp tb-cluster">
                       <LeftToggle
@@ -1744,17 +1745,19 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                   <AvatarButton placement="topbar" inert={sheet || (seats.right === "sheet" && rightOn)} />
                 ) : null}
               </header>
-              <div
-                className="hd-right"
-                aria-hidden={!rightOn || settingsOpen ? true : undefined}
-                inert={!rightOn || sheet || settingsOpen ? true : undefined}
-              >
-                <div ref={hdRightInRef} className="hd-right-in">
-                  {dest.right && seats.right === "dock" && rightMounted && !renderRightPeek && !titleBarOverlay ? (
-                    <RightHead key={destId} dest={dest} active={rightOn} />
-                  ) : null}
+              {!windowsDesktop ? (
+                <div
+                  className="hd-right"
+                  aria-hidden={!rightOn || settingsOpen ? true : undefined}
+                  inert={!rightOn || sheet || settingsOpen ? true : undefined}
+                >
+                  <div ref={hdRightInRef} className="hd-right-in">
+                    {dest.right && rightMounted && headerInTitleBar ? (
+                      <RightHead key={destId} dest={dest} active={rightOn} hideClose={linuxDesktop} />
+                    ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : null}
               {railVisible ? (
                 <Rail compact={false} sheet={sheet} browsing={browsing} choose={chooseDestination} />
               ) : null}
@@ -1973,15 +1976,13 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               {...rightPeekCtl.sidebarHandlers}
             >
               <div ref={rbInRef} className="rb-in">
-                <div className={renderRightPeek ? "rb-peek-tabs" : "rb-tabs"}>
-                  {dest.right &&
-                  ((seats.right === "sheet" && rightMounted) ||
-                    renderRightPeek ||
-                    (titleBarOverlay && seats.right === "dock" && rightMounted)) ? (
+                <div className={renderRightPeek ? "rb-peek-tabs" : dockHeaderInSidebar ? "rb-dock-tabs" : "rb-tabs"}>
+                  {dest.right && rightMounted && !headerInTitleBar ? (
                     <RightHead
                       key={destId}
                       dest={dest}
                       active={rightInteractive}
+                      hideClose={dockHeaderInSidebar}
                       onPin={renderRightPeek ? toggleRight : null}
                       pinKbd={renderRightPeek ? rightKbd : undefined}
                     />
@@ -2232,184 +2233,6 @@ function SettingsOverlaySlot({ open, children }: { open: boolean; children: Reac
 function rtabOf(dest: DestDef, stored: string | undefined): string {
   const tabs = dest.right?.tabs ?? [];
   return tabs.find((x) => x.id === stored)?.id ?? tabs[0]?.id ?? "";
-}
-
-function AppMenuColumn({
-  items,
-  activePath,
-  onHover,
-  onRun,
-}: {
-  items: AppMenuItemDescriptor[];
-  activePath: number | null;
-  onHover: (index: number | null) => void;
-  onRun: (path: number[]) => void;
-}) {
-  return (
-    <div className="app-menu-col" role="menu">
-      {items.map((item, idx) => {
-        if (item.type === "separator") {
-          return <hr key={`sep-${item.path.join(".")}`} className="app-menu-sep" />;
-        }
-        const hasSub = Boolean(item.submenu && item.submenu.length > 0);
-        const isActive = activePath === idx;
-        return (
-          <button
-            key={`${item.path.join(".")}-${item.label}`}
-            type="button"
-            role="menuitem"
-            className="mi app-menu-item"
-            aria-disabled={!item.enabled}
-            data-active={isActive ? "true" : undefined}
-            aria-haspopup={hasSub ? "menu" : undefined}
-            aria-expanded={hasSub ? isActive : undefined}
-            disabled={!item.enabled}
-            onMouseEnter={() => onHover(hasSub && item.enabled ? idx : null)}
-            onClick={() => {
-              if (!item.enabled) return;
-              if (hasSub) {
-                onHover(idx);
-              } else {
-                onRun(item.path);
-              }
-            }}
-          >
-            <span className="app-menu-item-label">{item.label}</span>
-            {hasSub ? (
-              <Icon name="chev" cls="xs app-menu-chev" />
-            ) : item.accelerator ? (
-              <span className="app-menu-kbd">{item.accelerator}</span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function AppMenuPopover({
-  close,
-  getAppMenu,
-  runAppMenuItem,
-  fallback,
-}: {
-  close: () => void;
-  getAppMenu: () => Promise<AppMenuItemDescriptor[]>;
-  runAppMenuItem: (path: number[]) => Promise<void>;
-  fallback: () => void;
-}) {
-  const [items, setItems] = useState<AppMenuItemDescriptor[]>([]);
-  const [activeCols, setActiveCols] = useState<number[]>([]);
-
-  const t = useT();
-  useEffect(() => {
-    let alive = true;
-    void getAppMenu()
-      .catch(() => [])
-      .then((next) => {
-        if (!alive) return;
-        if (next.length) setItems(next);
-        else {
-          close();
-          fallback();
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [getAppMenu, fallback, close]);
-
-  const handleRun = (path: number[]) => {
-    close();
-    void runAppMenuItem(path).catch(fallback);
-  };
-  if (!items.length)
-    return (
-      <div className="app-menu-col" role="status">
-        {t("common.loading")}
-      </div>
-    );
-
-  // Build visible cascading columns from activeCols index chain.
-  const columns: Array<{
-    key: string;
-    items: AppMenuItemDescriptor[];
-    activeIdx: number | null;
-  }> = [];
-  let cur = items;
-  let curKey = "root";
-  for (let depth = 0; depth <= activeCols.length; depth++) {
-    const selected = activeCols[depth] ?? null;
-    columns.push({ key: curKey, items: cur, activeIdx: selected });
-    const nextItem = selected !== null ? cur[selected] : undefined;
-    if (nextItem?.submenu && nextItem.submenu.length > 0) {
-      curKey = nextItem.path.join(".");
-      cur = nextItem.submenu;
-    } else {
-      break;
-    }
-  }
-
-  return (
-    <div className="app-menu-pop" role="menu" onMouseLeave={() => setActiveCols([])}>
-      {columns.map((col, depth) => (
-        <AppMenuColumn
-          key={col.key}
-          items={col.items}
-          activePath={col.activeIdx}
-          onHover={(idx) => {
-            setActiveCols((prev) => {
-              const base = prev.slice(0, depth);
-              return idx === null ? base : [...base, idx];
-            });
-          }}
-          onRun={handleRun}
-        />
-      ))}
-    </div>
-  );
-}
-
-function AppMenuButton({ inert, native }: { inert?: boolean; native?: boolean }) {
-  const api = useShell();
-  const t = useT();
-  const win = api.platform.window;
-  const getAppMenu = win?.getAppMenu;
-  const runAppMenuItem = win?.runAppMenuItem;
-  const showAppMenu = win?.showAppMenu;
-  if (!showAppMenu && !(getAppMenu && runAppMenuItem)) return null;
-  return (
-    <button
-      type="button"
-      className="ibtn app-menu-btn"
-      data-act="app-menu"
-      aria-label={t("shell.appMenu")}
-      aria-haspopup="menu"
-      data-tip={t("shell.appMenu")}
-      inert={inert || undefined}
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const failed = () => api.overlays.toast(t("state.failed"), { kind: "err" });
-        const fallback = () => {
-          if (!showAppMenu) return failed();
-          void showAppMenu({ x: Math.round(rect.left), y: Math.round(rect.bottom) }).catch(failed);
-        };
-        if (native || !getAppMenu || !runAppMenuItem) {
-          fallback();
-          return;
-        }
-        api.overlays.popover(
-          e.currentTarget,
-          (close) => (
-            <AppMenuPopover close={close} getAppMenu={getAppMenu} runAppMenuItem={runAppMenuItem} fallback={fallback} />
-          ),
-          { role: "menu", side: "bottom", align: "start", toggle: true, cls: "app-menu-pop-shell" },
-        );
-      }}
-    >
-      <Icon name="menu" cls="sm" />
-    </button>
-  );
 }
 
 function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boolean }) {
@@ -2773,11 +2596,13 @@ function MultiTag() {
 const RightHead = memo(function RightHead({
   dest,
   active = true,
+  hideClose = false,
   onPin,
   pinKbd,
 }: {
   dest: DestDef;
   active?: boolean;
+  hideClose?: boolean;
   onPin?: (() => void) | null;
   pinKbd?: string | undefined;
 }) {
@@ -2793,7 +2618,7 @@ const RightHead = memo(function RightHead({
   });
 
   const label = t(onPin ? "shell.pinSidebar" : "shell.closeRight");
-  const panelAction = (
+  const panelAction = hideClose ? null : (
     <button
       type="button"
       className={onPin ? "ibtn sm rclose peek-pin-btn" : "ibtn sm rclose"}

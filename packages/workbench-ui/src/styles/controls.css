@@ -39,14 +39,7 @@
     transform 220ms var(--ic-ease-out);
 }
 
-:where(
-    .hd-row .ibtn,
-    .topbar .ibtn,
-    .hd-right .ibtn,
-    :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs .ibtn,
-    .tabs .tacts .ibtn
-  )
-  .i {
+:where(.hd-row .ibtn, .topbar .ibtn, .hd-right .ibtn, .tabs .tacts .ibtn) .i {
   stroke-width: 1.82;
 }
 
@@ -911,14 +904,14 @@
   background: transparent;
 }
 
-:is(.hd-right, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs) .ibtn .n {
+.hd-right .ibtn .n {
   font-weight: 600;
   transition:
     color var(--motion-feedback) var(--ease-standard),
     transform 200ms var(--ic-ease-spring);
 }
 
-:is(.hd-right, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs) .ibtn[aria-pressed="true"] .n {
+.hd-right .ibtn[aria-pressed="true"] .n {
   color: var(--brand-accent);
 }
 
