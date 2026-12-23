@@ -10140,7 +10140,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "draft.wt.carryLabel": "Незакоммиченные правки",
   "draft.wt.toggleTip": "Начать эту сессию в изолированной ветке Git Worktree",
   "draft.wt.toggleActiveTip": "Изолированный Worktree включён — нажмите, чтобы вернуться в текущую рабочую область",
-  "draft.wt.branchPlaceholder": "Имя ветки (оставьте пустым для автоназвания по запросу)",
+  "draft.wt.branchPlaceholder": "Имя автоматически",
+  "draft.wt.branchExists": "Такая ветка уже есть. Выберите другое имя.",
+  "draft.wt.unconfirmed":
+    "Создание рабочего дерева не подтверждено. Отправьте ещё раз для проверки и повтора при необходимости.",
   "draft.wt.fromHint": "От {ref}",
   "draft.wt.carryClean": "Чистое дерево",
   "draft.wt.carryCopy": "Копировать правки",

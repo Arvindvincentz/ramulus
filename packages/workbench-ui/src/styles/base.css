@@ -6232,16 +6232,17 @@ fieldset {
   z-index: var(--z-tooltip, 99);
   display: inline-flex;
   align-items: center;
-  max-width: min(320px, calc(var(--vp-w) - 16px));
-  padding: 5px 10px;
+  width: max-content;
+  max-width: min(320px, calc(var(--vp-w) - 16px - var(--sal) - var(--sar)));
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
   border-radius: var(--radius-nav);
-  background: color-mix(in srgb, var(--text) calc(100% - var(--glass-surface-curve) * 10%), transparent);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-sheen-pop), var(--glass-pop);
   -webkit-backdrop-filter: var(--glass-tip-blur);
   backdrop-filter: var(--glass-tip-blur);
-  box-shadow:
-    var(--elevation-overlay),
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 14%, transparent);
-  color: var(--surface);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  color: var(--text);
   font-size: var(--text-caption);
   line-height: 1.4;
   pointer-events: none;
@@ -6260,17 +6261,13 @@ fieldset {
 }
 .tip-file {
   gap: 8px;
-  width: max-content;
   max-width: min(
     var(--tip-file-width, 372px),
     var(--tip-space, 100vw),
     calc(var(--vp-w) - 16px - var(--sal) - var(--sar))
   );
   padding: 7px 12px 7px 8px;
-  background: var(--glass-sheen-pop), var(--glass-pop);
-  border: 1px solid var(--glass-border);
   border-radius: var(--radius-control);
-  box-shadow: var(--elevation-overlay), var(--glass-highlight);
   color: var(--secondary);
 }
 .tip-file-icon {
@@ -6344,12 +6341,12 @@ fieldset {
 }
 .tip .kbd {
   color: inherit;
-  margin-left: 7px;
+  margin-inline-start: 9px;
 }
-.tip .kbd-k {
-  background: color-mix(in oklab, var(--surface) 16%, transparent);
-  color: inherit;
-  border-color: color-mix(in oklab, var(--surface) 24%, transparent);
+/* Keycaps follow the tooltip ink even when the surrounding theme is dark. */
+:root .tip .kbd-k {
+  background: color-mix(in oklab, currentColor 9%, transparent);
+  border-color: color-mix(in oklab, currentColor 18%, transparent);
   box-shadow: none;
 }
 .tip .kbd-sep {

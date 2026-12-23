@@ -1630,7 +1630,7 @@ export function createApp(
     if (c.req.method === "OPTIONS") {
       const headers: Record<string, string> = {
         "access-control-allow-headers":
-          "authorization, content-type, if-none-match, last-event-id, range, x-ramulus-connection-id, x-ramulus-host, x-ramulus-epoch, x-ramulus-initial-read",
+          "authorization, content-type, if-none-match, last-event-id, range, x-ramulus-connection-id, x-ramulus-host, x-ramulus-epoch, x-ramulus-initial-read, x-ramulus-long-op",
         "access-control-allow-methods": "GET, HEAD, POST, PUT, PATCH, DELETE",
         "access-control-max-age": "7200",
       };

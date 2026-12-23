@@ -10412,7 +10412,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "draft.wt.carryLabel": "Nicht committete Änderungen",
   "draft.wt.toggleTip": "Diese Sitzung in einem isolierten Git-Worktree-Branch starten",
   "draft.wt.toggleActiveTip": "Isolierter Worktree aktiviert — klicken, um zum aktuellen Arbeitsbereich zurückzukehren",
-  "draft.wt.branchPlaceholder": "Branch-Name (leer lassen für automatischen Namen aus dem Prompt)",
+  "draft.wt.branchPlaceholder": "Name automatisch",
+  "draft.wt.branchExists": "Diesen Branch gibt es bereits. Wähle einen anderen Namen.",
+  "draft.wt.unconfirmed":
+    "Worktree nicht bestätigt. Erneut senden, um das Ergebnis zu prüfen und es bei Bedarf erneut zu versuchen.",
   "draft.wt.fromHint": "Von {ref}",
   "draft.wt.carryClean": "Sauberer Baum",
   "draft.wt.carryCopy": "Änderungen kopieren",

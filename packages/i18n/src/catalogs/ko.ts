@@ -10037,7 +10037,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "draft.wt.carryLabel": "커밋되지 않은 편집",
   "draft.wt.toggleTip": "격리된 Git Worktree 브랜치에서 이 세션을 시작합니다",
   "draft.wt.toggleActiveTip": "격리된 Worktree가 활성화되었습니다 — 클릭하여 현재 워크스페이스로 돌아가기",
-  "draft.wt.branchPlaceholder": "브랜치 이름(비워 두면 프롬프트에서 자동 지정)",
+  "draft.wt.branchPlaceholder": "브랜치 자동 명명",
+  "draft.wt.branchExists": "이미 있는 브랜치입니다. 다른 이름을 선택하세요.",
+  "draft.wt.unconfirmed":
+    "작업 트리 생성 여부를 확인하지 못했습니다. 다시 보내면 결과를 확인하고 필요할 때 재시도합니다.",
   "draft.wt.fromHint": "{ref} 기준",
   "draft.wt.carryClean": "깨끗한 트리",
   "draft.wt.carryCopy": "편집 복사",

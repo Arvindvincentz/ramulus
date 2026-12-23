@@ -2330,6 +2330,7 @@ button.mob-title-btn:active {
 }
 
 .mob-create-body {
+  --quick-width: 320px;
   margin: auto;
   width: 100%;
   max-width: 540px;
@@ -2378,31 +2379,41 @@ button.mob-title-btn:active {
 
 .mob-create-quick {
   width: 100%;
+  max-width: var(--quick-width);
+  min-width: 0;
   border: 0;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .mob-create-qbtn {
-  min-height: 48px;
-  padding: 7px 11px 7px 8px;
-  border-radius: var(--radius-control);
+  position: relative;
+  min-height: 40px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
   background: var(--control-fill);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow: var(--elevation-raised);
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
   text-align: left;
   color: var(--text);
 }
 
+/* Extend the hit area to 44px, including the button border. */
+.mob-create-qbtn::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+
 .mob-create-qic {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   color: var(--secondary);
   display: inline-grid;
   place-items: center;
@@ -2428,7 +2439,7 @@ button.mob-title-btn:active {
 
 .mob-create-body .starters {
   margin-top: 2px;
-  max-width: 100%;
+  max-width: var(--quick-width);
 }
 
 .mob-create-tray {
@@ -2439,6 +2450,7 @@ button.mob-title-btn:active {
 }
 
 .mob-create-orch-strip {
+  max-width: var(--quick-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2453,11 +2465,58 @@ button.mob-title-btn:active {
 }
 
 .mob-create-tray .new-tray-drawer {
-  border-radius: var(--radius-control);
-  padding: 8px 10px;
+  animation: orch-quick-in var(--motion-surface) var(--ease-expo) both;
+}
+.mob-create-tray .draft-wt-route {
+  padding-block: 0;
+  gap: 4px;
   background: var(--stage-card);
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow: var(--elevation-raised);
+}
+.mob-create-tray .draft-wt-from {
+  position: relative;
+  min-height: 34px;
+  padding-inline: 9px 7px;
+  font-size: var(--text-meta);
+}
+.mob-create-tray .draft-wt-from::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+.mob-create-tray .draft-wt-carry button {
+  min-height: 32px;
+}
+.mob-create-tray .draft-wt-carry button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+.mob-create-tray .draft-wt-dismiss {
+  width: 44px;
+  height: 44px;
+  color: var(--secondary);
+}
+.mob-create-tray .draft-wt-dismiss::after {
+  inset: 0;
+}
+@media (max-width: 356px) {
+  .mob-create-qbtn {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .mob-create-tray .draft-wt-from > .i:first-child {
+    display: none;
+  }
+  .mob-create-tray .draft-wt-branch {
+    padding-inline: 0;
+    font-size: var(--text-meta);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mob-create-tray .new-tray-drawer {
+    animation: none;
+  }
 }
 
 .app[data-tier="mobile"] .mob-create-stage:not([data-sending]) > .dock {
@@ -5289,6 +5348,7 @@ button.mob-title-btn:active {
     }
   }
   .app[data-tier="mobile"] .mob-create-body {
+    --quick-width: 100%;
     max-width: 680px;
     gap: 8px;
     padding-block: 8px 0;
@@ -5302,9 +5362,8 @@ button.mob-title-btn:active {
     padding: 4px 8px 4px 5px;
     gap: 6px;
   }
-  .app[data-tier="mobile"] .mob-create-qic {
-    width: 26px;
-    height: 26px;
+  .app[data-tier="mobile"] .mob-create-qbtn::after {
+    inset-block: -5px;
   }
   .app[data-tier="mobile"] .mob-create-orb {
     width: 34px;

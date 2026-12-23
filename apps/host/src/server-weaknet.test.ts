@@ -955,6 +955,26 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     expect(Buffer.from(await blob.arrayBuffer())).toEqual(PNG_1X1);
   });
 
+  it("allows the SDK's long-running worktree request through a direct browser preflight", async () => {
+    const { app } = await setupHost();
+    const origin = "https://app.ramulus.dev";
+    const requested = ["authorization", "content-type", "x-ramulus-host", "x-ramulus-epoch", "x-ramulus-long-op"];
+    const response = await app.request(Routes.commands, {
+      method: "OPTIONS",
+      headers: {
+        origin,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": requested.join(", "),
+      },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("access-control-allow-methods")?.split(/,\s*/)).toContain("POST");
+    expect(response.headers.get("access-control-allow-headers")?.split(/,\s*/)).toEqual(
+      expect.arrayContaining(requested),
+    );
+  });
+
   it("serves /api/host/identity fast-path unchunked without compression and caches CORS OPTIONS preflights for 2h", async () => {
     const { app, host } = await setupHost();
     const nonce = "N".repeat(43);
