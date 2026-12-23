@@ -2,7 +2,7 @@
 // system tray residency, Quick Entry companion, deep links, screen snap, updater, and diagnostics.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rename, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, release } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createDesktopHostClient } from "@ramulus/client/desktop-main";
@@ -98,15 +98,18 @@ import {
   isSystemPermissionId,
   MACOS_SYSTEM_PRIVACY_URLS,
 } from "./system-permissions.ts";
+import { installOverlayMenu, titleBarOverlay } from "./title-bar-overlay.ts";
 import { createDesktopTrayController, type DesktopTrayController, type DesktopTrayLocalHostNotice } from "./tray.ts";
 import type { TrayPanelController, TrayPanelHostCommand } from "./tray-panel.ts";
 import { createDesktopUpdaterController } from "./updater.ts";
-import { createWindowMaterial, MAC_WINDOW_VIBRANCY } from "./window-material.ts";
+import { createMicaMaterial, createWindowMaterial, MAC_WINDOW_VIBRANCY, supportsMica } from "./window-material.ts";
 import { newRecord, visibleBounds, windowSession } from "./window-session.ts";
 
 // A locally packaged preview shares the app identity, but must leave the
 // installed app's URL handler, login item and updater alone.
 const localPreview = process.env.RAMULUS_LOCAL_PREVIEW === "1";
+const useTitleBarOverlay = process.platform === "win32" || process.platform === "linux";
+const micaSupported = supportsMica(process.platform, release());
 // Resolve the installation identity before resolving paths or acquiring Electron's instance lock.
 const APP_VERSION = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
 const DESKTOP_DISTRIBUTION = resolveDesktopDistribution({
@@ -1504,6 +1507,7 @@ interface WindowChromePrefs {
 let windowChromeLoaded = false;
 let savedWindowChrome: WindowChromePrefs | null = null;
 const windowMaterials = new WeakMap<BrowserWindow, ReturnType<typeof createWindowMaterial>>();
+const micaMaterials = new WeakMap<BrowserWindow, ReturnType<typeof createMicaMaterial>>();
 const lastWindowButtonY = new WeakMap<BrowserWindow, number>();
 const lastWindowBgColor = new WeakMap<BrowserWindow, string>();
 
@@ -1534,7 +1538,7 @@ function readWindowChrome(): WindowChromePrefs | null {
       return {
         appearance: parsed.appearance,
         bgColor,
-        translucency: typeof parsed.translucency === "boolean" ? parsed.translucency : true,
+        translucency: parsed.translucency === true,
         ...(locale ? { locale } : {}),
       };
     }
@@ -1579,9 +1583,17 @@ handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   }
   const resolved = nativeTheme.shouldUseDarkColors ? "dark" : "light";
   const material = windowMaterials.get(win);
-  const nextBg = validHexColor(bgColor) ?? material?.background ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor();
-  const translucency = savedWindowChrome?.translucency ?? true;
-  if (process.platform !== "darwin") {
+  const mica = micaMaterials.get(win);
+  const nextBg =
+    validHexColor(bgColor) ??
+    mica?.background ??
+    material?.background ??
+    savedWindowChrome?.bgColor ??
+    defaultWindowBgColor();
+  const translucency = savedWindowChrome?.translucency ?? false;
+  if (mica) {
+    mica.update(nextBg);
+  } else if (process.platform !== "darwin") {
     if (lastWindowBgColor.get(win) !== nextBg) {
       lastWindowBgColor.set(win, nextBg);
       win.setBackgroundColor?.(nextBg);
@@ -1613,6 +1625,13 @@ handle("ramulus:toggle-window-fullscreen", (win) => {
 handle("ramulus:set-translucency", (win, enabled: unknown, bgColor?: unknown) => {
   if (typeof enabled !== "boolean") throw new Error("Invalid window translucency");
   if (bgColor !== undefined && !validHexColor(bgColor)) throw new Error("Invalid window background color");
+  const mica = micaMaterials.get(win);
+  if (mica) {
+    return mica.update(
+      validHexColor(bgColor) ?? mica.background,
+      enabled && !nativeTheme.prefersReducedTransparency && !nativeTheme.shouldUseHighContrastColors,
+    );
+  }
   const material = windowMaterials.get(win);
   const nextBg = validHexColor(bgColor) ?? material?.background ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor();
   const appearance = savedWindowChrome?.appearance ?? nativeTheme.themeSource ?? "system";
@@ -1640,6 +1659,9 @@ handle("ramulus:set-window-zoom", (win, factor: unknown, headerHeight?: unknown)
     typeof headerHeight === "number" && Number.isFinite(headerHeight)
       ? Math.max(32, Math.min(72, Math.round(headerHeight)))
       : 44;
+  if (useTitleBarOverlay && !win.isDestroyed()) {
+    win.setTitleBarOverlay({ height: Math.round(hdr * clamped) });
+  }
   if (process.platform === "darwin" && !win.isDestroyed()) {
     const y = Math.max(8, Math.min(28, Math.round((hdr * clamped - 12) / 2)));
     if (lastWindowButtonY.get(win) !== y) {
@@ -1847,7 +1869,7 @@ function persistWindowLocale(locale: Locale): void {
   persistWindowChrome({
     appearance,
     bgColor: savedWindowChrome?.bgColor ?? defaultWindowBgColor(resolvedDark),
-    translucency: savedWindowChrome?.translucency ?? true,
+    translucency: savedWindowChrome?.translucency ?? false,
     locale,
   });
 }
@@ -2104,11 +2126,10 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
   const savedBounds = visibleBounds(record.bounds, displays);
   const { id, kind, parent, compact, pinned } = record;
   const initialBg = savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
-  const requested = savedWindowChrome?.translucency ?? true;
+  const requested = savedWindowChrome?.translucency ?? false;
   const reduced = nativeTheme.prefersReducedTransparency;
   const initialTranslucency = requested && !reduced;
   const isMac = process.platform === "darwin";
-  const isWin = process.platform === "win32";
   const baseWindowOptions: Electron.BrowserWindowConstructorOptions = {
     width: savedBounds.width,
     height: savedBounds.height,
@@ -2116,7 +2137,8 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     minWidth: 390,
     minHeight: 560,
     show: false,
-    titleBarStyle: isMac ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : useTitleBarOverlay ? "hidden" : "default",
+    ...(useTitleBarOverlay ? { titleBarOverlay: titleBarOverlay(nativeTheme.shouldUseDarkColors) } : {}),
     trafficLightPosition: { x: 14, y: 16 },
     ...(isMac
       ? {
@@ -2131,7 +2153,10 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     webPreferences: {
       preload: PRELOAD_PATH,
       zoomMode: "isolated",
-      additionalArguments: [`--ramulus-window=${JSON.stringify({ id, kind, parent, compact, pinned })}`],
+      additionalArguments: [
+        `--ramulus-window=${JSON.stringify({ id, kind, parent, compact, pinned })}`,
+        ...(micaSupported ? ["--ramulus-mica"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -2140,17 +2165,12 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
       spellcheck: false,
     },
   };
-  let win: BrowserWindow;
-  if (isWin) {
-    try {
-      win = new BrowserWindow({ ...baseWindowOptions, backgroundMaterial: "mica" });
-    } catch {
-      win = new BrowserWindow(baseWindowOptions);
-    }
-  } else {
-    win = new BrowserWindow(baseWindowOptions);
-  }
+  const win = new BrowserWindow(baseWindowOptions);
+  if (micaSupported) micaMaterials.set(win, createMicaMaterial(win, initialBg));
   const contents = win.webContents;
+  if (useTitleBarOverlay) {
+    installOverlayMenu(win, () => Menu.getApplicationMenu()?.popup({ window: win, x: 0, y: 0 }));
+  }
   const registration = content.attach(win, record);
   const tokens = new Set<string>();
   frameTokens.set(contents, tokens);
@@ -2802,6 +2822,11 @@ if (gotSingleInstanceLock) {
       nativeTheme.on("updated", () => {
         const reduced = nativeTheme.prefersReducedTransparency;
         for (const { win } of content.ordered()) windowMaterials.get(win)?.update(reduced);
+      });
+    } else if (useTitleBarOverlay) {
+      nativeTheme.on("updated", () => {
+        const { symbolColor } = titleBarOverlay(nativeTheme.shouldUseDarkColors);
+        for (const { win } of content.ordered()) win.setTitleBarOverlay({ symbolColor });
       });
     }
     if (typeof protocol?.handle === "function") {

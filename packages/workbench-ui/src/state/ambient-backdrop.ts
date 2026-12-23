@@ -5,7 +5,7 @@ import { normalizeBackdropImage } from "./backdrop-image.ts";
 
 export const AMBIENT_BACKDROP_PRESETS = ["palette", "aurora", "dusk", "botanical", "linen", "custom", "none"] as const;
 
-export type AmbientBackdropPreset = (typeof AMBIENT_BACKDROP_PRESETS)[number];
+export type AmbientBackdropPreset = (typeof AMBIENT_BACKDROP_PRESETS)[number] | "mica";
 
 export const DEFAULT_AMBIENT_BACKDROP: AmbientBackdropPreset = "none";
 
@@ -13,6 +13,7 @@ export interface AmbientBackdropMeta {
   id: AmbientBackdropPreset;
   labelKey:
     | "appearance.backdrop.desktop"
+    | "appearance.backdrop.mica"
     | "appearance.backdrop.palette"
     | "appearance.backdrop.aurora"
     | "appearance.backdrop.dusk"
@@ -32,6 +33,12 @@ export const AMBIENT_BACKDROP_META: readonly AmbientBackdropMeta[] = [
   { id: "custom", labelKey: "appearance.backdrop.custom" },
 ] as const;
 
+export const MICA_BACKDROP_META: readonly AmbientBackdropMeta[] = [
+  ...AMBIENT_BACKDROP_META.slice(0, 1),
+  { id: "mica", labelKey: "appearance.backdrop.mica" },
+  ...AMBIENT_BACKDROP_META.slice(1),
+];
+
 // Without a tint or photo, macOS shows the native desktop through the window material.
 export const NATIVE_BACKDROP_META: readonly AmbientBackdropMeta[] = [
   { id: "none", labelKey: "appearance.backdrop.desktop" },
@@ -49,7 +56,9 @@ const WORKBENCH_BACKDROP_BUDGET = {
 } as const;
 
 export function isAmbientBackdropPreset(value: unknown): value is AmbientBackdropPreset {
-  return typeof value === "string" && (AMBIENT_BACKDROP_PRESETS as readonly string[]).includes(value);
+  return (
+    value === "mica" || (typeof value === "string" && (AMBIENT_BACKDROP_PRESETS as readonly string[]).includes(value))
+  );
 }
 
 export const DEFAULT_BACKDROP_BLUR = 20;

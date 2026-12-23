@@ -8,6 +8,26 @@ export interface BackdropImageBudget {
 
 const ANIMATED_OR_VECTOR_TYPES = new Set(["image/gif", "image/svg+xml", "image/apng"]);
 
+/** Only cache a single frame when we know the source is still. PNG and
+ * WebP may be animated. Read track metadata without decoding another frame. */
+export async function canCachePhotoBlur(blob: Blob | null): Promise<boolean> {
+  if (!blob) return false;
+  const type = blob.type.toLowerCase().split(";")[0];
+  if (type === "image/jpeg") return true;
+  if (!type || ANIMATED_OR_VECTOR_TYPES.has(type) || typeof ImageDecoder === "undefined") return false;
+  try {
+    const decoder = new ImageDecoder({ type, data: blob.stream(), preferAnimation: true });
+    try {
+      await decoder.tracks.ready;
+      return decoder.tracks.selectedTrack?.animated === false;
+    } finally {
+      decoder.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 function shouldPreserveOriginal(type: string): boolean {
   const normalized = type.toLowerCase().split(";", 1)[0] ?? type.toLowerCase();
   // WebP can be animated even when the MIME type does not expose that detail.

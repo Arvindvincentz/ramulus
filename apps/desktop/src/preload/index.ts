@@ -204,6 +204,7 @@ export interface RamulusDesktopBridge {
   copyImage(payload: CopyClientImageInput): Promise<boolean>;
   setWindowAppearance(appearance: WindowAppearance, bgColor?: string): Promise<ResolvedWindowAppearance>;
   setWindowTranslucency(enabled: boolean, bgColor?: string): Promise<boolean>;
+  micaSupported?: boolean;
   setWindowZoomFactor(factor: number, headerHeight?: number): void;
   getWindowFullscreen(): Promise<boolean>;
   toggleWindowFullscreen(): Promise<void>;
@@ -658,6 +659,7 @@ const bridge: RamulusDesktopBridge = {
     release: (id: string) => ipcRenderer.invoke("ramulus:sandbox-frame-release", id),
   },
   platform: process.platform,
+  micaSupported: process.platform === "win32" && process.argv.includes("--ramulus-mica"),
 };
 
 if (isMainFrame) {

@@ -143,7 +143,7 @@ vi.mock("electron", () => {
 import { createQuickEntryController, QUICK_ENTRY_SCHEME } from "./quick-entry.ts";
 
 describe("Desktop Quick Entry controller: vibrancy, secure mic protocol, and voice IPC", () => {
-  it("uses macOS under-window vibrancy with non-flashing opaque toggling, secure scheme, audio-only permissions, and sender-pinned voice IPC", async () => {
+  function setupQuickEntry() {
     state.ipcHandlers.clear();
     state.sessionProtocolHandlers.clear();
     state.permRequestHandlers.length = 0;
@@ -164,8 +164,36 @@ describe("Desktop Quick Entry controller: vibrancy, secure mic protocol, and voi
       onOpenSettings,
       onSubmit: vi.fn(),
     });
+    return { ctrl, transcribeAudio, onOpenSettings };
+  }
 
+  it("starts opaque and attaches macOS vibrancy only after opting in", () => {
+    const { ctrl } = setupQuickEntry();
     try {
+      ctrl.open();
+      const win = state.createdWindows[0];
+      if (!win) throw new Error("Quick Entry did not create a window");
+      expect(win.options.backgroundColor).toBe("#ffffff");
+      expect(win.options.vibrancy).toBeUndefined();
+      expect(win.setVibrancy).not.toHaveBeenCalled();
+
+      ctrl.updateState({ glass: 50 });
+      expect(win.setVibrancy).toHaveBeenCalledExactlyOnceWith("under-window");
+      expect(win.setBackgroundColor).toHaveBeenCalledExactlyOnceWith("#00000000");
+      expect(win.setVibrancy).toHaveBeenCalledBefore(win.setBackgroundColor);
+
+      ctrl.updateState({ glass: 0 });
+      expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#ffffff");
+      expect(win.setVibrancy).toHaveBeenLastCalledWith(null);
+    } finally {
+      ctrl.dispose();
+    }
+  });
+
+  it("uses saved macOS vibrancy with non-flashing opaque toggling, secure scheme, audio-only permissions, and sender-pinned voice IPC", async () => {
+    const { ctrl, transcribeAudio, onOpenSettings } = setupQuickEntry();
+    try {
+      ctrl.updateState({ glass: 75 });
       ctrl.open();
       const win = state.createdWindows[0];
       expect(win).toBeDefined();

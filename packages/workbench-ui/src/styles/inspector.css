@@ -192,8 +192,30 @@
   font-weight: 600;
 }
 
+.rb-dock-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: calc(var(--workspace-header-height) * var(--stage-scale, 1));
+  padding: 0 calc(10px + var(--sar)) 0 10px;
+  container: rbhead / inline-size;
+  user-select: none;
+}
+
+/* Align the view name with the panel contents. Keep the switcher at the
+   trailing edge even when the narrow dock hides the name. */
+.rb-dock-tabs .rtab-track {
+  order: 1;
+  margin-left: auto;
+}
+
 :is(.hd-right-in, .rb-peek-tabs) .rtitle {
   margin-left: auto;
+  padding-right: 2px;
+}
+
+:is(.hd-right-in, .rb-dock-tabs, .rb-peek-tabs) .rtitle {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -201,7 +223,6 @@
   font-size: var(--text-caption, 12.5px);
   font-weight: 500;
   color: var(--secondary);
-  padding-right: 2px;
   animation: rb-fade-in 150ms var(--ease-standard);
 }
 
@@ -238,11 +259,17 @@
 }
 
 @container rbhead (max-width: 245px) {
-  :is(.hd-right-in, .rb-peek-tabs) .rtitle {
+  :is(.hd-right-in, .rb-dock-tabs, .rb-peek-tabs) .rtitle {
     display: none;
   }
   :is(.hd-right-in, .rb-peek-tabs) .rclose {
     margin-left: auto;
+  }
+}
+
+@container rbhead (max-width: 210px) {
+  .app[data-runtime="electron"][data-os="linux"] .hd-right-in .rtab-btn[data-has-count] {
+    padding-inline: var(--space-1);
   }
 }
 
@@ -346,6 +373,7 @@
   .rtab-thumb,
   .rb-pane.is-active,
   .hd-right-in .rtitle,
+  .rb-dock-tabs .rtitle,
   .rb-wb .ftree .row.frow > .row-pill,
   .rb-wb .ftree .row.frow .tw .i,
   .rb-wb .ftree .row.frow .frow-acts,

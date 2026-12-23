@@ -461,14 +461,9 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
   documentElement.style?.setProperty("--editor-line-height", String(editorLineHeight));
   documentElement.style?.setProperty("--reading-width", READING_WIDTHS[readingWidth] ?? "780px");
   documentElement.lang = locale;
+  // Match the Workbench's legacy single-slider cap only when an old value was saved.
   const effectiveGlass =
-    resolvedAppearance === "dark"
-      ? hasDarkGlass
-        ? darkGlass
-        : hasGlass && glass < darkGlass
-          ? glass
-          : darkGlass
-      : glass;
+    resolvedAppearance === "dark" ? (hasDarkGlass || !hasGlass ? darkGlass : Math.min(glass, 75)) : glass;
   const width = (win.innerWidth ?? Number.POSITIVE_INFINITY) / zoom;
   const height = (win.innerHeight ?? Number.POSITIVE_INFINITY) / zoom;
   const mobile = width < 720 || (width <= 900 && height <= 500);

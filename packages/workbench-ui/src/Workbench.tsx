@@ -213,7 +213,8 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
   const mobile = useFormTier() === "mobile";
   const stageGlass = mobile ? null : prefs.stageGlass;
   const darkStageGlass = mobile ? null : prefs.darkStageGlass;
-  const backdrop = prefs.backdrop;
+  const setMica = platform.window?.setMica;
+  const backdrop = prefs.backdrop === "mica" && !setMica ? "none" : prefs.backdrop;
   const stageScale = prefs.stageScale;
   const { appearance: observedAppearance } = useResolvedTheme();
   const resolvedAppearance: "light" | "dark" =
@@ -302,6 +303,30 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
   const nativeActive = translucency && (surfaceGlass > 0 || stageGlassUnit > 0);
   const backdropActive =
     !reducedTransparency && !nativeActive && backdrop !== "none" && (surfaceGlass > 0 || stageGlassUnit > 0);
+  const requestMica = backdropActive && backdrop === "mica";
+  const windowBackground =
+    activeCustomTokens?.sidebar ??
+    PALETTE_CHROME_COLORS[resolveEffectivePalette(theme, darkTheme, resolvedAppearance)][resolvedAppearance].sidebar;
+
+  // Keep the fallback canvas until DWM is ready. A late acknowledgement
+  // must never reveal the desktop behind a different preset or an opaque frame.
+  useLayoutEffect(() => {
+    if (!setMica) return;
+    const root = document.documentElement;
+    let current = true;
+    void setMica(requestMica, windowBackground).then(
+      (active) => {
+        if (current) root.toggleAttribute("data-mica", requestMica && active);
+      },
+      () => {
+        if (current) root.removeAttribute("data-mica");
+      },
+    );
+    return () => {
+      current = false;
+      root.removeAttribute("data-mica");
+    };
+  }, [setMica, requestMica, windowBackground]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -451,8 +476,7 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
   // Request the matching native material in the same commit as the CSS tints.
   useLayoutEffect(() => {
     if (!setWindowTranslucency || !translucency) return;
-    const effective = resolveEffectivePalette(theme, darkTheme, resolvedAppearance);
-    const bgColor = activeCustomTokens?.sidebar ?? PALETTE_CHROME_COLORS[effective][resolvedAppearance].sidebar;
+    const bgColor = windowBackground;
     const prev = lastTranslucencySyncRef.current;
     if (prev && prev.enabled === nativeActive && prev.bgColor === bgColor) return;
     const request = { enabled: nativeActive, bgColor };
@@ -460,7 +484,7 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
     void Promise.resolve(setWindowTranslucency(nativeActive, bgColor)).catch(() => {
       if (lastTranslucencySyncRef.current === request) lastTranslucencySyncRef.current = null;
     });
-  }, [setWindowTranslucency, translucency, nativeActive, theme, darkTheme, resolvedAppearance, activeCustomTokens]);
+  }, [setWindowTranslucency, translucency, nativeActive, windowBackground]);
 
   useEffect(() => {
     if (!setWindowAppearance) return;
@@ -515,7 +539,9 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
     };
   }, []);
 
-  return (nativeActive || backdropActive) && backdrop === "custom" ? <BackdropPhoto native={nativeActive} /> : null;
+  return (nativeActive || backdropActive) && backdrop === "custom" ? (
+    <BackdropPhoto native={nativeActive} cacheBlur={platform.kind === "desktop" && !translucency} />
+  ) : null;
 }
 
 type DeepLinkDetail = {

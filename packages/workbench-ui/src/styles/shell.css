@@ -50,6 +50,24 @@
   > :is(.hd-left, .topbar, .hd-right, .rail, .sb, .rb) {
   --secondary: var(--chrome-secondary);
 }
+:root[data-runtime="electron"]:is([data-os="windows"], [data-os="linux"]):not([data-tier="mobile"]) {
+  /* With a solid canvas the underlying sidebar color already fills every
+     gap. Skip the viewport-sized spread shadow and duplicate gap tints. */
+  &[data-backdrop="none"]:not([data-stage-glass="off"]) .app:not([data-computer-immersive="true"]) {
+    &::before,
+    & .pane-tint::before {
+      box-shadow: none;
+    }
+  }
+  &[data-backdrop-active="true"] .app {
+    & > :is(.hd-left, .topbar, .hd-right, .rail, .sb, .rb) {
+      --secondary: var(--chrome-secondary);
+    }
+    & > :is(.stage, .set-veil) {
+      --secondary: var(--stage-secondary);
+    }
+  }
+}
 /* Paint both tints once, below the moving pages. Explicit end lines matter:
    an absolutely positioned grid item with an auto end extends under the inspector. */
 :root:is(
@@ -216,6 +234,89 @@
 }
 .app[data-right="off"] {
   --rbw: 0px;
+}
+/* The Windows inspector owns its tabs. Keep the layout toggle in the same
+   place whether the inspector is open or closed. */
+.app[data-runtime="electron"][data-os="windows"] > .topbar {
+  grid-column-end: -1;
+}
+/* Linux can put buttons at either or both ends of the title bar. The
+   reported rectangle is the usable space between the two groups. */
+:root[data-runtime="electron"]:is([data-os="windows"], [data-os="linux"]):not([data-fullscreen]) {
+  --caption-left: env(titlebar-area-x, 0px);
+  --caption-right: max(0px, 100vw - var(--caption-left) - env(titlebar-area-width, 100vw));
+  --caption-height: env(titlebar-area-height, 0px);
+  & :is(.topbar, .float-header, .set-hd, .ob-top, .img-lb-header) {
+    margin-right: var(--caption-right);
+  }
+  & :is(.float-header, .ob-top, .img-lb-header, .hd-left) {
+    margin-left: var(--caption-left);
+  }
+  & .app:is([data-left="off"], [data-left-seat="sheet"]) .topbar,
+  & .app[data-left-seat="sheet"] .set-hd {
+    margin-left: max(0px, var(--caption-left) - var(--rail-w));
+  }
+}
+/* Keep the Linux header aligned to the dock columns. When native buttons
+   leave too little space, let navigation and tabs use the breadcrumb's
+   flexible space without moving the panes below. */
+:root:not([data-fullscreen]) .app[data-runtime="electron"][data-os="linux"] {
+  --nav-min: 188px;
+  --nav-column: var(--sbw-target);
+  --inspector-min: 180px;
+  & .hd-left {
+    container: linux-nav / inline-size;
+  }
+  &[data-left-seat="dock"]:is([data-left="on"], [data-settings="on"]) {
+    --nav-extra: max(0px, var(--caption-left) + var(--nav-min) - var(--rail-w) - var(--nav-column));
+    & .hd-left {
+      margin-right: calc(-1 * var(--nav-extra));
+    }
+    & :is(.topbar, .set-hd) {
+      margin-left: var(--nav-extra);
+    }
+  }
+  &[data-settings="on"] {
+    --nav-min: 134px;
+    --nav-column: var(--setnav);
+  }
+  &[data-right-seat="dock"][data-right="on"] {
+    --inspector-extra: max(0px, var(--caption-right) + var(--inspector-min) - var(--rbw-target));
+    & > .topbar {
+      margin-right: var(--inspector-extra);
+    }
+    & .hd-right {
+      margin-left: calc(-1 * var(--inspector-extra));
+      margin-right: var(--caption-right);
+    }
+    & .hd-right-in {
+      width: 100%;
+    }
+  }
+}
+@container linux-nav (max-width: 218px) {
+  .hd-row .dest-switcher {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .hd-row .dest-switcher > .ell {
+    display: none;
+  }
+}
+/* At phone widths leave a draggable strip above the floating controls. */
+:root[data-runtime="electron"]:is([data-os="windows"], [data-os="linux"])[data-tier="mobile"]:not([data-fullscreen]) {
+  --safe-area-inset-top: var(--caption-height);
+  & :is(.set-hd, .ob-top, .img-lb-header) {
+    margin-inline: 0;
+  }
+  &::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--caption-height);
+    z-index: var(--z-chrome);
+    -webkit-app-region: drag;
+  }
 }
 .app[data-rail="off"]:not([data-tier="mobile"]) {
   --rail-w: 0px;

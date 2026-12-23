@@ -496,7 +496,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     const cases = [
       { prefs: {}, native: false, reduce: false, preset: "none", active: undefined },
       { prefs: { backdrop: "constructor" }, native: false, reduce: false, preset: "none", active: undefined },
-      { prefs: { backdrop: "palette" }, native: false, reduce: false, preset: "palette", active: "true" },
+      { prefs: { backdrop: "palette" }, native: false, reduce: false, preset: "palette", active: undefined },
       { prefs: { glass: 30, backdrop: "aurora" }, native: false, reduce: false, preset: "aurora", active: "true" },
       { prefs: { glass: 30, backdrop: "none" }, native: false, reduce: false, preset: "none", active: undefined },
       { prefs: { glass: 0, backdrop: "dusk" }, native: false, reduce: false, preset: "dusk", active: undefined },
@@ -523,16 +523,16 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
-  it("defaults both appearances to 75% and preserves saved values including opaque", () => {
+  it("defaults both appearances to opaque and preserves legacy and per-appearance values", () => {
     const cases = [
-      { prefs: { appearance: "dark" }, expected: "0.75", stage: "0.4" },
+      { prefs: { appearance: "dark" }, expected: "0", stage: "0" },
       { prefs: { appearance: "dark", darkGlass: 80 }, expected: "0.8", stage: "0.45" },
       { prefs: { appearance: "dark", glass: 45 }, expected: "0.45" },
       { prefs: { appearance: "dark", glass: 75 }, expected: "0.75" },
-      { prefs: { appearance: "dark", glass: 95 }, expected: String(DEFAULT_DARK_SURFACE_GLASS) },
+      { prefs: { appearance: "dark", glass: 95 }, expected: "0.75" },
       { prefs: { appearance: "dark", glass: 0 }, expected: "0" },
       { prefs: { appearance: "dark", glass: 45, darkGlass: 25 }, expected: "0.25" },
-      { prefs: { appearance: "light" }, expected: "0.75", stage: "0.4" },
+      { prefs: { appearance: "light" }, expected: "0", stage: "0" },
       { prefs: { appearance: "light", glass: 80 }, expected: "0.8", stage: "0.45" },
       { prefs: { appearance: "light", glass: 30 }, expected: "0.3" },
       { prefs: { appearance: "light", glass: 50 }, expected: "0.5" },

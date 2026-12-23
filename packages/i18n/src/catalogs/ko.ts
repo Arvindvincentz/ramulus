@@ -669,6 +669,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "appearance.stageGlass": "메인 영역 반투명 효과",
   "appearance.backdrop": "배경 캔버스",
   "appearance.backdrop.desktop": "데스크톱",
+  "appearance.backdrop.mica": "Mica",
   "appearance.backdrop.palette": "팔레트 안개",
   "appearance.backdrop.aurora": "오로라",
   "appearance.backdrop.dusk": "황혼 실크",
@@ -4383,6 +4384,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.appearance.stageGlassFollowing": "자동",
   "set.appearance.stageGlassFollowAction": "자동",
   "set.appearance.nativeBackdropSub": "반투명 데스크톱에 색상이나 기기의 사진을 겹쳐 표시합니다.",
+  "set.appearance.micaSub":
+    "Mica는 바탕 화면 배경 무늬의 색을 사용합니다. 절전 시 Windows가 단색 배경을 표시할 수 있습니다.",
   "set.appearance.backdropSub": "반투명 화면 뒤에 표시할 색상이나 기기의 사진을 선택하세요.",
   "set.appearance.backdropOpacity": "사진 불투명도",
   "set.appearance.backdropBlur": "사진 흐림 효과",
@@ -4390,7 +4393,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropTemporary": "사진은 현재 세션에서만 사용할 수 있습니다.",
   "set.appearance.reducedTransparency":
     "시스템 설정에서 ‘투명도 줄이기’가 켜져 있습니다. 선택한 설정은 저장되며 이 옵션을 끄면 적용됩니다.",
-  "set.appearance.backdropOff": "사진을 보려면 투명 효과를 켜세요.",
+  "set.appearance.backdropOff": "투명도를 높이면 배경이 보입니다.",
   "set.appearance.backdropUpload": "사진 선택",
   "set.appearance.backdropReplace": "사진 변경",
   "set.appearance.backdropClear": "제거",
@@ -5169,7 +5172,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "ob.atmo.zoomHelp": "편안한 크기로 워크벤치 전체 배율을 조절하세요. 단축키로 언제든 바꿀 수 있습니다.",
   "ob.atmo.mobileNote":
     "모바일에서는 수동 확대/축소 없이 터치 영역, 안전 영역, 하단 내비게이션이 자동으로 최적화됩니다.",
-  "ob.atmo.pvCaption": "실시간 미리보기 · 조정하는 즉시 반영됩니다",
+  "ob.atmo.solid": "불투명",
+  "ob.atmo.soft": "은은함",
+  "ob.atmo.clear": "투명함",
+  "ob.atmo.useSample": "미리 보기의 ‘{name}’ 배경 사용",
   "ob.atmo.pvUser": "CI에서 릴리스 스크립트가 왜 실패했나요?",
   "ob.atmo.pvAgent":
     "패키징 단계가 환경의 기본 Node 버전을 가져다 썼습니다. 먼저 버전을 고정한 뒤 검증을 다시 실행하겠습니다.",

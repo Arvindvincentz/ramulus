@@ -2239,7 +2239,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       fireEvent.change(glass(), { target: { value: "0" } });
       expect(glass().getAttribute("aria-valuetext")).toBe("0%");
       fireEvent.click(menu.getByRole("button", { name: "深色" }));
-      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("75%"));
+      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("0%"));
       fireEvent.change(glass(), { target: { value: "80" } });
       expect(glass().getAttribute("aria-valuetext")).toBe("80%");
       fireEvent.click(menu.getByRole("button", { name: "浅色" }));

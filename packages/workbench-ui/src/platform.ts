@@ -548,8 +548,10 @@ export interface MobileUpdates {
 export interface WindowHints {
   /** The OS draws macOS-style traffic lights inside the title bar in windowed mode. */
   trafficLights?: boolean;
-  /** The window can show the desktop through its chrome (vibrancy / Mica). */
+  /** The window can show the desktop through native vibrancy. */
   translucency?: boolean;
+  /** Optional Windows system backdrop. Resolve true once the native surface is ready. */
+  setMica?: (enabled: boolean, bgColor: string) => Promise<boolean>;
   /** The title bar is a drag region for moving the window. */
   draggableTitleBar?: boolean;
   fullscreen?: FullscreenControl;

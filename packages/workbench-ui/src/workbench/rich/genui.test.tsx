@@ -105,8 +105,10 @@ function renderInWorkbench(
 describe("ramulus-genui Workbench rendering, live theme kit, security invariants & bridge", () => {
   it.each(["light", "dark"] as const)("uses Workbench defaults before %s CSS is ready", (appearance) => {
     const snapshot = readRamulusVisualSnapshot({ appearance });
-    expect(snapshot.glassSurface).toBe(0.75);
-    expect(snapshot.tokens["--stage-tl"]).toBe("0.4");
+    expect(snapshot.glassSurface).toBe(0);
+    expect(snapshot.glass).toBe("off");
+    expect(snapshot.tokens["--glass-blur"]).toBe("none");
+    expect(snapshot.tokens["--stage-tl"]).toBe("0");
     expect(snapshot.tokens["--stage-card"]).toContain("var(--raised)");
   });
 
@@ -168,6 +170,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
   it("updates embedded cards when native transparency or the backdrop changes without inline style edits", async () => {
     const root = document.documentElement;
+    root.style.setProperty("--glass-surface", "0.75");
     const notify = vi.fn();
     const unsubscribe = subscribeRamulusVisualTheme(notify);
     try {
@@ -195,6 +198,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       );
     } finally {
       unsubscribe();
+      root.style.removeProperty("--glass-surface");
       delete root.dataset.nativeReducedTransparency;
       delete root.dataset.backdropActive;
     }
@@ -238,18 +242,22 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
   it("keeps code on the reading stage when only the window chrome is opaque", () => {
     const root = document.documentElement;
     try {
+      root.style.setProperty("--stage-tl", "0.4");
       root.dataset.glass = "off";
       const stageOnly = readRamulusVisualSnapshot();
       expect(stageOnly.tokens["--control-fill"]).toBe("var(--raised)");
       expect(stageOnly.tokens["--code-fill"]).toContain("--stage-tl-curve");
       expect(stageOnly.tokens["--stage-inset"]).toContain("--stage-tl-curve");
       delete root.dataset.glass;
+      root.style.setProperty("--glass-surface", "0.75");
       root.dataset.stageGlass = "off";
       const chromeOnly = readRamulusVisualSnapshot();
       expect(chromeOnly.tokens["--code-fill"]).toBe("var(--code-surface)");
       expect(chromeOnly.tokens["--stage-inset"]).toBe("var(--inset)");
       expect(chromeOnly.tokens["--control-fill"]).toContain("--glass-surface-curve");
     } finally {
+      root.style.removeProperty("--glass-surface");
+      root.style.removeProperty("--stage-tl");
       delete root.dataset.glass;
       delete root.dataset.stageGlass;
     }
@@ -337,6 +345,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
   it("keeps GenUI reading cards stage-adaptive and restores a solid card when stage transparency is disabled", () => {
     const root = document.documentElement;
+    root.style.setProperty("--stage-tl", "0.4");
     const initial = readRamulusVisualSnapshot();
     expect(initial.tokens["--stage-card"]).toContain("var(--raised)");
     expect(initial.tokens["--stage-card"]).toContain("var(--stage-tl-curve)");
@@ -346,6 +355,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(solid.tokens["--stage-card"]).toBe("var(--raised)");
     expect(solid.tokens["--stage-panel"]).toBe("var(--surface)");
     delete root.dataset.stageGlass;
+    root.style.removeProperty("--stage-tl");
   });
 
   it("lazily loads all 6 offline GenUI libraries with syntactically valid JS and without network fetches", async () => {
