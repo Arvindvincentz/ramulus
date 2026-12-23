@@ -1,12 +1,13 @@
 // New-Agent draft tab: nothing exists until the first send, which
 // issues agent.create and turns this tab into the Agent's conversation in place.
 import "./new-agent-orchestration.css";
-import type { HostStore } from "@ramulus/client";
+import { cacheScopeKey, type HostStore, newCommandId } from "@ramulus/client";
 import {
   type AccountPool,
   type AgentProfile,
   type BuiltinSkillsPolicy,
   builtinSkillsPoliciesEqual,
+  type CommandOf,
   type ExecutorBinding,
   type ExecutorBindingTarget,
   type HostCredential,
@@ -54,7 +55,12 @@ import {
   resolveProfileChoices,
   resolveSuiteChoices,
 } from "./DraftOrchPickers.tsx";
-import { DraftTargetBar, DraftTrayActions, DraftWorktreeBase, type DraftWorktreeState } from "./DraftTargetPickers.tsx";
+import {
+  DraftTargetBar,
+  DraftTrayActions,
+  DraftWorktreeFields,
+  type DraftWorktreeState,
+} from "./DraftTargetPickers.tsx";
 import { agentKey, wsAndRest } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import { preloadConversation } from "./lazy-surfaces.ts";
@@ -123,6 +129,40 @@ function AgentPeerPermissions({
       <WizardFooter onCancel={close} primaryLabel={t("common.save")} />
     </form>
   );
+}
+
+type WorktreeAttempt = {
+  command: CommandOf<"worktree.create">;
+  scope: string | null;
+};
+
+function worktreeScope(host: HostStore, workspaceId: string) {
+  const scope = host.scopeForResource?.(workspaceId);
+  return scope ? cacheScopeKey(scope) : null;
+}
+
+// The checkout can already exist even when the first POST never returned to the draft.
+async function createDraftWorktree(host: HostStore, attempt: WorktreeAttempt, retry: boolean) {
+  const { type, commandId, ...input } = attempt.command;
+  const current = () => worktreeScope(host, input.sourceWorkspaceId) === attempt.scope;
+  const lookup = async () => {
+    if (!current() || !host.recoverReceipt) return undefined;
+    try {
+      const receipt = await host.recoverReceipt(attempt.command);
+      return current() ? receipt : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  if (retry) {
+    const receipt = await lookup();
+    // Only an explicit retry after a confirmed missing receipt may repeat the original command.
+    if (receipt !== null) return { receipt, error: null };
+  }
+  const result = await runCommand(host, type, input, commandId);
+  if (!current()) return { receipt: undefined, error: null };
+  if (!result.transportUnknown) return result;
+  return { receipt: (await lookup()) ?? undefined, error: null };
 }
 
 type DraftFirstPrompt = OptimisticSend & { workspaceId: string };
@@ -459,9 +499,13 @@ export function NewAgentDraft({
     }
   }, [acceptedRun, api, openCreatedConversation, t, waitingRun]);
 
-  const [wtDraft, setWtDraft] = useState<{ workspaceId: string; state: DraftWorktreeState } | null>(null);
+  const [wtDraft, setWtDraft] = useState<{
+    workspaceId: string;
+    state: DraftWorktreeState;
+    attempt?: WorktreeAttempt;
+    error?: string;
+  } | null>(null);
   const [creatingWt, setCreatingWt] = useState(false);
-  const wsDirtyCount = useHostTree((s) => (wsId ? (s.changesByWorkspace[wsId]?.data?.files.length ?? 0) : 0));
   const worktreeEnabled = Boolean(ws?.git && !ws.unavailable && !ws.archived);
   const wt: DraftWorktreeState =
     ws && wtDraft?.workspaceId === ws.id
@@ -840,41 +884,18 @@ export function NewAgentDraft({
   const setWt = (state: DraftWorktreeState) => setWtDraft({ workspaceId: ws.id, state });
   const showWorktreeDrawer = wt.mode === "new" && worktreeEnabled;
 
+  const wtAttempt = showWorktreeDrawer ? wtDraft?.attempt : undefined;
+  const wtError = showWorktreeDrawer ? wtDraft?.error : undefined;
   const worktreeDrawerEl = showWorktreeDrawer ? (
     <div className="new-tray-drawer is-wt">
-      <div className="draft-wt-fields">
-        <DraftWorktreeBase
-          workspace={ws}
-          baseRef={wt.baseRef}
-          defaultBaseRef={defaultBaseRef}
-          disabled={creatingWt}
-          onChange={(baseRef) => setWt({ ...wt, baseRef })}
-        />
-        <input
-          type="text"
-          className="input sm mono draft-wt-branch"
-          value={wt.branch}
-          aria-label={t("wt.wizard.branch")}
-          placeholder={t("draft.wt.branchPlaceholder")}
-          disabled={creatingWt}
-          onChange={(e) => setWt({ ...wt, branch: e.currentTarget.value })}
-        />
-        {wsDirtyCount > 0 ? (
-          <div className="seg draft-wt-carry">
-            {(["none", "copy", "move"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={wt.carry === m}
-                disabled={creatingWt}
-                onClick={() => setWt({ ...wt, carry: m })}
-              >
-                {t(m === "none" ? "draft.wt.carryClean" : m === "copy" ? "draft.wt.carryCopy" : "draft.wt.carryMove")}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <DraftWorktreeFields
+        workspace={ws}
+        state={wt}
+        defaultBaseRef={defaultBaseRef}
+        disabled={creatingWt}
+        locked={!!wtAttempt}
+        onChange={setWt}
+      />
     </div>
   ) : null;
 
@@ -1249,9 +1270,86 @@ export function NewAgentDraft({
         );
       })();
 
-  const mobileFollowUps =
-    isMobileHub && !openingPrompt && showWorktreeDrawer ? (
-      <div className="mob-create-tray has-wt">{worktreeDrawerEl}</div>
+  const prepareWorktree = async (promptText: string) => {
+    setCreatingWt(true);
+    try {
+      const slug = promptText
+        .toLowerCase()
+        .replaceAll(/[^a-z0-9]+/g, "-")
+        .slice(0, 32)
+        .replace(/^-+|-+$/g, "");
+      const commandId = wtAttempt?.command.commandId ?? newCommandId();
+      const automatic = slug ? `feat/${slug}` : `feat/wt-${commandId.slice(-6)}`;
+      const taken = worktreeBranches.data?.local.some((ref) => ref.name === automatic);
+      const branch = wt.branch.trim() || (taken ? `${automatic}-${commandId.slice(-6)}` : automatic);
+      const attempt: WorktreeAttempt = wtAttempt ?? {
+        scope: worktreeScope(api.host, ws.id),
+        command: {
+          type: "worktree.create",
+          commandId,
+          sourceWorkspaceId: ws.id,
+          branch,
+          createBranch: true,
+          baseRef: wt.baseRef ?? defaultBaseRef,
+          path: null,
+          name: branch,
+          projectId: ws.projectId,
+          grantToCaller: true,
+          carryChanges: api.host.getState().changesByWorkspace[ws.id]?.data?.files.length ? wt.carry : "none",
+          includeUntracked: true,
+          runBootstrap: true,
+        },
+      };
+      const { receipt, error } = await createDraftWorktree(api.host, attempt, !!wtAttempt);
+      if ((!receipt && !error) || receipt?.error?.code === "outcome_unknown") {
+        setWtDraft({
+          workspaceId: ws.id,
+          state: { ...wt, branch: attempt.command.branch, baseRef: attempt.command.baseRef },
+          attempt,
+          error: t("draft.wt.unconfirmed"),
+        });
+        return { cancel: true };
+      }
+      const newWsId = receipt?.result?.workspaceId;
+      if (receipt?.status !== "accepted" || !newWsId) {
+        const message =
+          receipt?.error?.code === "branch_already_exists"
+            ? t("draft.wt.branchExists")
+            : (error ?? (receipt?.error ? formatUserError(receipt.error, t) : t("host.operation.failed")));
+        setWtDraft({ workspaceId: ws.id, state: wt, error: message });
+        return { cancel: true };
+      }
+      await waitForCreatedRow(api.host, "workspaces", newWsId);
+      setWtDraft(null);
+      // Keep the draft tab mounted until the Agent receipt replaces it in its pane.
+      selectTargetWorkspace(newWsId);
+      return { workspaceId: newWsId };
+    } finally {
+      setCreatingWt(false);
+    }
+  };
+
+  const worktreeControls =
+    !openingPrompt && showWorktreeDrawer ? (
+      <>
+        {isMobileHub ? <div className="mob-create-tray has-wt">{worktreeDrawerEl}</div> : null}
+        {creatingWt || wtError ? (
+          <div className="draft-wt-status" role={creatingWt ? "status" : "alert"}>
+            {creatingWt ? <span className="spin" /> : <Icon name="info" cls="sm" />}
+            <span>{creatingWt ? t("wt.wizard.creating") : wtError}</span>
+            {wtAttempt && !isMobileHub && !creatingWt ? (
+              <button
+                type="button"
+                className="ibtn"
+                aria-label={t("draft.wt.current")}
+                onClick={() => setWt({ ...wt, mode: "current" })}
+              >
+                <Icon name="x" cls="sm" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </>
     ) : null;
 
   const composerEl = (
@@ -1263,7 +1361,7 @@ export function NewAgentDraft({
       running={false}
       newDraft
       autoFocus={!hidden && !env.keyboardAware}
-      followUps={mobileFollowUps}
+      followUps={worktreeControls}
       savedDraft={
         !openingPrompt && stashedDraft
           ? { restore: () => applyStashedDraft(stashedDraft), discard: dismissStashedDraft }
@@ -1292,45 +1390,7 @@ export function NewAgentDraft({
               ? { text: t("plans.status.starting") }
               : null
       }
-      beforeSend={
-        showWorktreeDrawer
-          ? async (promptText) => {
-              setCreatingWt(true);
-              const autoSlug = promptText
-                .toLowerCase()
-                .replaceAll(/[^a-z0-9]+/g, "-")
-                .replace(/^-+|-+$/g, "")
-                .slice(0, 32);
-              const branchName =
-                wt.branch.trim() || (autoSlug ? `feat/${autoSlug}` : `feat/wt-${Date.now().toString(36).slice(-4)}`);
-              const res = await runCommand(api.host, "worktree.create", {
-                sourceWorkspaceId: ws.id,
-                branch: branchName,
-                createBranch: true,
-                baseRef: wt.baseRef ?? defaultWorktreeBaseRef(worktreeBranches.data, ws.branch),
-                path: null,
-                name: branchName,
-                projectId: ws.projectId,
-                grantToCaller: true,
-                carryChanges: wsDirtyCount > 0 ? wt.carry : "none",
-                includeUntracked: true,
-                runBootstrap: true,
-              });
-              if (res.error || !res.receipt?.result?.workspaceId) {
-                setCreatingWt(false);
-                api.overlays.toast(res.error ?? t("host.operation.failed"), { kind: "err" });
-                return { cancel: true };
-              }
-              const newWsId = res.receipt.result.workspaceId;
-              await waitForCreatedRow(api.host, "workspaces", newWsId);
-              setCreatingWt(false);
-              setWtDraft(null);
-              // Keep the draft tab mounted until the Agent receipt replaces it in its pane.
-              selectTargetWorkspace(newWsId);
-              return { workspaceId: newWsId };
-            }
-          : undefined
-      }
+      beforeSend={showWorktreeDrawer ? prepareWorktree : undefined}
       prepareSend={(r, commandId) => {
         if (isMobileHub) {
           const stage = wrapRef.current;
@@ -1535,11 +1595,9 @@ export function NewAgentDraft({
               <div className="new-tray-left">{orchBarEl}</div>
               <DraftTrayActions
                 workspace={ws}
-                defaultBaseRef={defaultBaseRef}
-                disabled={!!pending || !!waitingRunId || creatingWt}
+                disabled={!!pending || !!waitingRunId || creatingWt || !!wtAttempt}
                 worktreeEnabled={worktreeEnabled}
                 worktreeState={wt}
-                dirtyCount={wsDirtyCount}
                 onChangeWorktree={setWt}
               />
             </div>

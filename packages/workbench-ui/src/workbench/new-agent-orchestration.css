@@ -242,74 +242,20 @@
   flex-direction: column;
   gap: 8px;
 }
-.wt-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
-}
-.wt-pop-title {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-caption);
-  color: var(--text);
-}
-.wt-pop-title .i {
-  color: var(--brand-accent);
-}
 .wt-pop-mode {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
   border-radius: var(--radius-pill);
 }
-.wt-pop-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.wt-pop-branch {
-  width: 100%;
-}
-.wt-pop-carry {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.wt-pop-carry-lbl {
-  font-size: var(--text-micro);
-  color: var(--secondary);
-}
 .wt-pop-foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--glass-divider);
+  justify-content: flex-end;
 }
-
-.new-tray-drawer {
-  width: 100%;
-  margin-top: 5px;
-  padding-top: 5px;
-  border-top: 1px solid color-mix(in oklab, var(--hairline) 78%, transparent);
-  animation: orch-quick-in 180ms var(--ease-expo) both;
-}
-.new-tray-drawer .draft-wt-fields {
-  margin-top: 0;
-  padding: 4px 2px 2px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0;
-  justify-content: flex-start;
-  animation: none;
+.wt-pop-foot .orch-foot-done {
+  min-height: 30px;
+  font-size: var(--text-caption);
+  padding-inline: 16px;
 }
 
 /* ── NewAgent Session Setup Strip Inside Attached Sub-Tray ───────────────── */

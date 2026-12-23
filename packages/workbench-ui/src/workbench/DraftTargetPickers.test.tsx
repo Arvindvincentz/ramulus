@@ -1,5 +1,5 @@
-import { createHostStore, type HostSourceSummary } from "@ramulus/client";
-import { type Agent, GitBranchListResult, type Host, type Project, type Workspace } from "@ramulus/core";
+import { CommandOutcomeUnknownError, createHostStore, type HostSourceSummary } from "@ramulus/client";
+import { type Agent, GitBranchListResult, type Host, type Project, type Receipt, type Workspace } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
@@ -522,13 +522,15 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
 
   it("opens directly on New Worktree, preserves branch edits and lets the user return to the current workspace", () => {
     const onChangeWorktree = vi.fn();
+    const client = createFixtureClient({ script: false });
+    const host = createHostStore(client);
 
     function TrayInner() {
       const overlays = useOverlays();
       const [wt, setWt] = useState<DraftWorktreeState>({ mode: "current", branch: "", baseRef: null, carry: "none" });
       const [ui] = useState(() => createUiStore(null));
       return (
-        <ShellContext.Provider value={{ overlays, ui, host: { client: {} } } as never}>
+        <ShellContext.Provider value={{ overlays, ui, host } as never}>
           <DraftTrayActions
             workspace={SAMPLE_WORKSPACES[2]!}
             worktreeEnabled
@@ -546,7 +548,9 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
     render(
       <I18nProvider i18n={createI18n("en")}>
         <OverlayProvider>
-          <TrayInner />
+          <HostProvider store={host}>
+            <TrayInner />
+          </HostProvider>
         </OverlayProvider>
       </I18nProvider>,
     );
@@ -567,12 +571,17 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
     fireEvent.click(reopened.getByRole("button", { name: "Current workspace", pressed: false }));
     expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
     expect(reopened.queryByRole("textbox")).toBeNull();
+    host.stop();
+    client.dispose();
   });
 
   const worktreeCases = [
     { baseRef: "main", scenario: "text only" },
     { baseRef: "origin/main", scenario: "attachments" },
     { baseRef: null, scenario: "retry" },
+    { baseRef: null, scenario: "lost receipt" },
+    { baseRef: null, scenario: "lost request" },
+    { baseRef: null, scenario: "auto name collision" },
   ];
   it.each(worktreeCases)(
     "sends the selected worktree base $baseRef independently of the new branch with $scenario",
@@ -585,13 +594,26 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
           defaultBranch: "main",
           local: [
             { name: current, current: true },
+            { name: "feat/check-branch" },
             { name: "main", worktreePath: "/repo" },
           ],
           remote: [{ name: "origin/main", isRemote: true }],
         }),
       );
       client.gitBranches = branches;
+      const changes = client.workspaceChanges.bind(client);
+      const readChanges = vi.spyOn(client, "workspaceChanges").mockImplementation(() => changes("w-main"));
+      const send = client.command.bind(client);
       const command = vi.spyOn(client, "command");
+      let accepted: Receipt | null = null;
+      const recover = vi.fn(async () => accepted);
+      if (scenario.startsWith("lost")) {
+        client.getReceipt = recover;
+        command.mockImplementationOnce(async (type, input, id) => {
+          if (scenario === "lost receipt") accepted = await send(type, input, id);
+          throw new CommandOutcomeUnknownError(id!, new Error("Disconnected"));
+        });
+      }
       const host = createHostStore(client);
       const ui = createUiStore(null);
       const i18n = createI18n("en");
@@ -669,10 +691,16 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
             </HostProvider>
           </I18nProvider>,
         );
+        expect(readChanges).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole("button", { name: "New Worktree" }));
         const pop = within(document.querySelector<HTMLElement>(".wt-draft-pop")!);
-        fireEvent.change(pop.getByRole("textbox", { name: "New branch name" }), { target: { value: "feat/check" } });
+        if (scenario !== "auto name collision")
+          fireEvent.change(pop.getByRole("textbox", { name: "New branch name" }), { target: { value: "feat/check" } });
         await waitFor(() => expect(branches).toHaveBeenCalledTimes(1));
+        await screen.findByRole("button", { name: "From origin/main" });
+        const copy = await pop.findByRole("button", { name: "Copy edits" });
+        expect(readChanges).toHaveBeenCalledTimes(1);
+        if (scenario === "text only") fireEvent.click(copy);
         if (baseRef) {
           fireEvent.click(pop.getByRole("button", { name: /^From / }));
           const search = await screen.findByRole("searchbox", { name: "Base branch" });
@@ -690,10 +718,20 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
           expect(command.mock.calls.find(([type]) => type === "worktree.create")?.[1]).toMatchObject({
             sourceWorkspaceId: "w-renderer",
             baseRef: baseRef ?? "origin/main",
-            branch: "feat/check",
+            branch:
+              scenario === "auto name collision"
+                ? expect.stringMatching(/^feat\/check-branch-[a-f0-9]{6}$/)
+                : "feat/check",
             createBranch: true,
+            carryChanges: scenario === "text only" ? "copy" : "none",
           }),
         );
+        if (scenario === "lost request") {
+          await screen.findByText(/Worktree unconfirmed/);
+          expect(ui.getState().drafts[tabKey]).toBe("Check branch");
+          expect(command.mock.calls.some(([type]) => type === "agent.create")).toBe(false);
+          fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        }
         if (scenario === "retry") {
           await screen.findByText(/Not sent/);
           expect(command.mock.calls.some(([type]) => type === "agent.create")).toBe(false);
@@ -711,7 +749,12 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
           const group = groups[`workbench@${ws}`];
           expect(group && activeKey(group)).toMatch(/^agent:/);
         });
-        expect(command.mock.calls.filter(([type]) => type === "worktree.create")).toHaveLength(1);
+        const creates = command.mock.calls.filter(([type]) => type === "worktree.create");
+        expect(creates).toHaveLength(scenario === "lost request" ? 2 : 1);
+        if (scenario.startsWith("lost")) {
+          expect(recover).toHaveBeenCalledWith(creates[0]![2], undefined);
+          if (scenario === "lost request") expect(creates[1]).toEqual(creates[0]);
+        }
         const sent = command.mock.calls.find(([type]) => type === "agent.create")?.[1];
         if (refs.length) {
           const destination = upload.mock.calls.at(-1)![0];
