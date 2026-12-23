@@ -16,7 +16,13 @@ import {
   type TurnCheckpoint,
 } from "@ramulus/core";
 import { formatList, formatNumber, joinLocalizedClauses } from "@ramulus/i18n/runtime";
-import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  elementScroll,
+  observeElementOffset,
+  useVirtualizer,
+  type VirtualItem,
+} from "@tanstack/react-virtual";
 import {
   createContext,
   Fragment,
@@ -161,7 +167,10 @@ import { useNow, useStreamHidden } from "./use-now.ts";
 import { LIVE_MIN_DWELL_MS, useSettledActivity } from "./use-settled-activity.ts";
 import {
   followReplyLines,
+  readScrollMemory,
   rememberVirtualCorrection,
+  THREAD_DISCLOSURE_MS,
+  THREAD_DISCLOSURE_SELECTOR,
   type ThreadReadingAnchor,
   threadScrollScale,
 } from "./use-thread-scroll.ts";
@@ -1454,7 +1463,7 @@ function LiveStepPreview({
   const [delay] = useState(() => Math.max(0, LIVE_MIN_DWELL_MS - Math.max(0, Date.now() - startedAt)));
   const ready = useDelayedPending(true, delay);
   return (
-    <Collapsible open={ready && open} className={className}>
+    <Collapsible open={ready && open} className={`${className} step-collapse`} startingStyle>
       {children}
     </Collapsible>
   );
@@ -1844,7 +1853,7 @@ const ToolRowBody = memo(function ToolRowBody({
         </div>
       ) : null}
       {expandable ? (
-        <Collapsible open={open} className="tool-out-collapse">
+        <Collapsible open={open} className="tool-out-collapse step-collapse" startingStyle>
           <div className="tool-detail">
             {item.locations.length > 0 ? <ToolLocations locations={item.locations} actions={actions} /> : null}
             <ToolInput execute={isExec} input={item.input} title={item.title} />
@@ -1922,24 +1931,13 @@ const ToolRowBody = memo(function ToolRowBody({
   );
 });
 
-function ThinkStreamBody({
-  text,
-  streaming,
-  animateInitial,
-  actions,
-}: {
-  text: string;
-  streaming: boolean;
-  animateInitial?: boolean | undefined;
-  actions: ThreadActions;
-}) {
+function ThinkStreamBody({ text, streaming, actions }: { text: string; streaming: boolean; actions: ThreadActions }) {
   return (
     <div className="think-text">
       <Markdown
         text={text}
         cls="prose-think"
         streaming={streaming}
-        animateInitial={animateInitial}
         workspaceId={actions.agent.workspaceId}
         workspacePath={actions.agent.workspacePath}
         workspaces={actions.workspaces}
@@ -2061,9 +2059,9 @@ const ThinkBody = memo(function ThinkBody({
           </div>
         </LiveStepPreview>
       ) : null}
-      <Collapsible open={o} className="act-collapse">
+      <Collapsible open={o} className="act-collapse step-collapse" startingStyle>
         <div className="act-body">
-          <ThinkStreamBody text={item.text} streaming={live} animateInitial={fresh && live} actions={actions} />
+          <ThinkStreamBody text={item.text} streaming={live} actions={actions} />
         </div>
       </Collapsible>
     </div>
@@ -4633,6 +4631,7 @@ const VirtualizedThreadUnits = forwardRef<
   const cssZoomRef = useRef(cssZoom);
   cssZoomRef.current = cssZoom;
   const listRef = useRef<HTMLDivElement>(null);
+  const widthBucketRef = useRef(threadWidthBucket(DEFAULT_VIRTUAL_RECT.width));
   const [mountedScrollEl, setMountedScrollEl] = useState<HTMLDivElement | null>(() => scrollRef.current);
   const [scrollMargin, setScrollMargin] = useState(0);
   const lastValidItemsRef = useRef<VirtualItem[]>([]);
@@ -4675,6 +4674,7 @@ const VirtualizedThreadUnits = forwardRef<
     if (!list || !scroller || tabHidden) return;
     const measureMargin = () => {
       if (scroller.clientHeight <= 0) return;
+      widthBucketRef.current = threadWidthBucket(scroller.clientWidth);
       // Compute layout-space margin via `offsetTop` chain up to `.scroll` (`position: relative`) so
       // GPU `transform`/`translate` animations on `.col` (keyboard / compact composer) never corrupt `scrollMargin`.
       let layoutOffset = 0;
@@ -4743,21 +4743,17 @@ const VirtualizedThreadUnits = forwardRef<
     };
   }, [cssZoom, mountedScrollEl, scrollRef, tabHidden]);
 
-  const initialRect = useMemo(() => {
+  // Attach can supply the real pane width a commit later. Keep estimates
+  // stable so that measuring the top inset doesn't reflow the unseen prefix.
+  const [initialRect] = useState(() => {
     const el = mountedScrollEl ?? scrollRef.current;
     if (el && el.clientWidth > 0 && el.clientHeight > 0) {
       return { width: el.clientWidth, height: el.clientHeight };
     }
     return defaultInitialVirtualRect();
-  }, [mountedScrollEl, scrollRef]);
+  });
 
-  // Rebuilding the list (e.g. when the top inset changes) must not silently
-  // re-estimate the entire offscreen prefix at a new width. Only measured rows
-  // can compensate the reader for their height changes.
   const estimateBucket = threadWidthBucket(initialRect.width);
-  const widthBucketRef = useRef(estimateBucket);
-  const liveWidth = (mountedScrollEl ?? scrollRef.current)?.clientWidth ?? 0;
-  widthBucketRef.current = liveWidth > 0 ? threadWidthBucket(liveWidth) : estimateBucket;
 
   const estimateUnit = useCallback(
     (index: number) => {
@@ -4939,17 +4935,58 @@ const VirtualizedThreadUnits = forwardRef<
     const el = mountedScrollEl ?? scrollRef.current;
     const currentTop = el?.scrollTop ?? 0;
     if (currentTop > 0) return currentTop;
-    return computeEstimatedTailOffset();
-  }, [computeEstimatedTailOffset, mountedScrollEl, scrollRef]);
+    if (initialPinned) return computeEstimatedTailOffset();
+    // A tab evicted from the keep-alive pool has no mounted rows. Start
+    // around the saved message so the first layout can anchor its real DOM
+    // position, even when the pane width or loaded history has changed.
+    const saved = readScrollMemory(agentIdRef.current);
+    if (!saved || saved.pinned) return 0;
+    const anchor = saved.anchor;
+    if (anchor) {
+      const index = units.findIndex((unit) => unitContainsId(unit, anchor.entryId));
+      if (index >= 0) {
+        let top = 0;
+        for (let i = 0; i < index; i++) top += estimateUnit(i);
+        return Math.max(0, top - Math.max(anchor.offset, 1 - estimateUnit(index)));
+      }
+    }
+    return saved.scrollTop;
+  }, [computeEstimatedTailOffset, estimateUnit, initialPinned, mountedScrollEl, scrollRef, units]);
 
+  // A tail disclosure can move the first visible row each frame. Retain
+  // the mounted window while it still covers the viewport, so opening and
+  // reversing don't repeatedly tear down and recreate nearby Markdown.
+  const [foldWindow, setFoldWindow] = useState<number[] | null>(null);
+  useEffect(() => {
+    if (!foldWindow) return;
+    const timer = setTimeout(() => setFoldWindow(null), THREAD_DISCLOSURE_MS);
+    return () => clearTimeout(timer);
+  }, [foldWindow]);
+  const extractRange = useCallback<typeof defaultRangeExtractor>(
+    (range) => {
+      const first = foldWindow?.[0];
+      if (
+        foldWindow &&
+        first !== undefined &&
+        foldWindow.at(-1) === range.count - 1 &&
+        range.startIndex >= first &&
+        range.startIndex - first <= range.overscan * 2
+      )
+        return foldWindow;
+      return defaultRangeExtractor(range);
+    },
+    [foldWindow],
+  );
   const virtualizer = useVirtualizer({
     count: units.length,
-    enabled: !tabHidden,
-    getScrollElement: () => mountedScrollEl ?? scrollRef.current,
+    // Detach observers while hidden. Disabling the virtualizer also discards
+    // its measured heights and offset, making a warm return estimate them again.
+    getScrollElement: () => (tabHidden ? null : (mountedScrollEl ?? scrollRef.current)),
     estimateSize: estimateUnit,
     measureElement: measureRowElement,
     getItemKey,
     overscan: 6,
+    rangeExtractor: extractRange,
     // A row correction can resize the enclosing column. Batch it outside
     // the observer delivery. History prepends (including readers that don't
     // report which items were prepended) still need synchronous anchoring.
@@ -4974,8 +5011,7 @@ const VirtualizedThreadUnits = forwardRef<
     if (!scroller || tabHidden || scroller.clientHeight <= 0) return false;
     if (scroller.dataset.restoringAnchor === "true" || isKeyboardAnimating()) return false;
     const scrollOffset = instance.scrollOffset ?? 0;
-    // Query TanStack's own `itemSizeCache` (populated immediately after this predicate runs) so
-    // keep-alive tab hides (`enabled: false` clears `itemSizeCache`) never desync first-measure state.
+    // TanStack records the measurement immediately after this predicate runs.
     const isFirstMeasure = !instance.itemSizeCache.has(item.key);
     // Compensate rows strictly above the viewport (and unmeasured rows starting above the top edge)
     // synchronously BEFORE paint even while `data-pin="latest"`, so off-screen overscan measurement
@@ -5053,6 +5089,8 @@ const VirtualizedThreadUnits = forwardRef<
   // the swap. A minimum still lets streaming rows grow before measurement.
   const first = vItems[0];
   const last = vItems.at(-1);
+  const tail = units.at(-1);
+  const liveTail = pinned && last?.index === units.length - 1 && tail?.kind === "single" && tail.entry.k === "live";
   const before = first ? first.start - scrollMargin : 0;
   const after = last ? Math.max(0, totalHeight - (last.end - scrollMargin)) : totalHeight;
   // The virtualizer publishes new measurements on each frame of a row
@@ -5111,7 +5149,22 @@ const VirtualizedThreadUnits = forwardRef<
     <div
       ref={listRef}
       className="thread-vlist"
-      style={{ minHeight: totalHeight, paddingTop: Math.max(0, before), paddingBottom: after }}
+      onClickCapture={(event) => {
+        if (
+          last?.index === units.length - 1 &&
+          event.target instanceof Element &&
+          event.target.closest(THREAD_DISCLOSURE_SELECTOR)
+        ) {
+          setFoldWindow(indexes.slice());
+        }
+      }}
+      style={{
+        // Live previews and automatic folds shrink between virtual measurements.
+        // Let the mounted tail set the bottom while the thread follows it.
+        minHeight: liveTail || indexes === foldWindow ? undefined : totalHeight,
+        paddingTop: Math.max(0, before),
+        paddingBottom: after,
+      }}
     >
       {rows}
     </div>

@@ -22,6 +22,9 @@ const FOLLOW_FRAME_PX = 12;
 // Includes the leading and paragraph gap of a new line at larger text sizes.
 const MAX_LINE_GROWTH_PX = 52;
 const USER_SCROLL_INTENT_MS = 450;
+export const THREAD_DISCLOSURE_SELECTOR =
+  "button:is(.compact-pill, .act-line, .tool, .q-answered-sum, .user-fold-btn)[aria-expanded]";
+export const THREAD_DISCLOSURE_MS = USER_SCROLL_INTENT_MS;
 const PROGRAMMATIC_SCROLL_WINDOW_MS = 120;
 const INITIAL_SETTLE_MS = 340;
 const RESIZE_SHOW_CONFIRM_MS = 80;
@@ -108,12 +111,20 @@ interface PreviewSpace {
   height: number;
   limit: number;
   space: number;
+  status?: HTMLElement | undefined;
 }
 
 function setPreviewSpace(preview: PreviewSpace, scroller: HTMLElement, requested: number) {
   const space = Math.max(0, Math.min(requested, scroller.clientHeight - STREAM_ANCHOR_MIN_PX, STREAM_ANCHOR_MAX_PX));
   if (space === preview.space) return;
   preview.space = space;
+  if (preview.status) {
+    if (space) preview.status.style.translate = `0 ${space}px`;
+    else {
+      preview.status.style.removeProperty("translate");
+      preview.status = undefined;
+    }
+  }
   if (space) scroller.style.setProperty("--thread-preview-space", `${space}px`);
   else scroller.style.removeProperty("--thread-preview-space");
 }
@@ -155,7 +166,18 @@ function updatePreviewSpace(
     preview.height = 0;
   } else if (preview.height - height > preview.limit + 1) {
     preview.height = 0;
-  } else if (height >= preview.height) {
+  } else if (
+    following &&
+    preview.height - height > 1 &&
+    !preview.space &&
+    column.querySelector(".turn-group[data-fresh][data-active]")
+  ) {
+    // A second step replaces the standalone preview with a growing group.
+    // Keep the status at its old baseline until the new heading fills the gap.
+    preview.status = column.querySelector<HTMLElement>(".live") ?? undefined;
+  } else if (height >= preview.height - 1) {
+    // A fractional last frame of the detail exit is not a missing preview.
+    // Keep measuring instead of arming a release for a subpixel difference.
     const auto = following && column.querySelector<HTMLElement>(".tool-tail, .think-peek");
     // A manual close can briefly render the full output and its preview together.
     const closing = auto
@@ -168,8 +190,12 @@ function updatePreviewSpace(
       !auto.querySelector('[aria-expanded="true"]')
     ) {
       preview.height = height;
-      // Include the preview's own margins, but never retain an entire expanded panel.
-      preview.limit = auto.parentElement?.offsetHeight ?? auto.offsetHeight;
+      // A standalone step also loses its spacing when it becomes
+      // the first row of a group. Never reserve a whole process group.
+      preview.limit =
+        auto.closest<HTMLElement>(".m.tight:not(.turn-group)")?.offsetHeight ??
+        auto.parentElement?.offsetHeight ??
+        auto.offsetHeight;
     } else {
       preview.height = 0;
     }
@@ -1022,7 +1048,7 @@ export function useThreadScroll({
     };
     // Keep the initial frame invisible until the pre-paint ResizeObserver pass positions scrollTop,
     // preventing a 1-frame flash at scrollTop=0 before jumping to the bottom (especially on Web H5).
-    if (hasRo && stickyRef.current) {
+    if (hasRo && stickyRef.current && !hadPositiveViewportRef.current) {
       scrollEl.dataset.scrollSettling = "true";
       settleFallbackTimer = setTimeout(clearSettlingPaintGate, SCROLL_SETTLING_FALLBACK_MS);
     }
@@ -1030,6 +1056,13 @@ export function useThreadScroll({
     const releaseResizeAnchor = () => {
       resizeFrame = null;
       delete scrollEl.dataset.restoringAnchor;
+    };
+    // The DOM anchor already accounts for reflow above the reader. Let the
+    // virtualizer cache those rows without applying their deltas a second time.
+    const holdResizeAnchor = () => {
+      if (scrollEl.dataset.threadVirtualized !== "true" || resizeFrame !== null) return;
+      scrollEl.dataset.restoringAnchor = "true";
+      resizeFrame = requestAnimationFrame(releaseResizeAnchor);
     };
     // Stopping can remove both the preview and the live strip in one commit.
     // Keep only enough space for the reading position and a short scroll back
@@ -1084,7 +1117,12 @@ export function useThreadScroll({
         (box || resized) &&
         (preview.height || preview.space || toolPreviews?.length || thoughtPreviews?.length)
       ) {
-        const reset = !!disclosureRef.current || (stickyRef.current && isKeyboardAnimating());
+        // A manually closing group still contains its live preview for the
+        // entire exit. Reserving it again makes the status jump at unmount.
+        const reset =
+          !!disclosureRef.current ||
+          (!!closingGroups?.length && !autoFolds?.length) ||
+          (stickyRef.current && isKeyboardAnimating());
         if (!reset && !stickyRef.current && !scrollbarDraggingRef.current && preview.height > 0) {
           // A wider shell can resize the scroller without changing the reading column.
           const height = box?.blockSize ?? preview.height - preview.space;
@@ -1112,6 +1150,7 @@ export function useThreadScroll({
         if (pinned) initialSettleUntilRef.current = Date.now() + INITIAL_SETTLE_MS;
         const anchor = liveBookmarkRef.current.anchor;
         const anchoredTop = readerTop ?? (anchor && offsetForAnchorRef.current?.(anchor));
+        if (!pinned && anchoredTop !== undefined) holdResizeAnchor();
         const top = writeScrollTop(
           scrollEl,
           pinned ? sh - ch : (anchoredTop ?? liveBookmarkRef.current.scrollTop),
@@ -1160,9 +1199,10 @@ export function useThreadScroll({
         }
         // Follow an expanding disclosure only until its trigger reaches the readable top edge.
         // Explicitly opening a long trace then takes the same precedence as scrolling up.
-        const opening = disclosureRef.current;
-        if (opening === "paused" || (opening && (resized || Date.now() > opening.until))) disclosureRef.current = null;
-        else if (opening && maxTop > opening.limit) {
+        const pending = disclosureRef.current;
+        const opening = pending && pending !== "paused" && !resized && Date.now() <= pending.until ? pending : null;
+        disclosureRef.current = opening;
+        if (opening && maxTop > opening.limit) {
           disclosureRef.current = "paused";
           cancelChase();
           cancelPinRaf();
@@ -1194,13 +1234,17 @@ export function useThreadScroll({
           delta <= Math.max(computeStreamAnchorPx(ch), Math.ceil(preview?.space ?? 0)) &&
           (now >= followUntilRef.current ||
             resized ||
-            !!opening ||
             delta <= FOLLOW_FRAME_PX ||
-            (delta <= MAX_LINE_GROWTH_PX && !!colEl?.querySelector('[data-line-wrap="glide"]')));
+            (delta <= MAX_LINE_GROWTH_PX &&
+              !!colEl?.querySelector(
+                '[data-line-wrap="glide"], .step-collapse:not([data-settled]), .tool-wrap[data-status="running"] > .tool-out-collapse, [data-live="true"] > .act-collapse',
+              )));
         // Rewrapping existing messages during a split can move the tail by
         // several screens. Keep it pinned before paint, even mid-glide.
         const reflow = (prevWidth > 0 && width !== prevWidth) || (prevCh > 0 && ch !== prevCh);
-        chaseToBottom(reflow || settlingInitial || incrementalAnchor, false, sh, ch);
+        // Manual disclosures already interpolate height. Chasing a fast
+        // frame a second time moves the reply away and then back again.
+        chaseToBottom(reflow || settlingInitial || incrementalAnchor || !!opening, false, sh, ch);
         syncJumpVisibility(scrollEl);
       } else {
         const bookmark = liveBookmarkRef.current;
@@ -1214,18 +1258,7 @@ export function useThreadScroll({
           Math.abs(scrollEl.scrollTop - bookmark.scrollTop) <= 0.5;
         const anchoredTop =
           readerTop ?? (anchor && (resized || contentShift) ? offsetForAnchorRef.current?.(anchor) : undefined);
-        // The DOM anchor includes both the new inset and all reflowed rows.
-        // Row observers delivered later in this frame should cache their new
-        // sizes without moving the reader by the same row deltas again.
-        if (
-          resized &&
-          anchoredTop !== undefined &&
-          scrollEl.dataset.threadVirtualized === "true" &&
-          resizeFrame === null
-        ) {
-          scrollEl.dataset.restoringAnchor = "true";
-          resizeFrame = requestAnimationFrame(releaseResizeAnchor);
-        }
+        if (resized && anchoredTop !== undefined) holdResizeAnchor();
         let effectiveTop: number | undefined;
         if (anchoredTop !== undefined && (resized || Math.abs(anchoredTop - scrollEl.scrollTop) > 0.5)) {
           effectiveTop = writeScrollTop(scrollEl, anchoredTop, sh, ch);
@@ -1358,16 +1391,23 @@ export function useThreadScroll({
     const onDisclosure = (event: MouseEvent) => {
       if (!stickyRef.current || !(event.target instanceof Element)) return;
       disclosureRef.current = null;
-      const trigger = event.target.closest(
-        'button:is(.compact-pill, .act-line, .tool, .q-answered-sum)[aria-expanded="false"]',
-      );
+      const trigger = event.target.closest(THREAD_DISCLOSURE_SELECTOR);
       if (!trigger) return;
+      cancelChase();
+      cancelPinRaf();
+      if (trigger.getAttribute("aria-expanded") === "true") return;
+      // The user-message control sits below the content. Keep it and the
+      // reply below it stationary while the text opens upwards.
+      if (trigger.classList.contains("user-fold-btn")) {
+        disclosureRef.current = { limit: Infinity, until: Date.now() + THREAD_DISCLOSURE_MS };
+        return;
+      }
       const viewport = el.getBoundingClientRect();
       const offset = (trigger.getBoundingClientRect().top - viewport.top) / threadScrollScale(el, viewport.height);
       const inset = Math.max(28, Number.parseFloat(getComputedStyle(el).scrollPaddingTop) || 0);
       disclosureRef.current = {
         limit: el.scrollTop + Math.max(0, offset - inset),
-        until: Date.now() + USER_SCROLL_INTENT_MS,
+        until: Date.now() + THREAD_DISCLOSURE_MS,
       };
     };
 

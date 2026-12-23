@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
-import { useTabHidden } from "../shell/context.ts";
+import { TabVisibilityContext } from "../shell/context.ts";
 
 export function useItemDetailHydration(
   itemId: string,
@@ -9,7 +9,9 @@ export function useItemDetailHydration(
   loadItemDetail?: (itemId: string, signal?: AbortSignal) => Promise<void>,
 ) {
   const t = useT();
-  const hidden = useTabHidden();
+  // Opening a process group may mount dozens of rows. Only active detail
+  // readers need to wake up when the user switches tabs.
+  const hidden = needsDetail && use(TabVisibilityContext);
   const [loading, setLoading] = useState(false);
   const [settled, setSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);

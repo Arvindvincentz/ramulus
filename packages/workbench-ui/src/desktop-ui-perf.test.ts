@@ -534,7 +534,7 @@ describe("workbench UI performance invariants", () => {
     expect(thread).toContain("function LiveThink");
     expect(thread).toContain("function LiveProseEntry");
     expect(thread).toContain("useEntrySpeechPhase(");
-    expect(thread).toContain("enabled: !tabHidden");
+    expect(thread).toContain("getScrollElement: () => (tabHidden ? null");
 
     const host = read("host.tsx");
     expect(host).toContain("frozenRef");

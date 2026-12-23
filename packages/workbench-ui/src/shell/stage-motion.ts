@@ -486,6 +486,9 @@ export function animateTabStripFlip(
  * `<webview>` / `<iframe>` surfaces or columns already running a cold-load crossfade.
  */
 export function animateTabPanelReveal(panelEl: HTMLElement | null): void {
+  // A kept conversation is already painted in place. Fading the entire
+  // transcript and composer again makes rapid switches flash.
+  if (panelEl?.dataset.tabPanel?.startsWith("agent:")) return;
   if (!panelEl || !canAnimateStage() || hasEmbeddedSurface(panelEl)) return;
   if (panelEl.querySelector('.col[data-reveal="fade"]')) return;
   const app = panelEl.closest<HTMLElement>('.app[data-tier="mobile"]');

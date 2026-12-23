@@ -486,14 +486,21 @@
 .collapsible[data-open="true"][data-settled="true"] > .collapsible-inner {
   overflow: visible;
 }
-.tail-collapse > .collapsible-inner,
-.peek-collapse > .collapsible-inner {
-  transform: none;
+/* The preview contracts at the same pace that the log takes its place. */
+.step-collapse {
+  transition:
+    grid-template-rows var(--motion-sheet) var(--ease-theme),
+    opacity var(--motion-overlay) var(--ease-standard);
 }
-/* Output can arrive after the dwell time has already elapsed. Give that
-   first mount the same reveal as a preview which was present from the start. */
+.step-collapse > .collapsible-inner {
+  transform: none;
+  transition: none;
+}
+/* Swap the running preview and its full detail on the same frame. Delaying
+   either track leaves a dip between the outgoing and incoming heights. */
 @starting-style {
-  :is(.tail-collapse, .peek-collapse)[data-open="true"] {
+  :is(.tail-collapse, .peek-collapse)[data-open="true"],
+  .step-collapse[data-open="true"]:not([data-settled]) {
     grid-template-rows: 0fr;
     opacity: 0;
   }

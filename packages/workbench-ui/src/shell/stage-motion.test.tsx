@@ -625,8 +625,13 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       animateTabPanelReveal(panel);
       expect(calls).toHaveLength(2);
 
-      // Warm panel without data-reveal runs a subtle pure-opacity reveal.
+      // Existing messages and the composer stay fully opaque on return.
       delete col.dataset.reveal;
+      panel.dataset.tabPanel = "agent:reading";
+      animateTabPanelReveal(panel);
+      expect(calls).toHaveLength(2);
+
+      panel.dataset.tabPanel = "file:readme";
       animateTabPanelReveal(panel);
       expect(calls).toHaveLength(3);
       expect(calls[2]?.frames[0]).toEqual({ opacity: 0.84 });

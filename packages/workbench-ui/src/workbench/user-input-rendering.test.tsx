@@ -536,24 +536,36 @@ describe("ComposerEditor — live Markdown decorations, trigger guards, smart pa
     try {
       const { container } = render(
         <I18nProvider i18n={createI18n("en")}>
-          <UserMessageContent text={singleLongPara} />
+          <div className="scroll" data-pin="latest">
+            <UserMessageContent text={singleLongPara} />
+          </div>
         </I18nProvider>,
       );
 
       const clip = container.querySelector<HTMLElement>(".user-msg-clip")!;
-      vi.spyOn(clip, "getBoundingClientRect").mockImplementation(() => {
-        const h = clip.getAttribute("data-collapsed") === "true" ? 600 : 1120;
-        return { height: h, width: 400, top: 0, left: 0, right: 400, bottom: h, x: 0, y: 0, toJSON: () => ({}) };
-      });
+      let height = 600;
+      Object.defineProperty(clip, "offsetHeight", { get: () => height });
+      Object.defineProperty(clip, "scrollHeight", { get: () => 1120 });
+      const scroll = vi.spyOn(clip.parentElement!, "scrollIntoView");
 
       const btn = container.querySelector<HTMLButtonElement>("button.user-fold-btn")!;
       // Expand: 600px -> 1120px triggers WAAPI height transition
       fireEvent.click(btn);
       expect(animateSpy).toHaveBeenCalledTimes(1);
+      expect(animateSpy).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ height: "600px" }), expect.objectContaining({ height: "1120px" })],
+        expect.anything(),
+      );
       // Second rapid toggle mid-flight cancels prior animation cleanly and starts reverse animation
+      height = 892;
       fireEvent.click(container.querySelector<HTMLButtonElement>("button.user-fold-btn")!);
       expect(cancelSpy).toHaveBeenCalledTimes(1);
       expect(animateSpy).toHaveBeenCalledTimes(2);
+      expect(animateSpy).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ height: "892px" }), expect.objectContaining({ height: "600px" })],
+        expect.anything(),
+      );
+      expect(scroll).not.toHaveBeenCalled();
 
       // Under prefers-reduced-motion: reduce, WAAPI must not run
       animateSpy.mockClear();

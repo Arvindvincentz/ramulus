@@ -1486,8 +1486,13 @@ describe("Conversation stream surface", () => {
       act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS + 50));
       expect(container.querySelector(".tool-tail")?.textContent).toBe("indexing");
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
-      expect(container.querySelector(".tail-collapse")?.getAttribute("aria-hidden")).toBe("true");
-      act(() => vi.advanceTimersByTime(300));
+      const closingTail = container.querySelector(".tail-collapse")!;
+      expect(closingTail.getAttribute("aria-hidden")).toBe("true");
+      expect(closingTail.getAttribute("data-open")).toBe("false");
+      fireEvent(
+        closingTail,
+        Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }),
+      );
       expect(container.querySelector(".tool-tail")).toBeNull();
       renderItems([...idleItems, secondCall]);
       // Later calls must not evict earlier images or hide finished steps behind the running command.
@@ -1717,6 +1722,7 @@ describe("Conversation stream surface", () => {
     const toggleBtn = container.querySelector<HTMLButtonElement>('[data-find-entry="r1"] > button.act-line');
     if (!toggleBtn) throw new Error("Expected thinking toggle button");
     fireEvent.click(toggleBtn);
+    expect(container.querySelector('[data-find-entry="r1"] .act-collapse')?.getAttribute("data-open")).toBe("true");
     await waitFor(() => {
       expect(container.querySelector('[data-find-entry="r1"] .act-body .think-text')).toBeTruthy();
       expect(container.querySelector('[data-find-entry="r1"] .peek-collapse')?.getAttribute("data-open")).toBe("false");
@@ -1840,6 +1846,8 @@ describe("Conversation stream surface", () => {
 
     const toggleBtn = row.querySelector<HTMLButtonElement>("button.tool")!;
     fireEvent.click(toggleBtn);
+    expect(row.querySelector(".tool-out-collapse")?.getAttribute("data-open")).toBe("true");
+    expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("false");
     await waitFor(() => {
       expect(row.querySelector(".tail-collapse")).toBeNull();
       expect(row.querySelector(".tool-detail .out")?.textContent).toContain("ramulus agent — header line");
@@ -1851,6 +1859,8 @@ describe("Conversation stream surface", () => {
     expect(actions.openFile).toHaveBeenCalledWith("docs/cli.md", 12);
 
     fireEvent.click(toggleBtn);
+    expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("true");
+    expect(row.querySelector(".tool-out-collapse")?.getAttribute("data-open")).toBe("false");
     await waitFor(() => {
       expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("true");
       expect(row.querySelector(".tool-detail")).toBeNull();
