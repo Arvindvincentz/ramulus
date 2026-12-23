@@ -101,7 +101,11 @@ Native & PWA icons and splash assets are deterministically generated via `pnpm -
 
 The native app checks for updates after launch, on resume or reconnect with a five-minute cooldown, and every six hours while visible and online. **Settings → About** also offers a manual check and retry. Stable and Beta compare the platform’s own version in `channels.json`. Android Nightly checks the signed Android entry in `nightly/manifest.json` using the global build sequence.
 
-Android tries a published Google Play link first, then the matching official APK. iOS prefers the App Store for Stable and TestFlight for Beta. If a link cannot open, the shell tries the next destination and finally the [official downloads page](https://ramulus.dev/download/#mobile) for the installed channel. That page remains accessible if a check fails or a link opens but the download fails. The app checks release metadata. The user completes download and installation outside Ramulus.
+**Later** hides the reminder for this session. **Skip this version** silences this release on this device across restarts. Both leave the update available in Settings. A new version has its own reminder.
+
+Android tries a published Google Play link first. For a direct APK, the `RamulusApkUpdate` bridge sends the matching official asset to Android Download Manager on request. Android 10 and later save it in the public Downloads folder. Android 8 and 9 use the system-managed destination. The notice shows progress and lets you cancel a stalled transfer and retry. On return, Ramulus checks the saved download ID, file size and SHA-256 before opening the file. A fresh check can recover the same download without launching another app.
+
+Nightly opens the Android installer in the foreground after a successful download. Android may ask you to allow installs from this source. You confirm the installation. Only Nightly declares the installation permission. If the installer cannot open, Ramulus opens Downloads and displays the file name in the notice. Other Android builds open Downloads for direct APKs. iOS prefers the App Store for Stable and TestFlight for Beta. The [official downloads page](https://ramulus.dev/download/#mobile) for the installed channel remains available if a check or download fails.
 
 ## AI sharing and store review
 

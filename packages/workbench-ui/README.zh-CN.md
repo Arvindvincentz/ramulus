@@ -42,7 +42,7 @@ Web 外壳在选中 Host 的详情和已配对的同源服务页面展示 `HostM
 
 Nightly Workbench 不会自动打开常规引导，而会在首次启动时提供一次选择：全新开始、一次性导入偏好设置，或在平台具备远程配对能力时，明确提示实时数据影响后配对现有 Host。「关于」页分别显示 Nightly 构建信息和所选 Host 元数据，根据 Host 声明的协议和功能报告兼容性，并固定使用 Nightly 更新渠道。「系统」设置的 CLI 状态会显示当前渠道的命令，包括 Nightly 使用的 `ramulus-computer-nightly`。桌面版「关于」页会在 Nightly 中提供 Stable 安装包，在 Stable/Beta 中提供 Nightly 安装包。未报告兼容性信息的旧 Host 会显示为未知。
 
-可选的 `WorkbenchPlatform.mobileUpdates` 适配器为「设置 → 关于与更新」和共享更新提示提供已安装版本、检查状态和操作。[移动端外壳](../../apps/mobile/README.zh-CN.md#移动端更新检测)负责选择跳转目标。选择「稍后」会隐藏该版本的导航提示点，用户仍可从设置页更新。
+可选的 `WorkbenchPlatform.mobileUpdates` 适配器为「设置 → 关于与更新」和共享更新提示提供已安装版本、检查状态和操作。「稍后」会在本次使用期间隐藏提醒。「跳过此版本」会在重启后继续隐藏该版本的提醒。两种情况下仍可从设置页更新。下载 Android APK 时，卡片显示进度、取消和重试操作以及已校验的文件名。[移动端外壳](../../apps/mobile/README.zh-CN.md#移动端更新检测)负责管理系统下载并打开安装界面或下载列表。
 
 仅原生 iOS 应用在配对页底部一次性询问本设备的 AI 共享选择，用户可在「设置 → 我的 Host」更改。[移动外壳](../../apps/mobile/README.zh-CN.md)在发送命令前检查本设备保存的选择，对话中不弹出授权提示。
 

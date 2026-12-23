@@ -12,6 +12,13 @@ const builder = readMobileFile("scripts/build-android.ts");
 const workflow = readFileSync(resolve(mobileDir, "../../.github/workflows/nightly-android.yml"), "utf8");
 
 describe("Android Nightly packaging contract", () => {
+  it("limits the package installer permission to the sideloaded Nightly flavor", () => {
+    const permission = "android.permission.REQUEST_INSTALL_PACKAGES";
+    expect(readMobileFile("android/app/src/nightly/AndroidManifest.xml")).toContain(permission);
+    expect(manifest).not.toContain(permission);
+    expect(readMobileFile("android/app/src/official/AndroidManifest.xml")).not.toContain(permission);
+  });
+
   it("keeps the Android package, custom scheme, app label and version sequence distinct", () => {
     expect(gradle).toContain("def nightlyBuild = envOrProp('RAMULUS_DISTRIBUTION') == 'nightly'");
     expect(gradle).toContain("applicationId 'dev.ramulus.mobile.nightly'");

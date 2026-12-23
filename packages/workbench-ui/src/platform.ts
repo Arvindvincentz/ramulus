@@ -524,6 +524,12 @@ export type MobileUpdateStatus = {
       source: "store" | "download";
       releaseSummary: string | null;
       deferred: boolean;
+      skipped?: boolean;
+      download?:
+        | { phase: "downloading"; bytes: number; total: number; stalled: boolean; waiting?: boolean }
+        | { phase: "ready"; name: string }
+        | { phase: "failed" | "invalid" }
+        | undefined;
     }
 );
 
@@ -532,6 +538,9 @@ export interface MobileUpdates {
   subscribe(onChange: () => void): () => void;
   check(): Promise<MobileUpdateStatus>;
   defer(): void;
+  skip?(): void;
+  cancelDownload?(): Promise<void>;
+  showDownloads?(): Promise<void>;
   openWebsite(): void;
   openUpdate(): Promise<void>;
 }

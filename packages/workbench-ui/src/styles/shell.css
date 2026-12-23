@@ -5352,10 +5352,16 @@ html.touch-dragging * {
     flex-basis: 100%;
     max-width: none;
   }
+  .update-actions > .btn + .update-transfer {
+    flex-basis: 124px;
+  }
 }
 .app[data-vh-band="tight"] .update-notice.is-floating {
   padding-block: 12px;
   gap: 8px;
+}
+.app[data-platform="mobile"][data-tier="mobile"][data-vh-band="tight"] .update-notice.is-floating {
+  width: 520px;
 }
 .app[data-vh-band="tight"] .update-notice.is-floating .update-copy p {
   margin-top: 4px;

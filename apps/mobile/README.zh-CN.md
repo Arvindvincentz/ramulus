@@ -101,7 +101,11 @@ iOS 系统启动屏、Capacitor Storyboard 与 Android 启动 Drawable 均与 HT
 
 原生应用启动后会检查更新，回到前台或恢复联网时按五分钟冷却时间补检，在前台且联网时每六小时检查一次。也可在「设置 → 关于与更新」手动检查或重试。正式版和测试版使用 `channels.json` 中对应移动平台的版本。Android Nightly 根据全局构建序号检查 `nightly/manifest.json` 中标记为已签名的 Android 安装包。
 
-Android 优先打开已发布的 Google Play 链接，其次尝试对应版本的官方 APK。iOS 正式版优先打开 App Store，测试版优先打开 TestFlight。打开失败时，应用会依次尝试下一种方式，最后打开当前渠道的[官网下载页](https://ramulus.dev/zh-CN/download/#mobile)。检查失败或页面打开后下载失败时，也可手动进入官网下载页。应用只检查发布信息，下载和安装由用户在应用外完成。
+「稍后」会在本次使用期间隐藏提醒。「跳过此版本」会让这台设备在重启应用后也不再提醒该版本。这两种情况下仍可在设置中更新。发布下一版时会再次提醒。
+
+Android 优先打开已发布的 Google Play 链接。直接下载 APK 时，`RamulusApkUpdate` 桥接插件会在你点击下载后把相应的官方安装包交给系统下载管理器。Android 10 及以上版本保存到公共下载目录，Android 8 和 9 由系统管理存放位置。更新卡片显示进度，下载停滞时可以取消后重试。回到应用时，Ramulus 会根据保存的下载任务编号检查进度，在打开文件前校验大小和 SHA-256。重新检查更新时可以恢复同一下载任务，不会自动启动其他应用。
+
+Nightly 下载成功后会在前台打开 Android 安装界面。系统可能会询问是否允许安装此来源的应用，最终由你确认安装。只有 Nightly 声明了安装权限。无法打开安装界面时，Ramulus 会打开系统下载列表，并在更新卡片上显示文件名。其他 Android 版本直接下载 APK 后会打开系统下载列表。iOS 正式版优先打开 App Store，测试版优先打开 TestFlight。检查或下载失败时，仍可进入当前渠道的[官网下载页](https://ramulus.dev/zh-CN/download/#mobile)。
 
 ## AI 共享与上架核验
 

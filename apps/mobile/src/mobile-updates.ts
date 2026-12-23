@@ -7,8 +7,39 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const RESUME_COOLDOWN_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEFERRED_KEY = "ramulus.mobile.deferredUpdate";
+const STALL_MS = 60_000;
+
+type Apk = { version: string; size: number; sha256: string; github: boolean };
+type ApkResult =
+  | { phase: "idle" }
+  | { phase: "failed" | "invalid" }
+  | { phase: "downloading"; bytes: number; waiting?: boolean }
+  | { phase: "ready"; name: string };
+
+export interface AndroidApkUpdate {
+  start(apk: Apk): Promise<ApkResult>;
+  status(apk: Apk & { open: boolean }): Promise<ApkResult>;
+  cancel(apk: Apk): Promise<void>;
+  showDownloads(): Promise<void>;
+}
+
+// A stalled native call must not pin the shared updater in a busy state.
+async function bounded<T>(work: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error("Update timed out")), REQUEST_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 interface MobileUpdateOptions {
+  apk?: AndroidApkUpdate | null;
   platform: "android" | "ios";
   buildVersion: string | undefined;
   nightly: boolean;
@@ -59,7 +90,10 @@ function releaseVersion(value: unknown) {
   return { version: value, channel, parts: parts.map((part) => BigInt(part ?? "0")) };
 }
 
-function validApk(asset: ReleaseAsset | undefined, name: string) {
+function validApk(
+  asset: ReleaseAsset | undefined,
+  name: string,
+): asset is ReleaseAsset & { size: number; sha256: string } {
   return (
     asset?.name === name &&
     typeof asset.size === "number" &&
@@ -70,7 +104,7 @@ function validApk(asset: ReleaseAsset | undefined, name: string) {
   );
 }
 
-type Destination = { source: "store" | "download"; url: string };
+type Destination = { source: "store"; url: string } | { source: "download"; url: string; apk: Apk };
 
 function selectRelease(manifest: Manifest, platform: MobileUpdateOptions["platform"], channel: MobileUpdateChannel) {
   if (manifest?.schema !== 1) return null;
@@ -87,7 +121,7 @@ function selectRelease(manifest: Manifest, platform: MobileUpdateOptions["platfo
     )
       return null;
     version = manifest.version;
-    if (releaseVersion(version)?.channel !== channel) return null;
+    if (typeof version !== "string" || releaseVersion(version)?.channel !== channel) return null;
     const name = `Ramulus-Nightly-${version}-android.apk`;
     const url = `${RAMULUS_URLS.downloadNightly}builds/${version}/${name}`;
     const apk = manifest.assets.find((asset) => asset?.name === name);
@@ -99,7 +133,7 @@ function selectRelease(manifest: Manifest, platform: MobileUpdateOptions["platfo
       !validApk(apk, name)
     )
       return null;
-    targets.push({ source: "download", url });
+    targets.push({ source: "download", url, apk: { version, size: apk.size, sha256: apk.sha256, github: false } });
     summary = manifest.summary;
   } else {
     const entry = manifest.channels?.[channel];
@@ -107,7 +141,7 @@ function selectRelease(manifest: Manifest, platform: MobileUpdateOptions["platfo
     // Host-only releases carry forward the previous mobile component and its own version.
     const mobile = entry.mobile;
     version = mobile?.[platform]?.version;
-    if (releaseVersion(version)?.channel !== channel) return null;
+    if (typeof version !== "string" || releaseVersion(version)?.channel !== channel) return null;
     if (version === entry.version) summary = entry.summary;
     if (platform === "ios") {
       const { appStoreUrl, testflightUrl } = mobile?.ios ?? {};
@@ -134,7 +168,13 @@ function selectRelease(manifest: Manifest, platform: MobileUpdateOptions["platfo
         const mirror = `${RAMULUS_URLS.releases}/v${version}/${name}`;
         const github = `${RAMULUS_URLS.githubReleases}/download/v${version}/${name}`;
         for (const url of new Set([apk.url, apk.fallbackUrl])) {
-          if (url === mirror || url === github) targets.push({ source: "download", url });
+          if (url === mirror || url === github) {
+            targets.push({
+              source: "download",
+              url,
+              apk: { version, size: apk.size, sha256: apk.sha256, github: url === github },
+            });
+          }
         }
       }
     }
@@ -173,10 +213,20 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
   let request: AbortController | undefined;
   let initialTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let progressTimer: ReturnType<typeof setTimeout> | undefined;
+  const bridge = options.platform === "android" ? options.apk : null;
+  let download: Apk | undefined;
+  let autoOpen = false;
+  let inspecting: number | undefined;
+  let lastProgress = 0;
+  let generation = 0;
+  let opening = false;
   let disposed = false;
   let deferred: string | null = null;
+  let skipped: string | null = null;
   try {
-    deferred = localStorage.getItem(DEFERRED_KEY);
+    // Existing installations already silenced one exact version with this key.
+    skipped = localStorage.getItem(DEFERRED_KEY);
   } catch {
     // Restricted storage keeps the preference for this session only.
   }
@@ -188,6 +238,44 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     return state;
   }
 
+  function track(apk: Apk, result: ApkResult, open: boolean) {
+    if (disposed || state.state !== "available" || state.availableVersion !== apk.version) return;
+    clearTimeout(progressTimer);
+    download = apk;
+    autoOpen = open;
+    if (result.phase === "downloading") {
+      const prev = state.download;
+      if (prev?.phase !== "downloading" || prev.bytes !== result.bytes) lastProgress = Date.now();
+      const stalled = Date.now() - lastProgress >= STALL_MS;
+      if (
+        prev?.phase !== "downloading" ||
+        prev.bytes !== result.bytes ||
+        prev.stalled !== stalled ||
+        prev.waiting !== result.waiting
+      ) {
+        publish({ ...state, download: { ...result, total: apk.size, stalled } });
+      }
+      progressTimer = setTimeout(
+        () => {
+          if (!document.hidden) void inspect(apk, open);
+        },
+        stalled ? 5000 : 1000,
+      );
+    } else {
+      publish({ ...state, download: result.phase === "idle" ? undefined : result });
+    }
+  }
+
+  async function inspect(apk: Apk, open: boolean) {
+    if (!bridge || disposed || inspecting === generation) return;
+    clearTimeout(progressTimer);
+    const id = ++generation;
+    inspecting = id;
+    const result = await bounded(bridge.status({ ...apk, open })).catch(() => ({ phase: "failed" as const }));
+    if (inspecting === id) inspecting = undefined;
+    if (id === generation) track(apk, result, open);
+  }
+
   async function runCheck() {
     const { currentVersion, channel } = state;
     let identity = { currentVersion, channel };
@@ -196,8 +284,10 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     request = controller;
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     targets = [];
+    download = undefined;
+    generation++;
     try {
-      const info = await App.getInfo().catch(() => null);
+      const info = await bounded(App.getInfo()).catch(() => null);
       if (disposed) return state;
       const current = installedVersion(options, info?.version);
       if (!current || options.nightly !== (current.channel === "nightly")) throw Error("Unknown mobile build");
@@ -218,15 +308,21 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
         return publish({ ...identity, state: "current", checkedAt });
       }
       targets = release.targets;
-      return publish({
+      const apk = targets.find((target) => target.source === "download")?.apk;
+      // A check may restore a system download, but may never start one or open the installer.
+      const existing = bridge && apk ? await bounded(bridge.status({ ...apk, open: false })).catch(() => null) : null;
+      publish({
         ...identity,
         state: "available",
         checkedAt,
         availableVersion: release.version,
         source: release.source,
         releaseSummary: release.summary,
-        deferred: deferred === release.version,
+        deferred: deferred === release.version || skipped === release.version,
+        skipped: skipped === release.version,
       });
+      if (apk && existing && existing.phase !== "idle") track(apk, existing, false);
+      return state;
     } catch {
       return publish({ ...identity, state: "error", checkedAt: Date.now() });
     } finally {
@@ -236,7 +332,9 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
   }
 
   function check() {
-    if (disposed) return Promise.resolve(state);
+    if (disposed || opening || (state.state === "available" && state.download?.phase === "downloading")) {
+      return Promise.resolve(state);
+    }
     inFlight ??= runCheck().finally(() => {
       inFlight = undefined;
     });
@@ -244,7 +342,12 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
   }
 
   function maybeCheck() {
-    if (disposed || document.hidden || navigator.onLine === false) return;
+    if (disposed || document.hidden) return;
+    if (download && state.state === "available" && state.download?.phase === "downloading") {
+      if (!opening) void inspect(download, autoOpen);
+      return;
+    }
+    if (navigator.onLine === false) return;
     if (state.checkedAt && Date.now() - state.checkedAt < RESUME_COOLDOWN_MS) return;
     void check();
   }
@@ -252,6 +355,11 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
   function reconnect() {
     if (state.state === "error" && !document.hidden) void check();
     else maybeCheck();
+  }
+
+  function resumeDownload() {
+    // The Android resume callback can arrive before the WebView becomes visible.
+    if (state.state === "available" && state.download?.phase === "downloading") maybeCheck();
   }
 
   function openWebsite() {
@@ -269,39 +377,82 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     defer() {
       if (state.state !== "available") return;
       deferred = state.availableVersion;
-      try {
-        localStorage.setItem(DEFERRED_KEY, deferred);
-      } catch {
-        // In-memory deferral still works.
-      }
       publish({ ...state, deferred: true });
     },
-    openWebsite,
-    async openUpdate() {
-      for (const target of targets) {
-        if (disposed) return;
-        try {
-          await Browser.open({ url: target.url });
-          return;
-        } catch {
-          // An accepted browser handoff cannot report a subsequent HTTP or installation failure.
-        }
+    skip() {
+      if (state.state !== "available") return;
+      skipped = state.availableVersion;
+      try {
+        localStorage.setItem(DEFERRED_KEY, skipped);
+      } catch {
+        // Restricted storage keeps the preference for this session only.
       }
-      if (!disposed) openWebsite();
+      publish({ ...state, deferred: true, skipped: true });
+    },
+    openWebsite,
+    async cancelDownload() {
+      if (!bridge || !download || opening || state.state !== "available" || state.download?.phase !== "downloading")
+        return;
+      opening = true;
+      clearTimeout(progressTimer);
+      const id = ++generation;
+      const result = await bounded(bridge.cancel(download)).then(
+        () => "idle" as const,
+        () => "failed" as const,
+      );
+      opening = false;
+      if (id === generation) track(download, { phase: result }, false);
+    },
+    ...(bridge ? { showDownloads: () => bounded(bridge.showDownloads()) } : {}),
+    async openUpdate() {
+      if (opening || disposed || (state.state === "available" && state.download?.phase === "downloading")) return;
+      opening = true;
+      try {
+        if (download && state.state === "available" && state.download?.phase === "ready") {
+          await inspect(download, true);
+          return;
+        }
+        const retry = download && state.state === "available" && state.download;
+        const attempts = retry ? targets.filter((target) => target.source === "download") : targets;
+        // On retry, prefer the other pinned URL when the release provides a mirror.
+        if (retry && attempts[0]?.source === "download" && attempts[0].apk === download) attempts.reverse();
+        for (const target of attempts) {
+          if (disposed) return;
+          if (bridge && target.source === "download") {
+            const id = ++generation;
+            const result = await bounded(bridge.start(target.apk)).catch(() => ({ phase: "failed" as const }));
+            if (id === generation) track(target.apk, result, true);
+            return;
+          }
+          try {
+            await bounded(Browser.open({ url: target.url }));
+            return;
+          } catch {
+            // Legacy shells without a native APK bridge retain the browser fallback chain.
+          }
+        }
+        if (!disposed) openWebsite();
+      } finally {
+        opening = false;
+      }
     },
     start() {
       if (disposed || pollTimer !== undefined) return;
       window.addEventListener("ramulus:app-resume", maybeCheck);
+      document.addEventListener("visibilitychange", resumeDownload);
       window.addEventListener("online", reconnect);
       initialTimer = setTimeout(maybeCheck, 1_500);
       pollTimer = setInterval(maybeCheck, CHECK_INTERVAL_MS);
     },
     dispose() {
       disposed = true;
+      generation++;
+      clearTimeout(progressTimer);
       clearTimeout(initialTimer);
       clearInterval(pollTimer);
       request?.abort();
       window.removeEventListener("ramulus:app-resume", maybeCheck);
+      document.removeEventListener("visibilitychange", resumeDownload);
       window.removeEventListener("online", reconnect);
       listeners.clear();
     },
