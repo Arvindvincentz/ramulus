@@ -125,7 +125,7 @@ if (import.meta.main) {
   }
   if (!evaluation.ok) {
     for (const v of evaluation.violations) {
-      console.error(`::error title=Bundle budget exceeded (${label})::${v}`);
+      console.error(`::${enforceBudget ? "error" : "warning"} title=Bundle budget exceeded (${label})::${v}`);
     }
     if (enforceBudget) process.exit(1);
   }

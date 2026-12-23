@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -399,6 +400,24 @@ test("nightly-gate enforces every selected check and classifies runner-capacity 
   assert.deepEqual(classified.codeFailures, [{ name: "Test host (1/3)", conclusion: "failure", url: "u/host" }]);
 });
 
+test("bundle overruns warn in advisory mode, but missing builds always fail", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "app.css"), "x".repeat(BUNDLE_BUDGETS.web.maxCssBytes + 1));
+  const measure = (path, ...flags) =>
+    spawnSync(process.execPath, ["scripts/ci/bundle-sizes.mjs", "web", path, ...flags], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_STEP_SUMMARY: "" },
+    });
+  const advisory = measure(dir);
+  assert.equal(advisory.status, 0);
+  assert.match(advisory.stderr, /::warning title=Bundle budget exceeded/);
+  const strict = measure(dir, "--enforce-budget");
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /::error title=Bundle budget exceeded/);
+  assert.equal(measure(join(dir, "missing")).status, 1);
+});
+
 test("audit-cargo, audit-npm, bundle-sizes and timings produce clean summaries", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "audit-ci-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -679,6 +698,28 @@ test("native jobs consume one shared mobile build and have no release credential
       ),
     );
   }
+});
+
+test("only main PRs split advisory work out of the required jobs", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  assert.match(ci, /advisory: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' \}\}/);
+  const job = (name) => ci.split(`\n  ${name}:\n`)[1].split(/\n {2}\w+:\n/)[0];
+  const advisory = job("advisory");
+  assert.match(advisory, /if: needs.plan.outputs.advisory == 'true'\s+name: PR advisory/);
+  assert.match(advisory, /continue-on-error: true/);
+  assert.match(advisory, /biome check --linter-enabled=false/);
+  assert.match(advisory, /lint:deadcode --files --exports --include subpaths/);
+  assert.match(advisory, /tabletAudit\s+run: \|.*accept-visual\.mjs/s);
+  assert.doesNotMatch(job("gate"), /advisory/);
+  const check = job("check");
+  assert.match(check, /if: needs.plan.outputs.advisory != 'true'\s+run: pnpm check:ci/);
+  assert.match(
+    check,
+    /biome lint --reporter=github \.\s+pnpm lint:arch\s+pnpm lint:deadcode --dependencies\s+pnpm check:licenses/,
+  );
+  assert.match(job("build"), /flags=\(--enforce-budget\)\s+if .*advisory.*== "true".*flags=\(\)/);
+  assert.match(job("smoke"), /advisory != 'true' && .*tabletAudit\s+run: node scripts\/accept-visual/);
+  for (const name of ["check", "build", "smoke"]) assert.doesNotMatch(job(name), /continue-on-error/);
 });
 
 test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and CodeQL enforce hardening contracts", () => {

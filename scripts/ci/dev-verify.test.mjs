@@ -419,6 +419,15 @@ test("partial reruns keep the current gate receipt and only inherit evidence for
     { ...producer, id: attempt * 10, run_attempt: attempt, ...(attempt === 2 ? change : {}) },
   ];
   assert.deepEqual(evidenceNames(run, selected, list, jobs), { visual: "visual-42-1", acceptance: "acceptance-42-1" });
+  const split = (attempt, change) => [
+    ...jobs(attempt),
+    ...jobs(attempt, change).map((j) => ({ ...j, name: "PR advisory", runner_name: "visual" })),
+  ];
+  assert.deepEqual(evidenceNames(run, selected, list, split), { visual: "visual-42-1", acceptance: "acceptance-42-1" });
+  for (const change of [{ conclusion: "failure" }, { started_at: "2026-01-01T02:00:00Z" }]) {
+    assert.throws(() => evidenceNames(run, selected, list, (n) => split(n, change)), /Missing visual/);
+  }
+  assert.throws(() => evidenceNames(run, selected, list, (n) => (n === 1 ? split(n) : jobs(n))), /Missing visual/);
   for (const change of [
     { runner_name: "other" },
     { head_sha: tree.base },

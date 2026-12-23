@@ -85,17 +85,20 @@ export function evidenceNames(run, plan, list, loadJobs) {
   const jobs = new Map();
   function producer(kind, attempt) {
     if (!jobs.has(attempt)) jobs.set(attempt, loadJobs(attempt));
-    const name = plan.tasks ? `tasks (${kind})` : "Host, H5, tablet and multi-Host smoke";
-    const matches = jobs
-      .get(attempt)
-      .filter(
-        (j) =>
-          j.name === name &&
-          j.run_id === run.id &&
-          j.run_attempt === attempt &&
-          j.head_sha === run.head_sha &&
-          j.conclusion === "success",
-      );
+    const attemptJobs = jobs.get(attempt);
+    // Older PRs and strict runs produce both artifacts in the smoke job.
+    let name = "Host, H5, tablet and multi-Host smoke";
+    if (plan.tasks) name = `tasks (${kind})`;
+    else if (kind === "visual" && attemptJobs.some((j) => j.name === "PR advisory" && j.conclusion !== "skipped"))
+      name = "PR advisory";
+    const matches = attemptJobs.filter(
+      (j) =>
+        j.name === name &&
+        j.run_id === run.id &&
+        j.run_attempt === attempt &&
+        j.head_sha === run.head_sha &&
+        j.conclusion === "success",
+    );
     return matches.length === 1 ? matches[0] : null;
   }
   const evidence = {};
@@ -124,7 +127,7 @@ export function evidenceNames(run, plan, list, loadJobs) {
       if (
         prior &&
         retained &&
-        ["runner_name", "started_at", "completed_at"].every((key) => prior[key] && prior[key] === retained[key])
+        ["name", "runner_name", "started_at", "completed_at"].every((key) => prior[key] && prior[key] === retained[key])
       ) {
         evidence[kind] = prefix + attempt;
         continue;

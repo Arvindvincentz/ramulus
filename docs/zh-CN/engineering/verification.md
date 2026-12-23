@@ -66,9 +66,11 @@ pnpm pr:visual check --pr "$PR"
 
 | 触发时机 | 执行内容与证据 |
 | --- | --- |
-| [向 `main` 或 `release/*` 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：PR 增量 gitleaks 密钥扫描、全仓零警告类型感知 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布/本地验证/运行时钉死契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试（输出 GitHub Actions 注解并在失败时上传 JUnit 报告）、受影响的 Linux 产物构建与体积预算门禁、Linux Xvfb Electron 启动与 preload 冒烟（触及桌面端时）、隔离 Host/H5 恢复 + 无头浏览器挂载 + 独立 CDP 平板几何巡检 + 多 Host/Relay 冒烟（保留脱敏结果和所选 H5 截图）、自动发现 15 crate 的 Rust `cargo-nextest` 检查、命中的移动原生专项检查；当改动触及 Host 存储/启动、CLI、Desktop 主进程/打包、`host-service`、npm launcher 或锁文件时自动触发 [Windows 运行时与迁移防线](../../../.github/workflows/ci-platform.yml)（为 PR 贴 `test-cross-platform` 标签可按需同时启用 Windows 与 macOS）。新版本取代上次 PR 检查。 |
+| [向 `main` 或 `release/*` 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：PR 增量 gitleaks 密钥扫描、Biome 类型感知 lint、架构边界、Knip 依赖审计、许可证、CI/发布/本地验证/运行时钉死契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试（输出 GitHub Actions 注解并在失败时上传 JUnit 报告）、受影响的 Linux 产物构建与体积报告、Linux Xvfb Electron 启动与 preload 冒烟（触及桌面端时）、隔离 Host/H5 恢复 + 无头浏览器挂载 + 独立 CDP 平板几何巡检 + 多 Host/Relay 冒烟（保留脱敏结果和所选 H5 截图）、自动发现 15 crate 的 Rust `cargo-nextest` 检查、命中的移动原生专项检查；当改动触及 Host 存储/启动、CLI、Desktop 主进程/打包、`host-service`、npm launcher 或锁文件时自动触发 [Windows 运行时与迁移防线](../../../.github/workflows/ci-platform.yml)（为 PR 贴 `test-cross-platform` 标签可按需同时启用 Windows 与 macOS）。新版本取代上次 PR 检查。 |
 | 推送 `main` 或 `release/*` | 执行全历史密钥扫描、全工作区回归（并回写共享 Turbo 缓存）、三端构建与体积门禁 + Linux Xvfb Electron 冒烟、完整 Host/H5/平板/多 Host 冒烟以及适用的 Rust/移动原生检查。凡在 `main` 或 `release/*` 上通过 `CI gate` 的提交均可供 `release.yml` 发版，不受后续新提交打断。 |
 | [独立 Nightly](../../../.github/workflows/nightly.yml) 每日新加坡时间 03:23、11:23、19:23 或手动触发 | 源码未变时，`scripts/ci/nightly-plan.mjs` 通常仅选择 npm 与 RustSec/OSV 依赖审计。主线有新提交、确认漏触发打包或指定 `force=true` 时执行完整回归。覆盖冷缓存工作区测试、三端构建与体积预算、Linux Xvfb Electron 启动、隔离 Dev-H5、**Prod-H5 `/pair#<code>` 配对 Cookie 与刷新持久化**、平板 CDP、多 Host/Relay 冒烟、媒体性能基准、Linux/macOS/Windows `cargo-nextest`、[Windows 与 macOS 运行时、SQLite 迁移与 Desktop 打包预检](../../../.github/workflows/ci-platform.yml)和 Android。macOS 运行时检查与 Rust 检查并行。手动回归在客户端构建成功后启动 iOS 检查，通过后才有打包资格。定时完整回归通过后，[Nightly iOS](../../../.github/workflows/nightly-ios.yml) 与打包并行。[Nightly 告警](../../../.github/workflows/ci-nightly-alert.yml)跟踪 `main` 上的回归和打包结果，并独立检查交付期限。每周 [CodeQL](../../../.github/workflows/codeql.yml) 与 [Dependabot](../../../.github/dependabot.yml)（7 天冷静期）覆盖静态分析与分组依赖更新。 |
+
+向 `main` 提交 PR 时，`CI gate` 无需等待 `PR advisory`。该任务检查格式、导入排序、未使用的文件与导出，并按计划采集 H5 外壳和资源库的画面。Biome 的 lint 警告和构建产物体积超限也只作提示。lint 错误、依赖问题、构建失败和平板布局回归仍会阻止合并。需要的视觉证据须单独审查，缺少截图时视觉验收仍待完成。向 `release/*` 提交的 PR、受保护分支推送、手动 CI 和 Nightly 保持严格检查，未解决的警告仍可能影响发版资格。
 
 [验证范围计算脚本](../../../scripts/ci/plan.mjs)无需安装依赖即可对 PR 使用基准 SHA、对主干推送使用推送前的提交，同时检查文件重命名的新旧路径，并直接基于 `package.json` 清单解析受影响包及传递依赖方（与 Turbo 的 `transit` 测试/README 边界保持一致）。共享 Core、包清单、测试夹具、内置资源或未分类的根目录输入变化时，扩大到整个工作区。无法确定差异时运行全部检查。只改文档或 CI/本地验证规则测试时，仅运行范围计算、基础检查和最终门禁。只改 Web 时执行 Web 测试、Web 构建和 Host/H5 + 平板 CDP 冒烟；修改 Workbench 还会构建其他消费端并跑 Electron Xvfb 启动冒烟；改动 Relay 或 `relay-transport` 自动触发多 Host/Relay 冒烟。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
 
@@ -84,7 +86,7 @@ Nightly 将 Linux 构建的同源 Web 和 Desktop 前端交给 Windows 和 macOS
 
 ### 合并规则与故障恢复
 
-[主干规则集](../../../.github/rulesets/main-ci.json)与[热修分支规则集](../../../.github/rulesets/release-branches.json)要求通过 PR 合并，分支须同步最新目标分支、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`；[发布标签规则集](../../../.github/rulesets/release-tags.json)防止删除或篡改已公开的 `v*` 标签。该检查逐项对照计划与结果，缺少证据、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发版指南](releases.md)。
+[主干规则集](../../../.github/rulesets/main-ci.json)与[热修分支规则集](../../../.github/rulesets/release-branches.json)要求通过 PR 合并，分支须同步最新目标分支、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`；[发布标签规则集](../../../.github/rulesets/release-tags.json)防止删除或篡改已公开的 `v*` 标签。该检查逐项对照计划与必需任务的结果。必需任务缺少结果、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发版指南](releases.md)。
 
 按[生效的主干规则](https://github.com/ramulus-ai/ramulus/rules/29388277)核对 PR 提交和必需检查。如果主干前进，在 GitHub 更新分支或在本地合并最新主干并重新推送。重新审核新提交并等待检查通过。获准压缩合并后，将 `PR` 设为编号，`SHA` 设为审核过的完整分支提交。
 

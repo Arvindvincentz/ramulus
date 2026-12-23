@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       plan: ${{ steps.scope.outputs.plan }}
+      advisory: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,7 +56,15 @@ jobs:
         env:
           GITLEAKS_LOG_OPTS: ${{ github.event_name == 'pull_request' && format('{0}..HEAD', github.event.pull_request.base.sha) || 'HEAD' }}
         run: GITLEAKS_CACHE_DIR="$HOME/.cache/ramulus-ci/gitleaks" bash scripts/scan-release-history.sh
-      - run: pnpm check:ci
+      - if: needs.plan.outputs.advisory != 'true'
+        run: pnpm check:ci
+      - name: Check lint errors, boundaries, dependencies and licenses
+        if: needs.plan.outputs.advisory == 'true'
+        run: |
+          pnpm exec biome lint --reporter=github .
+          pnpm lint:arch
+          pnpm lint:deadcode --dependencies
+          pnpm check:licenses
       - name: Audit npm dependencies for high/critical advisories on lockfile changes
         if: fromJSON(needs.plan.outputs.plan).npmAudit
         run: node scripts/ci/audit-npm.mjs
@@ -65,6 +74,35 @@ jobs:
       - run: node --test scripts/ci/*.test.mjs scripts/release*.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs
       - name: Check documentation outside the package cache
         run: pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts
+
+  # Independent of the required gate. Keep collecting evidence after style findings.
+  advisory:
+    needs: plan
+    if: needs.plan.outputs.advisory == 'true'
+    name: PR advisory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Formatting and import order
+        run: |
+          pnpm exec biome check --linter-enabled=false . || echo "::warning::Review formatting and import order in the PR advisory log."
+      - name: Unused files and exports
+        run: |
+          pnpm lint:deadcode --files --exports --include subpaths || echo "::warning::Review Knip findings in the PR advisory log."
+      - name: Capture shell and Library on isolated H5
+        if: fromJSON(needs.plan.outputs.plan).tabletAudit
+        run: |
+          bash scripts/ci/prepare-browser.sh --video
+          node scripts/accept-visual.mjs "$RUNNER_TEMP/evidence"
+      - if: fromJSON(needs.plan.outputs.plan).tabletAudit
+        uses: ./.github/actions/visual-evidence
+      - if: failure()
+        run: echo "::warning::PR advisory incomplete. Check setup and any requested H5 evidence."
 
   verify:
     needs: plan
@@ -132,13 +170,15 @@ jobs:
           fi
           pnpm --filter "@ramulus/$CLIENT" build
 
-      - name: Report client bundle size and enforce budget
+      - name: Report client bundle size and check budget
         env:
           CLIENT: ${{ matrix.client }}
         run: |
           dir="apps/$CLIENT/dist"
           if [[ "$CLIENT" == desktop ]]; then dir="apps/desktop/out"; fi
-          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir" --enforce-budget
+          flags=(--enforce-budget)
+          if [[ "${{ needs.plan.outputs.advisory }}" == "true" ]]; then flags=(); fi
+          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir" "${flags[@]}"
 
       - name: Share the mobile bundle with the selected native jobs
         if: matrix.client == 'mobile' && (fromJSON(needs.plan.outputs.plan).ios || fromJSON(needs.plan.outputs.plan).android)
@@ -238,7 +278,12 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Prepare fonts and navigation replay for H5
         if: fromJSON(needs.plan.outputs.plan).tabletAudit
-        run: bash scripts/ci/prepare-browser.sh --video
+        run: |
+          if [[ "${{ needs.plan.outputs.advisory }}" == "true" ]]; then
+            bash scripts/ci/prepare-browser.sh
+          else
+            bash scripts/ci/prepare-browser.sh --video
+          fi
       - name: Run isolated Host/H5 recovery, headless browser, tablet CDP, and multi-Host smoke
         env:
           TABLET_AUDIT: ${{ fromJSON(needs.plan.outputs.plan).tabletAudit }}
@@ -259,9 +304,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Capture shell and Library on isolated H5
-        if: fromJSON(needs.plan.outputs.plan).tabletAudit
+        if: needs.plan.outputs.advisory != 'true' && fromJSON(needs.plan.outputs.plan).tabletAudit
         run: node scripts/accept-visual.mjs "$RUNNER_TEMP/evidence"
-      - if: always() && fromJSON(needs.plan.outputs.plan).tabletAudit
+      - if: always() && needs.plan.outputs.advisory != 'true' && fromJSON(needs.plan.outputs.plan).tabletAudit
         uses: ./.github/actions/visual-evidence
 
   rust:
@@ -315,7 +360,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Require every selected check
+      - name: Require every selected gate dependency
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
         run: node scripts/ci/gate.mjs
