@@ -72,6 +72,7 @@ import {
 import type { Executors } from "./executors.ts";
 import { checkExecutionPolicy, launchPermission } from "./launch-permission.ts";
 import { libraryAccountSnapshot } from "./library-account.ts";
+import { type DelegationUpdates, ParentWakeQueue } from "./parent-wake.ts";
 import type { AgentRuntime } from "./runtime.ts";
 
 const execFileAsync = promisify(execFile);
@@ -227,6 +228,7 @@ function topoSortDagNodes<T extends { key: string; dependsOnKeys: readonly strin
 }
 
 export interface OrchestrationServiceOptions {
+  wakeParent: (agentId: string, updates: DelegationUpdates, active: boolean) => void;
   wakeCompanion?: (companionId: string, promptText: string) => void;
   policyProvider?: HostPolicyProvider | undefined;
   repo: CommandStore;
@@ -263,6 +265,7 @@ export class OrchestrationService {
   private readonly mcpHealth: { getAllHealth(): McpHealthReport[] } | undefined;
   private readonly worktrees: WorktreeService | undefined;
   private readonly peers: PeerHostManager;
+  private readonly parentWakes: ParentWakeQueue;
   private readonly wakeCompanion: OrchestrationServiceOptions["wakeCompanion"];
   private readonly hostId: string;
   private readonly hostName: string;
@@ -294,6 +297,7 @@ export class OrchestrationService {
     this.mcpHealth = options.mcpHealth;
     this.worktrees = options.worktrees;
     this.peers = options.peers;
+    this.parentWakes = new ParentWakeQueue(options);
     this.wakeCompanion = options.wakeCompanion;
     this.hostId = options.hostId;
     this.hostName = options.hostName;
@@ -310,6 +314,7 @@ export class OrchestrationService {
 
   close(): void {
     this.closed = true;
+    this.parentWakes.close();
     for (const timer of this.timeoutTimers.values()) clearTimeout(timer);
     this.timeoutTimers.clear();
   }
@@ -1595,6 +1600,7 @@ export class OrchestrationService {
       rootAgent: rootAgentRef,
       parentAssignmentId: cmd.parentAssignmentId ?? fromAgent?.assignmentId ?? null,
       fromAgent: fromRef,
+      ...(cmd.wakeParent && callerPrincipal?.agentId === fromRef.agentId ? { parentWake: "armed" as const } : {}),
       ...(!fromAgent && fromCompanionId ? { fromCompanionId } : {}),
       toAgent: null,
       targetHostId,
@@ -2094,6 +2100,7 @@ export class OrchestrationService {
         rootAgent: rootRef,
         parentAssignmentId: fromAgent?.assignmentId ?? null,
         fromAgent: fromRef,
+        ...(cmd.wakeParent && callerPrincipal?.agentId === fromRef.agentId ? { parentWake: "armed" as const } : {}),
         ...(!fromAgent && fromCompanionId ? { fromCompanionId } : {}),
         toAgent: null,
         targetHostId,
@@ -3184,8 +3191,6 @@ export class OrchestrationService {
         updatedAt: now,
         completedAt: nextStatus === "completed" || nextStatus === "failed" ? now : assignment.completedAt,
       };
-      this.repo.saveAssignment(updated);
-      this.upsertDelegationItem(updated);
       const previous = assignment.latestReportId ? this.repo.report(assignment.latestReportId) : null;
       if (
         !previous ||
@@ -3195,8 +3200,12 @@ export class OrchestrationService {
         previous.nextAction !== report.nextAction ||
         !isDeepStrictEqual(previous.findings, report.findings) ||
         !isDeepStrictEqual(previous.artifacts, report.artifacts)
-      )
+      ) {
+        this.parentWakes.mark(updated);
         this.notifyCompanion(updated, report);
+      }
+      this.repo.saveAssignment(updated);
+      this.upsertDelegationItem(updated);
       if (nextStatus === "completed" || nextStatus === "failed" || nextStatus === "partial") {
         this.clearTimeoutTimer(updated.id);
       }
@@ -3704,6 +3713,7 @@ export class OrchestrationService {
       const waitingWorkspaces = new Set<string>();
       const waitingCoordinations = new Set<string>();
       for (const asgn of this.repo.assignments()) {
+        this.parentWakes.schedule(asgn);
         if (asgn.targetHostId !== this.hostId) {
           if (asgn.status === "queued" && !asgn.toAgent) {
             if (asgn.reason === WAITING_FOR_CONCURRENCY) {
@@ -3919,6 +3929,7 @@ export class OrchestrationService {
           updatedAt: now,
           completedAt: now,
         };
+        this.parentWakes.mark(updated);
         this.repo.saveAssignment(updated);
         this.notifyCompanion(updated);
         this.upsertDelegationItem(updated);
@@ -4040,6 +4051,7 @@ export class OrchestrationService {
           updatedAt: now,
           completedAt: now,
         };
+        this.parentWakes.mark(updated);
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
         this.notifyCompanion(updated);
@@ -4120,6 +4132,7 @@ export class OrchestrationService {
         updatedAt: now,
         completedAt: nextStatus === "completed" || nextStatus === "failed" ? (cur.completedAt ?? now) : null,
       };
+      if (!alreadyExists && matching.toAgent?.agentId === mirrored.agentId) this.parentWakes.mark(updated);
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
       if (!alreadyExists && matching.toAgent?.hostId === peerHostId) this.notifyCompanion(updated, mirrored);

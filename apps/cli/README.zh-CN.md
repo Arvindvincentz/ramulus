@@ -27,6 +27,8 @@ ramulus agent delegate --help --full
 
 用 `ramulus commands agent --json` 查询当前版本支持哪些视图。在已绑定的会话中，`ramulus agent delegate "检查本次改动" --permission-mode read-only --wait` 可继承工作区和父 Agent。没有父 Agent 时需指定 `--executor`。套件要求角色时加上 `--profile`，并确认当前版本支持内联等待。脚本可用 `--output-version 1` 覆盖进程级摘要偏好。支持的列表可用 `-q` 取得 ID，接入管道前请核对范围。
 
+在绑定 Agent 的会话中，异步执行 `agent delegate` 或 `assignment apply` 会请求在报告到达时唤醒父 Agent。使用 `--no-wake` 可只保留报告卡片，使用 `--wait` 可在当前轮次等待结果，不另起一轮。事后执行 `assignment wait` 只观察任务，不改变之前的选择。旧版 Host 可能忽略唤醒请求，依赖自动跟进前请检查任务状态。
+
 同一 Host 上的 `agent create`、`agent delegate` 省略 `--permission-mode`，或 `assignment apply` 节点同时省略 `permissionMode` 和 `permission` 时，由 Host 按目标工作区的设置决定权限。稳妥确认、日常顺畅、全开畅行预设对应的初始模式分别为 `ask`、`auto`、`full`。显式 `auto` 仍然有效。发起者权限上限、只读角色、Host 策略和原生能力依然生效。隐式完全访问尚需确认时，回退到 `ask` 或受支持的更低权限。跨 Host 委派沿用受上限约束的 `auto` 回退。
 
 旧版 CLI 已明确发送 `auto` 时维持原行为。旧版 Host 可能拒绝未指定权限的创建请求，或把委派和批量任务默认设为 `auto`。混用版本时可显式指定双方支持的模式。CLI 不会在拒绝后自动更换权限重试。

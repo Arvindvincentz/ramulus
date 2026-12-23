@@ -366,6 +366,7 @@ export const Command = z
         .optional(),
     }).strict(),
     cmd("agent.delegate", {
+      wakeParent: z.boolean().optional(),
       fromAgentId: Id.nullable().optional(),
       coordinationId: Id.nullable().optional(),
       parentAssignmentId: Id.nullable().optional(),
@@ -390,6 +391,7 @@ export const Command = z
       mentions: z.array(Mention).default([]),
     }),
     cmd("assignment.apply", {
+      wakeParent: z.boolean().optional(),
       fromAgentId: Id.nullable().optional(),
       coordinationId: Id.nullable().optional(),
       suite: PackageSlug.nullable().optional(),

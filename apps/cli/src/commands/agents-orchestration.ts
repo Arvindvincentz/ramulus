@@ -1938,6 +1938,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "stdin", type: "boolean", description: "Read objective text from stdin" },
       { name: "input", type: "string", description: "Path to JSON ContextBundle file (or - for stdin)" },
       {
+        name: "no-wake",
+        type: "boolean",
+        description: "Keep asynchronous reports in the thread without scheduling the parent Agent",
+      },
+      {
         name: "wait",
         type: "boolean",
         description:
@@ -2055,6 +2060,9 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             "agent.delegate",
             {
               fromAgentId,
+              ...(!shouldWait && !flagBool(parsed, "no-wake") && fromAgentId === env.RAMULUS_AGENT_ID
+                ? { wakeParent: true }
+                : {}),
               coordinationId: flagStr(parsed, "coordination") ?? null,
               parentAssignmentId: flagStr(parsed, "assignment") ?? null,
               suite: flagStr(parsed, "suite") ?? null,
@@ -3217,6 +3225,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         description: "Stage the entire DAG for user review & editing before creating worktrees or launching",
       },
       {
+        name: "no-wake",
+        type: "boolean",
+        description: "Keep asynchronous reports in the thread without scheduling the parent Agent",
+      },
+      {
         name: "wait",
         type: "boolean",
         description: "Block via Host SSE until the submitted DAG settles or needs attention (returns inline reports)",
@@ -3289,6 +3302,9 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             "assignment.apply",
             {
               fromAgentId,
+              ...(!shouldWait && !flagBool(parsed, "no-wake") && fromAgentId === env.RAMULUS_AGENT_ID
+                ? { wakeParent: true }
+                : {}),
               coordinationId,
               suite,
               ...(confirmGraph !== undefined ? { confirmGraph } : {}),

@@ -62,6 +62,8 @@ Host 服务负责权限裁决、事务提交、资源所有权、执行编排与
 
 默认快照包含每个 Agent、协作会话与委派任务组合下的最新一份报告，以及所有被委派任务或其上下文交接直接引用的报告；时间戳相同时按报告 ID 排序。快照字段 `reportProjection` 将该视图标示为 `latest`。带参数的 `GET /api/snapshot?reports=all` 在同一快照序号下返回全部可见历史报告；编排报告列表接口亦支持通过 `reportId` 精确读取历史报告。
 
+已认证的 Agent 可请求跟进自己发起的委派。Host 在 500 毫秒内合并报告，重新核对父子 Agent 后仅发送引用。空闲的父 Agent 会启动一轮编排任务。忙碌时通知排队，可与队尾未经编辑的通知合并。已停止或归档的父 Agent 不会被唤醒。Host 随委派任务保存待通知状态，并在启动轮次或加入队列的同一事务中清除该状态。重启时会恢复待通知任务。报告不会授予额外权限。
+
 Host 使用 Hono 与 `@hono/node-server` 提供 HTTP/SSE 服务，使用 `better-sqlite3` 驱动 SQLite。它统一装配全部 21 个内置外部 CLI 适配器（`@ramulus/agents`）以及动态注册的自定义 ACP / 官方 ACP Registry Agent（内置 `@ramulus/engine` Harness 当前已从 Host 与产品表面断开），并集成 Host `SecretVault`、可选隔离账号配置档、四通道 `AuthSession` 认证编排器及原生全局优先的软件管理器。
 
 Kilo、Factory Droid 和 MiniMax Code 显式绑定 Magpie 后，Host 通过回环地址读取模型目录，并在私有 `agent-gateways` 目录下准备配置。Factory 账号密钥与网关认证分开处理。Droid 未登录时可显示已配置的 Magpie 模型，状态仍为 `needs-login`。重新连接相同默认网关时保留档案。升级前已存在的同名自定义条目继续使用原 ID 并优先生效，移除后恢复内置条目。

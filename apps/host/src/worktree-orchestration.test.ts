@@ -6,6 +6,7 @@ import { createHostClient } from "@ramulus/client";
 import { type CommandInput, deviceProofPayload } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveForkPlan } from "./application/agents/fork.ts";
+import { CommandError } from "./application/command-error.ts";
 import { createHost, type HostInstance } from "./host.ts";
 import { createApp } from "./server.ts";
 import { createControlledAdapter } from "./testing/controlled-adapter.ts";
@@ -173,6 +174,182 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     });
     expect(removed.status).toBe("accepted");
     expect(existsSync(pathA)).toBe(false);
+  });
+
+  async function setupWake() {
+    const { root, host, app, client, workspaceId, adapter } = await setupHostWithGitRepo();
+    const run = { executor: "fake", model: null, effort: null, permissionMode: "auto" as const, mentions: [] };
+    const rootReceipt = await client.command("agent.create", {
+      ...run,
+      workspaceId,
+      parentId: null,
+      text: "Coordinate",
+    });
+    const parentId = rootReceipt.result!.agentId!;
+    const session = await adapter.waitForSend(1);
+    const parent = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      agentToken: host.agentAccess.envForAgent(parentId)!.RAMULUS_AGENT_TOKEN!,
+      fetch: (input, init) =>
+        Promise.resolve(
+          app.fetch(new Request(input, init), {
+            incoming: { socket: { remoteAddress: "127.0.0.1" } },
+          }),
+        ),
+    });
+    const delegate = async (wakeParent = true) => {
+      const receipt = await parent.command("agent.delegate", {
+        ...run,
+        targetWorkspaceId: workspaceId,
+        title: "Review",
+        wakeParent,
+        permissionMode: "read-only",
+        context: {
+          objective: "Review",
+          background: "",
+          decisions: [],
+          constraints: [],
+          acceptanceCriteria: [],
+          refs: [],
+        },
+        dependsOn: [],
+        gate: "auto",
+      });
+      expect(receipt.status, receipt.error?.message).toBe("accepted");
+      const { agentId, assignmentId } = receipt.result!;
+      return {
+        id: assignmentId!,
+        async report(status: "done" | "partial" | "blocked" | "failed" = "done") {
+          const res = await client.command("agent.report", {
+            agentId: agentId!,
+            assignmentId: assignmentId!,
+            status,
+            summary: "Private worker text",
+            findings: [],
+            artifacts: [],
+          });
+          expect(res.status, res.error?.message).toBe("accepted");
+          return res.result!.reportId!;
+        },
+      };
+    };
+    return { host, client, session, parentId, delegate, root };
+  }
+
+  it("batches asynchronous reports into one idle parent turn with scoped references and skips inline waits", async () => {
+    const { host, session, parentId, delegate } = await setupWake();
+    const first = await delegate();
+    const second = await delegate();
+    const inline = await delegate(false);
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(parentId)?.state).toBe("idle"));
+    await first.report();
+    const latestId = await first.report();
+    const blocked = await second.report("blocked");
+    const ignored = await inline.report();
+    expect(host.repo.assignment(first.id)?.parentWake).toBe("pending");
+    await vi.waitFor(() => expect(session.sent).toHaveLength(2), { timeout: 4000 });
+    expect(host.repo.latestTurn(parentId)?.origin).toBe("orchestration");
+    expect(session.sent[1]!.text).toContain(latestId);
+    expect(session.sent[1]!.text).toContain(blocked);
+    expect(session.sent[1]!.text).not.toContain(ignored);
+    expect(session.sent[1]!.text).not.toContain("Private worker text");
+    expect(host.repo.pendingFollowUps(parentId)).toHaveLength(0);
+    await first.report();
+    expect(host.repo.assignment(first.id)?.parentWake).toBe("armed");
+  });
+
+  it("queues a report after a busy parent without steering and admits it after completion", async () => {
+    const { host, session, parentId, delegate } = await setupWake();
+    const child = await delegate();
+    const reportId = await child.report("partial");
+    await vi.waitFor(() => expect(host.repo.pendingFollowUps(parentId)).toHaveLength(1), { timeout: 4000 });
+    expect(session.sent).toHaveLength(1);
+    expect(session.steered).toHaveLength(0);
+    const another = await delegate();
+    const failed = await another.report("failed");
+    const done = await child.report();
+    await vi.waitFor(() => expect(host.repo.pendingFollowUps(parentId)[0]?.text).toContain(done), { timeout: 4000 });
+    expect(host.repo.pendingFollowUps(parentId)).toHaveLength(1);
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(session.sent).toHaveLength(2), { timeout: 4000 });
+    expect(session.sent[1]!.text).toContain(done);
+    expect(session.sent[1]!.text).toContain(failed);
+    expect(session.sent[1]!.text).not.toContain(reportId);
+    expect(host.repo.latestTurn(parentId)?.origin).toBe("orchestration");
+    expect(host.repo.pendingFollowUps(parentId)).toHaveLength(0);
+  });
+
+  it("does not revive an interrupted parent on a late child failure", async () => {
+    const { host, session, parentId, delegate } = await setupWake();
+    const child = await delegate();
+    await child.report("failed");
+    session.emit({ type: "turn.done", status: "interrupted", message: "Stopped" });
+    await vi.waitFor(() => expect(host.repo.assignment(child.id)?.parentWake).toBe("armed"), { timeout: 4000 });
+    expect(host.repo.agent(parentId)?.state).toBe("interrupted");
+    expect(session.sent).toHaveLength(1);
+    expect(host.repo.pendingFollowUps(parentId)).toHaveLength(0);
+  });
+
+  it("keeps edited follow-ups separate and respects a paused queue", async () => {
+    const { client, host, session, parentId, delegate } = await setupWake();
+    const child = await delegate();
+    await child.report("partial");
+    await vi.waitFor(() => expect(host.repo.pendingFollowUps(parentId)).toHaveLength(1), { timeout: 4000 });
+    const first = host.repo.pendingFollowUps(parentId)[0]!;
+    const edit = await client.command("agent.followUp.edit", {
+      agentId: parentId,
+      itemId: first.id,
+      revision: first.revision,
+      text: "Review my changes",
+      mentions: [],
+    });
+    expect(edit.status).toBe("accepted");
+    expect((await client.command("agent.followUp.pause", { agentId: parentId, paused: true })).status).toBe("accepted");
+    await child.report();
+    await vi.waitFor(() => expect(host.repo.pendingFollowUps(parentId)).toHaveLength(2), { timeout: 4000 });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(parentId)?.state).toBe("idle"));
+    const queue = host.repo.pendingFollowUps(parentId);
+    expect(queue[0]?.text).toBe("Review my changes");
+    expect(queue[0]?.delegationUpdates).toBeUndefined();
+    expect(queue[1]?.afterTurnId).toBeNull();
+    expect(session.sent).toHaveLength(1);
+  });
+
+  it("recovers a committed report after shutdown before delivery and does not replay an admitted wake", async () => {
+    const { root, host, session, parentId, delegate } = await setupWake();
+    const child = await delegate();
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(parentId)?.state).toBe("idle"));
+    const report = await child.report();
+    expect(host.repo.assignment(child.id)?.parentWake).toBe("pending");
+    await host.close();
+    const adapter = createControlledAdapter();
+    const home = join(root, "home");
+    const reopened = createHost(
+      {
+        host: "127.0.0.1",
+        port: 0,
+        hostName: "test-host",
+        dataDir: join(root, "data"),
+        home,
+        personalDir: join(home, "personal"),
+        webDist: null,
+      },
+      { adapters: [adapter], probeOnStart: false, routes: [{ kind: "lan", origin: "http://127.0.0.1:4317" }] },
+    );
+    cleanups.push(() => reopened.close());
+    const admit = vi.spyOn(reopened.scheduler, "admitInteractive").mockImplementationOnce(() => {
+      throw new CommandError("executor_not_ready", "Probe still running");
+    });
+    await reopened.executors.refresh();
+    await vi.waitFor(() => expect(adapter.sessions[0]?.sent[0]?.text).toContain(report), { timeout: 4000 });
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(reopened.repo.latestTurn(parentId)?.origin).toBe("orchestration");
+    expect(reopened.repo.assignment(child.id)?.parentWake).toBe("armed");
+    reopened.orchestration.recover();
+    expect(reopened.repo.pendingFollowUps(parentId)).toHaveLength(0);
   });
 
   it("allows deep and wide Agent trees while preserving permissions and human gates", async () => {

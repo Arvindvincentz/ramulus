@@ -103,6 +103,7 @@ import {
 import type { Executors } from "./executors.ts";
 import { type ExecuteAgentForkResult, executeAgentFork, type ForkRequest } from "./fork.ts";
 import { formatInterruptedPriorTurnsEnvelope, selectPriorInterruptedTurns } from "./interrupted-carry.ts";
+import { type DelegationUpdates, delegationMessage, delegationPrompt } from "./parent-wake.ts";
 import { expireMessageQuestions, resolveQuestion, sameQuestionSession } from "./questions.ts";
 
 function settleRunningNestedCalls(
@@ -3075,10 +3076,11 @@ export class AgentRuntime {
           }
         }
       }
+      const prompt = active.turn.origin === "orchestration" ? delegationPrompt(input.text) : input.text;
       const userPromptWithPrior =
         priorCarryPlan.entries.length > 0
-          ? formatInterruptedPriorTurnsEnvelope(priorCarryPlan.entries, includedPriorAttIds, input.text)
-          : input.text;
+          ? formatInterruptedPriorTurnsEnvelope(priorCarryPlan.entries, includedPriorAttIds, prompt)
+          : prompt;
       const baseTurnText = carriedToInject
         ? formatCarriedContextEnvelope(carriedToInject.bundle, userPromptWithPrior)
         : speculativeBundle
@@ -3310,7 +3312,19 @@ export class AgentRuntime {
     });
   }
 
-  enqueue(agentId: string, input: TurnInput) {
+  enqueueDelegationUpdates(agentId: string, updates: DelegationUpdates) {
+    const tail = this.repo.pendingFollowUps(agentId).at(-1);
+    if (tail?.delegationUpdates && !this.steeringFollowUps.has(tail.id)) {
+      const byId = new Map([...tail.delegationUpdates, ...updates].map((entry) => [entry.assignmentId, entry]));
+      const combined = [...byId.values()];
+      this.saveFollowUp(tail, { text: delegationMessage(combined), delegationUpdates: combined });
+      return { itemId: tail.id, updated: true };
+    }
+    const itemId = this.enqueue(agentId, { text: delegationMessage(updates), mentions: [] }, updates);
+    return { itemId, updated: false };
+  }
+
+  enqueue(agentId: string, input: TurnInput, delegationUpdates?: DelegationUpdates) {
     const r = this.run(agentId);
     const active = r.turn;
     const afterTurnIdBase = active?.turn.id ?? (r.compacting ? r.compactingTurnId : null);
@@ -3326,6 +3340,7 @@ export class AgentRuntime {
       kind: "follow_up" as const,
       text: input.text,
       mentions: input.mentions,
+      ...(delegationUpdates ? { delegationUpdates } : {}),
       ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
       position: (pending.at(-1)?.position ?? -1) + 1,
       revision: 0,
@@ -3413,6 +3428,7 @@ export class AgentRuntime {
         this.saveFollowUp(item, {
           text: cmd.text,
           mentions: cmd.mentions,
+          delegationUpdates: undefined,
           ...(cmd.attachments !== undefined ? { attachments: nextAttachments ?? [] } : {}),
         });
       }
@@ -3541,7 +3557,7 @@ export class AgentRuntime {
     this.steeringFollowUps.add(itemId);
     try {
       await steerFn({
-        text: item.text,
+        text: item.delegationUpdates ? delegationPrompt(item.text) : item.text,
         mentions: item.mentions,
         ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
       });
@@ -3619,11 +3635,15 @@ export class AgentRuntime {
     } catch (err) {
       console.error("[host] onTurnStarted hook error:", err);
     }
-    const turn = this.admitTurn(agentId, {
-      text: first.text,
-      mentions: first.mentions,
-      ...(first.attachments?.length ? { attachments: first.attachments } : {}),
-    });
+    const turn = this.admitTurn(
+      agentId,
+      {
+        text: first.text,
+        mentions: first.mentions,
+        ...(first.attachments?.length ? { attachments: first.attachments } : {}),
+      },
+      first.delegationUpdates ? { origin: "orchestration" } : undefined,
+    );
     this.saveFollowUp(first, { status: "admitted", afterTurnId: null, admittedTurnId: turn.id });
     for (const item of pending.slice(1)) this.saveFollowUp(item, { afterTurnId: turn.id });
     return turn;

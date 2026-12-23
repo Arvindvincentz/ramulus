@@ -126,6 +126,10 @@ export const Item = z.discriminatedUnion("kind", [
   z.object({
     ...base,
     kind: z.literal("follow_up"),
+    /** Host-generated notifications can be coalesced until the operator edits the message. */
+    delegationUpdates: z
+      .array(z.object({ assignmentId: Id, status: AssignmentStatus, reportId: Id.nullable() }))
+      .optional(),
     /** Optional queue action kind; defaults to ordinary user message when omitted. */
     action: z.enum(["message", "compact"]).optional(),
     text: z.string(),

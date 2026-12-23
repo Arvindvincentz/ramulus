@@ -27,6 +27,8 @@ For a bound parent Agent and workspace, use the objective as the prompt. This ex
 
 For a Suite, supply its selected role with `--profile`. Leave executor, model and effort to the configured routing unless explicitly requested. Give concurrent writers separate worktrees. Pass focused file or diff references.
 
+For asynchronous work, omit `--wait`. If the CLI advertises `--no-wake` and the Host returns `parentWake` on the assignment, a report can start or queue a parent turn. Use `--no-wake` for card-only delivery. On an automatic update, inspect the referenced reports, verify outcomes against the user’s original request and avoid delegating the same work again.
+
 ## Use the result
 
 - Keep the command, assignment, coordination and Agent IDs that were returned. A staged graph awaits human review. Summarize it and stop before launch.

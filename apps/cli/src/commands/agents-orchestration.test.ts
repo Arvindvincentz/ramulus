@@ -450,6 +450,7 @@ describe("CLI orchestration ergonomics & fault tolerance", () => {
       nodes: Array<Record<string, unknown>>;
     };
     expect(cmd.type).toBe("assignment.apply");
+    expect(host.receivedCommands[0]?.wakeParent).toBe(true);
     expect(cmd.fromAgentId).toBe("a-coord");
     expect(cmd.suite).toBe("pipeline");
     expect(cmd.nodes).toHaveLength(2);
@@ -873,6 +874,7 @@ describe("CLI orchestration ergonomics & fault tolerance", () => {
       host.env,
     );
     expect(delOk.exitCode, delOk.stderr || delOk.stdout).toBe(EXIT_OK);
+    expect(host.receivedCommands[0]?.wakeParent).toBe(true);
     const delCmd = host.receivedCommands[0] as { context: Record<string, unknown> };
     expect(delCmd).toMatchObject({ timeoutSec: 120, retryPolicy: { maxRetries: 2, fallbackExecutor: "codex" } });
     expect(delCmd.context.objective).toBe("Verify new refs");
@@ -1077,7 +1079,11 @@ describe("CLI orchestration ergonomics & fault tolerance", () => {
     const delRes = await delPromise;
     expect(delRes.exitCode, delRes.stderr || delRes.stdout).toBe(EXIT_OK);
     const delData = JSON.parse(delRes.stdout).data;
+    expect(host.receivedCommands.map((c) => c.wakeParent)).toEqual([undefined, undefined]);
     expect(delData.assignmentId).toBe("asgn-del-1");
+    const silent = await runCli(["agent", "delegate", "Silent", "--no-wake", "--json"], host.env);
+    expect(silent.exitCode, silent.stderr).toBe(EXIT_OK);
+    expect(host.receivedCommands.at(-1)?.wakeParent).toBeUndefined();
     expect(delData.wait.wakeReason).toBe("settled");
     expect(delData.wait.assignments["asgn-del-1"].latestReport).toMatchObject({
       id: "rpt-del-1",
