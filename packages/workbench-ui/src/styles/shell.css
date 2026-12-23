@@ -768,7 +768,9 @@
 }
 /* chrome icon scale (desktop shell-navigation.css --chrome-icon-size): titlebar, stage header, right tabs and the
    tab strip's actions share one 16px optical size on 28px hit targets; .i.sm (14px) stays for inline and row glyphs */
-:is(.hd-row, .topbar, .hd-right, .rb-tabs, .tabs .tacts) .ibtn .i {
+:is(.hd-row, .topbar, .hd-right, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs, .tabs .tacts)
+  .ibtn
+  .i {
   width: var(--chrome-icon);
   height: var(--chrome-icon);
 }
@@ -907,7 +909,6 @@
 .app-menu-chev {
   margin-left: auto;
   color: var(--secondary);
-  transform: rotate(-90deg);
   flex: none;
 }
 .app-menu-sep {

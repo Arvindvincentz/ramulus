@@ -199,7 +199,7 @@
   font-weight: 600;
 }
 
-:is(.hd-right-in, .rb-peek-tabs, .rb-tabs) .rtitle {
+:is(.hd-right-in, .rb-peek-tabs, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs) .rtitle {
   margin-left: auto;
   min-width: 0;
   overflow: hidden;
@@ -245,10 +245,10 @@
 }
 
 @container rbhead (max-width: 245px) {
-  :is(.hd-right-in, .rb-peek-tabs, .rb-tabs) .rtitle {
+  :is(.hd-right-in, .rb-peek-tabs, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs) .rtitle {
     display: none;
   }
-  :is(.hd-right-in, .rb-peek-tabs, .rb-tabs) .rclose {
+  :is(.hd-right-in, .rb-peek-tabs, :where([data-titlebar-overlay="on"][data-right-seat="dock"]) .rb-tabs) .rclose {
     margin-left: auto;
   }
 }
