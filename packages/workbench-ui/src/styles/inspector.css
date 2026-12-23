@@ -203,19 +203,9 @@
   user-select: none;
 }
 
-/* Align the view name with the panel contents. Keep the switcher at the
-   trailing edge even when the narrow dock hides the name. */
-.rb-dock-tabs .rtab-track {
-  order: 1;
-  margin-left: auto;
-}
-
 :is(.hd-right-in, .rb-peek-tabs) .rtitle {
   margin-left: auto;
   padding-right: 2px;
-}
-
-:is(.hd-right-in, .rb-dock-tabs, .rb-peek-tabs) .rtitle {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -259,7 +249,7 @@
 }
 
 @container rbhead (max-width: 245px) {
-  :is(.hd-right-in, .rb-dock-tabs, .rb-peek-tabs) .rtitle {
+  :is(.hd-right-in, .rb-peek-tabs) .rtitle {
     display: none;
   }
   :is(.hd-right-in, .rb-peek-tabs) .rclose {
@@ -373,7 +363,6 @@
   .rtab-thumb,
   .rb-pane.is-active,
   .hd-right-in .rtitle,
-  .rb-dock-tabs .rtitle,
   .rb-wb .ftree .row.frow > .row-pill,
   .rb-wb .ftree .row.frow .tw .i,
   .rb-wb .ftree .row.frow .frow-acts,

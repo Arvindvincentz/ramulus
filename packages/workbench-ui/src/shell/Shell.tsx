@@ -338,8 +338,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useKeyboardStyles(keyboardAware, cssZoom, fitKeyboardViewport, undefined, root);
   const leftOn = seats.leftDocked;
   const rightOn = seats.right === "dock" ? seats.rightDocked : !!dest.right && rightSheet;
-  // Windows uses a separate row in the inspector. Linux shares the macOS
-  // header layout but leaves closing the dock to the title bar toggle.
   const windowsDesktop = env.runtime === "electron" && env.os === "windows";
   const linuxDesktop = env.runtime === "electron" && env.os === "linux";
   const leftShown = seats.left === "dock" ? leftOn : hasLeftSheet && sheet;
@@ -487,8 +485,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightPeek = canPeekRight && rightPeekCtl.peek;
   const renderLeftPeek = !leftShown && leftPeekCtl.peekRendered;
   const renderRightPeek = !rightOn && rightPeekCtl.peekRendered;
-  const headerInTitleBar = seats.right === "dock" && !windowsDesktop && !renderRightPeek;
-  const dockHeaderInSidebar = seats.right === "dock" && windowsDesktop && !renderRightPeek;
+  const dockHeader = seats.right === "dock" && !renderRightPeek;
+  const windowsDock = windowsDesktop && dockHeader;
+  const tabsFit = useWindowsInspectorFit(root, windowsDock && rightOn ? dest : null);
+  const dockHeaderInSidebar = windowsDock && (!tabsFit || (dest.right?.tabs.length ?? 0) <= 1);
+  const headerInTitleBar = dockHeader && !dockHeaderInSidebar;
   // An idle hover target must not replace a sheet's closed position or
   // disable its transition. Live peeks still own their full retract glide.
   const useLeftPeekFrame = canPeekLeft && !leftDockExiting && (seats.left === "dock" || renderLeftPeek);
@@ -1744,6 +1745,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                 {!railVisible && !sidebarDockDocked ? (
                   <AvatarButton placement="topbar" inert={sheet || (seats.right === "sheet" && rightOn)} />
                 ) : null}
+                {windowsDock && headerInTitleBar && dest.right && rightMounted ? (
+                  <RightHead key={destId} dest={dest} active={rightOn} hideClose iconsOnly />
+                ) : null}
               </header>
               {!windowsDesktop ? (
                 <div
@@ -1983,6 +1987,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                       dest={dest}
                       active={rightInteractive}
                       hideClose={dockHeaderInSidebar}
+                      iconsOnly={dockHeaderInSidebar}
                       onPin={renderRightPeek ? toggleRight : null}
                       pinKbd={renderRightPeek ? rightKbd : undefined}
                     />
@@ -2593,16 +2598,54 @@ function MultiTag() {
   return n > 1 ? <span className="tag">{t("shell.groups", { n })}</span> : null;
 }
 
+// The breadcrumb flexes after the native caption, navigation and actions take their space.
+// Let the breadcrumb use its compact worktree button before displacing the tabs.
+function useWindowsInspectorFit(root: RefObject<HTMLDivElement | null>, dest: DestDef | null) {
+  const [fits, setFits] = useState(true);
+  const focusedTab = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!dest?.right || dest.right.tabs.length < 2 || typeof ResizeObserver === "undefined") return;
+    const crumb = root.current?.querySelector<HTMLElement>(".topbar > .crumb");
+    const track = root.current?.querySelector<HTMLElement>(".topbar > .rtab-track, .rb-dock-tabs > .rtab-track");
+    if (!crumb || !track) return;
+    if (focusedTab.current !== null) {
+      track.querySelectorAll("button")[focusedTab.current]?.focus({ preventScroll: true });
+      focusedTab.current = null;
+    }
+    const measure = () => {
+      if (!track.offsetWidth) return;
+      // Reserve room for the branch icon and current title. On return, account for
+      // the 8px gap and 8px of slack to avoid oscillating at fractional zoom.
+      const minCrumb = 160;
+      const next = crumb.offsetWidth >= minCrumb + (fits ? 0 : track.offsetWidth + 16);
+      if (next === fits) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement && track.contains(active)) {
+        focusedTab.current = Array.from(track.querySelectorAll("button")).indexOf(active);
+      }
+      setFits(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(crumb);
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, [root, dest, fits]);
+  return fits;
+}
+
 const RightHead = memo(function RightHead({
   dest,
   active = true,
   hideClose = false,
+  iconsOnly = false,
   onPin,
   pinKbd,
 }: {
   dest: DestDef;
   active?: boolean;
   hideClose?: boolean;
+  iconsOnly?: boolean;
   onPin?: (() => void) | null;
   pinKbd?: string | undefined;
 }) {
@@ -2662,9 +2705,11 @@ const RightHead = memo(function RightHead({
           />
         ))}
       </div>
-      <span className="rtitle" key={tab}>
-        {cur ? t(cur.title) : ""}
-      </span>
+      {!iconsOnly ? (
+        <span className="rtitle" key={tab}>
+          {cur ? t(cur.title) : ""}
+        </span>
+      ) : null}
       {panelAction}
     </>
   );

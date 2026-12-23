@@ -235,10 +235,16 @@
 .app[data-right="off"] {
   --rbw: 0px;
 }
-/* The Windows inspector owns its tabs. Keep the layout toggle in the same
-   place whether the inspector is open or closed. */
+/* Windows shares the full usable title bar with the docked inspector switcher. */
 .app[data-runtime="electron"][data-os="windows"] > .topbar {
   grid-column-end: -1;
+}
+.app[data-right="off"] > .topbar > .rtab-track {
+  display: none;
+}
+.topbar > .rtab-track {
+  margin-inline-start: var(--space-1);
+  -webkit-app-region: no-drag;
 }
 /* Linux can put buttons at either or both ends of the title bar. The
    reported rectangle is the usable space between the two groups. */
@@ -5045,6 +5051,16 @@ html.touch-dragging * {
     flex-shrink: 1;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+/* On Windows, compact the app menu before moving docked inspector tabs to a second row. */
+@container shelltop (max-width: 760px) {
+  .app[data-runtime="electron"][data-os="windows"][data-right-seat="dock"][data-right="on"] > .topbar > .dest-switcher {
+    min-width: 44px;
+    justify-content: center;
+    & > .ell {
+      display: none;
+    }
   }
 }
 @container shelltop (max-width: 700px) {

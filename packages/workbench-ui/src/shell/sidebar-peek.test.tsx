@@ -19,6 +19,7 @@ import {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   cleanup();
 });
 
@@ -72,7 +73,7 @@ function moveOffEdge() {
 
 describe("sidebar hover-peek when collapsed", () => {
   it.each([
-    ["desktop", "Win32", "#right-sidebar .rb-dock-tabs", false],
+    ["desktop", "Win32", ".topbar", false],
     ["desktop", "Linux x86_64", ".hd-right", false],
     ["desktop", "MacIntel", ".hd-right", true],
     ["web", "Win32", ".hd-right", true],
@@ -92,6 +93,15 @@ describe("sidebar hover-peek when collapsed", () => {
       expect(head.querySelectorAll('[data-act="rtab"]')).toHaveLength(4);
       expect(app.querySelectorAll(".rtab-track")).toHaveLength(1);
       expect(!!head.querySelector(".rclose")).toBe(hasClose);
+      if (selector === ".topbar") {
+        expect(head.querySelector(".tb-util + .rtab-track")).toBeTruthy();
+        expect(head.querySelector(".rtitle")).toBeNull();
+        expect(app.querySelector(".rb-dock-tabs")).toBeNull();
+        for (const button of head.querySelectorAll('[data-act="rtab"]')) {
+          expect(button.getAttribute("aria-label")).toBeTruthy();
+          expect(button.getAttribute("data-tip")).toBe(button.getAttribute("aria-label"));
+        }
+      }
       expect(app.querySelectorAll('[data-act="toggle-right"]')).toHaveLength(hasClose ? 2 : 1);
       if (hasClose) return;
 
@@ -111,7 +121,7 @@ describe("sidebar hover-peek when collapsed", () => {
       expect(app.dataset.right).toBe("off");
       await act(async () => setViewport(1440, 900));
       expect(app.querySelector(`${selector} .rclose`)).toBeNull();
-      expect(app.querySelector(`${selector} [aria-pressed="true"]`)?.getAttribute("aria-label")).toBe(
+      expect(app.querySelector(`${selector} [data-act="rtab"][aria-pressed="true"]`)?.getAttribute("aria-label")).toBe(
         changes.getAttribute("aria-label"),
       );
       vi.useFakeTimers();
@@ -127,6 +137,95 @@ describe("sidebar hover-peek when collapsed", () => {
       expect(app.querySelectorAll(`${selector} .rtab-track`)).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+      setViewport(prevW, prevH);
+      dispose();
+    }
+  });
+
+  it.each(["Win32", "MacIntel"])(
+    "keeps the account in the left dock until the dock is hidden on %s",
+    async (platform) => {
+      const prevW = window.innerWidth;
+      const prevH = window.innerHeight;
+      vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
+      const { app, dispose } = await mountWorkbench(1440, 900, "desktop");
+      try {
+        const expectAccount = (selector: string) => {
+          expect(app.querySelectorAll("[data-avatar-trigger]")).toHaveLength(1);
+          expect(app.querySelector(selector)).toBeTruthy();
+        };
+        fireEvent.click(app.querySelector<HTMLButtonElement>('.topbar [data-act="toggle-right"]')!);
+        expectAccount(".sb-dock .avatar.is-dock");
+        fireEvent.click(app.querySelector<HTMLButtonElement>('.hd-left [data-act="toggle-left"]')!);
+        expectAccount(".topbar > .tb-util + .avatar.is-topbar");
+        fireEvent.click(app.querySelector<HTMLButtonElement>('.topbar [data-act="toggle-left"]')!);
+        expectAccount(".sb-dock .avatar.is-dock");
+        await act(async () => setViewport(820, 1180));
+        expectAccount(".topbar > .tb-util + .avatar.is-topbar");
+      } finally {
+        setViewport(prevW, prevH);
+        dispose();
+      }
+    },
+  );
+
+  it("moves Windows tabs between rows without losing selection or focus as space changes", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
+    let available = 320;
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")?.get;
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".topbar > .crumb"))
+        return available - (this.parentElement?.querySelector(".rtab-track") ? 179 : 0);
+      if (this.matches(".rtab-track")) return 171;
+      return width?.call(this) ?? 0;
+    });
+    let resize: () => void;
+    const Observer = window.ResizeObserver;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends Observer {
+        private readonly notify: () => void;
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          this.notify = () => callback([], this);
+        }
+        override observe(target: Element, options?: ResizeObserverOptions) {
+          if (target.matches(".topbar > .crumb")) resize = this.notify;
+          super.observe(target, options);
+        }
+      },
+    );
+    const { app, dispose } = await mountWorkbench(1024, 640, "desktop");
+    try {
+      fireEvent.click(app.querySelector<HTMLButtonElement>('.topbar [data-act="toggle-right"]')!);
+      const bar = app.querySelector(".topbar")!;
+      expect(bar.querySelector(".tb-util + .avatar.is-topbar")).toBeTruthy();
+      expect(app.querySelectorAll("[data-avatar-trigger]")).toHaveLength(1);
+      const changes = app.querySelectorAll<HTMLButtonElement>(".rb-dock-tabs .rtab-btn")[1]!;
+      fireEvent.click(changes);
+      changes.focus();
+      expect(app.querySelector(".rb-dock-tabs .rtitle")).toBeNull();
+      for (const [space, parent] of [
+        [342, ".rb-dock-tabs"],
+        [438, ".topbar"],
+        [356, ".topbar"],
+        [342, ".topbar"],
+        [338, ".rb-dock-tabs"],
+      ] as const) {
+        available = space;
+        act(() => resize());
+        if (parent === ".topbar") {
+          expect(bar.lastElementChild?.matches(".avatar.is-topbar + .rtab-track")).toBe(true);
+        }
+        expect(app.querySelectorAll(".rtab-track")).toHaveLength(1);
+        expect(app.querySelector(`${parent} .rtab-btn[aria-pressed="true"]`)).toBe(document.activeElement);
+        expect(document.activeElement?.getAttribute("aria-label")).toBe(changes.getAttribute("aria-label"));
+      }
+    } finally {
       setViewport(prevW, prevH);
       dispose();
     }
