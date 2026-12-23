@@ -317,6 +317,10 @@
     z-index: var(--z-chrome);
     -webkit-app-region: drag;
   }
+  /* Leave just the Windows menu button out of the compact caption's drag region. */
+  &:has(.app > .app-menu-btn)::before {
+    left: var(--caption-height);
+  }
 }
 .app[data-rail="off"]:not([data-tier="mobile"]) {
   --rail-w: 0px;
@@ -899,16 +903,13 @@
   padding-top: var(--sat-eff);
 }
 
-/* Leave just the menu button out of the compact caption's drag region. */
-:root:has(.app > .app-menu-btn)::before {
-  left: var(--caption-height);
-}
 .app > .app-menu-btn {
   position: absolute;
   top: calc(var(--caption-height) / 2);
   left: calc(var(--caption-height) / 2);
   translate: -50% -50%;
-  z-index: var(--z-chrome);
+  /* Above the mobile header's status gradient, below settings and dialogs. */
+  z-index: calc(var(--z-chrome) + 1);
 }
 .app-menu-btn {
   flex: none;
