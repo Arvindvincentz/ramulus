@@ -5,7 +5,7 @@
 //    `--headless=new --remote-debugging-port=0` and drives it directly via Node's native WebSocket CDP.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import {
   BROWSER_STREAM_TYPE,
@@ -25,6 +25,7 @@ import {
 } from "@ramulus/core";
 import { resolveRamulusHome } from "@ramulus/host-service/paths";
 import { stripHostInternalChildEnv } from "../util/child-env.ts";
+import { findHeadlessBrowserExecutable } from "./executable.ts";
 import { buildBrowserActScript, buildBrowserSnapshotScript, buildBrowserWaitCheckScript } from "./snapshot-script.ts";
 
 export const DESKTOP_BROWSER_BRIDGE_FILE = "browser-bridge.json";
@@ -614,43 +615,19 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
 
 // ── 2. Headless System Chromium CDP Fallback Driver ────────────────────────────
 
-const CHROME_CANDIDATES: readonly string[] =
-  process.platform === "darwin"
-    ? [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        join(homedir(), "Applications", "Google Chrome.app/Contents/MacOS/Google Chrome"),
-        join(homedir(), "Applications", "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"),
-        join(homedir(), "Applications", "Chromium.app/Contents/MacOS/Chromium"),
-        join(homedir(), "Applications", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-        join(homedir(), "Applications", "Brave Browser.app/Contents/MacOS/Brave Browser"),
-      ]
-    : process.platform === "win32"
-      ? [
-          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        ]
-      : [
-          "/usr/bin/google-chrome",
-          "/usr/bin/google-chrome-stable",
-          "/usr/bin/chromium",
-          "/usr/bin/chromium-browser",
-          "/snap/bin/chromium",
-          "/usr/bin/microsoft-edge",
-        ];
-
-export function findHeadlessBrowserExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
-  const override = env.RAMULUS_BROWSER_BIN?.trim();
-  if (override && existsSync(override)) return override;
-  for (const candidate of CHROME_CANDIDATES) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
+export function headlessBrowserEnv(exe: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const child = stripHostInternalChildEnv(env);
+  // Snap registers its scope with systemd --user. The private Xvfb bus has
+  // no user manager. Let snap discover the user bus through XDG_RUNTIME_DIR
+  // without changing the Host or the other desktop applications.
+  if (
+    env.RAMULUS_VIRTUAL_DESKTOP === "1" &&
+    (exe === "/snap/bin/chromium" || (exe === "/usr/bin/chromium-browser" && existsSync("/snap/bin/chromium"))) &&
+    env.XDG_RUNTIME_DIR &&
+    existsSync(join(env.XDG_RUNTIME_DIR, "bus"))
+  )
+    delete child.DBUS_SESSION_BUS_ADDRESS;
+  return child;
 }
 
 class CdpConnection {
@@ -1004,8 +981,10 @@ export class HeadlessCdpDriver implements BrowserDriver {
     return join(this.profilesDir, safe);
   }
 
-  executablePath(): string | null {
-    if (this.cachedExecutable !== undefined) return this.cachedExecutable;
+  executablePath(refresh = false): string | null {
+    // A long-running server can acquire Chromium after startup. Keep the
+    // successful path for hot operations, and always retry a previous miss.
+    if (!refresh && this.cachedExecutable) return this.cachedExecutable;
     this.cachedExecutable = findHeadlessBrowserExecutable(this.env);
     return this.cachedExecutable;
   }
@@ -1042,7 +1021,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
       cleanStaleSingletonLock(userDataDir);
 
       const args = this.buildLaunchArgs(userDataDir);
-      const childEnv = stripHostInternalChildEnv(this.env);
+      const childEnv = headlessBrowserEnv(exe, this.env);
       const child: HeadlessProcessHandle = this.sessionLauncher
         ? this.sessionLauncher({
             binary: exe,

@@ -55,7 +55,7 @@ export function useFullscreenAction() {
   };
 }
 
-export function useWebAppInstallation() {
+export function useWebAppInstallation(beforeHelp?: () => void) {
   const api = useShell();
   const t = useT();
   const installation = api.platform.webApp;
@@ -64,11 +64,22 @@ export function useWebAppInstallation() {
     installation?.getState ?? getUnavailable,
   );
   const showHelp = () => {
+    beforeHelp?.();
     if (api.ui.getState().onboarding) api.closeOnboarding(false);
     api.openSettings("general", "webApp.install");
   };
   return {
     state,
+    offerLabel:
+      state && state !== "installed" && state !== "insecure"
+        ? t(
+            state === "prompting"
+              ? "webApp.installing"
+              : api.platform.distribution === "nightly"
+                ? "webApp.installNightly"
+                : "webApp.install",
+          )
+        : null,
     install: () => {
       if (!installation) return;
       const current = installation.getState();

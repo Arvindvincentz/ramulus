@@ -69,7 +69,9 @@ it("shares one review with Desktop, recovers it, and keeps secrets out of the CL
   const id = pending.invitation.id;
   expect(await cli.attempt(id)).toEqual({ alias: "Studio", pending });
   const list = await cli.list();
-  expect(list.pending).toMatchObject([{ attemptId: id, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+  expect(list.pending).toMatchObject([
+    { attemptId: id, displayFingerprint: "HOST · KEY", fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) },
+  ]);
   expect(JSON.stringify(list)).not.toContain(invitationCode);
   expect(JSON.stringify(list)).not.toContain(deviceToken);
   expect(await cli.complete(id, binding)).toEqual(binding);

@@ -30,6 +30,7 @@ assert.equal(files.length, 1, "Expected one matching Host package");
 const version = files[0].slice(prefix.length, -suffix.length);
 const cwd = mkdtempSync(join(tmpdir(), portable ? "ramulus portable " : "ramulus-smoke-"));
 const home = join(cwd, "user");
+const linux = process.platform === "linux";
 const windows = process.platform === "win32";
 const port = await freePort();
 const origin = `http://127.0.0.1:${port}`;
@@ -122,8 +123,34 @@ function cli(...args) {
   return result.data;
 }
 
-async function start() {
-  child = spawn(bin, [...entry, "serve"], { ...options, stdio: "ignore" });
+async function checkVirtualDesktop() {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if (cli("computer", "status").ready) {
+      const targets = cli("computer", "targets");
+      const terminal = targets.find((target) => target.kind === "window" && target.label === "Ramulus");
+      if (terminal && targets.some((target) => target.kind === "window" && target.label === "WorkspaceSmoke")) {
+        assert.ok(
+          targets.some(
+            (target) => target.kind === "display" && target.bounds.width === 1440 && target.bounds.height === 900,
+          ),
+        );
+        const session = cli("computer", "session", "open", terminal.id);
+        try {
+          const frame = cli("computer", "inspect", session.id, "--screenshot", "png");
+          assert.equal(readFileSync(frame.screenshotPath).toString("hex", 0, 8), "89504e470d0a1a0a");
+        } finally {
+          cli("computer", "session", "close", session.id);
+        }
+        return;
+      }
+    }
+    await delay(250);
+  }
+  assert.fail("Computer did not expose the virtual desktop and terminal");
+}
+
+async function start(...flags) {
+  child = spawn(bin, [...entry, "serve", ...flags], { ...options, stdio: "ignore" });
   for (let attempt = 0; attempt < 120; attempt++) {
     assert.equal(child.exitCode, null, "Host exited before startup");
     const response = await fetch(origin, { signal: AbortSignal.timeout(2000) }).catch(() => null);
@@ -251,9 +278,30 @@ try {
   assert.equal(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version, version);
   const packageManifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
   assert.equal(packageManifest.name, platform.name);
+  if (linux) {
+    for (const file of [
+      "LGPL-2.1.txt",
+      "plasma-window-management.xml",
+      "linux-driver-rebuild.txt",
+      "Ramulus-computer-source.tar.gz",
+    ]) {
+      assert.ok(statSync(join(pkg, "legal", file)).size > 0, file);
+    }
+    assert.match(readFileSync(join(pkg, "legal/dependencies.txt"), "utf8"), /Cargo wayland-protocols-plasma@/);
+    const setup = JSON.parse(run(bin, [...entry, "setup", "--json"]));
+    assert.equal(setup.driver, "ready");
+    assert.equal(setup.virtualDesktop, true);
+    assert.equal(existsSync(profile), false, "setup must not create a profile");
+    const computerBin = join(pkg, "bin", "ramulus-computer");
+    assert.ok(packageManifest.files.includes("bin"), "Host manifest must include bundled bin/");
+    assert.equal(statSync(computerBin).isFile(), true);
+    assert.notEqual(statSync(computerBin).mode & 0o111, 0, "ramulus-computer must be executable");
+    assert.match(run(computerBin, ["--version"]), /^ramulus-computer \d+\.\d+\.\d+/);
+  }
   buildSha = resolveBuildSha(packageManifest.buildSha, packageManifest.version);
   for (const name of ["uv", "rg"]) run(join(pkg, "runtimes/bin", name + (windows ? ".exe" : "")), ["--version"]);
   await start();
+  if (linux) assert.equal(cli("computer", "status").ready, false, "Headless startup must stay idle");
   if (process.platform !== "win32") {
     assert.equal(statSync(join(home, identity.profile)).mode & 0o077, 0);
     assert.equal(statSync(profile).mode & 0o077, 0);
@@ -287,14 +335,32 @@ try {
   assert.equal(readFileSync(proof, "utf8").trim(), portable ? `${join(pkg, "bin/node")} ramulus-host` : "ramulus-host");
   assert.equal(cli("terminal", "close", terminal.id).closed, true);
   await stop();
-  await start();
+  await start(...(linux ? ["--virtual-desktop"] : []));
   await checkSession();
+  if (linux) {
+    // A new Workbench terminal must see this Host's display and cookie, even
+    // when a terminal holder from the previous headless startup is still alive.
+    const gui = cli(
+      "terminal",
+      "open",
+      workspaceId,
+      "--name",
+      "graphic",
+      "--cmd",
+      "xterm -title WorkspaceSmoke -e sleep 30",
+    );
+    try {
+      await checkVirtualDesktop();
+    } finally {
+      cli("terminal", "close", gui.id);
+    }
+  }
   assert.ok(cli("project", "list").projects.some((p) => p.id === projectId));
   assert.equal(existsSync(join(home, ".ramulus")), false);
   assert.equal(existsSync(join(home, ".ramulus-nightly")), false);
   assert.equal(existsSync(join(home, "Ramulus")), false);
   console.log(
-    `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart${portable ? ", offline npm install and npx" : ""}`,
+    `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart${linux ? ", virtual desktop and window capture" : ""}${portable ? ", offline npm install and npx" : ""}`,
   );
 } finally {
   await stop();

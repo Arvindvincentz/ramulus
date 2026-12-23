@@ -12038,10 +12038,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "remoteStart.runHere": "このパソコンで実行",
   "remoteStart.npmGuide": "npm と PWA のガイド",
   "remoteStart.requirements":
-    "Node.js 24.x（24.22.2 以降）と tar が必要です。実行後もターミナルを開いたままにしてください。",
+    "Node.js 24.x（24.22.2 以降）と tar が必要です。ターミナルで Host のバックグラウンド起動を承認します。",
   "remoteStart.copyManually": "コマンドを選択して手動でコピーしてください。",
   "remoteStart.afterCopy":
-    "ターミナルで実行し、「ramulus.app に接続」があれば選択します。Beta 2 では「デバイスのペアリング」でローカルアドレスを追加して招待を作成し、ここで「パソコンをペアリング」を選んで貼り付けます。",
+    "コマンドを実行し、起動を承認します。新しいウィンドウで「ramulus.app に接続」を選び、アクセス権を確認します。",
   "webApp.connectTitle": "ramulus.app に接続",
   "webApp.connectHint": "すでに ramulus.app をお使いなら、アプリを追加せずにこのパソコンを接続できます。",
   "webApp.connectAction": "接続",

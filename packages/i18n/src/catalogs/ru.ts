@@ -12032,10 +12032,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "remoteStart.pairComputer": "Подключить компьютер",
   "remoteStart.runHere": "Запустить на этом компьютере",
   "remoteStart.npmGuide": "Руководство по npm и PWA",
-  "remoteStart.requirements": "Нужны Node.js 24.x (от 24.22.2) и tar. После запуска оставьте терминал открытым.",
+  "remoteStart.requirements": "Нужны Node.js 24.x (от 24.22.2) и tar. Подтвердите фоновый запуск хоста в терминале.",
   "remoteStart.copyManually": "Выделите и скопируйте команду вручную.",
   "remoteStart.afterCopy":
-    "Выполните команду в терминале. Если есть пункт «Подключить к ramulus.app», выберите его. В Beta 2 добавьте локальный адрес в разделе «Сопряжение устройств», создайте приглашение и вставьте его здесь в разделе «Подключить компьютер».",
+    "Выполните команду и подтвердите запуск. В новом окне выберите «Подключить к ramulus.app» и проверьте права.",
   "webApp.connectTitle": "Подключить к ramulus.app",
   "webApp.connectHint": "Уже используете ramulus.app? Подключите этот компьютер без установки второго приложения.",
   "webApp.connectAction": "Подключить",

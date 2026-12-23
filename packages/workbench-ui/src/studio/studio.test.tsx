@@ -756,7 +756,10 @@ it("honors a stop pressed during a slow marker exactly once", async () => {
       window.dispatchEvent(new CustomEvent("ramulus:studio-control", { detail: { id: "p", action } }));
   });
   expect(studio).toHaveBeenCalledTimes(2);
-  resolveMarker();
+  await act(async () => {
+    resolveMarker();
+    await marker;
+  });
   await screen.findByRole("button", { name: /Analyzing the recording/ });
   expect(studio).toHaveBeenCalledTimes(3);
   expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: true });

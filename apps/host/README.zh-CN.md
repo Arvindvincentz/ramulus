@@ -176,6 +176,8 @@ Host SQLite 数据库（`host.db`，见 `src/storage/db.ts` 与 `src/storage/mig
 
 ## 流式输出、分页对话、工具输出与附件
 
+本地安装或移除浏览器后，查询浏览器状态会重新检测可执行文件。之前未找到浏览器时，新会话会重新查找。运行中的会话会保留原浏览器。[Linux 独立启动器](../../scripts/npm/host/README.zh-CN.md) 的安装检查复用同一套检测逻辑。虚拟桌面中通过 Snap 安装的 Chromium 会在 systemd 用户总线可用时向其注册浏览器进程，其他桌面应用继续使用独立会话总线。
+
 [浏览器视频发送端](src/browser/video.ts) 可在私网直连时将动态画面升级为 WebRTC。Host 从 `PATH` 查找支持 `libvpx` 的 `ffmpeg`。经票据认证的套接字负责视频生命周期、视口和输入。不支持升级时继续发送 JPEG。无需额外的信令接口或公网 ICE 服务器。
 
 Host 只接受当前原生会话的 `tasks.updated` 事件。任务 ID 可以跨回合保留，仍有任务的会话不会被当作空闲会话回收。关闭或切换会话、派生新 Agent 或重启恢复时会清除对应投影，不推断外部进程的最终结果。

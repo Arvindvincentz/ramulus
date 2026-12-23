@@ -14,6 +14,7 @@
   - 原生 Host 归档支持 `host-darwin-arm64`、`host-darwin-x64`、`host-win32-x64`、`host-linux-x64-gnu` 和 `host-linux-arm64-gnu`。
   - 移动端支持 `android-apk` 和 `ios-testflight`。
 - `GET /download/{stable|beta}/{target}.sha256` 根据 `channels.json` 直接生成 `200 text/plain` 响应，格式为 `<sha256>  <文件名>`，无需在 GitHub Releases 上逐个上传校验文件。附件名为 `<filename>.sha256`。
+- 发行域名上的 `GET /install.sh[?channel=stable|beta]` 和精确路径 `ramulus.dev/install.sh` 提供 [Linux 安装器](linux-install.mjs)。两种 glibc 架构共用一份清单快照。发行信息缺失或不一致时返回 503。请与包含 Linux 向导的版本一起启用该路由。参阅[客户端说明](../../scripts/npm/host/README.zh-CN.md#引导安装与配对)。
 - `GET /install.ps1[?channel=stable|beta]` 提供可审阅的 PowerShell 脚本。从 `channels.json` 获取 Windows 安装包，用 `Get-FileHash` 核对 SHA-256 和文件大小，再启动单用户 NSIS 安装程序，避免浏览器下载的网络来源标记提示。
 - `GET /v{version}/{filename}` 优先从可选的 `RELEASES_R2` 存储桶读取，否则返回 302 跳转至 GitHub Releases。
 

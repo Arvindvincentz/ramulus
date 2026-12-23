@@ -157,6 +157,11 @@ function desktopFiles(output, notices) {
   }
   notices.set(`Electron ${version}`, text(join(electron, "LICENSE")));
   const files = { "LICENSES.chromium.html": readFileSync(join(electron, "LICENSES.chromium.html")) };
+  return { ...files, ...computerFiles(output, notices, false) };
+}
+
+function computerFiles(output, notices, bundledSource) {
+  const files = {};
   if (["ramulus-computer", "ramulus-computer.exe"].some((name) => existsSync(join(output, "bin", name)))) {
     const cargo = JSON.parse(
       execFileSync(
@@ -165,7 +170,7 @@ function desktopFiles(output, notices) {
         { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
       ),
     );
-    if (manifest.platform === "linux") {
+    if (json(join(output, "runtimes/manifest.json")).platform === "linux") {
       const plasma = cargo.packages.find((pkg) => pkg.name === "wayland-protocols-plasma");
       if (plasma?.version !== "0.3.12") throw new Error("Review Plasma source archive and protocol notices");
       const dir = join(dirname(plasma.manifest_path), "plasma-wayland-protocols");
@@ -174,7 +179,10 @@ function desktopFiles(output, notices) {
       files["linux-driver-rebuild.txt"] = readFileSync(join(import.meta.dirname, "licenses/linux-driver-rebuild.txt"));
       notices.set(
         "Plasma window management protocol · LGPL-2.1-or-later",
-        "Copyright (c) 2013–2014 Pier Luigi Fiorini. See LGPL-2.1.txt and plasma-window-management.xml. Obtain Ramulus-computer-source.tar.gz from the same GitHub release as this installer.",
+        "Copyright (c) 2013–2014 Pier Luigi Fiorini. See LGPL-2.1.txt and plasma-window-management.xml. " +
+          (bundledSource
+            ? "See the included Ramulus-computer-source.tar.gz for the matching driver source."
+            : "Obtain Ramulus-computer-source.tar.gz from the same GitHub release as this installer."),
       );
     }
     for (const pkg of cargo.packages) {
@@ -223,7 +231,12 @@ function contents(target, output) {
 function bundledNotices(target, output, packages) {
   const notices = new Map();
   collectNpm(packages, notices);
-  const extra = target === "desktop" ? desktopFiles(output, notices) : {};
+  const extra =
+    target === "desktop"
+      ? desktopFiles(output, notices)
+      : target === "npm" && packages.includes("host")
+        ? computerFiles(output, notices, true)
+        : {};
   // Preserve the original notices together and share byte-identical license texts.
   const groups = new Map();
   for (const id of [...notices.keys()].sort()) {

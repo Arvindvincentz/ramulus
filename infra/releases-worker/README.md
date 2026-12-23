@@ -14,6 +14,7 @@ Lightweight edge router serving Ramulus's canonical release manifest and stable 
   - Native Host archives: `host-darwin-arm64`, `host-darwin-x64`, `host-win32-x64`, `host-linux-x64-gnu`, `host-linux-arm64-gnu`
   - Mobile: `android-apk`, `ios-testflight`
 - `GET /download/{stable|beta}/{target}.sha256` — Returns `200 text/plain` (`<sha256>  <filename>`) synthesized directly from `channels.json` with the attachment name `<filename>.sha256`.
+- `GET /install.sh[?channel=stable|beta]` on the releases domain or the exact `ramulus.dev/install.sh` route serves the [Linux installer](linux-install.mjs). It binds both glibc architectures to one manifest revision. A missing or inconsistent release returns 503. Enable the route alongside a release containing the Linux onboarding helper. [Client instructions](../../scripts/npm/host/README.md#guided-installation-and-pairing)
 - `GET /install.ps1[?channel=stable|beta]` — Serves an auditable PowerShell installer script that downloads the Windows installer from `channels.json`, enforces exact size and SHA-256 verification via `Get-FileHash`, and launches the per-user NSIS installer without browser Mark-of-the-Web prompts.
 - `GET /v{version}/{filename}` — Streams from optional `RELEASES_R2` bucket when bound, otherwise `302`-redirects to GitHub Releases.
 

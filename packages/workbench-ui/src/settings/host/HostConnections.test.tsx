@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
-import { type WorkbenchPlatform, webPlatform } from "../../platform.ts";
+import { type WebAppInstallState, type WorkbenchPlatform, webPlatform } from "../../platform.ts";
 import { createShellApi, type ShellApi } from "../../shell/api.ts";
 import { ShellContext } from "../../shell/context.ts";
 import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../../shell/environment.ts";
@@ -699,6 +699,71 @@ describe("PairHostFlow smart parsing, multi-method import, security review & rec
     expect(document.documentElement.scrollTop).toBe(0);
   });
 
+  it.each(["ready", "manual", "prompting", "installed", "insecure"] as const)(
+    "offers installation after web pairing when the browser is %s",
+    async (state: WebAppInstallState) => {
+      const invitation = makeSampleInvitation();
+      const preview: InspectedInvitation["preview"] = {
+        id: invitation.id,
+        hostId: invitation.hostId,
+        name: "Linux",
+        scope: "all_workspaces",
+        workspaceIds: [],
+        capabilities: ["read"],
+        paths: ["lan"],
+        expiresAt: invitation.expiresAt,
+      };
+      const prompt = vi.fn(async () => {});
+      const close = vi.fn();
+      const settings = vi.fn();
+      const platform: WorkbenchPlatform = {
+        ...webPlatform(),
+        webApp: { getState: () => state, subscribe: () => () => {}, prompt },
+        remoteHosts: {
+          inspect: vi.fn(async () => ({ invitation, preview })),
+          pair: vi.fn(async () => invitation.hostId),
+          pending: () => null,
+          pendingRotation: () => null,
+          resume: vi.fn(),
+          discardPending: vi.fn(),
+          rotate: vi.fn(),
+        },
+      };
+      const { container } = render(
+        <Harness
+          directory={makeDirectory()}
+          platform={platform}
+          onApi={(api) => {
+            api.openSettings = settings;
+          }}
+        >
+          <PairHostFlow mode="dialog" initialInvite={encodeHostInvitation(invitation)} onClose={close} />
+        </Harness>,
+      );
+      const selector = '[data-act="install-web-app"]';
+      const register = await screen.findByRole("button", { name: "Register device" });
+      expect(container.querySelector(selector)).toBeNull();
+      fireEvent.click(register);
+      await screen.findByText("Linux is ready");
+      expect(prompt).not.toHaveBeenCalled();
+      const install = container.querySelector<HTMLButtonElement>(selector);
+      if (state === "installed" || state === "insecure") {
+        expect(install).toBeNull();
+        return;
+      }
+      expect(install?.disabled).toBe(state === "prompting");
+      fireEvent.click(install!);
+      expect(prompt).toHaveBeenCalledTimes(state === "ready" ? 1 : 0);
+      if (state === "manual") {
+        expect(close).toHaveBeenCalledBefore(settings);
+        expect(settings).toHaveBeenCalledWith("general", "webApp.install");
+      } else {
+        expect(close).not.toHaveBeenCalled();
+        expect(settings).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("handles clipboard detection, browser pair link / bare URL guidance, QR photo fallback, Step 2 review with existing-Host notice, and Step 3 completion", async () => {
     const sampleInv = makeSampleInvitation();
     const deepLink = encodeHostInvitationDeepLink(sampleInv);
@@ -811,6 +876,7 @@ describe("PairHostFlow smart parsing, multi-method import, security review & rec
     expect(pairSpy).toHaveBeenCalledWith(inspectedResult, expect.any(String), true);
     expect(onPairedSpy).toHaveBeenCalledWith("host-a");
     expect(await screen.findByText("Mac Studio is ready")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install Ramulus" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add another Host" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start working" })).toBeTruthy();
   });
@@ -1826,6 +1892,7 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
     await waitFor(() => expect(pairSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(setAliasSpy).toHaveBeenCalledWith("host-a", "GPU Server"));
     expect(await screen.findByText("GPU Server is ready")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install Ramulus" })).toBeNull();
   });
 
   it("adapts InviteBody Step 2 to the 8-char Short Code Hero when targeting Another computer / Host", async () => {

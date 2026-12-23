@@ -12121,10 +12121,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "remoteStart.pairComputer": "Pair a computer",
   "remoteStart.runHere": "Run on this computer",
   "remoteStart.npmGuide": "npm + PWA guide",
-  "remoteStart.requirements": "Run in a terminal with Node.js 24.x (24.22.2 or later) and tar. Keep the terminal open.",
+  "remoteStart.requirements": "Requires Node.js 24.x (24.22.2+) and tar. Confirm the background Host in your terminal.",
   "remoteStart.copyManually": "Select the command and copy it manually.",
   "remoteStart.afterCopy":
-    "Run in your terminal. Choose Connect to ramulus.app if offered. On Beta 2, add the local address in Device pairing and create an invitation. Paste it here under Pair a computer.",
+    "Run the command and confirm startup. In the new window, choose Connect to ramulus.app and review access.",
   "webApp.connectTitle": "Connect to ramulus.app",
   "webApp.connectHint": "Already use ramulus.app? Connect this computer there without installing a second app.",
   "webApp.connectAction": "Connect",

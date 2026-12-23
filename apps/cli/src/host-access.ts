@@ -58,12 +58,13 @@ async function readInvitation() {
 
 function printPreview(
   alias: string,
-  { preview, fingerprint, routes }: ReturnType<typeof pendingReview>,
+  { preview, displayFingerprint, fingerprint, routes }: ReturnType<typeof pendingReview>,
   attempt: string,
 ) {
   console.log(
     terminalText(`${cliText("Pending Host: ", "待确认 Host：")}${alias} · ${preview.name} · ${preview.hostId}`),
   );
+  console.log(`${cliText("  Device pairing fingerprint: ", "  设备配对指纹：")}${displayFingerprint}`);
   console.log(`${cliText("  Public key fingerprint (SHA-256): ", "  公钥指纹（SHA-256）：")}${fingerprint}`);
   const scopeText =
     preview.scope === "full"

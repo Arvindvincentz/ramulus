@@ -11647,10 +11647,9 @@ export const zhCN = {
   "remoteStart.pairComputer": "配对电脑",
   "remoteStart.runHere": "在这台电脑上运行",
   "remoteStart.npmGuide": "npm 与 PWA 指南",
-  "remoteStart.requirements": "在终端运行，需 Node.js 24.x（最低 24.22.2）和 tar。启动后保留终端。",
+  "remoteStart.requirements": "需要 Node.js 24.x（最低 24.22.2）和 tar。在终端确认启动后台 Host。",
   "remoteStart.copyManually": "请选中命令手动复制。",
-  "remoteStart.afterCopy":
-    "在终端运行命令。若新窗口提供「连接 ramulus.app」，点击即可。使用 Beta 2 时，在「设备配对」添加本机地址并生成邀请，再回到这里选择「配对电脑」粘贴邀请。",
+  "remoteStart.afterCopy": "在终端运行并确认启动。在新窗口选择「连接 ramulus.app」，核对权限后配对。",
   "webApp.connectTitle": "连接 ramulus.app",
   "webApp.connectHint": "已在使用 ramulus.app？将这台电脑接入原有工作台，无需再装一个应用。",
   "webApp.connectAction": "连接",

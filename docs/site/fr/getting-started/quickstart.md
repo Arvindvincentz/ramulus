@@ -30,10 +30,10 @@ Ajoutez `serve` à la fin de la commande pour démarrer le Host sans ouvrir de n
 Ouvrez [ramulus.app](https://ramulus.app) dans le navigateur ou via la PWA installée. Si vous avez une invitation, choisissez **Associer un ordinateur**. Pour démarrer sur cet ordinateur, copiez cette commande dans son terminal.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-Ajoutez le dossier du projet dans la fenêtre locale.
+Vérifiez l’adresse du Host et confirmez le démarrage en arrière-plan si nécessaire. Si le Host est déjà actif au premier plan, gardez son terminal ouvert. Ajoutez le dossier du projet dans la fenêtre locale. Après le jumelage, vous pouvez installer Ramulus ou consulter les instructions du navigateur.
 
 - Si **Connecter à ramulus.app** apparaît dans **Paramètres → Général**, sélectionnez cette option, vérifiez les droits sur tous les espaces de travail et confirmez. Autorisez l’accès au réseau local si nécessaire.
 - Vérifiez les droits dans **Appairage des appareils → Créer une invitation d’appareil**. Sur le même ordinateur, choisissez **Ajouter une adresse personnalisée** et saisissez l’adresse locale de l’espace de travail (`http://127.0.0.1:14317` par défaut). Créez et copiez l’invitation, puis choisissez **Associer un ordinateur → Coller l’invitation / le fichier** dans la fenêtre initiale.

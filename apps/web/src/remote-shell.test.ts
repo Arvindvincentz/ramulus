@@ -3,7 +3,7 @@ import { encodeHostInvitation, encodeHostInvitationWebLink, parseHostInviteInput
 import type { HostBindingsDocument, HostInvitation } from "@ramulus/core";
 import { preloadSavedConversation } from "@ramulus/workbench-ui";
 import { describe, expect, it, vi } from "vitest";
-import { createWebBindingsStorage, watchLocalPairing } from "./remote-shell.ts";
+import { createWebBindingsStorage, resumePairedApp, watchLocalPairing } from "./remote-shell.ts";
 import { detectWebRemoteMode } from "./web-launch.ts";
 
 function sampleInvitation(): HostInvitation {
@@ -26,9 +26,8 @@ function sampleInvitation(): HostInvitation {
 }
 
 describe("Web/H5 zero-install Remote Relay shell", () => {
-  it("resumes only once for a committed, active local grant and stops watching on cleanup", () => {
-    const source = sampleInvitation();
-    const binding = {
+  function sampleBinding(source: HostInvitation) {
+    return {
       ...source,
       name: "This computer",
       routes: [{ kind: "lan" as const, origin: "http://127.0.0.1:15417" }],
@@ -46,6 +45,32 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
         revokedAt: null,
       },
     };
+  }
+
+  it("opens the installed app at a paired workspace without suppressing browser or recovery flows", () => {
+    const binding = sampleBinding(sampleInvitation());
+    const doc: HostBindingsDocument = { hosts: [{ binding, enabled: true }], pending: null };
+    expect(resumePairedApp(doc, "installed")).toBe(true);
+    expect(resumePairedApp(doc, "ready")).toBe(false);
+    expect(resumePairedApp(doc, "manual")).toBe(false);
+    expect(resumePairedApp(doc, undefined)).toBe(false);
+    expect(resumePairedApp({ ...doc, hosts: [] }, "installed")).toBe(false);
+    expect(resumePairedApp({ ...doc, hosts: [{ binding, enabled: false }] }, "installed")).toBe(false);
+    expect(
+      resumePairedApp(
+        { ...doc, pendingRotation: { hostId: binding.hostId, grantId: binding.grant.id, token: "U".repeat(43) } },
+        "installed",
+      ),
+    ).toBe(false);
+    for (const change of [{ expiresAt: Date.now() - 1 }, { revokedAt: Date.now() }]) {
+      const invalid = { ...binding, grant: { ...binding.grant, ...change } };
+      expect(resumePairedApp({ ...doc, hosts: [{ binding: invalid, enabled: true }] }, "installed")).toBe(false);
+    }
+  });
+
+  it("resumes only once for a committed, active local grant and stops watching on cleanup", () => {
+    const source = sampleInvitation();
+    const binding = sampleBinding(source);
     const row = { binding, enabled: true };
     const storage = createWebBindingsStorage("ramulus.test.handoff");
     const resume = vi.fn();

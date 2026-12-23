@@ -30,10 +30,10 @@ Fügen Sie am Ende des Befehls `serve` hinzu, um den Host ohne Browser zu starte
 Öffnen Sie [ramulus.app](https://ramulus.app) im Browser oder als installierte PWA. Wählen Sie **Computer koppeln**, wenn Sie eine Einladung haben. Für den ersten Start auf diesem Computer führen Sie den folgenden Befehl im Terminal aus.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-Fügen Sie im lokalen Fenster den Projektordner hinzu.
+Prüfen Sie die Host-Adresse und bestätigen Sie bei Bedarf den Start im Hintergrund. Wenn der Host bereits im Vordergrund läuft, lassen Sie dessen Terminal geöffnet. Fügen Sie im lokalen Fenster den Projektordner hinzu. Nach dem Koppeln können Sie Ramulus installieren oder die Anleitung für Ihren Browser öffnen.
 
 - Falls unter **Einstellungen → Allgemein** die Option **Mit ramulus.app verbinden** erscheint, wählen Sie diese, prüfen Sie den Zugriff auf alle Arbeitsbereiche und bestätigen Sie die Kopplung. Erlauben Sie bei Nachfrage den lokalen Netzwerkzugriff.
 - Unter **Gerätekopplung → Geräteeinladung erstellen** die Berechtigungen prüfen. Auf demselben Computer unter **Benutzerdefinierte Adresse hinzufügen** die lokale Workbench-Adresse eintragen (Standard `http://127.0.0.1:14317`). Einladung erstellen und kopieren, dann im ursprünglichen Fenster **Computer koppeln → Einladung / Datei einfügen** wählen.

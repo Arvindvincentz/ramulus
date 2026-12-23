@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,6 +208,38 @@ test("releases.ramulus.dev Cloudflare Worker serves channels.json, split feeds, 
     await resWinSha.text(),
     `${manifest.channels.stable.desktop.installers["win-x64"].sha256}  Ramulus-0.2.0-win-x64.exe\n`,
   );
+
+  const linux = (url, method = "GET") =>
+    worker.fetch(new Request(`https://releases.ramulus.dev/install.sh${url}`, { method }), env);
+  const response = await linux("");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/plain/);
+  const shell = await response.text();
+  assert.equal(await (await worker.fetch(new Request("https://ramulus.dev/install.sh"), env)).text(), shell);
+  if (process.platform !== "win32") assert.equal(spawnSync("bash", ["-n"], { input: shell }).status, 0);
+  for (const arch of ["x64", "arm64"]) {
+    const portable = manifest.channels.stable.host.portable[`linux-${arch}`];
+    assert.ok(shell.includes(`file=${portable.name} size=${portable.size} digest=${portable.sha256}`));
+  }
+  assert.ok(shell.indexOf("sha256sum -c") < shell.indexOf("tar -xzf"));
+  assert.ok(shell.includes("onboard </dev/tty"));
+  assert.equal(await (await linux("", "HEAD")).text(), "");
+  assert.equal((await linux("?channel=beta")).status, 503);
+  assert.equal((await linux("?channel=nightly")).status, 400);
+  for (const replacement of [
+    { name: "unexpected.tar.gz" },
+    { url: "https://example.invalid/host" },
+    { sha256: "invalid" },
+    { size: -1 },
+    { size: "512" },
+  ]) {
+    const bad = structuredClone(manifest);
+    Object.assign(bad.channels.stable.host.portable["linux-x64"], replacement);
+    const rejected = await worker.fetch(new Request("https://releases.ramulus.dev/install.sh"), {
+      RELEASES_KV: { get: async () => JSON.stringify(bad) },
+    });
+    assert.equal(rejected.status, 503);
+  }
 
   const resPs1 = await worker.fetch(new Request("https://releases.ramulus.dev/install.ps1"), env);
   assert.equal(resPs1.status, 200);

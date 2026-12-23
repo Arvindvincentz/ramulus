@@ -391,9 +391,13 @@ export class BrowserCoordinator {
   }
 
   async status(signal?: AbortSignal): Promise<BrowserStatus> {
+    const headlessExecutable =
+      this.headlessDriver instanceof HeadlessCdpDriver ? this.headlessDriver.executablePath(true) : null;
     const [desktopConnected, headlessAvailable] = await Promise.all([
       this.desktopBridge.isAvailable(signal).catch(() => false),
-      this.headlessDriver.isAvailable(signal).catch(() => false),
+      this.headlessDriver instanceof HeadlessCdpDriver
+        ? headlessExecutable !== null
+        : this.headlessDriver.isAvailable(signal).catch(() => false),
     ]);
     this.lastDesktopReady = desktopConnected;
     this.lastHeadlessReady = headlessAvailable;
@@ -403,8 +407,6 @@ export class BrowserCoordinator {
         ? "headless_cdp"
         : "unavailable";
     const activeSessions = this.repo.browserSessions().length;
-    const headlessExecutable =
-      this.headlessDriver instanceof HeadlessCdpDriver ? this.headlessDriver.executablePath() : null;
     return {
       ready: backend !== "unavailable",
       backend,

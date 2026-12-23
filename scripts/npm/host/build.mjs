@@ -13,6 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -127,6 +128,29 @@ function nativeFile(src, dst) {
   copy(src, dst);
 }
 
+export function bundleLinuxSetup(root, dir) {
+  const esbuild = createRequire(join(root, "apps/host/package.json"))("esbuild");
+  esbuild.buildSync({
+    entryPoints: ["linux-setup.mjs", "linux-onboard.mjs"].map((file) => join(import.meta.dirname, file)),
+    outdir: dir,
+    outExtension: { ".js": ".mjs" },
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+  });
+}
+
+export function stageComputerBinary(dir, env = process.env) {
+  const source = env.RAMULUS_COMPUTER_BINARY?.trim();
+  if (!source) return null;
+  const relative = process.platform === "win32" ? "bin/ramulus-computer.exe" : "bin/ramulus-computer";
+  const dest = join(dir, relative);
+  mkdirSync(dirname(dest), { recursive: true });
+  nativeFile(source, dest);
+  return relative;
+}
+
 // Only ship runtime JavaScript, licenses and the current platform's native files. In particular,
 // Linux node-pty builds into build/Release, which its upstream npm "files" would otherwise omit.
 function stageAddon(root, source, dir, name, platform) {
@@ -219,9 +243,33 @@ export async function buildHost({
       write(join(dest, "package.json"), { name, version, license, main: "sherpa-onnx.node" });
       dependencies[voice] = version;
     }
+    const computerFile = stageComputerBinary(dir);
     notices(root, dir);
+    if (computerFile && process.platform === "linux") {
+      // Host-only releases may carry forward an older Desktop source asset.
+      execFileSync("bash", ["scripts/linux-driver-source.sh", join(dir, "legal/Ramulus-computer-source.tar.gz")], {
+        cwd: root,
+      });
+      bundleLinuxSetup(root, dir);
+      copyFileSync(join(import.meta.dirname, "virtual-desktop.mjs"), join(dir, "virtual-desktop.mjs"));
+    }
     for (const name of ["start.mjs", "README.md", "README.zh-CN.md"])
       copyFileSync(join(import.meta.dirname, name), join(dir, name));
+    const files = [
+      "start.mjs",
+      "host",
+      "cli",
+      "builtins",
+      "runtimes",
+      "legal",
+      "LICENSE",
+      "README.md",
+      "README.zh-CN.md",
+      ...(computerFile ? ["bin"] : []),
+      ...(computerFile && process.platform === "linux"
+        ? ["virtual-desktop.mjs", "linux-setup.mjs", "linux-onboard.mjs"]
+        : []),
+    ];
     const manifest = {
       ...platform,
       version,
@@ -236,7 +284,7 @@ export async function buildHost({
       private: true,
       dependencies,
       bundleDependencies: Object.keys(dependencies),
-      files: ["start.mjs", "host", "cli", "builtins", "runtimes", "legal", "LICENSE", "README.md", "README.zh-CN.md"],
+      files,
     };
     write(join(dir, "package.json"), manifest);
     for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
@@ -246,7 +294,8 @@ export async function buildHost({
         path === join(dir, "start.mjs") ||
         path === join(dir, "cli/main.mjs") ||
         entry.name === "spawn-helper" ||
-        dirname(path) === join(dir, "runtimes/bin");
+        dirname(path) === join(dir, "runtimes/bin") ||
+        (computerFile !== null && path === join(dir, computerFile));
       chmodSync(path, exec ? 0o755 : 0o644);
     }
     // Windows holds a file lock on loaded DLLs. Release both addons before removing the pack tree.

@@ -27,6 +27,8 @@ it("keeps a filtered selection visible, previews exclusions, and separates a loc
     expect(bar().getByText("筛选外 1 项")).toBeTruthy();
     fireEvent.click(bar().getByTitle("只看已选"));
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    // The Host advertises batch support asynchronously. Until then the menu uses single-entry commands.
+    await bar().findByRole("button", { name: "移到分组" }, { timeout: 10000 });
     fireEvent.click(bar().getByRole("button", { name: "更多操作" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "仅本机关闭" }));
     const confirm = within(await screen.findByRole("dialog", { name: "仅本机关闭" }));

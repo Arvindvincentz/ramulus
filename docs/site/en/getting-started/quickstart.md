@@ -30,10 +30,10 @@ Append `serve` to run without a browser. Append `app .` to open the current fold
 Open [ramulus.app](https://ramulus.app) in your browser or as an installed PWA. Choose **Pair a computer** for an existing invitation. To start on this computer, copy the following command into its terminal instead.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-The local window is ready to use. Add your project folder there.
+Check the Host address and confirm background startup if prompted. If a foreground Host is reused, keep its terminal open. Add your project folder in the local window. After pairing, choose **Install Ramulus** to install the connected app or see browser instructions.
 
 - In builds with **Connect to ramulus.app**, select it under **Settings → General**, review access to all workspaces and confirm pairing. Allow local network access if prompted.
 - To pair by invitation, open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.

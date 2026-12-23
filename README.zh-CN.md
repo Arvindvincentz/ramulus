@@ -93,6 +93,8 @@ npx --yes --ignore-scripts ramulus-ai
 - 安装本地 PWA 时，在「设置 → 通用」里选择「安装 Ramulus」。
 - 其他设备可打开 [ramulus.app](https://ramulus.app)，选择「配对电脑」，通过 Host 发出的邀请连接。
 
+Linux 服务器可按[引导安装与配对](scripts/npm/host/README.zh-CN.md#引导安装与配对)选择完整工作站或轻量开发服务器，再配对手机、桌面端或网页版。
+
 [从网页版连接电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机) · [安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://ramulus.dev/zh-CN/download/#portable-linux) · [从源码启动](#本地开发)
 
 ## 状态

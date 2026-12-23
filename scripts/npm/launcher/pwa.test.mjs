@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { installUrl, startForPwa } from "./pwa.mjs";
+import { installUrl, openLinuxBrowser, startForPwa } from "./pwa.mjs";
 
 const origin = "http://127.0.0.1:19171";
 const review = {
@@ -32,6 +33,37 @@ test("install shortcut keeps a one-time pairing code in the fragment only", () =
   const result = new URL(installUrl(`${origin}/pair#private-code`));
   assert.equal(result.pathname + result.search, "/pair?shortcut=install");
   assert.equal(result.hash, "#private-code");
+});
+
+test("Linux opener reports early failures and leaves long-running browsers alive", async () => {
+  const link = installUrl(origin);
+  for (const [event, value, status] of [
+    ["exit", 0, "opened"],
+    ["exit", 1, "failed"],
+    ["exit", null, "failed"],
+    ["error", new Error("xdg-open missing"), "failed"],
+    [null, null, "pending"],
+  ]) {
+    const child = new EventEmitter();
+    let detached = false;
+    child.unref = () => {
+      detached = true;
+    };
+    const result = await openLinuxBrowser(
+      link,
+      (command, args, options) => {
+        assert.equal(command, "/usr/bin/xdg-open");
+        assert.deepEqual(args, [link]);
+        assert.deepEqual(options, { detached: true, stdio: "ignore" });
+        if (event) queueMicrotask(() => child.emit(event, value));
+        return child;
+      },
+      5,
+    );
+    assert.equal(result, status);
+    assert.equal(detached, !event);
+    if (!event) child.emit("exit", 0);
+  }
 });
 
 test("review the selected standalone target and never start after a dismissal or change", async () => {

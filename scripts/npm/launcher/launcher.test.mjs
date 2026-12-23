@@ -52,9 +52,17 @@ test("doctor explains on-demand startup without masking service failures or fetc
     };
     return execFileSync(process.execPath, [main, ...args], {
       encoding: "utf8",
+      stdio: "pipe",
       env: { HOME: dir, USERPROFILE: dir, LANG: "en_US.UTF-8", TEST_STATUS: JSON.stringify(state) },
     });
   }
+  assert.match(run({}, ["--help"]), /serve \[--virtual-desktop\]/);
+  assert.throws(
+    () => run({ state: "running", connection: "connected" }, ["serve", "--virtual-desktop"]),
+    /Stop the running Host/,
+  );
+  assert.throws(() => run({}, ["setup", "--json", "--install"]), /setup \[--browser\]/);
+  assert.throws(() => run({}, ["web", "--virtual-desktop"]), /web \[--pair\]/);
   assert.match(run({}), /ramulus-ai --port 14317 serve/);
   assert.match(run({}, ["--port", "15317", "doctor"]), /ramulus-ai --port 15317 serve/);
   assert.equal(existsSync(join(dir, ".ramulus-ai")), false);
@@ -157,6 +165,33 @@ test("rejects missing files and renamed platform packages, collects desktop inst
   rmSync(join(dest, "host/web/index.html"));
   await installHost(entry, name, version, cache);
   assert.equal(readFileSync(join(dest, "host/web/index.html"), "utf8"), "{}");
+
+  if (process.platform === "win32") return;
+  const linuxName = "@ramulus-ai/host-linux-arm64-gnu";
+  const linuxArchive = `ramulus-ai-host-linux-arm64-gnu-${version}.tgz`;
+  writeFileSync(
+    join(folder, "package.json"),
+    JSON.stringify({
+      name: linuxName,
+      version,
+      private: true,
+      bin: { "ramulus-host": "./start.mjs" },
+      files: ["bin", "virtual-desktop.mjs", "linux-setup.mjs"],
+    }),
+  );
+  mkdirSync(join(folder, "bin"));
+  writeFileSync(join(folder, "bin/ramulus-computer"), "driver", { mode: 0o755 });
+  writeFileSync(join(folder, "virtual-desktop.mjs"), "helper");
+  writeFileSync(join(folder, "linux-setup.mjs"), "setup");
+  execFileSync("tar", ["-czf", linuxArchive, "package"], { cwd: dir });
+  const linux = releaseAssets(dir, version).find((a) => a.name === linuxArchive);
+  await fetchAsset(linux, cache, dir);
+  const installed = await installHost(linux, linuxName, version, cache);
+  for (const file of ["bin/ramulus-computer", "virtual-desktop.mjs", "linux-setup.mjs"]) {
+    rmSync(join(installed, file));
+    await installHost(linux, linuxName, version, cache);
+    assert.ok(existsSync(join(installed, file)));
+  }
 });
 
 test("update selects unified v* releases from channels.json and GitHub fallback while respecting channels", () => {

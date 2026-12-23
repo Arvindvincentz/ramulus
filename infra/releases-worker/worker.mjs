@@ -1,3 +1,4 @@
+import { linuxInstaller } from "./linux-install.mjs";
 import { githubDownloads } from "./nightly-github.mjs";
 // Cloudflare Worker for `releases.ramulus.dev`.
 // Phase 1: serves `channels.json` / `stable.json` / `beta.json` from Cloudflare KV (falling back
@@ -164,6 +165,17 @@ export default {
         JSON.stringify({ schema: 1, updatedAt: manifest.updatedAt, channel, ...data }, null, 2),
         { status: 200, headers: JSON_HEADERS },
       );
+    }
+
+    if (path === "/install.sh") {
+      const channel = url.searchParams.get("channel") ?? "stable";
+      if (!["stable", "beta"].includes(channel)) return new Response("Unknown channel", { status: 400 });
+      const manifest = await readChannels(env);
+      const script = linuxInstaller(manifest?.channels?.[channel], channel);
+      if (!script) return new Response("Linux installer unavailable", { status: 503 });
+      return new Response(request.method === "HEAD" ? null : script, {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=60" },
+      });
     }
 
     if (path === "/install.ps1") {

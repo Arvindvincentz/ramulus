@@ -83,7 +83,7 @@ Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录�
 
 1. 在目标 Host 机器上运行 `ramulus host invite`，并恰好指定一个访问范围参数：`--full-access` 表示全部工作区与 Host 文件，`--all-workspaces` 表示当前及未来所有工作区，或重复 `--workspace <id>` 指定具体工作区。为每项允许的操作传入 `--capability`（其中 `register` 能力必须搭配 `--full-access`）。重复 `--dispatch-workspace <id>` 可在授权范围内允许对指定工作区派发委派 Agent（需配合 `run` 能力）。传入 `--relay` 可允许使用该 Host 已配置的 Relay。
 2. 通过私密渠道将邀请发给接收设备。在该设备上运行 `ramulus host add studio --invite-stdin < invitation.txt`，也可从受信任的密钥管理工具通过管道传入。可通过 `--name <device-name>` 在 Host 的授权列表中标识此设备。
-3. 核对 Host 身份与公钥指纹、工作区、权限及连接路径，然后通过 `ramulus host add --confirm <review-id>` 确认。若确认过程被打断，可用相同的 `review-id` 重试；使用 `ramulus host list` 可找回原始审查详情与 ID。
+3. 配对预览同时显示工作台使用的短指纹和完整 SHA-256 指纹。核对 Host 身份与公钥指纹、工作区、权限及连接路径，然后通过 `ramulus host add --confirm <review-id>` 确认。若确认过程被打断，可用相同的 `review-id` 重试；使用 `ramulus host list` 可找回原始审查详情与 ID。
 4. 运行 `ramulus host use studio` 将该已配对 Host 设为后续命令的默认目标。默认路由策略会在已授权路径中按局域网、Tailscale、Relay 顺序尝试。如需指定特定路径，使用 `ramulus host use studio --route <lan|tailscale|relay>`；使用 `--route auto` 恢复自动选择。单次命令可通过 `--host local` 或 `--host studio` 覆盖目标，或运行 `ramulus host use local` 恢复默认本机 Host。
 
 `ramulus host list [--json]` 显示本设备保存的连接与待确认审查。`ramulus host forget studio` 删除本地记录，并在必要时将默认选择切回本机 Host。要终止该设备在原 Host 上的授权，请在原 Host 机器上运行 `ramulus host devices [--json]`，再执行 `ramulus host revoke <grant-id>`。设备授权与本机服务命令始终作用于本机 Host。

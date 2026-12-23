@@ -22,6 +22,7 @@ import {
   DesktopBrowserBridgeDriver,
   HeadlessCdpDriver,
   type HeadlessProcessLauncher,
+  headlessBrowserEnv,
   isSameLocalHostname,
 } from "./driver.ts";
 
@@ -165,6 +166,45 @@ it("discovers the default Desktop bridge only in the selected product home", asy
 });
 
 describe.skipIf(process.platform === "win32")("HeadlessCdpDriver & macOS session launcher", { timeout: 15_000 }, () => {
+  it("lets Snap discover the systemd user bus only for a virtual desktop with a user bus", () => {
+    const root = mkdtempSync(join(tmpdir(), "ramulus-bus-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const env = {
+      XDG_RUNTIME_DIR: root,
+      DISPLAY: ":93",
+      XAUTHORITY: join(root, "Xauthority"),
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/private-bus",
+      RAMULUS_VIRTUAL_DESKTOP: "1",
+    };
+    const snap = "/snap/bin/chromium";
+    expect(headlessBrowserEnv(snap, env).DBUS_SESSION_BUS_ADDRESS).toBe(env.DBUS_SESSION_BUS_ADDRESS);
+    writeFileSync(join(root, "bus"), "");
+    const child = headlessBrowserEnv(snap, env);
+    expect(child.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    expect(child.RAMULUS_VIRTUAL_DESKTOP).toBeUndefined();
+    expect(child).toMatchObject({ XDG_RUNTIME_DIR: root, DISPLAY: env.DISPLAY, XAUTHORITY: env.XAUTHORITY });
+    expect(headlessBrowserEnv("/usr/bin/chromium", env).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/tmp/private-bus");
+    expect(headlessBrowserEnv(snap, { ...env, RAMULUS_VIRTUAL_DESKTOP: undefined }).DBUS_SESSION_BUS_ADDRESS).toBe(
+      env.DBUS_SESSION_BUS_ADDRESS,
+    );
+    expect(env.DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/tmp/private-bus");
+  });
+
+  it("discovers newly installed browsers and refreshes a removed executable", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ramulus-install-browser-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const browser = join(root, "chromium");
+    const driver = new HeadlessCdpDriver({ dataDir: root, env: { RAMULUS_BROWSER_BIN: browser } });
+    const systemBrowser = driver.executablePath();
+    writeFileSync(browser, "#!/bin/sh\n", { mode: 0o644 });
+    expect(driver.executablePath(true)).toBe(systemBrowser);
+    chmodSync(browser, 0o755);
+    if (systemBrowser === null) expect(await driver.isAvailable()).toBe(true);
+    expect(driver.executablePath(true)).toBe(browser);
+    rmSync(browser);
+    expect(driver.executablePath(true)).toBe(systemBrowser);
+  });
+
   it("launches headless Chrome through an installed macOS session launcher, strips internal env, and shuts down cleanly", async () => {
     const root = mkdtempSync(join(tmpdir(), "ramulus-headless-sess-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));

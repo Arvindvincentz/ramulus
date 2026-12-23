@@ -2,7 +2,7 @@
 // zero-dependency pure-JS ISO/IEC 18004 fallback so Safari/iOS WebKit and Firefox
 // can decode QR screenshots, camera frames, and clipboard images without crashing.
 import { readClientText } from "../platform-io.ts";
-import { alignmentPatternPositions } from "./QrCode.tsx";
+import { alignmentPatternPositions } from "./qr-matrix.ts";
 
 interface WebBarcodeDetector {
   detect(source: ImageBitmapSource): Promise<Array<{ rawValue?: string }>>;

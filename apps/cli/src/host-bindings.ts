@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostClient } from "@ramulus/client/host-client";
-import type { ConnectionReview, HostConnections, RemoteHostBinding } from "@ramulus/core";
+import {
+  type ConnectionReview,
+  formatHostPublicKeyFingerprint,
+  type HostConnections,
+  type RemoteHostBinding,
+} from "@ramulus/core";
 import { cliText } from "./i18n.ts";
 
 type RouteMode = RemoteHostBinding["mode"];
@@ -37,6 +42,7 @@ export function writeCliDefaultHost(home: string, hostId: string | null): void {
 export function pendingReview({ invitation, preview }: ConnectionReview) {
   return {
     preview,
+    displayFingerprint: formatHostPublicKeyFingerprint(invitation.publicKey),
     fingerprint: createHash("sha256").update(Buffer.from(invitation.publicKey, "base64url")).digest("hex"),
     routes: invitation.routes.map(({ kind, origin }) => ({ kind, origin })),
   };

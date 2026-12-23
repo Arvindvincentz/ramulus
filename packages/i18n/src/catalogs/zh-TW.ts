@@ -11437,10 +11437,9 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "remoteStart.pairComputer": "配對電腦",
   "remoteStart.runHere": "在這台電腦上執行",
   "remoteStart.npmGuide": "npm 與 PWA 指南",
-  "remoteStart.requirements": "在終端機執行，需 Node.js 24.x（最低 24.22.2）和 tar。啟動後請保留終端機。",
+  "remoteStart.requirements": "需要 Node.js 24.x（最低 24.22.2）和 tar。在終端機確認啟動背景 Host。",
   "remoteStart.copyManually": "請選取指令並手動複製。",
-  "remoteStart.afterCopy":
-    "在終端機執行指令。新視窗若有「連接 ramulus.app」，請直接選用。使用 Beta 2 時，在「裝置配對」新增本機位址並建立邀請，再回到這裡選擇「配對電腦」貼上邀請。",
+  "remoteStart.afterCopy": "在終端機執行並確認啟動。在新視窗選擇「連接 ramulus.app」，核對權限後配對。",
   "webApp.connectTitle": "連接 ramulus.app",
   "webApp.connectHint": "已在使用 ramulus.app？將這台電腦連至原本的工作台，無需重複安裝。",
   "webApp.connectAction": "連接",

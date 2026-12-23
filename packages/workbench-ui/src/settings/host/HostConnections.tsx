@@ -55,6 +55,7 @@ import { canReadClientClipboard, openExternalUrl, readClientText } from "../../p
 import type { ShellApi } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
 import { getDefaultDeviceName, triggerHaptic, useDeviceEnvironment } from "../../shell/environment.ts";
+import { useWebAppInstallation } from "../../shell/window-actions.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { QrCode } from "../../ui/QrCode.tsx";
@@ -539,6 +540,7 @@ export function PairHostFlow({
   const t = useT();
   const locale = useLocale();
   const inputId = useId();
+  const installation = useWebAppInstallation(mode === "dialog" ? onClose : undefined);
   const addressId = useId();
   const shortCodeId = useId();
   const aliasId = useId();
@@ -1245,6 +1247,7 @@ export function PairHostFlow({
 
   // Step 3 · Connected completion view
   if (pairedResult) {
+    const installLabel = api.platform.kind === "web" && isRemoteOnlyPlatform(api.platform) && installation.offerLabel;
     const liveSource = hostSources?.find((s) => s.key === pairedResult.key);
     const liveConnected = liveSource
       ? liveSource.enabled && liveSource.connection === "live"
@@ -1271,12 +1274,26 @@ export function PairHostFlow({
               : "host.pair.doneSubReady",
           )}
           detail={
-            <WizardFacts
-              items={[
-                { label: t("host.fact.host"), value: liveSource ? hostDisplayName(liveSource) : pairedResult.name },
-                { label: t("host.runStatus"), value: [statusLabel, routeText, rttText].filter(Boolean).join(" · ") },
-              ]}
-            />
+            <>
+              <WizardFacts
+                items={[
+                  { label: t("host.fact.host"), value: liveSource ? hostDisplayName(liveSource) : pairedResult.name },
+                  { label: t("host.runStatus"), value: [statusLabel, routeText, rttText].filter(Boolean).join(" · ") },
+                ]}
+              />
+              {installLabel && (
+                <button
+                  type="button"
+                  className="btn host-pair-install"
+                  data-act="install-web-app"
+                  disabled={installation.state === "prompting"}
+                  onClick={installation.install}
+                >
+                  <Icon name="download" cls="sm" />
+                  <span>{installLabel}</span>
+                </button>
+              )}
+            </>
           }
           actions={
             <>

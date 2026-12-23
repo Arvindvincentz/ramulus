@@ -58,6 +58,29 @@
   white-space: nowrap;
 }
 
+.host-pair-flow .host-pair-install {
+  width: 100%;
+  margin-top: 10px;
+}
+
+/* Keep the confirmation and all actions together in short landscape sheets. */
+@media (max-height: 500px) and (min-width: 560px) {
+  .host-pair-flow .wiz-rail:has(+ .wiz-done),
+  .host-pair-flow .wiz-done-halo {
+    display: none;
+  }
+  .host-pair-flow .wiz-done {
+    padding-top: 0;
+    gap: 6px;
+  }
+  .host-pair-flow .wiz-done .wiz-facts > div {
+    padding-block: 5px;
+  }
+  .host-pair-flow .wiz-done-acts {
+    margin-top: 2px;
+  }
+}
+
 /* The wizard body has no bottom padding to offset when the footer sticks. */
 .dlg.wiz .dlg-b > .host-pair-flow > .dlg-f.wiz-f {
   bottom: 0;
@@ -2685,6 +2708,7 @@
 
 @media (pointer: coarse) {
   .host-pair-flow .wiz-f .btn,
+  .host-pair-flow .wiz-done .btn,
   .host-pair-flow .host-manual-disc > summary,
   .host-quick-grid .input,
   .host-confirm-names .input,
@@ -2732,6 +2756,7 @@
 }
 
 :root[data-pointer="coarse"] .host-pair-flow .wiz-f .btn,
+:root[data-pointer="coarse"] .host-pair-flow .wiz-done .btn,
 :root[data-pointer="coarse"] .host-pair-flow .host-manual-disc > summary,
 :root[data-pointer="coarse"] .host-quick-grid .input,
 :root[data-pointer="coarse"] .host-confirm-names .input,

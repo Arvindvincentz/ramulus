@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { buildHost, verifyHostStamp } from "./build.mjs";
+import { pathToFileURL } from "node:url";
+import { buildHost, bundleLinuxSetup, stageComputerBinary, verifyHostStamp } from "./build.mjs";
+import { checkLinux, installPlan } from "./linux-setup.mjs";
 import { portable, verifyInputs } from "./portable.mjs";
 import {
+  computerEnv,
   connectionHint,
   headless,
   pairingLink,
@@ -63,7 +66,15 @@ test("the standalone entry never forwards arbitrary Host flags", () => {
     assert.equal(parseCommand(["--port", port], {}), null);
     assert.equal(parseCommand([], { RAMULUS_NPM_PORT: port }), null);
   }
+  assert.deepEqual(parseCommand(["serve", "--port", "15321", "--virtual-desktop"], {}), {
+    mode: "serve",
+    port: "15321",
+    rest: ["--virtual-desktop"],
+  });
   for (const args of [
+    ["serve", "--virtual-desktop", "--listen"],
+    ["pair", "--virtual-desktop"],
+    ["--virtual-desktop"],
     ["--port"],
     ["--port", "4317", "serve", "--port", "14317"],
     ["serve", "--listen", "0.0.0.0"],
@@ -73,6 +84,79 @@ test("the standalone entry never forwards arbitrary Host flags", () => {
   ]) {
     assert.equal(parseCommand(args, {}), null);
   }
+});
+
+test("setup keeps package installation explicit and separate from JSON diagnostics", () => {
+  assert.deepEqual(parseCommand(["setup", "--browser", "--json"], {}), {
+    mode: "setup",
+    port: "14317",
+    rest: ["--browser", "--json"],
+  });
+  assert.equal(parseCommand(["setup", "--install", "--browser"], {}).mode, "setup");
+  assert.equal(parseCommand(["setup", "--wlroots", "--install"], {}).mode, "setup");
+  for (const args of [
+    ["--json", "--install"],
+    ["--install", "--install"],
+    ["--force"],
+    ["chrome"],
+    ["--install", "-y"],
+  ]) {
+    assert.equal(parseCommand(["setup", ...args], {}), null);
+  }
+});
+
+test("Linux setup plans only requested dependencies and does not assume Ubuntu has snap support", () => {
+  const state = { distro: "debian", git: true, driver: "ready", missing: [], browser: false };
+  assert.deepEqual(installPlan(state, false), []);
+  assert.deepEqual(installPlan({ ...state, target: "server", missing: ["xterm"], git: false }, true), ["git"]);
+  assert.deepEqual(installPlan({ ...state, target: "workstation", ffmpeg: false }, true), [
+    "ffmpeg",
+    "fontconfig",
+    "fonts-noto-cjk",
+    "chromium",
+    "chromium-sandbox",
+  ]);
+  assert.deepEqual(installPlan(state, true), ["chromium", "chromium-sandbox"]);
+  assert.deepEqual(installPlan({ ...state, browser: true }, true), []);
+  assert.deepEqual(installPlan({ ...state, distro: "ubuntu" }, true), []);
+  assert.deepEqual(
+    installPlan({ ...state, distro: "unknown", git: false, driver: "cannot-start", missing: ["xauth"] }, true),
+    [],
+  );
+  const plan = installPlan({ ...state, git: false, driver: "cannot-start", missing: ["xauth"] }, false);
+  for (const name of ["git", "xvfb", "xauth", "libxkbcommon0"]) assert.ok(plan.includes(name));
+  assert.equal(plan.includes("chromium"), false);
+  assert.deepEqual(installPlan({ ...state, target: "wlroots", missing: ["wtype"] }, false), ["wtype", "grim"]);
+});
+
+test("only a workstation missing Chinese fonts requests the extra font packages", () => {
+  const host = {
+    distro: "ubuntu",
+    git: true,
+    missing: [],
+    driver: "ready",
+    browser: true,
+    ffmpeg: true,
+    chineseFonts: false,
+  };
+  assert.deepEqual(installPlan({ ...host, target: "server" }, false), []);
+  assert.deepEqual(installPlan({ ...host, target: "workstation" }, true), ["fontconfig", "fonts-noto-cjk"]);
+  assert.deepEqual(installPlan({ ...host, target: "workstation", chineseFonts: true }, true), []);
+});
+
+test("Linux diagnostics ship without repository dependencies and can run before a profile exists", async (t) => {
+  const root = fixture(t);
+  bundleLinuxSetup(resolve(import.meta.dirname, "../../.."), root);
+  const bundled = await import(pathToFileURL(join(root, "linux-setup.mjs")).href);
+  const env = { PATH: "", HOME: root, RAMULUS_BROWSER_BIN: process.execPath };
+  const result = bundled.checkLinux(root, env, true);
+  assert.deepEqual(result, checkLinux(root, env, true));
+  assert.equal(result.driver, "missing");
+  assert.equal(result.browser, true);
+  assert.equal(result.ready, false);
+  assert.equal(result.git, false);
+  assert.ok(result.missing.includes("xvfb-run"));
+  assert.equal(existsSync(join(root, ".ramulus-host-preview")), false);
 });
 
 test("standalone profiles are separate from Ramulus homes and workspaces, private, and persistent", (t) => {
@@ -125,11 +209,15 @@ test("standalone profiles are separate from Ramulus homes and workspaces, privat
   }
 });
 
-test("only locale survives inherited Ramulus environment overrides", (t) => {
+test("only explicit launcher overrides survive inherited Ramulus environment keys", (t) => {
   const root = fixture(t);
   const env = runtimeEnv(root, join(root, "profile"), "14222", {
     PATH: "user-tools",
     RAMULUS_LOCALE: "zh-CN",
+    RAMULUS_COMPUTER_SOCKET: "other",
+    RAMULUS_COMPUTER_MEDIA_SOCKET: "other",
+    RAMULUS_COMPUTER_AUTOSTART: "1",
+    RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN: "other",
     RAMULUS_BUILD_SHA: "b".repeat(40),
     RAMULUS_HOST_LISTEN: "0.0.0.0",
     RAMULUS_HOST_URL: "http://example.invalid",
@@ -146,8 +234,12 @@ test("only locale survives inherited Ramulus environment overrides", (t) => {
   assert.equal(env.RAMULUS_SPACES_DIR, join(root, "profile", "spaces"));
   assert.equal(env.RAMULUS_WEB_DIST, join(root, "host/web"));
   assert.equal(env.RAMULUS_LOCALE, "zh-CN");
+  assert.equal(env.RAMULUS_COMPUTER_AUTOSTART, "0");
   assert.equal(env.PATH, "user-tools");
   for (const key of [
+    "RAMULUS_COMPUTER_SOCKET",
+    "RAMULUS_COMPUTER_MEDIA_SOCKET",
+    "RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN",
     "RAMULUS_RELAY_URL",
     "RAMULUS_BUILD_SHA",
     "RAMULUS_CLI_ENTRY",
@@ -157,6 +249,44 @@ test("only locale survives inherited Ramulus environment overrides", (t) => {
     "RAMULUS_HOST_DEV",
   ]) {
     assert.equal(Object.hasOwn(env, key), false);
+  }
+});
+
+test("Linux Computer starts only for a local graphical session with a working executable", (t) => {
+  const root = fixture(t);
+  const config = (env) => computerEnv(root, env, "linux");
+  const starts = (env) => config(env).RAMULUS_COMPUTER_AUTOSTART;
+  const driver = join(root, "bin", "ramulus-computer");
+  const display = { DISPLAY: ":0" };
+  assert.equal(starts(display), "0");
+  const overrides = { RAMULUS_COMPUTER_BIN: process.execPath, RAMULUS_BROWSER_BIN: process.execPath };
+  assert.deepEqual(config({ ...display, ...overrides }), { ...overrides, RAMULUS_COMPUTER_AUTOSTART: "1" });
+  mkdirSync(join(root, "bin"));
+  writeFileSync(driver, "#!/bin/sh\n", { mode: 0o755 });
+  assert.equal(starts(display), "1");
+  assert.equal(starts({ DISPLAY: "unix:1.0", SSH_CONNECTION: "remote" }), "1");
+  assert.equal(starts({ DISPLAY: "localhost:10.0" }), "0");
+  assert.equal(starts({ DISPLAY: " " }), "0");
+  assert.equal(starts({ RAMULUS_COMPUTER_AUTOSTART: "1" }), "0");
+  assert.equal(starts({ ...display, RAMULUS_COMPUTER_AUTOSTART: "0" }), "0");
+  assert.equal(starts({ ...display, RAMULUS_COMPUTER_BIN: "relative" }), "0");
+  assert.equal(starts({ ...display, RAMULUS_COMPUTER_BIN: root }), "0");
+  assert.equal(config({ RAMULUS_BROWSER_BIN: "relative" }).RAMULUS_BROWSER_BIN, undefined);
+  const pendingBrowser = join(root, "not-installed-yet");
+  assert.equal(config({ RAMULUS_BROWSER_BIN: pendingBrowser }).RAMULUS_BROWSER_BIN, pendingBrowser);
+  const wayland = { WAYLAND_DISPLAY: "wayland-0" };
+  assert.equal(starts(wayland), "0");
+  assert.equal(starts({ ...display, ...wayland }), "1");
+  assert.deepEqual(config({ ...wayland, RAMULUS_COMPUTER_ENABLE_WAYLAND: "1" }), {
+    RAMULUS_COMPUTER_ENABLE_WAYLAND: "1",
+    RAMULUS_COMPUTER_AUTOSTART: "1",
+  });
+  for (const platform of ["darwin", "win32"]) {
+    assert.deepEqual(computerEnv(root, { ...display, ...overrides }, platform), { RAMULUS_COMPUTER_AUTOSTART: "0" });
+  }
+  if (process.platform !== "win32") {
+    chmodSync(driver, 0o644);
+    assert.equal(starts(display), "0");
   }
 });
 
@@ -219,6 +349,22 @@ test("staging refuses to mix old files into a new package", async (t) => {
   writeFileSync(join(dir, "old"), "untouched");
   await assert.rejects(buildHost({ root: dir, dir, version: "1.0.0" }), /empty Host package/);
   assert.equal(existsSync(join(dir, "old")), true);
+});
+
+test("stageComputerBinary stages a validated native binary into bin/ only when configured", (t) => {
+  const dir = fixture(t);
+  assert.equal(stageComputerBinary(dir, {}), null);
+  assert.equal(existsSync(join(dir, "bin")), false);
+
+  const relative = stageComputerBinary(dir, { RAMULUS_COMPUTER_BINARY: ` ${process.execPath} ` });
+  const expected = process.platform === "win32" ? "bin/ramulus-computer.exe" : "bin/ramulus-computer";
+  assert.equal(relative, expected);
+  assert.equal(statSync(join(dir, relative)).isFile(), true);
+  assert.equal(statSync(join(dir, relative)).size, statSync(process.execPath).size);
+
+  const invalid = join(dir, "not-a-binary");
+  writeFileSync(invalid, "plain text");
+  assert.throws(() => stageComputerBinary(dir, { RAMULUS_COMPUTER_BINARY: invalid }), /Invalid Host native file/);
 });
 
 test("Host packaging accepts Nightly versions while keeping other pre-releases invalid", async (t) => {

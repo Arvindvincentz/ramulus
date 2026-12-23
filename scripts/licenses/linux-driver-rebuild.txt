@@ -26,4 +26,4 @@ crate and build against that copy.
 
 Set RAMULUS_COMPUTER_BIN to the absolute path of the rebuilt executable
 (native/computer/target/release/ramulus-computer by default) before starting
-Ramulus Desktop. The original checkout revision is in revision.txt.
+Ramulus Desktop or the standalone Linux Host. The original checkout revision is in revision.txt.

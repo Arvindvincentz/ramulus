@@ -143,10 +143,17 @@ export async function installHost(asset, name, version, root = cacheRoot) {
         "node_modules/node-pty/package.json",
         "runtimes/manifest.json",
       ];
-      const entries = await Promise.all(files.map((file) => lstat(join(path, file))));
-      if (!entries.every((info) => info.isFile() && info.size > 0)) return false;
       const pkg = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
-      return pkg.name === name && pkg.version === version;
+      if (pkg.name !== name || pkg.version !== version) return false;
+      // Older Host archives did not include a virtual desktop or Computer.
+      if (pkg.files?.includes("linux-onboard.mjs")) files.push("linux-onboard.mjs");
+      if (pkg.files?.includes("linux-setup.mjs")) files.push("linux-setup.mjs");
+      if (pkg.files?.includes("virtual-desktop.mjs")) files.push("virtual-desktop.mjs", "bin/ramulus-computer");
+      const entries = await Promise.all(files.map((file) => lstat(join(path, file))));
+      return entries.every(
+        (info, i) =>
+          info.isFile() && info.size > 0 && (files[i] !== "bin/ramulus-computer" || (info.mode & 0o111) !== 0),
+      );
     } catch {
       return false;
     }

@@ -30,10 +30,10 @@ Añade `serve` al final del comando para iniciar el Host sin abrir el navegador.
 Abre [ramulus.app](https://ramulus.app) en el navegador o como PWA instalada. Si tienes una invitación, elige **Vincular un ordenador**. Para empezar en este ordenador, copia el siguiente comando en la terminal.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-Añade la carpeta del proyecto en la ventana local.
+Comprueba la dirección del Host y confirma el inicio en segundo plano si se solicita. Si se reutiliza un Host en primer plano, mantén abierta su terminal. Añade la carpeta del proyecto en la ventana local. Tras el emparejamiento puedes instalar Ramulus o consultar las instrucciones del navegador.
 
 - Si ves **Conectar a ramulus.app** en **Ajustes → General**, elige esa opción, revisa el acceso a todos los espacios de trabajo y confirma. Permite el acceso a la red local si se solicita.
 - En **Vinculación de dispositivos → Crear invitación de dispositivo**, revisa los permisos. En el mismo equipo, elige **Añadir dirección personalizada** e introduce la dirección local del entorno de trabajo (`http://127.0.0.1:14317` de forma predeterminada). Crea y copia la invitación y elige **Vincular un ordenador → Pegar invitación / archivo** en la ventana original.

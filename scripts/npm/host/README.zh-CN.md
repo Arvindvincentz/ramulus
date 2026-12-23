@@ -4,6 +4,23 @@
 
 在自己的机器上运行 Host、浏览器工作台、命令行、终端和搜索工具。项目和 Agent 账号都留在服务器上。请用同一用户安装 Git 和所需的 Agent 命令行。
 
+## 引导安装与配对
+
+在支持安装向导的版本上，请用普通用户登录 glibc Linux x64 或 ARM64 服务器，在私密终端运行。需要 Bash、curl、tar 和 GNU 常用工具。执行前可先查看[安装脚本](https://ramulus.dev/install.sh)。
+
+```sh
+curl -fsSL https://ramulus.dev/install.sh | bash
+```
+
+安装器按架构选择便携包，核对大小和 SHA-256，安装到 `~/.local/opt/ramulus-host`。已有安装会保留。没有交互式终端时，安装后就会停止。运行 `~/.local/opt/ramulus-host/ramulus-host onboard` 可继续配置。
+
+1. 选择「完整工作站」获得独立的虚拟桌面、浏览器检测、FFmpeg 和中文字体支持，或选择「开发服务器」使用项目、终端和 Agent，跳过桌面依赖。默认选择完整工作站。当前可用内存不足 1 GiB 时，向导会推荐开发服务器，仍可手动选择完整工作站。Debian 和 Ubuntu 会通过 apt 提示安装缺失的系统包。精简系统还可能要求选择时区。若安装中断，请按包管理器提示完成恢复，再运行 `onboard`。如果 fontconfig 未检测到简体中文字体，工作站方案会请求安装 Noto CJK 字体。Debian 的工作站方案包含 Chromium。Ubuntu 有可用的 snapd 时，会单独询问是否安装 Chromium。其他发行版请使用各自的包管理器。请用同一用户安装并登录所需的 Agent 命令行。
+2. 使用默认安装位置、端口和数据目录，且 systemd 用户管理器已运行、没有同名服务时，向导会询问是否启用登录自启。前台运行时请保留终端。已有运行中的 Host 通过校验后会直接进入配对。
+3. 为每台可信设备单独选择权限。「本人设备」可访问 Host 文件和全部工作区、控制 Computer、管理配置和调度 Agent。「开发设备」可读取和操作当前及未来的全部工作区并调度 Agent。两者都能以当前 Linux 用户的身份执行命令。如需更小的授权范围，请使用工作台中的设备邀请设置。设备选择时直接回车可跳过。
+4. 前两项会沿用已配置的加密中继，未配置时启用官方中继。无需开放公网端口。在桌面端或手机端的「配对电脑」中粘贴邀请，终端空间足够时也可扫码。HTTPS 邀请可直接用浏览器打开。没有网页入口的自建中继可能只提供应用链接。若终端字体使二维码显示不全，可直接粘贴链接，或缩小终端字号后再生成新邀请。确认前请核对指纹和权限。若只想通过 SSH 隧道连接本地浏览器，选「3」并按终端提示操作即可。
+
+私密邀请十分钟内有效，只能使用一次。要添加另一台设备，可在向导中继续生成邀请，或在另一终端运行 `~/.local/opt/ramulus-host/ramulus-host connect`。若中继无法连接，可用 `./ramulus-host cli host relay` 检查，或选择 SSH。在「设备配对」中可以逐台查看和撤销授权。请勿在日志、录屏或共享终端中暴露邀请链接和二维码。
+
 ## Linux 免装 Node 和 npm
 
 使用 glibc Linux 的便携包 `.tar.gz`。aarch64 选 `arm64`，x86_64 选 `x64`。从同一次发行中下载对应的校验文件。在空目录中将 `ARCHIVE` 换成下载的文件名。
@@ -32,6 +49,36 @@ cd ramulus-host
 ```
 
 这些命令不会修改系统 PATH。获取新的 npm 包或 Python 包可能需要联网。请将 Git 和需要的 Agent 命令行装在解压目录之外，方便升级时保留。
+
+## Linux 上的 Computer
+
+Linux x64 和 ARM64 包均内置 `bin/ramulus-computer`。以下模式共用 Host 数据目录、SSH 隧道和下文的配对步骤。
+
+- **纯服务器** — 直接运行 `./ramulus-host` 即可使用项目、Agent 和工作台终端。Browser 可无头运行已安装的 Chromium 系浏览器。若安装位置特殊，可将 `RAMULUS_BROWSER_BIN` 设为可执行文件的绝对路径。
+- **已有桌面** — 从本地 X11 会话的终端启动 Host，Computer 会自动启动。仅有 `localhost:10.0` 等 SSH 转发的显示地址时不会自动启动。使用用户服务时，请让服务继承图形会话的 `DISPLAY`、`XAUTHORITY`、`XDG_RUNTIME_DIR` 和 `DBUS_SESSION_BUS_ADDRESS`，登录后重启服务。
+- **Wayland** — XWayland 可能只显示 X11 应用。要试用原生捕获与输入，在具有 `WAYLAND_DISPLAY` 和会话总线的图形会话中运行 `RAMULUS_COMPUTER_ENABLE_WAYLAND=1 ./ramulus-host`。若合成器提供 XWayland，请保留 `DISPLAY`。Sway 等 wlroots 合成器可用 `./ramulus-host setup --wlroots` 检查键盘输入所需的 `wtype` 和备用捕获工具 `grim`，跳过虚拟桌面工具。Debian 或 Ubuntu 可追加 `--install` 请求安装。捕获、控制和授权提示取决于合成器。
+
+### 无头服务器上的虚拟桌面
+
+启动 Host 前，运行 `setup` 可检查驱动、桌面工具和 Git。追加 `--browser` 可同时要求兼容的浏览器。检查会列出缺失的命令或动态库，脚本可用 `--json`。退出码 0 表示所需依赖已找到，1 表示检查失败。检查期间不会启动桌面或创建数据目录。
+
+Debian 或 Ubuntu 可追加 `--install`，更新 apt 索引，安装列出的软件包并重新检查。启动器仅在需要时通过 sudo 运行包管理器，请核对系统提示。Debian 可加 `--browser` 一并安装 Chromium。Ubuntu 请单独安装 Chrome 或 Chromium。其他发行版可按缺失工具列表用系统包管理器安装。请使用普通用户运行 Host。
+
+```sh
+./ramulus-host setup
+./ramulus-host setup --install
+./ramulus-host serve --virtual-desktop
+```
+
+切换模式前请停止正在运行的 Host。在配对后的工作台打开 **Computer**，选择 **1440 × 900 显示器** 来操作终端。xterm 等应用可能忽略发往单个窗口的后台按键。可从该终端或工作台终端启动其他图形应用。使用便携版的用户服务时，可在启用前将 `--virtual-desktop` 追加到服务文件的 `ExecStart` 命令末尾。
+
+启动器通过私有 X 授权启动禁用 TCP 的 Xvfb，同时启动独立会话总线、Openbox 和终端。桌面应用拥有当前 Linux 账户对文件和程序的访问权限。每次启动都会创建全新桌面，停止或重启 Host 前请保存工作。去掉该参数即可恢复普通服务器模式。
+
+安装 Chromium 后，运行 `./ramulus-host cli browser status` 可刷新浏览器检测，无需重启。远程 Browser 视频可选用支持 `libvpx` 的系统 `ffmpeg`，在兼容连接上启用 WebRTC。
+
+如果远程画面更新较慢，请查看工作台的连接菜单。免费 Relay 下，Computer 最多每两秒更新一帧画面，并且静音。Browser 在受限的 Relay 连接上定时刷新预览。安装 FFmpeg 不会改变这些限制。需要更流畅的交互时，可优先使用可达的直连路径。
+
+可用 `./ramulus-host cli computer status` 和 `./ramulus-host cli computer targets` 查看状态与目标。启动失败时运行 `./bin/ramulus-computer --version` 检查动态库。设置 `RAMULUS_COMPUTER_AUTOSTART=0` 可关闭自动启动，设置 `RAMULUS_COMPUTER_BIN` 可指定替代驱动的绝对路径。驱动源码和重建说明见 `legal/Ramulus-computer-source.tar.gz` 和 `legal/linux-driver-rebuild.txt`。
 
 ## 从自己的电脑连接
 

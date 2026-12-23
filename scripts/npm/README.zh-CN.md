@@ -12,7 +12,7 @@ npx --yes --ignore-scripts ramulus-ai
 
 ## 把工作台安装为 PWA
 
-安装后，工作台在独立窗口中打开，项目、终端和 Agent 在本地 Host 上运行，也能使用 CLI。需要原生托盘、内嵌浏览器或电脑控制时，可另装[桌面版](https://github.com/ramulus-ai/ramulus/releases)。
+安装后，工作台在独立窗口中打开，项目、终端和 Agent 在本地 Host 上运行，也能使用 CLI。需要原生托盘或内嵌浏览器时，可另装[桌面版](https://github.com/ramulus-ai/ramulus/releases)。
 
 在工作台选择「设置 → 通用 → 安装 Ramulus」，按浏览器提示确认。Host 在前台运行时，请保持终端开启。
 
@@ -35,15 +35,15 @@ npx --yes --ignore-scripts ramulus-ai pwa
 在电脑上打开 [ramulus.app](https://ramulus.app)，也可以从已安装的网页应用进入。已有运行中的 Host 时，直接用它的设备邀请配对。第一次在这台电脑上使用时，在本机终端运行
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-浏览器会打开本机工作台。请保留前台服务的终端，首次使用可先在本机添加项目文件夹。
+核对 Host 目录和地址，按提示确认后台启动。如果复用了前台 Host，请保留原终端。在本机工作台添加项目文件夹。
 
 - 如果「设置 → 通用」中有「连接 ramulus.app」，点击该选项。确认后，浏览器打开一次性邀请。核对电脑和权限，再确认配对。授权允许读取和操作所有当前及未来工作区，包括运行 Agent 和终端。可以在本机「设备配对」中撤销。
 - 也可以使用设备邀请。在「设备配对 → 生成设备邀请」中核对权限。只连接本机时，选择「添加自定义地址」，填入本机工作台地址（默认 `http://127.0.0.1:14317`）。生成并复制邀请，回到原窗口选择「配对电脑 → 粘贴邀请码 / 文件」。
 
-快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
+快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。配对后，选择「安装 Ramulus」安装已连接的网页应用或查看浏览器操作说明。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
 
 要[通过 Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，请使用托管的独立服务。如果 Host 正在终端前台运行，请先停止它。保留原端口和配置目录，运行 `ramulus-ai service install`，核对目标后用 `ramulus-ai service apply ID` 确认，再在这台电脑上给已配对设备开启维护权限。Web 端更新会切换该配置目录使用的原生服务和随附工作台。全局 npm 启动器和 ramulus.app 各自独立更新。
 
@@ -60,6 +60,8 @@ npx --yes --ignore-scripts ramulus-ai web --pair
 | `ramulus-ai` 或 `ramulus-ai web` | 复用通过验证的本机桌面 Host，或启动独立 Host 并打开浏览器工作台。前台运行期间请保留终端。 |
 | `ramulus-ai web --pair` | 用新的一次性配对链接打开浏览器。 |
 | `ramulus-ai pwa [--pair]` | 仅适用于帮助中列出此命令的版本。复用独立 Host 或确认后台启动，再打开安装与连接设置。 |
+| `ramulus-ai onboard` | 选择 Linux 工作站或开发服务器并配对客户端。在私密终端运行 `ramulus-ai connect` 可邀请另一台设备。 |
+| `ramulus-ai setup [--browser] [--wlroots] [--install]` | 在 Linux 上获取并校验 Host 运行时，检查虚拟桌面依赖。追加 `--browser` 可一并检查浏览器。使用 `--wlroots` 可改为检查已有 Sway 会话所需的工具。仅指定 `--install` 时会在 Debian 或 Ubuntu 上请求安装系统软件包。 |
 | `ramulus-ai serve` | 只启动前台服务，无需浏览器。 |
 | `ramulus-ai host pair` | 在另一终端打印私密配对链接。请勿发到聊天或保存到日志。 |
 | `ramulus-ai app .` | 用已安装的桌面版打开当前目录，或打开已校验的安装程序。完成安装后重新选择目录。 |
@@ -96,6 +98,8 @@ npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。
+
+Linux x64 和 ARM64 的独立 Host 内置 Computer。在本地 X11 会话中启动可使用现有桌面。Debian 或 Ubuntu 无头服务器可运行 `ramulus-ai setup --install` 安装可选依赖，再为上面的 `serve` 命令追加 `--virtual-desktop`。在 Computer 中选择显示器即可操作桌面应用。
 
 [Linux 便携版 Host](https://github.com/ramulus-ai/ramulus/releases) 支持 glibc x64 和 ARM64，内置 Node。解压后运行 `./ramulus-host`，首次连接时在另一终端运行 `./ramulus-host pair`。详见[服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)。
 

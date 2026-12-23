@@ -176,6 +176,8 @@ New Companion avatar uploads without explicit framing use subject isolation. The
 
 ## Streaming, paginated conversations, tool outputs and attachments
 
+Browser status refreshes executable detection after a local installation or removal. New sessions retry a previous miss. Active sessions keep their running browser. The [standalone Linux launcher](../../scripts/npm/host/README.md) shares this discovery code for its setup check. Inside its virtual desktop, Chromium installed through Snap uses the systemd user bus to register the browser process when the bus is available. Other desktop applications keep their private session bus.
+
 The [Browser video sender](src/browser/video.ts) can upgrade motion on a private direct connection to WebRTC. It uses the Host's `ffmpeg` executable with `libvpx` when available on `PATH`. The ticketed socket owns the video lifetime, viewport and input. Unsupported configurations continue receiving JPEG. No additional signaling endpoint or public ICE server is required.
 
 The Host accepts `tasks.updated` only from the current native session. Active task IDs survive the end of a turn and prevent idle session eviction. Closing or replacing the session, forking the Agent or recovering the Host clears this projection without asserting the outcome of an external process.

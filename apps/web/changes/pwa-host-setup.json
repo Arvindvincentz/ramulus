@@ -1,0 +1,5 @@
+{
+  "level": "feature",
+  "en": "Start a background Host from web setup, install Ramulus after pairing and reopen the app directly in your workspace.",
+  "zh-CN": "从网页复制命令并确认启动后台 Host，配对后可安装 Ramulus。重开应用时可直接回到已配对的工作区。"
+}

@@ -6,9 +6,17 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { openDesktop } from "../desktop/app.mjs";
-import { connectionHint, headless, pairingLink, resolveProfile, runtimeEnv, target } from "../host/start.mjs";
+import {
+  connectionHint,
+  headless,
+  pairingLink,
+  parseCommand,
+  resolveProfile,
+  runtimeEnv,
+  target,
+} from "../host/start.mjs";
 import { channelsManifestUrl, fetchAsset, installHost, t, validateAsset, zh } from "./assets.mjs";
-import { installUrl, startForPwa } from "./pwa.mjs";
+import { installUrl, openLinuxBrowser, startForPwa } from "./pwa.mjs";
 import { update } from "./update.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -21,10 +29,10 @@ const invocation = process.env.npm_command === "exec" ? `npx --yes --ignore-scri
 const pinned = Boolean(process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID);
 const usage = [
   `Ramulus ${version}`,
-  `${bin} [--port 14317] [web [--pair] | pwa [--pair] | serve | pair | service <install|start|status|restart|stop|apply> | doctor]`,
+  `${bin} [--port 14317] [web [--pair] | pwa [--pair] | onboard | connect | serve [--virtual-desktop] | setup [--browser] [--wlroots] [--install | --json] | pair | service <install|start|status|restart|stop|apply> | doctor]`,
   t(
-    "pwa opens installation with a standalone Host. Use web --pair to install or connect to ramulus.app.",
-    "pwa 使用独立 Host 并打开安装设置。使用 web --pair 可安装应用或连接 ramulus.app。",
+    "Use pwa --pair to start a standalone Host and install Ramulus or connect to ramulus.app.",
+    "使用 pwa --pair 启动独立 Host 并安装 Ramulus 或连接 ramulus.app。",
   ),
   `${bin} app [directory] [--dry-run] | app --download | update [--install]`,
   `${bin} host pair | agents software | project list | cli --help`,
@@ -134,7 +142,7 @@ function chooseProfile(port, explicit) {
   return { ...selected, state: inspect(selected.env) };
 }
 
-function openWeb({ env, state, home, port }, pair, install = false) {
+async function openWeb({ env, state, home, port }, pair, install = false) {
   if (!running(state)) throw new Error(t("Host is not ready.", "Host 尚未就绪。"));
   const origin = new URL(state.baseUrl);
   if (origin.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname))
@@ -151,13 +159,16 @@ function openWeb({ env, state, home, port }, pair, install = false) {
   // cookie exchange, offer the same install / return choices as `pwa`.
   if (install || pair) link = installUrl(link);
   const command =
-    process.platform === "darwin"
-      ? ["/usr/bin/open", link]
-      : process.platform === "win32"
-        ? [join(process.env.SystemRoot, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", link]
-        : ["/usr/bin/xdg-open", link];
-  const opened = spawnSync(command[0], command.slice(1), { stdio: "ignore", timeout: 12000, windowsHide: true });
-  if (opened.status !== 0) {
+    process.platform === "win32"
+      ? [join(process.env.SystemRoot, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", link]
+      : ["/usr/bin/open", link];
+  const opened =
+    process.platform === "linux"
+      ? await openLinuxBrowser(link)
+      : spawnSync(command[0], command.slice(1), { stdio: "ignore", timeout: 12000, windowsHide: true }).status === 0
+        ? "opened"
+        : "failed";
+  if (opened === "failed") {
     console.error(
       t("Open a private browser link with", "请在另一终端获取浏览器配对链接"),
       invocation,
@@ -167,7 +178,7 @@ function openWeb({ env, state, home, port }, pair, install = false) {
     process.exitCode = 1;
     return;
   }
-  if (pairing) {
+  if (pairing && opened === "opened") {
     try {
       writeFileSync(marker, "", { mode: 0o600, flag: "wx" });
     } catch {}
@@ -180,13 +191,14 @@ function openWeb({ env, state, home, port }, pair, install = false) {
       ),
     );
   }
-  if (install) {
-    console.log(t("To pair again, run", "重新配对请运行"), invocation, "--port", port, "pwa --pair");
-  } else {
-    console.log(
-      t("Workbench opened. To pair again use web --pair.", "工作台已打开。如需重新配对，请执行 web --pair。"),
-    );
-  }
+  console.log(
+    opened === "pending"
+      ? t("If the browser does not open, run", "若浏览器未打开，请运行")
+      : t("To pair again, run", "重新配对请运行"),
+    invocation,
+    ...(port ? ["--port", port] : []),
+    opened === "pending" ? "host pair" : install ? "pwa --pair" : "web --pair",
+  );
 }
 
 async function pwa(port, pair) {
@@ -236,23 +248,33 @@ async function pwa(port, pair) {
       "stop",
     );
   else console.log(t("Using a foreground Host. Keep its terminal open.", "正在复用前台 Host，请保留原终端。"));
-  openWeb({ ...selected, state }, pair, true);
+  await openWeb({ ...selected, state }, pair, true);
 }
 
-async function foreground(selected, port, web, pair) {
+async function foreground(selected, port, web, option) {
+  const pair = option === "--pair";
+  const virtual = option === "--virtual-desktop";
   if (running(selected.state)) {
+    if (virtual)
+      throw new Error(
+        t("Stop the running Host before starting a virtual desktop.", "请先停止正在运行的 Host，再启动虚拟桌面。"),
+      );
     console.log(t("Using verified Host", "已连接本机 Host"), selected.state.baseUrl);
-    if (web) openWeb(selected, pair);
+    if (web) await openWeb(selected, pair);
     else if (selected.port) console.log(connectionHint(invocation, port, selected.env, t));
     return;
   }
   verifyIdle(selected.state);
   const dir = await runtime();
-  const child = spawn(process.execPath, [join(dir, "start.mjs"), "serve", "--port", port], {
-    env: selected.env,
-    stdio: ["inherit", "ignore", "inherit"],
-    windowsHide: true,
-  });
+  const child = spawn(
+    process.execPath,
+    [join(dir, "start.mjs"), "serve", "--port", port, ...(virtual ? [option] : [])],
+    {
+      env: selected.env,
+      stdio: ["inherit", "ignore", "inherit"],
+      windowsHide: true,
+    },
+  );
   const stopped = new Promise((done, reject) => {
     child.once("error", reject);
     child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 1)));
@@ -269,7 +291,7 @@ async function foreground(selected, port, web, pair) {
     }
     if (!running(selected.state)) throw new Error(t("Host startup timed out.", "Host 启动超时。"));
     console.log(t("Host ready", "Host 已就绪"), selected.state.baseUrl, "· Ctrl+C");
-    if (web) openWeb(selected, pair);
+    if (web) await openWeb(selected, pair);
     else console.log(connectionHint(invocation, port, selected.env, t));
     process.exitCode = await stopped;
   } finally {
@@ -331,7 +353,9 @@ async function main(args) {
   const [cmd = serverOnly || headless(process.env) ? "serve" : "web", ...rest] = args;
   if (cmd === "--help" || cmd === "-h") return console.log(usage);
   if (cmd === "--version" || cmd === "-v") return console.log(version);
-  const special = ["app", "serve", "pair", "web", "pwa", "service", "update"].includes(cmd);
+  const special = ["app", "serve", "onboard", "connect", "setup", "pair", "web", "pwa", "service", "update"].includes(
+    cmd,
+  );
   if (pinned) {
     if (special || explicit || !process.env.RAMULUS_AGENT_TOKEN?.trim())
       throw new Error(
@@ -340,6 +364,18 @@ async function main(args) {
     return runCli(cmd === "cli" ? rest : args, process.env);
   }
   if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") throw new Error(usage);
+  if (cmd === "setup" || cmd === "onboard" || cmd === "connect") {
+    if (!parseCommand([cmd, ...rest], {})) throw new Error(usage);
+    if (process.platform !== "linux") throw new Error(t("Setup requires Linux.", "setup 仅适用于 Linux。"));
+    const dir = await runtime();
+    const env = cmd === "setup" ? process.env : { ...process.env, RAMULUS_HOME: process.env.RAMULUS_NPM_HOME ?? "" };
+    const result = spawnSync(process.execPath, [join(dir, "start.mjs"), "--port", port, cmd, ...rest], {
+      env,
+      stdio: "inherit",
+    });
+    process.exitCode = result.status ?? 1;
+    return;
+  }
   if (cmd === "app") return openDesktop({ args: rest, assets: await desktopAssets(), fetchAsset, zh, bin });
   if (cmd === "update") return update(name, version, rest);
   if (cmd === "service") return service(port, rest);
@@ -348,8 +384,9 @@ async function main(args) {
     return pwa(port, rest[0] === "--pair");
   }
   if (cmd === "serve" || cmd === "web") {
-    if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
-    return foreground(chooseProfile(port, explicit || cmd === "serve"), port, cmd === "web", rest[0] === "--pair");
+    const allowed = cmd === "web" ? "--pair" : "--virtual-desktop";
+    if (rest.length && !(rest.length === 1 && rest[0] === allowed)) throw new Error(usage);
+    return foreground(chooseProfile(port, explicit || cmd === "serve"), port, cmd === "web", rest[0]);
   }
   if (cmd === "pair" && rest.length) throw new Error(usage);
   const doctor = cmd === "doctor" && rest.length === 0;

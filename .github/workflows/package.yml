@@ -471,7 +471,7 @@ jobs:
     needs: [validate, shared-js]
     name: Host (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ startsWith(matrix.target, 'linux-') && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
@@ -544,10 +544,37 @@ jobs:
           RUNTIME_TARGET: ${{ matrix.target }}
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target == 'darwin-arm64' && '13.0' || '' }}
         run: bash scripts/stage-release-runtimes.sh
+      - name: Setup Rust toolchain for Linux Computer driver
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux Computer build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libx11-xcb-dev libxi-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev libdbus-1-dev libsecret-1-dev libssl-dev pkg-config \
+            xvfb xauth dbus-daemon openbox xterm xfonts-base
+      - name: Cache Linux Computer Rust dependencies
+        if: runner.os == 'Linux'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/computer
+      - name: Build Linux Computer driver
+        if: runner.os == 'Linux'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer
+          pnpm computer:check-licenses
+          cargo fetch --locked --manifest-path native/computer/Cargo.toml
       - name: Pack native Host archive and smoke-test offline install
         env:
           NODE_OPTIONS: --max-old-space-size=5120
           RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
+          RAMULUS_COMPUTER_BINARY: ${{ runner.os == 'Linux' && format('{0}/native/computer/target/release/ramulus-computer', github.workspace) || '' }}
         run: |
           set -euo pipefail
           node scripts/npm/pack.mjs host --version "$VERSION" --out "$RUNNER_TEMP/packed"

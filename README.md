@@ -93,6 +93,8 @@ npx --yes --ignore-scripts ramulus-ai
 - To install the local PWA, choose **Settings → General → Install Ramulus**.
 - To connect another device, open [ramulus.app](https://ramulus.app), choose **Pair a computer** and use the invitation from your Host.
 
+On Linux servers, the [installation guide](scripts/npm/host/README.md#guided-installation-and-pairing) covers a virtual workstation, a lightweight development server and pairing with a phone, Desktop or the web app.
+
 [Connect from the web app](scripts/npm/README.md#connect-this-computer-from-ramulusapp) · [PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://ramulus.dev/download/#portable-linux) · [Run from source](#develop-locally)
 
 ## Status

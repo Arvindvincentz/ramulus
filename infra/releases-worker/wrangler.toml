@@ -4,6 +4,7 @@ compatibility_date = "2026-01-01"
 
 routes = [
   { pattern = "releases.ramulus.dev", custom_domain = true },
+  { pattern = "ramulus.dev/install.sh", zone_name = "ramulus.dev" },
   { pattern = "ramulus.dev/nightly", zone_name = "ramulus.dev" },
   { pattern = "ramulus.dev/nightly/", zone_name = "ramulus.dev" }
 ]

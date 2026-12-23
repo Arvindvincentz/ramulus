@@ -30,10 +30,10 @@ Acrescente `serve` ao fim do comando para iniciar o Host sem abrir o navegador. 
 Abra [ramulus.app](https://ramulus.app) no navegador ou no PWA instalado. Se já tiver um convite, selecione **Parear um computador**. Para começar neste computador, copie o comando a seguir e execute-o no terminal.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai web --pair
+npx --yes --ignore-scripts ramulus-ai pwa --pair
 ```
 
-Adicione a pasta do projeto na janela local.
+Confira o endereço do Host e confirme a inicialização em segundo plano se solicitado. Se o Host já estiver em primeiro plano, mantenha o terminal dele aberto. Adicione a pasta do projeto na janela local. Após o pareamento, você pode instalar o Ramulus ou consultar as instruções do navegador.
 
 - Se a opção **Conectar ao ramulus.app** aparecer em **Configurações → Geral**, selecione-a, confira o acesso a todos os espaços de trabalho e confirme. Permita o acesso à rede local se solicitado.
 - Confira as permissões em **Pareamento de dispositivos → Criar convite de dispositivo**. No mesmo computador, escolha **Adicionar endereço personalizado** e insira o endereço local da área de trabalho (por padrão, `http://127.0.0.1:14317`). Crie e copie o convite e escolha **Parear um computador → Colar convite / arquivo** na janela original.

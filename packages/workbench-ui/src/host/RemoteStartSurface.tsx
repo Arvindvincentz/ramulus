@@ -15,13 +15,13 @@ import { useWebAppInstallation } from "../shell/window-actions.ts";
 import { CloudSandboxCard } from "./CloudSandboxCard.tsx";
 import { RemoteStartIcon } from "./RemoteStartIcon.tsx";
 
-// `web --pair` re-pairs the current browser even when the launcher previously opened a different profile.
+// `pwa --pair` re-pairs the current browser even when the launcher previously opened a different profile.
 // Default to the stable npm package (`ramulus-ai`); switch to `@beta` on official preview origins (`beta.ramulus.app`).
 function localStartCommand(): string {
   const channel = typeof window !== "undefined" ? officialWebAppChannel(window.location?.hostname) : null;
   return channel === "beta"
-    ? "npx --yes --ignore-scripts ramulus-ai@beta web --pair"
-    : "npx --yes --ignore-scripts ramulus-ai web --pair";
+    ? "npx --yes --ignore-scripts ramulus-ai@beta pwa --pair"
+    : "npx --yes --ignore-scripts ramulus-ai pwa --pair";
 }
 
 function LocalStart({ guide }: { guide: string }) {
@@ -167,23 +167,20 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
   );
 
   const localStart = !isMobileForm && !nightly ? <LocalStart guide={`${quickstartUrl}#npm`} /> : null;
-  const installLabel = t(
-    installation.state === "prompting" ? "webApp.installing" : nightly ? "webApp.installNightly" : "webApp.install",
-  );
-  const install =
-    installation.state && installation.state !== "installed" && installation.state !== "insecure" ? (
-      <button
-        type="button"
-        className="btn"
-        data-act="install-web-app"
-        aria-label={installLabel}
-        disabled={installation.state === "prompting"}
-        onClick={installation.install}
-      >
-        <Icon name="download" cls="sm" />
-        <ActionLabel full={installLabel} short={t("webApp.installAction")} />
-      </button>
-    ) : null;
+  const installLabel = installation.offerLabel;
+  const install = installLabel ? (
+    <button
+      type="button"
+      className="btn"
+      data-act="install-web-app"
+      aria-label={installLabel}
+      disabled={installation.state === "prompting"}
+      onClick={installation.install}
+    >
+      <Icon name="download" cls="sm" />
+      <ActionLabel full={installLabel} short={t("webApp.installAction")} />
+    </button>
+  ) : null;
 
   // Compact variant embedded inside Onboarding's ConnectStep disclosure for visitors without a computer Host yet.
   if (variant === "onboarding") {

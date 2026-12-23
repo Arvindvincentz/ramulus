@@ -30,6 +30,7 @@ import {
   mountWorkbench,
   preloadSavedConversation,
   readSavedPriorityHostKey,
+  type WebAppInstallState,
   type WorkbenchPlatform,
   webPlatform,
 } from "@ramulus/workbench-ui";
@@ -61,6 +62,16 @@ export interface WebBindingsStorage {
 
 function emptyBindingsDocument(): HostBindingsDocument {
   return { hosts: [], pending: null };
+}
+
+// Opening an already paired app should land in the workspace. Leave the
+// walkthrough available on demand without changing the saved tour preference.
+export function resumePairedApp(
+  { hosts, pending, pendingRotation }: HostBindingsDocument,
+  installation: WebAppInstallState | undefined,
+): boolean {
+  if (installation !== "installed" || pending || pendingRotation) return false;
+  return hosts.some(({ enabled, binding: { grant } }) => enabled && !grant.revokedAt && grant.expiresAt > Date.now());
 }
 
 // The local page navigates to an ordinary /invite#… review in a second tab.
@@ -487,8 +498,8 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
       void enterDemo();
     } else {
       // Unpaired visitors can start locally, try the demo or pair immediately.
-      // Keep the full guide available on demand and after their first connection.
-      mountReal(!firstConnection && (options.autoOnboard ?? true));
+      const resume = resumePairedApp(initialBindings, basePlatform.webApp?.getState());
+      mountReal(!firstConnection && !resume && (options.autoOnboard ?? true));
     }
   };
   if (options.catalogReady) {
