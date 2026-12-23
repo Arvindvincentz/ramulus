@@ -1919,6 +1919,50 @@ describe("ACP adapter", () => {
     }
   });
 
+  it.each(["tool", "native", "result"])(
+    "joins a %s-first ACP launch and keeps late metadata out of the lifecycle",
+    async (order) => {
+      const { session, events } = await open(opencodeConfig, "auto");
+      await session.send(text(`child-order-${order}`));
+      await events.waitFor("turn.done");
+      expect(events.of("subagent.started").map((e) => e.subagentId)).toEqual(["native-1"]);
+      expect(events.of("subagent.done").map((e) => e.subagentId)).toEqual(["native-1"]);
+      expect(events.of("text.done").filter((e) => e.subagentId)).toMatchObject([
+        { subagentId: "native-1", text: "Child result" },
+      ]);
+      expect(events.of("subagent.updated").filter((e) => e.title)).toMatchObject([
+        { title: "Final review" },
+        { title: "Title after completion" },
+      ]);
+      expect(events.of("subagent.updated").some((e) => e.status === "running")).toBe(false);
+    },
+  );
+
+  it("binds the native ID after early child traffic without a second completion", async () => {
+    const { session, events } = await open(opencodeConfig, "auto");
+    await session.send(text("child-order-early-stream"));
+    await events.waitFor("turn.done");
+    expect(events.of("subagent.started").map((e) => [e.subagentId, e.parentToolCallId])).toEqual([
+      ["spawn-1", "spawn-1"],
+      ["native-1", "spawn-1"],
+    ]);
+    expect(events.of("text.done").filter((e) => e.subagentId)).toMatchObject([
+      { subagentId: "spawn-1", text: "Child result" },
+    ]);
+    expect(events.of("subagent.done").map((e) => e.subagentId)).toEqual(["native-1"]);
+  });
+
+  it.each(["wait", "Run functions.wait_agent", "sendInput", "closeAgent", "tool:waitAgent(id)"])(
+    "does not route title-only %s tool traffic to a child",
+    async (title) => {
+      const { session, events } = await open(opencodeConfig, "auto", { FAKE_WAIT_TITLE: title });
+      await session.send(text("child-order-wait"));
+      await events.waitFor("turn.done");
+      expect(events.of("subagent.started")).toEqual([]);
+      expect(events.of("tool.done")).toHaveLength(1);
+    },
+  );
+
   it("normalizes all 4 ACP native subagent dialects (subagent_update, Cursor, OpenCode child-session, tool_call)", async () => {
     const { fx, session, events } = await open(opencodeConfig, "auto");
     const initParams = fx.inbound().find((f) => f.method === "initialize")?.params as {

@@ -2113,13 +2113,32 @@ class ClaudeSession implements AgentSession {
     }
     if (frame.subtype === "task_updated") return;
 
-    const resolvedId = toolUseId || (taskId ? (this.#taskToSubagent.get(taskId) ?? taskId) : "");
+    const parentTaskId = str(frame.parent_task_id);
+    const parentSubId = (parentTaskId ? (this.#taskToSubagent.get(parentTaskId) ?? null) : null) ?? subagentId;
+    let resolvedId = toolUseId || this.#taskToSubagent.get(taskId);
+    if (!resolvedId && taskId && frame.subtype === "task_started") {
+      // Some Claude versions omit tool_use_id until task_progress. Never
+      // invent a sibling for a pending Agent call or join on a title alone.
+      const prompt = str(frame.prompt).trim();
+      const linked = new Set(this.#taskToSubagent.values());
+      const candidates = [...this.#activeSubagents].filter((id) => {
+        const tool = this.#tools.get(id);
+        return (
+          tool?.isSubagent &&
+          !linked.has(id) &&
+          tool.subagentId === parentSubId &&
+          (!prompt || str(tool.input.prompt).trim() === prompt) &&
+          (!subagentType || !tool.input.subagent_type || tool.input.subagent_type === subagentType)
+        );
+      });
+      if (candidates.length > 1 || (candidates.length && !prompt)) return;
+      resolvedId = candidates[0] ?? taskId;
+    }
     if (!resolvedId) return;
     if (taskId) this.#taskToSubagent.set(taskId, resolvedId);
 
     if (frame.subtype === "task_started") {
-      const parentTaskId = str(frame.parent_task_id);
-      const parentSubId = (parentTaskId ? (this.#taskToSubagent.get(parentTaskId) ?? null) : null) ?? subagentId;
+      if (this.#completedTools.has(resolvedId) && !this.#activeSubagents.has(resolvedId)) return;
       const title = str(frame.description) || subagentType || "Subagent";
       const prompt = str(frame.prompt) || null;
       if (!this.#activeSubagents.has(resolvedId)) {

@@ -139,6 +139,10 @@ Workspace-scoped session discovery reads metadata from Kilo, MiniMax Code and Cl
 
 Codex manual and automatic compaction read the recomputed window from `thread/tokenUsage/updated` when `last.totalTokens` carries occupancy with zero input and output. The cumulative total can stay unchanged. The adapter keeps the summarizer’s request separate from the resulting window.
 
+Codex identifies each child by its native thread ID. When the ID arrives late, the adapter keeps the spawn prompt and model by call ID until it can attach them to the thread. Waiting, listing and closing do not name or create children. A follow-up keeps the original title and records its own prompt, even when the input receipt includes a previous result.
+
+When ACP supplies both a launch call and a child session, the session ID owns subsequent messages. The Host keeps the same card and conversation if content arrived under the call ID first. Metadata updates and delayed Pi message endings do not start another turn. Claude Code correlates missing tool IDs only with an unambiguous active launch under the same parent and waits for explicit links between identical tasks.
+
 Native adapters pause stdout or the ACP input stream when the Host event queue reaches its high-water mark, and resume after it drains. Codex uses paged child-turn reads when a child has no live events, sharing two read slots across that parent’s children. Antigravity (`agy`) launches `invoke_subagent` asynchronously without streaming child steps over ACP; `AgySubagentTracker` (`src/internal/agy-subagents.ts`) correlates parent `invoke_subagent` launches to child `conversationId`s via the parent's `transcript_full.jsonl` / `transcript.jsonl` and tails each child transcript incrementally (reasoning, tool calls, diffs, plans, nested subagents, background tasks, and `send_message` parent reports) with bounded pre-turn-end draining and cleanup.
 
 When a native catalog reports both `priority` and `fast`, the adapter exposes one `supportsFast` flag. Only the adapter translates `fast` into the native request format. Codex sends `default` once when switching Fast off in an active session.

@@ -159,7 +159,12 @@ import {
 import { SessionCore } from "./internal/session.ts";
 import { sessionEnv } from "./internal/session-env.ts";
 import { type ParsedAcpCommands, parseAcpCommandsWithSkills } from "./internal/slash-commands.ts";
-import { compactSubagentSummary, detectSubagentToolCall, isNonSpawnToolName } from "./internal/subagent-detect.ts";
+import {
+  compactSubagentSummary,
+  type DetectedSubagentTool,
+  detectSubagentToolCall,
+  isNonSpawnToolName,
+} from "./internal/subagent-detect.ts";
 import { TaskFiles } from "./internal/task-files.ts";
 import {
   discoverDiskNativeSessions,
@@ -1777,6 +1782,14 @@ class AcpSession implements AgentSession {
   >();
   /** Maps spawning parentToolCallId → owning session-level subagentId to avoid duplicate tool-call subagents. */
   #toolCallSubagentOwner = new Map<string, string>();
+  #pendingSubagentTools = new Map<
+    string,
+    DetectedSubagentTool & {
+      parentSubagentId: string | null;
+      result?: { status: "completed" | "failed"; output: string | null };
+    }
+  >();
+  #childSessions = false;
   /** Incremental disk-transcript subagent hydrator for Antigravity (`agy`). */
   readonly #agySubagents: AgySubagentTracker | null;
   readonly #turnTasks = new NativeTaskList(
@@ -2078,6 +2091,9 @@ class AcpSession implements AgentSession {
     const agentCapabilities = init.agentCapabilities ?? {};
     const capsMeta = obj(obj(agentCapabilities)._meta);
     const sessionCapsObj = obj(agentCapabilities.sessionCapabilities);
+    this.#childSessions =
+      this.executor === "opencode" ||
+      Boolean(obj(agentCapabilities).subagents || sessionCapsObj.subagents || capsMeta.cursor);
     const initMeta = obj(obj(init)._meta);
     this.#supportsImages = Boolean(agentCapabilities.promptCapabilities?.image);
     const supportsEmbeddedContext = Boolean(agentCapabilities.promptCapabilities?.embeddedContext);
@@ -3394,6 +3410,8 @@ class AcpSession implements AgentSession {
     this.#turn++;
     this.#startedTools.clear();
     this.#toolMeta.clear();
+    this.#pendingSubagentTools.clear();
+    this.#toolCallSubagentOwner.clear();
     this.#toolOutput.clear();
     this.#childPromptText.clear();
     const turn = this.#turn;
@@ -4420,7 +4438,47 @@ class AcpSession implements AgentSession {
     }
   }
 
+  #observeSubagentTool(
+    callId: string,
+    meta: { name: string | null; title: string | null; kind: string | null; rawInput: unknown },
+    parentSubagentId: string | null,
+    refined: boolean,
+  ): boolean {
+    if (this.#toolCallSubagentOwner.has(callId) || this.#pendingSubagentTools.get(callId)?.result) return true;
+    const existing = this.#subagents.get(callId);
+    if (existing && (!existing.fromToolCall || !existing.active || !refined)) return true;
+    const detected = detectSubagentToolCall(this.executor, { ...meta, input: meta.rawInput });
+    if (!detected) return false;
+    const asyncToolLaunch = this.executor === "agy" && !parentSubagentId;
+    // Session-aware agents can announce a real child after its launch tool.
+    // Keep the tool visible while waiting for an identity or actual child traffic.
+    if (this.#childSessions && !asyncToolLaunch && !existing) {
+      this.#pendingSubagentTools.set(callId, { ...detected, parentSubagentId });
+    } else {
+      this.#ensureAcpSubagent(callId, {
+        ...detected,
+        parentToolCallId: callId,
+        parentSubagentId,
+        fromToolCall: true,
+        asyncToolLaunch,
+      });
+      if (asyncToolLaunch) this.#agySubagents?.registerSpawn({ ...detected, subagentId: callId, callId });
+    }
+    return true;
+  }
+
+  #materializeToolChild(callId: string) {
+    const pending = this.#pendingSubagentTools.get(callId);
+    if (!pending) return;
+    this.#pendingSubagentTools.delete(callId);
+    this.#ensureAcpSubagent(callId, { ...pending, parentToolCallId: callId, fromToolCall: true });
+  }
+
   #finalizeActiveToolSubagents(status: "completed" | "failed" | "interrupted") {
+    for (const [callId, pending] of this.#pendingSubagentTools) {
+      this.#materializeToolChild(callId);
+      if (pending.result) this.#finishAcpSubagent(callId, pending.result.status, pending.result.output);
+    }
     for (const [subId, entry] of this.#subagents.entries()) {
       if (!entry.active) continue;
       // Keep bound AGY background subagents running past a normally completed parent turn so
@@ -4445,11 +4503,47 @@ class AcpSession implements AgentSession {
       fromToolCall: boolean;
       background?: boolean;
       asyncToolLaunch?: boolean;
+      metadataOnly?: boolean;
     },
   ) {
+    if (!subId || subId === this.#sessionId) return;
     const existing = this.#subagents.get(subId);
-    if (opts.parentToolCallId && !opts.fromToolCall) {
-      this.#toolCallSubagentOwner.set(opts.parentToolCallId, subId);
+    const callId = opts.parentToolCallId;
+    if (callId && !opts.fromToolCall) {
+      this.#toolCallSubagentOwner.set(callId, subId);
+      const pending = this.#pendingSubagentTools.get(callId);
+      if (pending) {
+        this.#pendingSubagentTools.delete(callId);
+        opts = {
+          ...opts,
+          title: opts.title || pending.title,
+          role: opts.role ?? pending.role,
+          prompt: opts.prompt ?? pending.prompt,
+          model: opts.model ?? pending.model,
+          parentSubagentId: opts.parentSubagentId ?? pending.parentSubagentId,
+          background: opts.background ?? pending.background,
+        };
+      }
+      // A child may have streamed under the call ID before it acquired a
+      // session. Close its segment before the Host rekeys the live card.
+      if (callId !== subId && this.#subagents.get(callId)?.fromToolCall) {
+        this.#closeSegment(callId);
+        this.#childPromptText.delete(callId);
+        this.#subagents.delete(callId);
+      }
+    }
+    if (existing && opts.metadataOnly) {
+      const title = opts.title?.trim();
+      if (title) existing.title = title;
+      if (opts.role) existing.role = opts.role;
+      if (title || opts.role)
+        this.#core.emit({
+          type: "subagent.updated",
+          subagentId: subId,
+          ...(title ? { title } : {}),
+          ...(opts.role ? { role: opts.role } : {}),
+        });
+      return;
     }
     const nextTitle = opts.title?.trim() || existing?.title || opts.role?.trim() || "Subagent";
     const nextRole = opts.role ?? existing?.role ?? null;
@@ -4482,7 +4576,9 @@ class AcpSession implements AgentSession {
       return;
     }
     const reopened = !existing.active;
-    const newlySuppliedPrompt = Boolean(opts.prompt?.trim()) && !existing.promptEmitted;
+    const enriched =
+      (Boolean(opts.prompt?.trim()) && !existing.promptEmitted) ||
+      (!existing.parentToolCallId && Boolean(nextParentToolCallId));
     existing.title = nextTitle;
     existing.role = nextRole;
     existing.model = nextModel;
@@ -4491,7 +4587,7 @@ class AcpSession implements AgentSession {
     if (opts.asyncToolLaunch) existing.asyncToolLaunch = true;
     if (opts.prompt?.trim()) existing.promptEmitted = true;
     existing.active = true;
-    if (reopened || newlySuppliedPrompt) {
+    if (reopened || enriched) {
       this.#core.emit({
         type: "subagent.started",
         subagentId: subId,
@@ -4544,7 +4640,7 @@ class AcpSession implements AgentSession {
         title: title?.trim() || "Subagent",
       });
     } else {
-      if (!existing.active && !rawOutput) return;
+      if (!existing.active) return;
       existing.active = false;
     }
     this.#core.emit({
@@ -4739,6 +4835,7 @@ class AcpSession implements AgentSession {
           return;
         this.#ensureAcpSubagent(openCodeChildIdEarly, {
           title: cleanTitle,
+          metadataOnly: true,
           fromToolCall: false,
         });
         return;
@@ -4746,6 +4843,7 @@ class AcpSession implements AgentSession {
       if (this.#sessionId && params.sessionId !== this.#sessionId && this.#subagents.has(params.sessionId)) {
         this.#ensureAcpSubagent(params.sessionId, {
           title: cleanTitle,
+          metadataOnly: true,
           fromToolCall: false,
         });
         return;
@@ -4874,7 +4972,11 @@ class AcpSession implements AgentSession {
         str(rawUpdate.subagentId);
       if (explicitSub && explicitSub !== this.#sessionId) {
         const tool = this.#toolMeta.get(explicitSub);
-        if (!tool || !isNonSpawnToolName(tool.name)) {
+        const owner = this.#toolCallSubagentOwner.get(explicitSub);
+        if (owner) {
+          routeSubagentId = owner;
+        } else if (!tool || !isNonSpawnToolName(tool.name, tool.title)) {
+          this.#materializeToolChild(explicitSub);
           if (!this.#subagents.has(explicitSub)) {
             this.#ensureAcpSubagent(explicitSub, {
               title: tool?.title || tool?.name || "Subagent",
@@ -5100,42 +5202,13 @@ class AcpSession implements AgentSession {
           locationsRefined: prev?.locationsRefined ?? false,
         };
         this.#toolMeta.set(tc.toolCallId, nextMeta);
-        const existingToolSub = this.#subagents.get(tc.toolCallId);
-        const shouldDetectSub =
-          !this.#toolCallSubagentOwner.has(tc.toolCallId) &&
-          (!existingToolSub || (existingToolSub.fromToolCall && tc.rawInput !== undefined));
-        const detectedSub = shouldDetectSub
-          ? detectSubagentToolCall(this.executor, {
-              name: nextMeta.name,
-              title: nextMeta.title,
-              kind: nextMeta.kind,
-              input: nextMeta.rawInput,
-            })
-          : null;
-        if (detectedSub) {
-          const asyncToolLaunch = this.executor === "agy" && !routeSubagentId;
-          this.#ensureAcpSubagent(tc.toolCallId, {
-            title: detectedSub.title,
-            role: detectedSub.role,
-            prompt: detectedSub.prompt,
-            model: detectedSub.model,
-            parentToolCallId: tc.toolCallId,
-            parentSubagentId: routeSubagentId,
-            fromToolCall: true,
-            background: detectedSub.background,
-            asyncToolLaunch,
-          });
-          if (asyncToolLaunch) {
-            this.#agySubagents?.registerSpawn({
-              subagentId: tc.toolCallId,
-              callId: tc.toolCallId,
-              title: detectedSub.title,
-              role: detectedSub.role,
-              prompt: detectedSub.prompt,
-              model: detectedSub.model,
-            });
-          }
-        } else if (this.executor === "agy" && !routeSubagentId) {
+        const isSubagent = this.#observeSubagentTool(
+          tc.toolCallId,
+          nextMeta,
+          routeSubagentId,
+          tc.rawInput !== undefined,
+        );
+        if (!isSubagent && this.executor === "agy" && !routeSubagentId) {
           this.#observeAgyRootTool(tc.toolCallId, nextMeta, prev?.rawInput);
         }
         const resolvedKind = classifyAcpToolKind({
@@ -5143,7 +5216,7 @@ class AcpSession implements AgentSession {
           title: nextMeta.title,
           name: nextMeta.name,
           rawInput: nextMeta.rawInput,
-          isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
+          isSubagent,
         });
         const resolvedTitle = this.#toolTitle(nextMeta);
         if (!this.#startedTools.has(tc.toolCallId)) {
@@ -5184,42 +5257,13 @@ class AcpSession implements AgentSession {
           locationsRefined: prev?.locationsRefined ?? false,
         };
         this.#toolMeta.set(tc.toolCallId, nextMeta);
-        const existingToolSub = this.#subagents.get(tc.toolCallId);
-        const shouldDetectSub =
-          !this.#toolCallSubagentOwner.has(tc.toolCallId) &&
-          (!existingToolSub || (existingToolSub.fromToolCall && tc.rawInput !== undefined));
-        const detectedSub = shouldDetectSub
-          ? detectSubagentToolCall(this.executor, {
-              name: nextMeta.name,
-              title: nextMeta.title,
-              kind: nextMeta.kind,
-              input: nextMeta.rawInput,
-            })
-          : null;
-        if (detectedSub) {
-          const asyncToolLaunch = this.executor === "agy" && !routeSubagentId;
-          this.#ensureAcpSubagent(tc.toolCallId, {
-            title: detectedSub.title,
-            role: detectedSub.role,
-            prompt: detectedSub.prompt,
-            model: detectedSub.model,
-            parentToolCallId: tc.toolCallId,
-            parentSubagentId: routeSubagentId,
-            fromToolCall: true,
-            background: detectedSub.background,
-            asyncToolLaunch,
-          });
-          if (asyncToolLaunch) {
-            this.#agySubagents?.registerSpawn({
-              subagentId: tc.toolCallId,
-              callId: tc.toolCallId,
-              title: detectedSub.title,
-              role: detectedSub.role,
-              prompt: detectedSub.prompt,
-              model: detectedSub.model,
-            });
-          }
-        } else if (this.executor === "agy" && !routeSubagentId) {
+        const isSubagent = this.#observeSubagentTool(
+          tc.toolCallId,
+          nextMeta,
+          routeSubagentId,
+          tc.rawInput !== undefined,
+        );
+        if (!isSubagent && this.executor === "agy" && !routeSubagentId) {
           this.#observeAgyRootTool(tc.toolCallId, nextMeta, prev?.rawInput);
         }
         const resolvedKind = classifyAcpToolKind({
@@ -5227,7 +5271,7 @@ class AcpSession implements AgentSession {
           title: nextMeta.title,
           name: nextMeta.name,
           rawInput: nextMeta.rawInput,
-          isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
+          isSubagent,
         });
         const resolvedTitle = this.#toolTitle(nextMeta);
         const alreadyStarted = this.#startedTools.has(tc.toolCallId);
@@ -5362,7 +5406,10 @@ class AcpSession implements AgentSession {
         const stateObj = obj(rawUpdate.state ?? subObj.state);
         const stateVal = str(stateObj.state).toLowerCase();
         const title =
-          str(rawUpdate.title) || str(subObj.title) || str(rawUpdate.description) || str(subObj.description) || null;
+          str(rawUpdate.title) ||
+          str(subObj.title) ||
+          (!this.#subagents.has(subId) && (str(rawUpdate.description) || str(subObj.description))) ||
+          null;
         const role = str(rawUpdate.role) || str(subObj.role) || null;
         const summary =
           str(rawUpdate.summary) ||
@@ -5411,7 +5458,7 @@ class AcpSession implements AgentSession {
         }
         if (stateVal === "unknown") {
           const existing = this.#subagents.get(subId);
-          if (existing) {
+          if (existing?.active) {
             if (title) existing.title = title;
             this.#core.emit({
               type: "subagent.updated",
@@ -5428,6 +5475,7 @@ class AcpSession implements AgentSession {
           role,
           parentToolCallId,
           parentSubagentId: routeSubagentId,
+          metadataOnly: !stateVal && !legacyStatus,
           fromToolCall: false,
         });
         if (stateVal === "requires_action") {
@@ -5562,6 +5610,10 @@ class AcpSession implements AgentSession {
       const output = frameOutput || prevStreamed;
       const rawOut = obj(rawOutput);
       const exitCode = num(rawOut.exitCode) ?? num(rawOut.exit_code) ?? null;
+      // A session announcement can even follow the tool result. Retain
+      // the fallback until the parent settles or a child claims this call.
+      const pending = this.#pendingSubagentTools.get(callId);
+      if (pending) pending.result = { status, output: output || null };
       const toolSub = this.#subagents.get(callId);
       if (toolSub?.fromToolCall && toolSub.active) {
         if (toolSub.asyncToolLaunch) {

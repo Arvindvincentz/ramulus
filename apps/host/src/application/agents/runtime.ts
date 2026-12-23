@@ -5684,7 +5684,28 @@ export class AgentRuntime {
           .agents()
           .find((a) => a.nativeSubagent?.ownerAgentId === ownerAgentId && a.nativeSubagent.nativeId === subagentId) ??
         null;
-      if (persisted) {
+      // An ACP child can emit content under its launch call before the session
+      // announcement. Promote only that exact call's card in this parent turn.
+      const callId = opts.parentToolCallId;
+      const provisional = callId && !persisted && callId !== subagentId ? r.subagents.get(callId) : null;
+      const previous = provisional && this.repo.agent(provisional.childAgentId);
+      if (
+        callId &&
+        provisional?.turn &&
+        previous?.nativeSubagent?.parentToolCallId === callId &&
+        previous.nativeSubagent.nativeId === callId &&
+        previous.nativeSubagent.ownerAgentId === ownerAgentId &&
+        provisional.parentAgentId === parentAgentId &&
+        provisional.parentItemId &&
+        parentTurn?.subagents.get(callId) === provisional.parentItemId
+      ) {
+        sub = provisional;
+        childAgent = previous;
+        sub.nativeId = subagentId;
+        r.subagents.delete(callId);
+        parentTurn.subagents.delete(callId);
+        parentTurn.subagents.set(subagentId, provisional.parentItemId);
+      } else if (persisted) {
         childAgent = persisted;
         sub = {
           nativeId: subagentId,
@@ -5789,6 +5810,14 @@ export class AgentRuntime {
 
     // Update child Agent metadata / running state if enriched or re-opened.
     const latestChild = childAgent ?? this.repo.agent(sub.childAgentId);
+    // On session resume a follow-up may arrive before Codex reports any thread metadata.
+    const keepTitle = latestChild?.titleSource === "user" || (owner.executor === "codex" && cleanTitle === "Subagent");
+    const effectiveTitle =
+      (keepTitle && latestChild?.title) ||
+      cleanTitle ||
+      latestChild?.title ||
+      cleanRole ||
+      `Subagent ${subagentId.slice(0, 8)}`;
     if (latestChild) {
       const prevMeta = latestChild.nativeSubagent ?? {
         nativeId: subagentId,
@@ -5798,25 +5827,20 @@ export class AgentRuntime {
       };
       const nextMeta = {
         ...prevMeta,
+        nativeId: subagentId,
         ...(opts.parentToolCallId !== undefined && opts.parentToolCallId !== null
           ? { parentToolCallId: opts.parentToolCallId }
           : {}),
         ...(cleanRole !== null ? { role: cleanRole } : {}),
         ...(sub.background ? { background: true } : {}),
       };
-      const userRenamed = latestChild.titleSource === "user";
-      const nextTitle = userRenamed
-        ? latestChild.title
-        : cleanTitle &&
-            (latestChild.title.startsWith("Subagent ") || latestChild.title === prevMeta.role || !latestChild.title)
-          ? cleanTitle
-          : (cleanTitle ?? latestChild.title);
       const needsUpdate =
         latestChild.state !== "running" ||
         latestChild.archived ||
-        latestChild.title !== nextTitle ||
+        latestChild.title !== effectiveTitle ||
         (cleanModel !== null && latestChild.model !== cleanModel) ||
         (cleanRole !== null && latestChild.profile !== cleanRole) ||
+        prevMeta.nativeId !== nextMeta.nativeId ||
         prevMeta.role !== nextMeta.role ||
         prevMeta.parentToolCallId !== nextMeta.parentToolCallId ||
         Boolean(prevMeta.background) !== Boolean(nextMeta.background);
@@ -5824,7 +5848,7 @@ export class AgentRuntime {
         this.updateAgent(
           sub.childAgentId,
           {
-            title: nextTitle,
+            title: effectiveTitle,
             ...(cleanModel !== null ? { model: cleanModel } : {}),
             ...(cleanRole !== null ? { profile: cleanRole } : {}),
             nativeSubagent: nextMeta,
@@ -5843,7 +5867,6 @@ export class AgentRuntime {
     // Upsert the parent thread's `subagent` card item linked via `childAgentId`.
     if (parentTurn) {
       const existingItemId = parentTurn.subagents.get(subagentId);
-      const effectiveTitle = cleanTitle || latestChild?.title || cleanRole || `Subagent ${subagentId.slice(0, 8)}`;
       if (existingItemId) {
         sub.parentItemId = existingItemId;
         sub.parentAgentId = parentAgentId;
@@ -5851,9 +5874,10 @@ export class AgentRuntime {
         if (cur?.kind === "subagent") {
           this.saveItem({
             ...cur,
+            subagentId,
             childAgentId: sub.childAgentId,
             parentToolCallId: opts.parentToolCallId ?? cur.parentToolCallId,
-            title: cleanTitle ?? cur.title,
+            title: effectiveTitle,
             ...(cleanRole !== null ? { role: cleanRole } : {}),
             ...(cleanModel !== null ? { model: cleanModel } : {}),
             ...(sub.background ? { background: true } : {}),
@@ -5997,7 +6021,7 @@ export class AgentRuntime {
       if (parentCard?.kind === "subagent") {
         this.saveItem({
           ...parentCard,
-          ...(cleanTitle ? { title: cleanTitle } : {}),
+          title: existingChild?.titleSource === "user" ? existingChild.title : (cleanTitle ?? parentCard.title),
           status,
           summary: cleanSummary ?? parentCard.summary,
         });
@@ -6786,7 +6810,7 @@ export class AgentRuntime {
             if (cur?.kind === "subagent") {
               this.saveItem({
                 ...cur,
-                ...(cleanTitle ? { title: cleanTitle } : {}),
+                title: child?.titleSource === "user" ? child.title : (cleanTitle ?? cur.title),
                 ...(cleanRole !== null ? { role: cleanRole } : {}),
                 ...(cleanModel !== null ? { model: cleanModel } : {}),
                 ...(sub.background ? { background: true } : {}),

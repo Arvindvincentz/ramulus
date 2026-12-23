@@ -221,7 +221,9 @@ describe("Native subagent Workbench UI", () => {
       expect(activeConv).toBeTruthy();
       expect(activeConv!.querySelector(".composer")).toBeNull();
       expect(document.querySelector('.composer[data-target="agent:a-sub2b"]')).toBeNull();
-      expect(screen.getByText(/来自 审阅渲染器订阅清理 的原生子 Agent/)).toBeTruthy();
+      const parentLink = within(activeConv!).getByRole("button", { name: "来自 审阅渲染器订阅清理 的原生子 Agent" });
+      expect(parentLink.querySelector(".conv-lineage-short")?.textContent).toBe("审阅渲染器订阅清理");
+      expect(parentLink.dataset.tip).toBe(parentLink.getAttribute("aria-label"));
       expect(screen.getByRole("button", { name: "分支继续对话" })).toBeTruthy();
 
       // Sibling subagent stepper (`1/2` on a-sub2b) navigates directly to sibling `a-sub2` (`2/2`).

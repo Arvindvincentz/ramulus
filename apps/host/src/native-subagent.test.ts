@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createAgentAdapters, createFakeAdapter } from "@ramulus/agents";
 import type { Command, CommandInput, CommandType } from "@ramulus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { repairCodexSubagents } from "./application/agents/codex-subagent-repair.ts";
 import { executeCommand } from "./application/commands.ts";
 import type { HostConfig } from "./config.ts";
 import { createHost, type HostInstance } from "./host.ts";
@@ -279,6 +280,156 @@ describe("Host native subagent child-Agent projection", () => {
     expect(forkedAgent.nativeSubagent).toBeNull();
     expect(forkedAgent.parentId).toBeNull();
     expect(forkedAgent.forkOf).toBe(sub1.id);
+  });
+
+  it("promotes the exact provisional child without splitting a live transcript or merging siblings", async () => {
+    const h = setupHost();
+    const { parentId, session } = await createParentAgent(h);
+    for (const id of ["tool-a", "tool-b"]) {
+      session.emit({
+        type: "subagent.started",
+        subagentId: id,
+        parentToolCallId: id,
+        title: "Reviewer",
+        prompt: "Inspect",
+      });
+      session.emit({ type: "text.done", key: "first", text: id, subagentId: id });
+    }
+    await until(() => Boolean(h.host.repo.nativeSubagentAgent(parentId, "tool-b")));
+    const before = h.host.repo.nativeSubagentAgent(parentId, "tool-a")!;
+    const firstCard = h.host.repo.items(parentId).find((i) => i.kind === "subagent" && i.childAgentId === before.id)!;
+    session.emit({
+      type: "subagent.started",
+      subagentId: "session-a",
+      parentToolCallId: "tool-a",
+      title: "Reviewer",
+      prompt: "Inspect",
+    });
+    session.emit({ type: "text.done", key: "next", text: "Answer", subagentId: "session-a" });
+    session.emit({ type: "subagent.done", subagentId: "session-a", status: "completed", summary: "Answer" });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => h.host.repo.agent(parentId)?.state === "idle");
+    await h.host.close();
+    const after = createHost(h.config, { adapters: [createControlledAdapter()], probeOnStart: false });
+    cleanup.push(() => after.close());
+    expect(after.repo.nativeSubagentAgent(parentId, "session-a")?.id).toBe(before.id);
+    expect(after.repo.nativeSubagentAgent(parentId, "tool-a")).toBeNull();
+    expect(after.repo.nativeSubagentAgent(parentId, "tool-b")?.id).not.toBe(before.id);
+    expect(after.repo.item(firstCard.id)).toMatchObject({
+      subagentId: "session-a",
+      childAgentId: before.id,
+      status: "completed",
+    });
+    expect(after.repo.items(parentId).filter((i) => i.kind === "subagent")).toHaveLength(2);
+    expect(after.repo.turns(before.id)).toHaveLength(1);
+    expect(after.repo.items(before.id).sort((a, b) => a.order - b.order)).toMatchObject([
+      { text: "Inspect" },
+      { text: "tool-a" },
+      { text: "Answer" },
+    ]);
+  });
+
+  it("keeps the original Codex child name on resume and honors manual names on late updates", async () => {
+    const h = setupHost(undefined, createControlledAdapter("codex"));
+    const { parentId, session } = await createParentAgent(h);
+    const subagentId = "thread";
+    const child = () => h.host.repo.nativeSubagentAgent(parentId, subagentId);
+    const card = () => h.host.runtime.items(parentId).find((i) => i.kind === "subagent");
+    session.emit({ type: "subagent.started", subagentId, parentToolCallId: "launch", title: "Review" });
+    session.emit({ type: "subagent.done", subagentId, status: "completed", summary: "First" });
+    await until(() => child()?.state === "done");
+    session.emit({
+      type: "subagent.started",
+      subagentId,
+      parentToolCallId: null,
+      title: "Subagent",
+      prompt: "Continue",
+    });
+    await until(() => child()?.state === "running");
+    expect(child()?.title).toBe("Review");
+    expect(card()?.title).toBe("Review");
+    h.host.repo.write(() => h.host.repo.saveAgent({ ...child()!, title: "Custom", titleSource: "user" }));
+    session.emit({ type: "subagent.updated", subagentId, title: "Native", summary: "Second" });
+    await until(() => card()?.summary === "Second");
+    expect(card()?.title).toBe("Custom");
+    session.emit({ type: "subagent.done", subagentId, title: "Native", status: "completed", summary: "Finish" });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => h.host.repo.agent(parentId)?.state === "idle");
+    expect(card()?.title).toBe("Custom");
+    expect(child()?.title).toBe("Custom");
+  });
+
+  it("repairs only proven Codex spawn placeholders on restart and preserves real transcripts and manual names", async () => {
+    const h = setupHost(undefined, createControlledAdapter("codex"));
+    const { parentId, session } = await createParentAgent(h);
+    for (const key of ["linked", "reopened", "renamed", "different", "output", "pinned", "unlinked"]) {
+      const callId = `exec-${key}`;
+      const prompt = `Review ${key}`;
+      session.emit({ type: "subagent.started", subagentId: callId, parentToolCallId: callId, title: prompt, prompt });
+      if (key === "output") session.emit({ type: "text.done", subagentId: callId, key: "msg", text: "Keep me" });
+      session.emit({ type: "subagent.done", subagentId: callId, status: "completed", summary: null });
+      session.emit({
+        type: "tool.started",
+        callId,
+        title: key === "unlinked" ? "resumeAgent" : "spawnAgent",
+        toolKind: "agent",
+        input: { prompt, receiverThreadIds: [] },
+        locations: [],
+      });
+      session.emit({ type: "tool.done", callId, status: "completed", output: null, diffs: null, exitCode: null });
+      const subagentId = `thread-${key}`;
+      session.emit({
+        type: "subagent.started",
+        subagentId,
+        parentToolCallId: key === "reopened" || key === "unlinked" ? "later-call" : callId,
+        title: "wait",
+        prompt: key === "different" ? "Another task" : prompt,
+      });
+      session.emit({ type: "text.done", subagentId, key: "answer", text: `Result ${key}` });
+      session.emit({ type: "subagent.done", subagentId, status: "completed", summary: `Result ${key}` });
+    }
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => h.host.repo.agent(parentId)?.state === "idle");
+    const find = (id: string) => h.host.repo.nativeSubagentAgent(parentId, id)!;
+    const real = find("thread-linked");
+    const transcript = h.host.repo.items(real.id);
+    h.host.repo.write(() => {
+      h.host.repo.saveAgent({ ...find("thread-renamed"), title: "My review", titleSource: "user" });
+      h.host.repo.saveAgent({ ...find("exec-pinned"), pinned: true });
+    });
+    const removal = vi.spyOn(h.host.repo, "deleteItem").mockReturnValueOnce(false);
+    expect(() => repairCodexSubagents(h.host.repo)).toThrow("Missing Codex placeholder card");
+    removal.mockRestore();
+    expect(find("thread-linked").title).toBe("wait");
+    expect(h.host.repo.items(parentId).filter((i) => i.kind === "subagent")).toHaveLength(14);
+    await h.host.close();
+
+    const after = createHost(h.config, { adapters: [createControlledAdapter("codex")], probeOnStart: false });
+    cleanup.push(() => after.close());
+    const child = (id: string) => after.repo.nativeSubagentAgent(parentId, id)!;
+    const cards = () => after.repo.items(parentId).filter((i) => i.kind === "subagent");
+    expect(cards()).toHaveLength(11);
+    for (const key of ["linked", "reopened", "renamed"]) {
+      const title = key === "renamed" ? "My review" : `Review ${key}`;
+      expect(child(`exec-${key}`).archived).toBe(true);
+      expect(child(`thread-${key}`)).toMatchObject({
+        title,
+        archived: false,
+        nativeSubagent: { parentToolCallId: `exec-${key}` },
+      });
+      expect(cards().find((c) => c.subagentId === `thread-${key}`)).toMatchObject({
+        title,
+        summary: `Result ${key}`,
+        parentToolCallId: `exec-${key}`,
+      });
+    }
+    for (const key of ["different", "output", "pinned", "unlinked"]) expect(child(`exec-${key}`).archived).toBe(false);
+    expect(after.repo.items(real.id).sort((a, b) => a.order - b.order)).toEqual(
+      transcript.sort((a, b) => a.order - b.order),
+    );
+    const before = cards();
+    repairCodexSubagents(after.repo);
+    expect(cards()).toEqual(before);
   });
 
   it("keeps background native subagents alive past parent turn.done and recovers cleanly as interrupted after Host restart", async () => {

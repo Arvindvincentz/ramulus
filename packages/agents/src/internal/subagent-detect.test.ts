@@ -220,6 +220,24 @@ describe("subagent-detect", () => {
     expect(isNonSpawnToolName("subagent")).toBe(false);
   });
 
+  it("rejects management calls even with agent-shaped inputs", () => {
+    for (const name of [
+      "wait_agent",
+      "waitAgent",
+      "send_input",
+      "sendInput",
+      "sendMessage",
+      "resumeAgent",
+      "followup_task",
+      "interrupt_agent",
+      "listAgents",
+    ]) {
+      const input = { agent_type: "reviewer", prompt: "Status?" };
+      expect(detectSubagentToolCall("pi", { name, input })).toBeNull();
+      expect(detectSubagentToolCall("agy", { title: `Run functions.${name}`, input })).toBeNull();
+    }
+  });
+
   it("compacts multiline output into a clean bounded summary line", () => {
     expect(compactSubagentSummary(null)).toBeNull();
     expect(compactSubagentSummary("   \n  ")).toBeNull();

@@ -69,6 +69,7 @@ import { AgentAccessService } from "./application/agents/access.ts";
 import { AuthResolver } from "./application/agents/auth-resolver.ts";
 import { AgentAuthService } from "./application/agents/auth-service.ts";
 import { AutoResumeCoordinator, type AutoResumeOverrides } from "./application/agents/auto-resume.ts";
+import { repairCodexSubagents } from "./application/agents/codex-subagent-repair.ts";
 import { collectWorkspaceEnvContext } from "./application/agents/env-context.ts";
 import { Executors } from "./application/agents/executors.ts";
 import { OrchestrationService } from "./application/agents/orchestration.ts";
@@ -2359,6 +2360,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   health.runIsolated("startup", "companion_stage3", () => companion.startStage3());
   health.runIsolated("startup", "data_portability_scheduler", () => dataPortability.startScheduler());
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
+  health.runIsolated("startup", "codex_subagent_repair", () => repairCodexSubagents(repo));
   health.runIsolated("startup", "orchestration_recover", () => orchestration.recover());
   health.runIsolated("startup", "worktrees_recover", () => worktrees.recover());
   health.runIsolated("startup", "worktrees_reconcile_missing", () => worktrees.reconcileMissingWorktrees());

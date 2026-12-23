@@ -313,7 +313,7 @@ describe("Desktop tray controller visual state", () => {
     });
     panel.updateState(makeState({ glass: 0 }), null);
     panel.open({ x: 1200, y: 0, width: 28, height: 24 });
-    panel.updateState(makeState(), null);
+    panel.updateState(makeState({ glass: 65 }), null);
     if (process.platform === "darwin") {
       expect(mockTrayPanelWin.setVibrancy).toHaveBeenLastCalledWith("under-window");
       expect(mockTrayPanelWin.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");

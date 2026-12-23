@@ -1021,7 +1021,7 @@ class PiSession implements AgentSession {
   #messages = new Map<string, number>();
   #tools = new Map<
     string,
-    { name: string; args: JsonObject; parentToolCallId: string | null; subagentId: string | null }
+    { name: string; args: JsonObject; parentToolCallId: string | null; subagentId: string | null; settled?: boolean }
   >();
   #toolOutputPrev = new Map<string, string>();
   #activeSubagents = new Set<string>();
@@ -1956,6 +1956,9 @@ class PiSession implements AgentSession {
         subagentId = parentToolCallId;
       } else if (isAssistantMessageFrame) {
         const parentTool = this.#tools.get(parentToolCallId);
+        // Pi can flush the final assistant frame after tool_execution_end.
+        // It is not a new launch and must never fall through to the root.
+        if (parentTool?.settled || frame.type === "message_end") return;
         if (!parentTool || !isNonSpawnToolName(parentTool.name)) {
           this.#activeSubagents.add(parentToolCallId);
           const detected = parentTool
@@ -2228,6 +2231,7 @@ class PiSession implements AgentSession {
         const callId = str(frame.toolCallId);
         this.#toolOutputPrev.delete(callId);
         const tool = this.#tools.get(callId);
+        if (tool) tool.settled = true;
         const failed = frame.isError === true;
         const resultObj = obj(frame.result);
         const output = contentText(resultObj.content) || null;

@@ -3756,6 +3756,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
 
   const isNativeSubagent = Boolean(agent?.nativeSubagent);
+  const parentLabel = parent
+    ? t(isNativeSubagent ? "orch.subagent.spawnedBy" : "conv.delegatedBy", { title: parent.title })
+    : undefined;
   const navSiblings = useMemo(() => {
     if (!agent) return [];
     if (isNativeSubagent) {
@@ -5128,12 +5131,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             isolatedProfileName ||
             customCredentialLabel ||
             effectivePool ? (
-              <div className="conv-lineage">
+              <div className="conv-lineage" data-native-subagent={isNativeSubagent || undefined}>
                 {showThreadHost ? <HostChip source={wsSource} fallbackName={ws?.hostId} showLocal compact /> : null}
                 {parent ? (
                   <button
                     type="button"
                     className="pill conv-lineage-chip"
+                    aria-label={isNativeSubagent ? parentLabel : undefined}
+                    data-tip={isNativeSubagent ? parentLabel : undefined}
                     onClick={() =>
                       api.openTab(agentKey(parent.id), {
                         dest: linkedDestination(api),
@@ -5142,15 +5147,20 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                     }
                   >
                     <Icon name={isNativeSubagent ? "child" : "tree"} cls="xs" />
-                    <span>
-                      {t(isNativeSubagent ? "orch.subagent.spawnedBy" : "conv.delegatedBy", { title: parent.title })}
-                    </span>
+                    {isNativeSubagent ? (
+                      <span className="conv-lineage-short" aria-hidden="true">
+                        {parent.title}
+                      </span>
+                    ) : null}
+                    <span>{parentLabel}</span>
                   </button>
                 ) : null}
                 {isNativeSubagent &&
                 agent.nativeSubagent?.role &&
                 agent.nativeSubagent.role.trim().toLowerCase() !== agent.title.trim().toLowerCase() ? (
-                  <span className="pill conv-lineage-meta mono">{agent.nativeSubagent.role}</span>
+                  <span className="pill conv-lineage-meta mono" data-tip={agent.nativeSubagent.role}>
+                    <span>{agent.nativeSubagent.role}</span>
+                  </span>
                 ) : null}
                 {isNativeSubagent && agent.nativeSubagent?.background ? (
                   <span className="pill conv-lineage-meta">

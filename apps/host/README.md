@@ -242,6 +242,8 @@ The Host stores each command receipt under its `commandId` and binds it to the o
 
 ## Runtime fault tolerance and self-healing
 
+At startup the Host checks older Codex conversations for duplicate child cards. When a completed placeholder contains only the original brief and matches a real child in the same parent turn, the Host archives the placeholder and removes its redundant card in one transaction. The real thread keeps its ID, transcript, result and any user-assigned name. Pinned or renamed placeholders and uncertain matches stay unchanged.
+
 The Host stays available when idle. After 30 seconds without activity, the next five-second window pauses event loop sampling if no Agent, Companion or live diagnostics session needs it. Authenticated API work, scheduled runs and new turns resume sampling. Health probes leave it paused. The independent watchdog stays active.
 
 An empty PTY or Agent Holder can retire while the Host stays online. Retained terminals, replay records and children still exiting keep it alive. The next launch reconnects on demand.
