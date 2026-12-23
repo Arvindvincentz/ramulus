@@ -8889,6 +8889,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor terminal терминал установка",
   "keys.rail": "Показать или скрыть боковую панель",
   "shell.switchDest": "Переключить раздел",
+  "shell.appMenu": "Меню приложения",
   "shell.switchMode": "Переключить режим",
   "shell.companionMode": "Companion",
   "shell.showRail": "Показать панель навигации",

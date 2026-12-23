@@ -8978,6 +8978,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "cli path ramulus ramulus-computer install doctor terminal ターミナル コマンド インストール",
   "keys.rail": "ナビゲーションレールの表示を切り替え",
   "shell.switchDest": "画面を切り替え",
+  "shell.appMenu": "アプリケーションメニュー",
   "shell.switchMode": "モードを切り替え",
   "shell.companionMode": "Companion",
   "shell.showRail": "ナビゲーションレールを表示",

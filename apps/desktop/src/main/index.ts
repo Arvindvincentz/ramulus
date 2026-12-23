@@ -74,7 +74,7 @@ import {
   type LiveCapsuleSubmission,
 } from "./live-capsule.ts";
 import { invokeDesktopStop, liveTarget } from "./live-stop.ts";
-import { buildDesktopMenuTemplate } from "./menu.ts";
+import { buildDesktopMenuTemplate, resolveAppMenuItem, serializeMenuItems } from "./menu.ts";
 import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
   loadDesktopShellPreferences,
@@ -1576,6 +1576,26 @@ function persistWindowChrome(next: WindowChromePrefs): void {
   flush();
 }
 
+function showApplicationMenu(win: BrowserWindow) {
+  Menu.getApplicationMenu()?.popup({ window: win, x: 0, y: 0 });
+}
+
+if (process.platform === "win32") {
+  handle("ramulus:show-app-menu", showApplicationMenu);
+  handle("ramulus:get-app-menu", () => {
+    const menu = Menu.getApplicationMenu();
+    return menu ? serializeMenuItems(menu.items) : [];
+  });
+
+  handle("ramulus:run-app-menu-item", (win, path: unknown) => {
+    const menu = Menu.getApplicationMenu();
+    const item = menu && resolveAppMenuItem(menu, path);
+    if (!item) throw new Error("Application menu changed");
+    // Use Electron's MenuItem wrapper so built-in roles target this window's web contents.
+    item.click({}, win, win.webContents);
+  });
+}
+
 handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   if (mode !== "system" && mode !== "light" && mode !== "dark") throw new Error("Invalid window appearance");
   if (nativeTheme.themeSource !== mode) {
@@ -2169,7 +2189,7 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
   if (micaSupported) micaMaterials.set(win, createMicaMaterial(win, initialBg));
   const contents = win.webContents;
   if (useTitleBarOverlay) {
-    installOverlayMenu(win, () => Menu.getApplicationMenu()?.popup({ window: win, x: 0, y: 0 }));
+    installOverlayMenu(win, () => showApplicationMenu(win));
   }
   const registration = content.attach(win, record);
   const tokens = new Set<string>();

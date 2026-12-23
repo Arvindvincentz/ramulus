@@ -8650,6 +8650,7 @@ export const zhCN = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor 命令行 终端 安装",
   "keys.rail": "显示 / 隐藏左侧导航栏",
   "shell.switchDest": "切换页面",
+  "shell.appMenu": "应用菜单",
   "shell.switchMode": "切换模式",
   "shell.companionMode": "Companion",
   "shell.showRail": "显示左侧导航栏",

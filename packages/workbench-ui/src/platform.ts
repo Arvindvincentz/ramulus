@@ -545,9 +545,25 @@ export interface MobileUpdates {
   openUpdate(): Promise<void>;
 }
 
+export interface AppMenuItemDescriptor {
+  path: number[];
+  label: string;
+  type: "normal" | "separator" | "submenu" | "checkbox" | "radio";
+  accelerator?: string;
+  enabled: boolean;
+  checked?: boolean;
+  submenu?: AppMenuItemDescriptor[];
+}
+
 export interface WindowHints {
   /** The OS draws macOS-style traffic lights inside the title bar in windowed mode. */
   trafficLights?: boolean;
+  /** Windows provides a live menu snapshot and resolves command IDs against the current native menu. */
+  appMenu?: {
+    getItems(): Promise<AppMenuItemDescriptor[]>;
+    runItem(path: number[]): Promise<void>;
+    showNative(): Promise<void>;
+  };
   /** The window can show the desktop through native vibrancy. */
   translucency?: boolean;
   /** Optional Windows system backdrop. Resolve true once the native surface is ready. */

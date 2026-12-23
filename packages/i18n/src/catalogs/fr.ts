@@ -9209,6 +9209,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor terminal ligne de commande",
   "keys.rail": "Afficher/masquer la barre de navigation",
   "shell.switchDest": "Changer de destination",
+  "shell.appMenu": "Menu de l’application",
   "shell.switchMode": "Changer de mode",
   "shell.companionMode": "Companion",
   "shell.showRail": "Afficher la barre de navigation",

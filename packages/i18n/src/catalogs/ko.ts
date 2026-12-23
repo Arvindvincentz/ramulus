@@ -8836,6 +8836,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor terminal 터미널 설치 명령줄",
   "keys.rail": "탐색 레일 전환",
   "shell.switchDest": "화면 전환",
+  "shell.appMenu": "애플리케이션 메뉴",
   "shell.switchMode": "모드 전환",
   "shell.companionMode": "Companion",
   "shell.showRail": "탐색 레일 표시",

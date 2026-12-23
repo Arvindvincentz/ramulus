@@ -9068,6 +9068,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor terminal instalar",
   "keys.rail": "Alternar barra de navegação",
   "shell.switchDest": "Trocar destino",
+  "shell.appMenu": "Menu do aplicativo",
   "shell.switchMode": "Trocar modo",
   "shell.companionMode": "Companion",
   "shell.showRail": "Mostrar barra de navegação",

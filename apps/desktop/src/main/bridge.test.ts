@@ -437,6 +437,14 @@ describe("Desktop renderer bridge", () => {
     }
   });
 
+  it("exposes the themed application menu only on Windows", () => {
+    const windows = process.platform === "win32";
+    expect(Boolean(bridge.appMenu)).toBe(windows);
+    for (const channel of ["ramulus:get-app-menu", "ramulus:run-app-menu-item", "ramulus:show-app-menu"]) {
+      expect(native.handlers.has(channel)).toBe(windows);
+    }
+  });
+
   it("names the application and scopes both Electron data paths to the selected product home", () => {
     expect(native.setName).toHaveBeenCalledExactlyOnceWith("Ramulus");
     expect(native.setPath.mock.calls).toEqual([
@@ -487,6 +495,7 @@ describe("Desktop renderer bridge", () => {
   it("connects the preload methods to their intended main-process effects", async () => {
     expect(bridge.micaSupported).toBe(false);
     expect(Object.keys(bridge).sort()).toEqual([
+      ...(process.platform === "win32" ? ["appMenu"] : []),
       "applyLocalHost",
       "browser",
       "cancelDeferredRestartLocalHost",

@@ -8535,6 +8535,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor 命令列 終端機 安裝",
   "keys.rail": "顯示／隱藏導覽列",
   "shell.switchDest": "切換頁面",
+  "shell.appMenu": "應用程式選單",
   "shell.switchMode": "切換模式",
   "shell.companionMode": "Companion",
   "shell.showRail": "顯示導覽列",

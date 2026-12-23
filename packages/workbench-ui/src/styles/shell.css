@@ -235,10 +235,16 @@
 .app[data-right="off"] {
   --rbw: 0px;
 }
-/* The Windows inspector owns its tabs. Keep the layout toggle in the same
-   place whether the inspector is open or closed. */
+/* Windows shares the full usable title bar with the docked inspector switcher. */
 .app[data-runtime="electron"][data-os="windows"] > .topbar {
   grid-column-end: -1;
+}
+.app[data-right="off"] > .topbar > .rtab-track {
+  display: none;
+}
+.topbar > .rtab-track {
+  margin-inline-start: var(--space-1);
+  -webkit-app-region: no-drag;
 }
 /* Linux can put buttons at either or both ends of the title bar. The
    reported rectangle is the usable space between the two groups. */
@@ -316,6 +322,10 @@
     height: var(--caption-height);
     z-index: var(--z-chrome);
     -webkit-app-region: drag;
+  }
+  /* Leave just the Windows menu button out of the compact caption's drag region. */
+  &:has(.app > .app-menu-btn)::before {
+    left: var(--caption-height);
   }
 }
 .app[data-rail="off"]:not([data-tier="mobile"]) {
@@ -897,6 +907,89 @@
 .topbar,
 .hd-right {
   padding-top: var(--sat-eff);
+}
+
+.app > .app-menu-btn {
+  position: absolute;
+  top: calc(var(--caption-height) / 2);
+  left: calc(var(--caption-height) / 2);
+  translate: -50% -50%;
+  /* Above the mobile header's status gradient, below settings and dialogs. */
+  z-index: calc(var(--z-chrome) + 1);
+}
+.app-menu-btn {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+.pop.app-menu-pop-shell {
+  width: max-content;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  overflow: visible;
+}
+.app-menu-pop {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 196px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.app-menu-col {
+  display: flex;
+  flex-direction: column;
+  min-width: min(184px, 28vw);
+  max-width: 300px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-menu);
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--elevation-overlay);
+}
+.app-menu-item {
+  flex: none;
+  white-space: nowrap;
+}
+.app-menu-item[data-active="true"]:not(:disabled) {
+  background: var(--hover-strong);
+}
+.app-menu-item:disabled {
+  color: var(--secondary);
+  opacity: 0.5;
+  cursor: default;
+}
+.app-menu-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-menu-kbd {
+  margin-left: auto;
+  font-size: var(--text-caption, 11.5px);
+  color: var(--secondary);
+  flex: none;
+}
+.app-menu-chev {
+  margin-left: auto;
+  color: var(--secondary);
+  flex: none;
+}
+.app-menu-sep {
+  height: 1px;
+  border: 0;
+  margin: 4px 6px;
+  background: var(--border);
+  flex: none;
 }
 
 /* rail — fixed 54px geometry; never widen for long labels, truncate with ellipsis instead. */
@@ -4958,6 +5051,16 @@ html.touch-dragging * {
     flex-shrink: 1;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+/* On Windows, compact the app menu before moving docked inspector tabs to a second row. */
+@container shelltop (max-width: 760px) {
+  .app[data-runtime="electron"][data-os="windows"][data-right-seat="dock"][data-right="on"] > .topbar > .dest-switcher {
+    min-width: 44px;
+    justify-content: center;
+    & > .ell {
+      display: none;
+    }
   }
 }
 @container shelltop (max-width: 700px) {

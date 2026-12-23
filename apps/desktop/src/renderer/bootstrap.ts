@@ -548,6 +548,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       translucency: bridge.platform === "darwin",
       ...(bridge.micaSupported ? { setMica: bridge.setWindowTranslucency } : {}),
       draggableTitleBar: true,
+      ...(bridge.appMenu ? { appMenu: bridge.appMenu } : {}),
       setAppearance: (appearance, bgColor) => bridge.setWindowAppearance(appearance, bgColor),
       setTranslucency: (enabled, bgColor) => bridge.setWindowTranslucency(enabled, bgColor),
       setZoomFactor: (factor, headerHeight) => bridge.setWindowZoomFactor?.(factor, headerHeight),
