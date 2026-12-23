@@ -454,6 +454,132 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(skillNames).not.toContain("ramulus-companion-main");
   });
 
+  it("shares built-in lookup and recovery across launch surfaces without changing Companion isolation", () => {
+    const base = { workspaceId: "ws", executor: "codex", cliVersion: "dev", libraryEntries: [] };
+    for (const guidanceScenario of [
+      "default",
+      "orchestration",
+      "spec",
+      "browser",
+      "computer",
+      "computer_live",
+    ] as const) {
+      const { adoption, summary } = resolveAgentAdoption({
+        ...base,
+        guidanceScenario,
+        envContext: { computerLiveReady: true },
+      });
+      const guide = ["default", "orchestration"].includes(guidanceScenario) ? "ramulus-history" : "<name>";
+      expect(adoption.l0Bootstrap).toContain(`cat "$RAMULUS_SKILLS_DIR/ramulus-env/.skills/${guide}/SKILL.md"`);
+      expect(adoption.l0Bootstrap).toContain("load_skill");
+      expect(adoption.l0Bootstrap).toContain('"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"');
+      expect(adoption.l0Bootstrap).not.toContain("ramulus-companion-");
+      expect(summary.l0Tokens).toBeLessThanOrEqual(350);
+    }
+    const worker = resolveAgentAdoption({ ...base, companionRole: "worker" });
+    expect(worker.adoption.l0Bootstrap).not.toContain(".skills/<name>");
+    expect(worker.adoption.l0Bootstrap).toContain(".skills/ramulus-companion-worker/SKILL.md");
+  });
+
+  it("prioritizes the same enabled skills for native Suite roles and dispatched workers without changing packages", () => {
+    const catalog = new ProfileCatalog();
+    const base = {
+      workspaceId: "ws",
+      executor: "codex",
+      cliVersion: "dev",
+      libraryEntries: [],
+      catalog,
+      suiteName: "goal-driven",
+      envContext: { isGit: true, browserReady: true },
+    };
+    const original = catalog.getProfile("researcher")!.entryMarkdown;
+    const lead = resolveAgentAdoption(base).adoption;
+    const native = (name: string) => lead.subagents!.find((s) => s.name === name)!.text;
+    expect(native("builder")).toContain("Parallel edits → read `ramulus-worktree`");
+    expect(native("reviewer")).toContain("Web checks → read `ramulus-browser`");
+    expect(native("reviewer")).toContain("Compare worktrees → read `ramulus-worktree`");
+    expect(native("reviewer")).not.toContain("Parallel edits");
+    expect(native("researcher")).toContain("Past chats → read `ramulus-history`");
+    expect(native("researcher")).toContain("RAMULUS_SKILLS_DIR");
+    expect(catalog.getProfile("researcher")!.entryMarkdown).toBe(original);
+
+    const worker = resolveAgentAdoption({ ...base, profileName: "researcher" }).adoption;
+    expect(worker.skills.map((s) => s.name)).toEqual(lead.skills.map((s) => s.name));
+    expect(worker.l0Bootstrap).toContain(
+      'Past chats → `cat "$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-history/SKILL.md"`',
+    );
+    expect(worker.l0Bootstrap).toContain("ramulus-report");
+    expect(worker.l0Bootstrap).toContain("Read-only role");
+    const restricted = resolveAgentAdoption({
+      ...base,
+      readOnly: true,
+      builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-browser", "ramulus-history"] },
+    }).adoption;
+    for (const sub of restricted.subagents!) {
+      expect(sub.text).not.toMatch(/ramulus-browser|ramulus-history|Parallel edits/);
+    }
+    const off = resolveAgentAdoption({ ...base, builtinSkillsPolicy: { enabled: false, disabled: [] } }).adoption;
+    expect(off.l0Bootstrap).not.toContain("RAMULUS_SKILLS_DIR");
+    expect(off.subagents!.find((s) => s.name === "researcher")!.text).toBe(original);
+  });
+
+  it("honors explicit role archetypes, workspace context and user overrides in routing cues", () => {
+    const l0 = buildL0Bootstrap({
+      scenario: "orchestration",
+      profileName: "builder",
+      archetype: "scout",
+      envContext: { isGit: false, browserReady: false },
+      skills: [
+        { name: "ramulus-history", description: "Workspace override", source: "library" },
+        ...["ramulus-worktree", "ramulus-browser", "ramulus-spec", "ramulus-help", "ramulus-plans"].map((name) => ({
+          name,
+          source: "builtin",
+          description: name,
+        })),
+      ],
+    });
+    expect(l0).toContain('Requirements → `cat "$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-spec/SKILL.md"`');
+    expect(l0).not.toMatch(/Past chats|ramulus-browser|ramulus-worktree/);
+  });
+
+  it("keeps the opt-in, review gate, scope and recovery path ahead of task hints in crowded sessions", () => {
+    for (const readOnly of [true, false]) {
+      const { adoption, summary } = resolveAgentAdoption({
+        workspaceId: "ws",
+        executor: "codex",
+        cliVersion: "dev",
+        libraryEntries: [],
+        readOnly,
+        suiteName: "spec-driven",
+        graphLaunchMode: "confirm",
+        envContext: {
+          hostName: "h".repeat(90),
+          workspaceName: "w".repeat(90),
+          isGit: true,
+          gitBranch: "b".repeat(90),
+          browserReady: true,
+          computerReady: true,
+          computerLiveReady: true,
+        },
+      });
+      expect(summary.l0Tokens).toBeLessThanOrEqual(350);
+      for (const cue of [
+        "Planning Boundary",
+        "--confirm-graph",
+        "--profile",
+        "omit `--wait`",
+        "Go Live",
+        "ramulus-genui",
+        "desktop_bridge",
+        "receipt get",
+        "ramulus-env/SKILL.md",
+      ]) {
+        expect(adoption.l0Bootstrap).toContain(cue);
+      }
+      if (readOnly) expect(adoption.l0Bootstrap).toContain("Read-only role");
+    }
+  });
+
   it("tailors L0 guidance across all four GuidanceScenario values and renders worktree & read-only cues within budget", () => {
     const catalog = new ProfileCatalog();
     const envCtx = {
@@ -495,6 +621,11 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       expect(res.adoption.l0Bootstrap?.includes("ramulus-video-studio")).toBe(item.scenario === "default");
       expect(res.adoption.l0Bootstrap).toContain("Git feat/guidance (worktree, +1 sibling worktree)");
       expect(res.adoption.l0Bootstrap).toContain("3 plans, 2 peer hosts");
+      if (item.scenario === "default") {
+        expect(res.adoption.l0Bootstrap).toContain(
+          'Schedules → `cat "$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-plans/SKILL.md"`',
+        );
+      }
       expect(res.summary.l0Tokens).toBeGreaterThan(40);
       expect(res.summary.l0Tokens).toBeLessThanOrEqual(item.companionRole === "main" ? 700 : 350);
     }
