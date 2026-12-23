@@ -925,12 +925,22 @@ describe("Conversation stream surface", () => {
   it("keeps a detached Chat reader in place when the compact editor expands and follows on send", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0, streamIntervalMs: 2 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
-    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")?.get;
-    const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.classList.contains("composer") ? 360 : (width?.call(this) ?? 0);
-    });
+    // Happy DOM does not deliver the browser's initial post-layout size notification.
+    const observers = new Map<ResizeObserver, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          this.observe = (target) => {
+            if (target.matches(".composer")) observers.set(this, callback);
+          };
+        }
+        override disconnect() {
+          observers.delete(this);
+        }
+      },
+    );
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => expect(store.getState().connection).toBe("live"));
@@ -941,6 +951,10 @@ describe("Conversation stream surface", () => {
       const scroll = thread.querySelector<HTMLElement>(".scroll")!;
       const jump = thread.querySelector<HTMLButtonElement>(".jump-target")!;
       const composer = editor.closest<HTMLElement>(".composer")!;
+      Object.defineProperty(composer, "clientWidth", { value: 360 });
+      act(() => {
+        for (const [observer, callback] of observers) callback([], observer);
+      });
       expect(composer.dataset.compact).toBe("auto");
       Object.defineProperties(scroll, { clientHeight: { value: 400 }, scrollHeight: { value: 1200 } });
       scroll.scrollTop = 800;
@@ -970,7 +984,7 @@ describe("Conversation stream surface", () => {
       await waitFor(() => expect(scroll.dataset.pin).toBe("latest"));
       expect(jump.disabled).toBe(true);
     } finally {
-      measure.mockRestore();
+      vi.unstubAllGlobals();
       store.stop();
       client.dispose();
     }

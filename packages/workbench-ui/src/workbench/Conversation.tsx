@@ -5042,7 +5042,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         <div
           className="scroll"
           ref={scrollRef}
-          data-align-tail={(convReady && entries.length > 0 && !conv?.hasNewer && !conv?.hasMore) || undefined}
           data-auto-scroll={(pinned && !conv?.hasNewer) || undefined}
           data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}
         >

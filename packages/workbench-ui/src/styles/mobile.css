@@ -4759,10 +4759,12 @@ button.mob-title-btn:active {
   }
   .split-row.is-mobile-pair:has(.composer:focus-within),
   .grp[data-mobile-pair="row"][data-flat-panes="true"] .grp-panes:has(.composer:focus-within) {
-    & > :not(:focus-within),
+    /* Keep a positive target on each selector. Bare :not() here makes
+       Chromium check the container on unrelated desktop text updates. */
+    & > :is(.pane-slot, .pane-host, .native-browser-body, .split, .divider):not(:focus-within),
     & .mob-pane-bar,
     & .qdock,
-    & .newwrap > :not(.dock) {
+    & .newwrap > :is(.newwrap-mascot, h2, .new-target-wrap, .zero-agent-card, .new-composer-tray, .starters) {
       display: none;
     }
     /* Normal flow ignores the split offset. The minimum width takes precedence

@@ -233,6 +233,7 @@ describe("<Workbench> with the fixture client", () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const command = deferred();
     const projection = deferred();
+    const row = deferred();
     const submitted = deferred<string>();
     const client: HostClient = {
       ...fixture,
@@ -241,6 +242,12 @@ describe("<Workbench> with the fixture client", () => {
         const receipt = await fixture.command(type, input, id);
         if (type === "agent.create" && receipt.result?.agentId) submitted.resolve(receipt.result.agentId);
         return receipt;
+      },
+      async *observe(...args) {
+        for await (const event of fixture.observe(...args)) {
+          if (event.type === "agent.upserted") await row.promise;
+          yield event;
+        }
       },
       async conversation(...args) {
         await projection.promise;
@@ -261,19 +268,26 @@ describe("<Workbench> with the fixture client", () => {
       expect(container.querySelector('.conv .col .m.user[data-optimistic="true"]')?.textContent).toContain(text);
       expect(container.querySelectorAll(".conv .live")).toHaveLength(1);
 
+      const draft = container.querySelector<HTMLElement>(".conv .composer-editor")!;
+      act(() => draft.focus());
       command.resolve();
-      const agentId = await submitted.promise;
+      const agentId = await act(async () => submitted.promise);
+      expect(container.querySelector(".conv .composer-editor")).toBe(draft);
+      row.resolve();
       const panel = `[data-tab-panel="agent:${agentId}"]`;
       await waitFor(() => expect(container.querySelector(`${panel} .m.user`)?.textContent).toContain(text));
       const bubble = container.querySelector(`${panel} .m.user`);
       expect(bubble?.getAttribute("data-optimistic")).toBe("true");
+      await waitFor(() => expect(document.activeElement).toBe(container.querySelector(`${panel} .composer-editor`)));
 
       projection.resolve();
       await waitFor(() => expect(bubble?.hasAttribute("data-optimistic")).toBe(false));
       expect(container.querySelector(`${panel} .m.user`)).toBe(bubble);
+      expect(bubble?.closest(".scroll")?.hasAttribute("data-align-tail")).toBe(false);
       expect(container.querySelectorAll(`${panel} .m.user`)).toHaveLength(1);
     } finally {
       command.resolve();
+      row.resolve();
       projection.resolve();
       store.stop();
       fixture.dispose();

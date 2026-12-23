@@ -406,6 +406,17 @@ export function animateJoinedTabs(strip: HTMLElement, previous: ReadonlyMap<stri
   }
 }
 
+/** Read new positions after layout and before paint. A fresh observer also
+ * delivers when siblings swap places without resizing their container. */
+export function measureAfterLayout(element: HTMLElement, measure: () => void) {
+  const observer = new ResizeObserver(() => {
+    observer.disconnect();
+    measure();
+  });
+  observer.observe(element);
+  return () => observer.disconnect();
+}
+
 /** Captures current scroll-independent tab offsets without starting any animations. */
 export function measureTabStripOffsets(stripEl: HTMLElement): Map<string, TabOffsetSnap> {
   const nextOffsets = new Map<string, TabOffsetSnap>();

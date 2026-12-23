@@ -349,7 +349,6 @@ export function useThreadScroll({
   const pinnedRef = useRef(initialPinned);
   const showJumpRef = useRef(false);
   const stickyRef = useRef(initialPinned);
-  const promptRiseRef = useRef<Animation | null>(null);
   const selectionPauseRef = useRef(false);
   const restorePendingRef = useRef(true);
   const hadPositiveViewportRef = useRef(false);
@@ -396,7 +395,6 @@ export function useThreadScroll({
 
   const updatePinned = useCallback((next: boolean) => {
     if (pinnedRef.current === next) return;
-    if (!next) promptRiseRef.current?.cancel();
     pinnedRef.current = next;
     setPinned(next);
   }, []);
@@ -1064,8 +1062,6 @@ export function useThreadScroll({
     const autoFolds = colEl?.getElementsByClassName("proc-auto-closing");
     const toolPreviews = colEl?.getElementsByClassName("tool-tail");
     const thoughtPreviews = colEl?.getElementsByClassName("think-peek");
-    let columnHeight = 0;
-    const liftedPrompts = new WeakSet<Element>();
     const onResize = (entries?: ResizeObserverEntry[]) => {
       if (tabHiddenRef.current || !readyRef.current) return;
       const ch = scrollEl.clientHeight;
@@ -1077,42 +1073,6 @@ export function useThreadScroll({
       hadPositiveViewportRef.current = true;
       const preview = previewRef.current;
       const box = entries?.find((entry) => entry.target === colEl)?.borderBoxSize?.[0];
-      // When content still fits, the auto margin above a short thread
-      // absorbs a send in one layout pass. Ease only that part of the move.
-      // Translate the viewport so we never extend its actual scroll range.
-      const growth = box ? box.blockSize - columnHeight : 0;
-      const lift = box ? Math.min(ch, box.blockSize) - columnHeight : 0;
-      if (box) columnHeight = box.blockSize;
-      if (resized || !stickyRef.current || isKeyboardAnimating()) promptRiseRef.current?.cancel();
-      else if (
-        lift > FOLLOW_FRAME_PX &&
-        growth <= ch / 2 &&
-        colEl &&
-        scrollEl.dataset.alignTail &&
-        !restorePendingRef.current &&
-        !isComposerMorphing()
-      ) {
-        const tail = colEl.lastElementChild;
-        const prompt = tail?.classList.contains("live") ? tail.previousElementSibling : tail;
-        if (
-          prompt?.previousElementSibling &&
-          !liftedPrompts.has(prompt) &&
-          prompt.matches(".m.user[data-fresh], .m.user[data-optimistic]") &&
-          typeof scrollEl.animate === "function" &&
-          !prefersReducedMotion()
-        ) {
-          liftedPrompts.add(prompt);
-          const style = getComputedStyle(scrollEl);
-          const duration = Number.parseFloat(style.getPropertyValue("--motion-sheet"));
-          if (duration > 0) {
-            promptRiseRef.current?.cancel();
-            promptRiseRef.current = scrollEl.animate([{ translate: `0 ${lift}px` }, { translate: "0 0" }], {
-              duration,
-              easing: style.getPropertyValue("--ease-standard").trim() || "ease",
-            });
-          }
-        }
-      }
       const priorSpace = preview?.space ?? 0;
       let readerTop: number | undefined;
       // Most observed resizes are line wraps or tool entrances. A preview
@@ -1294,7 +1254,6 @@ export function useThreadScroll({
       }
     };
     const stopKeyboardAnim = subscribeKeyboardAnimating((animating) => {
-      if (animating) promptRiseRef.current?.cancel();
       if (animating || tabHiddenRef.current || !readyRef.current || !stickyRef.current) return;
       const pending = pendingKeyboardChaseRef.current;
       pendingKeyboardChaseRef.current = null;
@@ -1317,8 +1276,6 @@ export function useThreadScroll({
     }
     return () => {
       stopKeyboardAnim();
-      promptRiseRef.current?.cancel();
-      promptRiseRef.current = null;
       clearSettlingPaintGate();
       if (resizeFrame !== null) {
         cancelAnimationFrame(resizeFrame);

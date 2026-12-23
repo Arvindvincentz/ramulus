@@ -4,6 +4,7 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { Icon, type IconName } from "../icons.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
+import { measureAfterLayout } from "./stage-motion.ts";
 import { TreeRails } from "./TreeRow.tsx";
 
 const COLLAPSE_FALLBACK_MS = 250;
@@ -112,63 +113,65 @@ export function FlipList({
       for (const a of activeAnims.current) a.cancel();
       activeAnims.current = [];
     }
-    const nodes = [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!c.dataset.flipKey);
-    // Measure container-relative `offsetTop` (scroll-invariant and independent of ancestor folder collapse).
-    const nextTops = new Map<string, number>();
-    for (const node of nodes) {
-      nextTops.set(node.dataset.flipKey as string, node.offsetTop);
-    }
+    return measureAfterLayout(el, () => {
+      const nodes = [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!c.dataset.flipKey);
+      // Measure container-relative `offsetTop` (scroll-invariant and independent of ancestor folder collapse).
+      const nextTops = new Map<string, number>();
+      for (const node of nodes) {
+        nextTops.set(node.dataset.flipKey as string, node.offsetTop);
+      }
 
-    const shouldAnimate =
-      prevOrder.current !== null &&
-      prevOrder.current !== orderKey &&
-      !prefersReducedMotion() &&
-      typeof Element !== "undefined" &&
-      typeof el.animate === "function";
+      const shouldAnimate =
+        prevOrder.current !== null &&
+        prevOrder.current !== orderKey &&
+        !prefersReducedMotion() &&
+        typeof Element !== "undefined" &&
+        typeof el.animate === "function";
 
-    if (shouldAnimate) {
-      let addedCount = 0;
-      if (prevTops.current.size > 0) {
+      if (shouldAnimate) {
+        let addedCount = 0;
+        if (prevTops.current.size > 0) {
+          for (const node of nodes) {
+            const key = node.dataset.flipKey as string;
+            if (!prevTops.current.has(key)) addedCount++;
+          }
+        }
+        const animateAdded = prevTops.current.size > 0 && addedCount > 0 && addedCount <= 4;
         for (const node of nodes) {
           const key = node.dataset.flipKey as string;
-          if (!prevTops.current.has(key)) addedCount++;
-        }
-      }
-      const animateAdded = prevTops.current.size > 0 && addedCount > 0 && addedCount <= 4;
-      for (const node of nodes) {
-        const key = node.dataset.flipKey as string;
-        const oldTop = prevTops.current.get(key);
-        const newTop = nextTops.get(key);
-        if (newTop === undefined) continue;
-        if (oldTop === undefined) {
-          if (!animateAdded) continue;
-          const anim = node.animate(
-            [
-              { opacity: 0, transform: "translateY(-6px) scale(0.985)" },
-              { opacity: 1, transform: "translateY(0) scale(1)" },
-            ],
-            {
-              duration: 240,
-              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-            },
-          );
+          const oldTop = prevTops.current.get(key);
+          const newTop = nextTops.get(key);
+          if (newTop === undefined) continue;
+          if (oldTop === undefined) {
+            if (!animateAdded) continue;
+            const anim = node.animate(
+              [
+                { opacity: 0, transform: "translateY(-6px) scale(0.985)" },
+                { opacity: 1, transform: "translateY(0) scale(1)" },
+              ],
+              {
+                duration: 240,
+                easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+              },
+            );
+            anim.finished?.catch(() => {});
+            activeAnims.current.push(anim);
+            continue;
+          }
+          const delta = oldTop - newTop;
+          if (Math.abs(delta) < 1 || Math.abs(delta) > 480) continue;
+          const anim = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], {
+            duration: 240,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          });
           anim.finished?.catch(() => {});
           activeAnims.current.push(anim);
-          continue;
         }
-        const delta = oldTop - newTop;
-        if (Math.abs(delta) < 1 || Math.abs(delta) > 480) continue;
-        const anim = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], {
-          duration: 240,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-        });
-        anim.finished?.catch(() => {});
-        activeAnims.current.push(anim);
       }
-    }
 
-    prevTops.current = nextTops;
-    prevOrder.current = orderKey;
+      prevTops.current = nextTops;
+      prevOrder.current = orderKey;
+    });
   }, [orderKey]);
 
   useEffect(

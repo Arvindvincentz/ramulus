@@ -1068,35 +1068,30 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(row.dataset.lineWrap).toBeUndefined();
   });
 
-  it("eases only the space displaced by a new short prompt and yields to upward input", () => {
+  it("keeps short prompts still and follows only the overflow when a reply fills the pane", () => {
     vi.useFakeTimers();
-    const { column, metrics, resize, scroller } = renderPreviewThread();
-    const cancel = vi.fn();
-    const animate = vi.fn(() => ({ cancel }));
+    const { column, metrics, resize, scroller, controller } = renderPreviewThread();
+    const animate = vi.fn();
     Object.defineProperty(scroller, "animate", { value: animate });
-    scroller.style.setProperty("--motion-sheet", "300ms");
-    scroller.dataset.alignTail = "true";
+    column.textContent = "First prompt";
     metrics.set({ scrollTop: 0, scrollHeight: 440 });
-    resize(320);
+    resize(220);
     const prompt = document.createElement("div");
     prompt.className = "m user";
     prompt.dataset.optimistic = "true";
-    const live = document.createElement("div");
-    live.className = "live";
-    column.append(prompt, live);
+    column.append(prompt);
+    resize(320);
+    act(() => vi.advanceTimersByTime(500));
+    expect(scroller.scrollTop).toBe(0);
+    expect(animate).not.toHaveBeenCalled();
+    expect(controller().showJump).toBe(false);
+
     metrics.set({ scrollHeight: 465 });
     resize(465);
-    expect(animate).toHaveBeenCalledWith(
-      [{ translate: "0 120px" }, { translate: "0 0" }],
-      expect.objectContaining({ duration: 300 }),
-    );
-    fireEvent.wheel(scroller, { deltaY: -25 });
-    expect(cancel).toHaveBeenCalled();
-    resize(300);
-    resize(335);
-    column.insertBefore(prompt.cloneNode(), live);
-    resize(610);
-    expect(animate).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(500));
+    expect(scroller.scrollTop).toBe(25);
+    expect(controller().pinned).toBe(true);
+    expect(animate).not.toHaveBeenCalled();
   });
 
   it("keeps the latest reply in view through a split reflow and leaves a detached reader alone", () => {

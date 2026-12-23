@@ -67,6 +67,7 @@ import {
   cancelStageMotion,
   capturePaneRects,
   layoutTopologySignature,
+  measureAfterLayout,
   measureTabStripOffsets,
   mergedPaneRect,
   type PaneRectSnap,
@@ -2365,17 +2366,10 @@ const Pane = memo(function Pane(p: {
       tabOffsetsRef.current.clear();
       return;
     }
-    if (tabOffsetsRef.current.size === 0 && typeof requestAnimationFrame === "function") {
-      const rafId = requestAnimationFrame(() => {
-        if (!paneHiddenRef.current && stripRef.current) {
-          tabOffsetsRef.current = measureTabStripOffsets(stripRef.current);
-          headerHeightRef.current = stripRef.current.parentElement?.offsetHeight ?? headerHeightRef.current;
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
-    }
-    headerHeightRef.current = strip.parentElement?.offsetHeight ?? headerHeightRef.current;
-    tabOffsetsRef.current = animateTabStripFlip(strip, tabOffsetsRef.current, replacedTo);
+    return measureAfterLayout(strip, () => {
+      headerHeightRef.current = strip.parentElement?.offsetHeight ?? headerHeightRef.current;
+      tabOffsetsRef.current = animateTabStripFlip(strip, tabOffsetsRef.current, replacedTo);
+    });
   }, [pane.id, paneHidden, replacedTo, tabOrderSig, tabRows, tier, multi]);
 
   const updateStripOverflow = useCallback(() => {

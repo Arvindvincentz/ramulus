@@ -96,19 +96,6 @@
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
 }
-/* Free space belongs above a short conversation. An auto margin vanishes
-   at overflow without reversing scroll coordinates or clipping the first row. */
-.scroll[data-align-tail] {
-  display: flex;
-  flex-direction: column;
-}
-.scroll[data-align-tail] > .col {
-  flex: none;
-  margin-block-start: auto;
-}
-.scroll[data-align-tail]::after {
-  flex: none;
-}
 /* The two spacers belong to the scroller's pseudo-elements. Stop their
    changing heights from invalidating every message when a split folds. */
 .conv .scroll > .col {

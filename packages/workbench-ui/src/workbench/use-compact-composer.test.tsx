@@ -165,6 +165,17 @@ describe("useCompactComposer responsive sizing", () => {
     expect(composer.dataset.expanded).toBe("false");
   });
 
+  it("waits for layout to size a desktop composer when the first prompt opens", () => {
+    const { getByTestId, rerender } = render(<Harness enabled={false} />);
+    const composer = getByTestId("composer");
+    const width = vi.fn(() => 420);
+    Object.defineProperty(composer, "clientWidth", { configurable: true, get: width });
+    rerender(<Harness />);
+    expect(width).not.toHaveBeenCalled();
+    triggerResize();
+    expect(composer.dataset.compact).toBe("auto");
+  });
+
   it("collapses narrow fine-pointer windows even when shell tier is mobile", () => {
     const { getByTestId } = render(<Harness tier="mobile" />);
     const composer = getByTestId("composer");

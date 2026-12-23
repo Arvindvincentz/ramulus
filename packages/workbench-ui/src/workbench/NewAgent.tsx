@@ -295,11 +295,21 @@ export function NewAgentDraft({
         handoffMobileCreate(wrapRef.current, key);
         api.openTab(key, { dest: "workbench" });
       } else {
+        // Carry keyboard focus across the swap only if the user stayed in this editor.
+        const editor = wrapRef.current?.querySelector<HTMLElement>(".composer-editor");
+        const pane = !env.keyboardAware && editor && editor === document.activeElement && editor.closest(".pane-body");
         api.replaceKey(tabKey, key);
+        if (pane) {
+          requestAnimationFrame(() => {
+            if (!pane.isConnected || document.activeElement !== document.body) return;
+            const reply = pane.querySelector<HTMLElement>(`.dock[data-target="${CSS.escape(key)}"] .composer-editor`);
+            if (reply && !reply.closest("[inert]")) reply.focus({ preventScroll: true });
+          });
+        }
       }
       return key;
     },
-    [api, isMobileHub, tabKey],
+    [api, env.keyboardAware, isMobileHub, tabKey],
   );
 
   const focusNewComposer = useCallback(() => {
@@ -1362,15 +1372,12 @@ export function NewAgentDraft({
             : {}),
         };
       }}
-      beforeAccept={
-        isMobileHub
-          ? async (receipt) => {
-              const id = receipt.result?.agentId;
-              if (!id) return;
-              await Promise.all([sendMotion.current?.finished, waitForCreatedRow(api.host, "agents", id)]);
-            }
-          : undefined
-      }
+      beforeAccept={async (receipt) => {
+        const id = receipt.result?.agentId;
+        if (!id) return;
+        // Until the row arrives, Conversation can show the prompt but has no reply editor.
+        await Promise.all([sendMotion.current?.finished, waitForCreatedRow(api.host, "agents", id)]);
+      }}
       onSent={(receipt) => {
         const run = receipt.result?.runId;
         const id =
