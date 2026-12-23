@@ -567,6 +567,16 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
         expect(document.querySelector(".mob-pane-folded")).toBeNull();
         expect(document.querySelectorAll(".mob-pane-bar").length).toBe(2);
       });
+
+      const closeFile = document.querySelector<HTMLButtonElement>(
+        '.pane[data-focus="false"] .mob-pane-acts [aria-label="关闭窗组"]',
+      )!;
+      fireEvent.pointerDown(closeFile, { pointerType: "touch", pointerId: 5 });
+      expect(agentPane?.getAttribute("data-focus")).toBe("true");
+      fireEvent.click(closeFile);
+      await waitFor(() => expect(document.querySelectorAll(".stage .pane")).toHaveLength(1));
+      expect(document.querySelector('.stage .tab[data-key$=":README.md"]')).toBeNull();
+      expect(editor.isConnected).toBe(true);
     } finally {
       dispatchNativeKeyboardEvent({ height: 0, phase: "closed" });
       setViewport(prevW, prevH);

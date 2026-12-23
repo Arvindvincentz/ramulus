@@ -741,13 +741,11 @@ describe("Workbench default split opening (openMode)", () => {
       fireEvent.click(screen.getByRole("button", { name: "当前窗格" }));
       fireEvent.click(screen.getByRole("button", { name: "关闭设置" }));
 
-      // Close the second pane's tab so we're back to 1 pane
-      const panesNow = [...document.querySelectorAll<HTMLElement>(".stage .pane")];
-      const closeBtn = panesNow[1]?.querySelector<HTMLButtonElement>(".tab .x");
-      expect(closeBtn).toBeTruthy();
-      if (!closeBtn) throw new Error("expected tab close button");
-      fireEvent.click(closeBtn);
+      // The pane's close button must remove its tabs, not move them into the other pane.
+      const filePane = screen.getByRole("tab", { name: /README\.md/ }).closest<HTMLElement>(".pane")!;
+      fireEvent.click(within(filePane).getByRole("button", { name: "关闭窗组" }));
       await waitFor(() => expect(document.querySelectorAll(".stage .pane").length).toBe(1));
+      expect(screen.queryByRole("tab", { name: /README\.md/ })).toBeNull();
 
       // Click README.md again while openMode='tab' -> remains 1 pane
       fireEvent.click(screen.getByText("README.md"));

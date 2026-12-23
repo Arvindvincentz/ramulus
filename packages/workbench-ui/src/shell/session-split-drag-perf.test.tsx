@@ -459,7 +459,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       // Even a temporary flex child here can hold half of the Electron stage after commit.
       const parked = new MutationObserver(() => {});
       parked.observe(origTermNode.closest(".grp")!, { childList: true });
-      fireEvent.click(document.querySelector(`[data-pane="${termPane.id}"] [data-act="merge-panes"]`)!);
+      act(() => api.collapsePane(termPane.id));
       expect(parked.takeRecords().flatMap((record) => Array.from(record.addedNodes))).toEqual([]);
       parked.disconnect();
       expect(origTermNode.isConnected).toBe(true);

@@ -45,6 +45,7 @@ import { ErrorBoundary } from "../ui/errors.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import type { WindowDropEvent } from "../windows.ts";
+import type { ShellApi } from "./api.ts";
 import {
   getActiveCssZoom,
   type StageSplitCapability,
@@ -794,11 +795,7 @@ export const Stage = memo(function Stage({
     const root = grpRef.current;
     if (!root || hidden || dest.Single || group.root.kind !== "split") return;
     const focusOwner = (target: EventTarget | null) => {
-      if (
-        !(target instanceof Element) ||
-        target.closest('[inert], [data-act="merge-panes"], [data-act="mob-close-split"]')
-      )
-        return;
+      if (!(target instanceof Element) || target.closest('[inert], [data-act="close-group"]')) return;
       const pane = target.closest<HTMLElement>("[data-pane]");
       const id = pane?.dataset.pane;
       if (!id || pane.dataset.mobileFolded || !root.contains(pane)) return;
@@ -2236,6 +2233,11 @@ const TabPanelContent = memo(function TabPanelContent({
   );
 });
 
+function mergePaneItems(api: ShellApi, pane: PaneNode): MenuItem[] {
+  if (!pane.tabs.length) return [];
+  return [{ label: api.t("shell.mergePanes"), icon: "collapseAll", run: () => api.collapsePane(pane.id) }];
+}
+
 const Pane = memo(function Pane(p: {
   pane: PaneNode;
   browserAnchor?: string | undefined;
@@ -2465,7 +2467,7 @@ const Pane = memo(function Pane(p: {
     return () => cancelAnimationFrame(raf);
   }, [key, paneHidden, tier, updateStripOverflow]);
 
-  const mergeLabel = t(key ? "shell.mergePanes" : "shell.closeSplitPane");
+  const closeLabel = t(multi && !key ? "shell.closeSplitPane" : "shell.closeGroup");
   const split = (side: "right" | "down") => api.splitPane(side, pane.id);
   const myHint = hint?.pane === pane.id ? hint : null;
   const box = myHint && myHint.at === undefined ? ZONE_BOX[myHint.dir] : null;
@@ -2531,11 +2533,11 @@ const Pane = memo(function Pane(p: {
       },
       { sep: true },
       ...groupTransferItems(api, pane.id, pane.tabs),
-      ...(multi ? [{ label: mergeLabel, icon: "collapseAll" as const, run: () => api.collapsePane(pane.id) }] : []),
+      ...(multi ? mergePaneItems(api, pane) : []),
       {
-        label: t("shell.closeGroup"),
+        label: closeLabel,
         icon: "x",
-        kbd: primaryChord("close-group", shortcuts),
+        kbd: closeGroupKbd,
         sub: t("shell.closeGroupSub"),
         run: () => api.closeGroup(pane.id),
       },
@@ -2665,18 +2667,16 @@ const Pane = memo(function Pane(p: {
           <button
             type="button"
             className="ibtn"
-            key={multi ? "merge" : "close"}
-            data-act={multi ? "merge-panes" : "close-group"}
-            data-tip={multi ? mergeLabel : t("shell.closeGroupTip")}
-            data-kbd={multi ? undefined : closeGroupKbd}
-            aria-label={multi ? mergeLabel : t("shell.closeGroup")}
+            data-act="close-group"
+            data-tip={key ? t("shell.closeGroupTip") : closeLabel}
+            data-kbd={closeGroupKbd}
+            aria-label={closeLabel}
             disabled={!pane.tabs.length && !multi}
             onClick={(e) => {
-              if (multi) api.collapsePane(pane.id);
-              else if (e.detail < 2) api.closeGroup(pane.id);
+              if (e.detail < 2) api.closeGroup(pane.id);
             }}
           >
-            <Icon name={multi ? "collapseAll" : "x"} cls="sm" />
+            <Icon name="x" cls="sm" />
           </button>
         </div>
       </div>
@@ -2773,11 +2773,7 @@ function MobilePaneBar({
           icon: "sort",
           run: () => api.updateGroup((g) => swapSplitChildren(g, splitId)),
         },
-        {
-          label: t(tabKey ? "shell.mergePanes" : "shell.closeSplitPane"),
-          icon: "collapseAll",
-          run: () => api.collapsePane(pane.id),
-        },
+        ...mergePaneItems(api, pane),
       ];
       api.overlays.menu(el, items, { point: { x, y } });
     },
@@ -2835,15 +2831,15 @@ function MobilePaneBar({
         <button
           type="button"
           className="mob-pane-btn"
-          data-act="mob-close-split"
-          aria-label={t(tabKey ? "shell.mergePanes" : "shell.closeSplitPane")}
+          data-act="close-group"
+          aria-label={t(tabKey ? "shell.closeGroup" : "shell.closeSplitPane")}
           onClick={(e) => {
             e.stopPropagation();
             triggerHaptic(api.platform, api.ui, "light");
-            api.collapsePane(pane.id);
+            api.closeGroup(pane.id);
           }}
         >
-          <Icon name="collapseAll" cls="xs" />
+          <Icon name="x" cls="xs" />
         </button>
       </div>
     </div>

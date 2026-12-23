@@ -3182,15 +3182,12 @@ img.wm {
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
 }
-.pane:not([data-split-col]) [data-act="merge-panes"] > .i {
-  rotate: 90deg;
-}
 .pane-more {
   display: none;
 }
 @container grp (max-width: 540px) {
   .tabs .tacts [data-act="split"],
-  .tabs .tacts [data-act="close-group"] {
+  .grp[data-multi="false"] .tabs .tacts [data-act="close-group"] {
     display: none;
   }
   .tabs .tacts .pane-more {
