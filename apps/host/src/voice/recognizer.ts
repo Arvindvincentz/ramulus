@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { LocalSttModelSpec, VoiceTerm } from "@ramulus/core";
+import { type LocalSttModelSpec, VOICE_ASR_HOTWORDS_MAX, type VoiceTerm } from "@ramulus/core";
 export class VoiceError extends Error {
   readonly status: 400 | 404 | 409 | 413 | 503;
   readonly code: string;
@@ -134,7 +134,10 @@ export function recognizerFor(
       args.push(`${prefix}${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}=${path}`);
     }
     // Keep the vocabulary private to the managed process, never put it on a CLI command line.
-    options.hotwords = terms.map((entry) => entry.term).join(",");
+    options.hotwords = terms
+      .slice(0, VOICE_ASR_HOTWORDS_MAX)
+      .map((entry) => entry.term)
+      .join(",");
     if (!qwen) options.itn = 1;
     modelConfig = qwen ? { qwen3Asr: options } : { funasrNano: options };
   } else if (activeSpec.modelKind === "whisper") {

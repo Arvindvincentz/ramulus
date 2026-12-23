@@ -2,13 +2,18 @@
 
 import type { HostClient } from "@ramulus/client";
 import { DEFAULT_VOICE_TERMS, VoiceTerm, VoiceTerms } from "@ramulus/core";
-import { flagStr } from "../framework/args.ts";
+import { flagList, flagStr } from "../framework/args.ts";
 import { isAgentMode, resolveSingleTarget } from "../framework/client.ts";
 import { CliError, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
-function formatTerm(term: { term: string; pronunciation?: string | undefined }): string {
-  return term.pronunciation ? `${term.term} = ${term.pronunciation}` : term.term;
+function formatTerm(term: {
+  term: string;
+  aliases?: readonly string[] | undefined;
+  pronunciation?: string | undefined;
+}): string {
+  const aliases = term.aliases?.length ? ` [${term.aliases.join(", ")}]` : "";
+  return `${term.term}${aliases}${term.pronunciation ? ` = ${term.pronunciation}` : ""}`;
 }
 
 function termsOf(status: Awaited<ReturnType<NonNullable<HostClient["getVoiceStatus"]>>>) {
@@ -45,17 +50,26 @@ async function loadTerms(target: Awaited<ReturnType<typeof resolveSingleTarget>>
   return { status: await getVoiceStatus(), target };
 }
 
-function parseNewTerm(args: readonly string[], pronunciation: string | undefined) {
+function parseNewTerm(args: readonly string[], aliases: readonly string[], pronunciation: string | undefined) {
   const term = args.join(" ").trim();
   if (!term) {
     throw new CliError({ exitCode: EXIT_USAGE, code: "missing_term", message: "Provide a term to add" });
   }
-  const parsed = VoiceTerm.safeParse({ term, ...(pronunciation !== undefined ? { pronunciation } : {}) });
+  const aliasList = aliases
+    .flatMap((value) => value.split(/[,，、]/u))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const parsed = VoiceTerm.safeParse({
+    term,
+    ...(aliasList.length ? { aliases: aliasList } : {}),
+    ...(pronunciation !== undefined ? { pronunciation } : {}),
+  });
   if (!parsed.success) {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "invalid_term",
-      message: "Terms may contain letters, numbers, spaces, . _ + # / - and be at most 48 characters",
+      message:
+        "Terms may contain letters, numbers, spaces, . _ + # / - and be at most 64 characters, with up to 10 aliases",
     });
   }
   return parsed.data;
@@ -113,9 +127,12 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
   registry.register({
     family: "voice",
     subcommand: "terms add",
-    flags: [{ name: "pronunciation", type: "string", description: "Offline reading pronunciation" }],
+    flags: [
+      { name: "alias", type: "string", description: "Comma-separated dictation aliases (repeatable)" },
+      { name: "pronunciation", type: "string", description: "Offline reading pronunciation" },
+    ],
     summary: "Add one Host speech term",
-    usage: "ramulus voice terms add <term> [--pronunciation <text>]",
+    usage: "ramulus voice terms add <term> [--alias <list>] [--pronunciation <text>]",
     operatorOnly: true,
     mutating: true,
     handler: async ({ parsed, args, env }) => {
@@ -124,7 +141,7 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
       try {
         const updateVoiceConfig = requireVoiceMethod(target.client, "updateVoiceConfig");
         const { status } = await loadTerms(target);
-        const term = parseNewTerm(args, flagStr(parsed, "pronunciation"));
+        const term = parseNewTerm(args, flagList(parsed, "alias"), flagStr(parsed, "pronunciation"));
         const current = termsOf(status);
         if (current.some((item) => item.term.toLowerCase() === term.term.toLowerCase())) {
           throw new CliError({ exitCode: EXIT_USAGE, code: "duplicate_term", message: "That term already exists" });
@@ -134,7 +151,7 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
           throw new CliError({
             exitCode: EXIT_USAGE,
             code: "invalid_vocabulary",
-            message: "The Host vocabulary limit is 48 unique terms",
+            message: "The Host vocabulary limit is 500 unique terms",
           });
         }
         const updated = await updateVoiceConfig({ terms: parsedTerms.data });

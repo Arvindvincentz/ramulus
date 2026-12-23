@@ -8339,21 +8339,32 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "En connexion directe, le chinois et l’anglais s’affichent en direct. Le modèle choisi finalise le texte.",
   "voice.terms": "Vocabulaire vocal",
   "voice.termColumn": "Terme",
+  "voice.aliasColumn": "Entendu comme",
   "voice.pronunciationColumn": "Prononciation",
   "voice.termsSub":
-    "Partagé sur cet hôte. Un terme par ligne. Ajoutez = puis la prononciation pour la lecture hors ligne.",
-  "voice.termsInvalid": "Vérifiez les symboles. Jusqu’à 48 termes distincts de 48 caractères chacun.",
+    "Partagé par cet Host. Ajoutez un terme, des alias de dictée séparés par des virgules et une prononciation facultative.",
+  "voice.termsInvalid":
+    "Utilisez jusqu’à 500 termes uniques de 64 caractères maximum. Vérifiez l’écriture et les symboles.",
   "voice.defaults": "Valeurs par défaut",
-  "voice.termsHintTitle": "Utilisation du vocabulaire",
-  "voice.termsHintHotwords":
-    "Le modèle local sélectionné reçoit ces termes comme suggestions de reconnaissance. La transcription corrigée est ensuite envoyée à l’Agent.",
-  "voice.termsHintNormalize":
-    "L’Host normalise les termes correspondants après la reconnaissance, puis envoie la transcription corrigée à l’Agent.",
+  "voice.termsSummarySub": "Ajoutez noms, sigles et termes pour que la reconnaissance vocale les orthographie bien.",
   "voice.termsHintBrowser":
     "La saisie vocale du navigateur contourne le vocabulaire de cet Host. Passez à un modèle local pour l’utiliser.",
-  "voice.termsHintAuto":
-    "Le mode automatique privilégie un modèle local de l’Host et son vocabulaire. En cas de saisie vocale dans le navigateur, ces termes ne sont pas utilisés.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
+  "voice.termPlaceholder": "Par exemple API ou session",
+  "voice.aliasPlaceholder": "Par exemple deep sick, MacTai",
+  "voice.pronunciationPlaceholder": "Prononciation facultative",
+  "voice.termsLimitError": "Le vocabulaire peut contenir 500 lignes au maximum.",
+  "voice.termErrorEmpty": "Saisissez un terme.",
+  "voice.termErrorDuplicate": "Ce terme existe déjà.",
+  "voice.termErrorLong": "Les termes peuvent contenir 64 caractères au maximum.",
+  "voice.termErrorChars": "Le terme contient des caractères non pris en charge.",
+  "voice.termErrorAliases": "Utilisez 10 alias au maximum.",
+  "voice.termErrorAliasLong": "Chaque alias peut contenir 64 caractères au maximum.",
+  "voice.termErrorAliasChars": "L’alias contient des caractères non pris en charge.",
+  "voice.termErrorPronunciationLong": "La prononciation peut contenir au plus 64 caractères.",
+  "voice.termErrorPronunciationChars": "La prononciation contient des caractères non pris en charge.",
+  "voice.addTerm": "Ajouter un terme",
+  "voice.removeTerm": "Supprimer le terme",
   "voice.termsEdit": "Modifier le vocabulaire",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":

@@ -105,9 +105,13 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       }
 
       const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      // Vocabulary summary renders inline helper copy right beside the title even while collapsed, with no callout box
+      expect(within(group).getByText("添加常说的人名、缩写与专业词，让语音识别准确写出正确写法。")).toBeTruthy();
       fireEvent.click(group.querySelector("summary")!);
+      expect(group.querySelector(".voice-vocab-hint")).toBeNull();
       expect(within(group).getByText("TypeScript")).toBeTruthy();
       expect(within(group).getByRole("columnheader", { name: "词条" })).toBeTruthy();
+      expect(within(group).getByRole("columnheader", { name: "听写别名" })).toBeTruthy();
       expect(within(group).getByRole("columnheader", { name: "读音" })).toBeTruthy();
       expect(group.querySelectorAll(".voice-term-table tbody tr").length).toBeGreaterThan(1);
       const terms = group.querySelector<HTMLElement>(".voice-term-table-wrap")!;
@@ -115,18 +119,40 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.scroll(terms);
       expect(terms.querySelector("tbody")!.style.clipPath).toBe("inset(17px 0 0)");
       fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
-      const input = within(group).getByRole("textbox");
-      fireEvent.change(input, { target: { value: "API\napi" } });
-      expect(input.getAttribute("aria-invalid")).toBe("true");
-      fireEvent.change(input, { target: { value: "Pi = P I\nOMP = O M P" } });
+      const firstTerm = within(group).getByRole("textbox", { name: "词条 1" });
+      const secondTerm = within(group).getByRole("textbox", { name: "词条 2" });
+      const saveButton = within(group).getByRole("button", { name: "保存" });
+      expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+      const firstPronunciation = within(group).getByRole("textbox", { name: "读音 1" });
+      fireEvent.change(firstPronunciation, { target: { value: "x".repeat(65) } });
+      await waitFor(() => {
+        expect(firstPronunciation.getAttribute("aria-invalid")).toBe("true");
+        expect(within(group).getByText("读法最多可包含 64 个字符。")).toBeTruthy();
+        expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+      });
+      fireEvent.change(firstPronunciation, { target: { value: "Voice term" } });
+      fireEvent.change(firstTerm, { target: { value: "VoiceTermA" } });
+      fireEvent.change(secondTerm, { target: { value: "voiceterma" } });
+      await waitFor(() => {
+        expect(firstTerm.getAttribute("aria-invalid")).toBe("false");
+        expect(secondTerm.getAttribute("aria-invalid")).toBe("true");
+        expect(within(group).getByText("词条不能重复。")).toBeTruthy();
+      });
+      fireEvent.change(firstTerm, { target: { value: "VoiceTermTest" } });
+      fireEvent.change(secondTerm, { target: { value: "Workbench2" } });
+      fireEvent.change(within(group).getByRole("textbox", { name: "听写别名 1" }), {
+        target: { value: "偷坑, deep sick" },
+      });
+      fireEvent.change(within(group).getByRole("textbox", { name: "读音 1" }), { target: { value: "Voice term" } });
       fireEvent.click(within(group).getByRole("button", { name: "保存" }));
       await waitFor(() =>
-        expect(updateSpy).toHaveBeenCalledWith({
-          terms: [
-            { term: "Pi", pronunciation: "P I" },
-            { term: "OMP", pronunciation: "O M P" },
-          ],
-        }),
+        expect(updateSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            terms: expect.arrayContaining([
+              { term: "VoiceTermTest", aliases: ["偷坑", "deep sick"], pronunciation: "Voice term" },
+            ]),
+          }),
+        ),
       );
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
       expect(localProvider.getAttribute("aria-pressed")).toBe("true");
@@ -281,6 +307,28 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       englishRunning = false;
       await within(english).findByRole("button", { name: "删除" }, { timeout: 3000 });
       expect(within(dlg).getAllByText(/Kokoro · 按语言自动选择/).length).toBeGreaterThan(0);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps an empty vocabulary clean until the user adds a row", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus?.();
+    if (!status) throw new Error("Expected fixture voice status");
+    const client: HostClient = {
+      ...fixture,
+      getVoiceStatus: async () => ({ ...status, config: { ...status.config, terms: [] } }),
+    };
+    const app = mountWithClient(client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      fireEvent.click(group.querySelector("summary")!);
+      expect(within(group).queryByText("请输入词条。")).toBeNull();
+      expect(within(group).getByRole("button", { name: "添加词条" })).toBeTruthy();
+      expect((within(group).getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
     } finally {
       app.dispose();
       fixture.dispose();
