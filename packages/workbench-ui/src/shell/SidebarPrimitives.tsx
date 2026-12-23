@@ -1,13 +1,36 @@
 // Shared left-sidebar primitives: smooth CSS-grid disclosures, FLIP reorder transitions,
 // animated sliding-pill segmented filters, and warm crafted empty states across destinations.
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Component,
+  type CSSProperties,
+  createRef,
+  memo,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Icon, type IconName } from "../icons.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
+import { getActiveCssZoom } from "./context.ts";
 import { measureAfterLayout } from "./stage-motion.ts";
 import { TreeRails } from "./TreeRow.tsx";
 
 const COLLAPSE_FALLBACK_MS = 250;
+const MAX_SLIDE_PX = 480;
+
+type BranchContent = ReactNode | (() => ReactNode);
+
+// A closing branch is inert. Keep its last committed rows in place through
+// the exit animation, then use fresh data if the user reverses the fold.
+const CollapseContent = memo(
+  function CollapseContent({ children }: { open: boolean; children: BranchContent }) {
+    return <div className="sb-collapse-inner">{typeof children === "function" ? children() : children}</div>;
+  },
+  (previous, next) => !next.open || previous.children === next.children,
+);
 
 /** Interruptible CSS-grid disclosure (`0fr` ↔ `1fr`) for sidebar tree branches. */
 export function SidebarCollapse({
@@ -18,7 +41,7 @@ export function SidebarCollapse({
   animateOnMount = false,
 }: {
   open: boolean;
-  children: ReactNode | (() => ReactNode);
+  children: BranchContent;
   className?: string;
   /** Skip the 2-rAF grid expand/collapse animation (used for bulk search/filter expansion bursts). */
   instant?: boolean;
@@ -39,7 +62,14 @@ export function SidebarCollapse({
     setShown(true);
   }
 
+  if (!open && shown) {
+    setShown(false);
+  }
+
   useEffect(() => {
+    // A closed leaf has nothing to unmount. An initially open branch
+    // already has its final layout unless it opted into an entrance.
+    if (open ? shown : !mounted) return;
     const reduced = instant || prefersReducedMotion();
     if (open) {
       if (reduced) {
@@ -57,7 +87,6 @@ export function SidebarCollapse({
         if (raf2 !== null) cancelAnimationFrame(raf2);
       };
     }
-    setShown(false);
     if (reduced) {
       setMounted(false);
       return;
@@ -66,7 +95,7 @@ export function SidebarCollapse({
       if (!openRef.current) setMounted(false);
     }, COLLAPSE_FALLBACK_MS);
     return () => clearTimeout(timer);
-  }, [instant, open]);
+  }, [instant, mounted, open, shown]);
 
   if (!mounted) return null;
 
@@ -82,111 +111,119 @@ export function SidebarCollapse({
         }
       }}
     >
-      <div className="sb-collapse-inner">{typeof children === "function" ? children() : children}</div>
+      <CollapseContent open={open}>{children}</CollapseContent>
     </div>
   );
 }
 
-/**
- * Smooth vertical FLIP container for sibling sidebar nodes (sorting, pinning, activity promotion).
- * Direct children with `data-flip-key` glide smoothly to their new slot when `orderKey` changes.
- */
-export function FlipList({
-  orderKey,
-  className = "",
-  children,
-}: {
+interface FlipListProps {
   orderKey: string;
   className?: string;
   children: ReactNode;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const prevTops = useRef<Map<string, number>>(new Map());
-  const prevOrder = useRef<string | null>(null);
-  const activeAnims = useRef<Animation[]>([]);
+}
 
-  useLayoutEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    // Cancel any in-flight FLIP animations before reading layout geometry so deltas stay exact.
-    if (activeAnims.current.length > 0) {
-      for (const a of activeAnims.current) a.cancel();
-      activeAnims.current = [];
-    }
-    return measureAfterLayout(el, () => {
-      const nodes = [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!c.dataset.flipKey);
-      // Measure container-relative `offsetTop` (scroll-invariant and independent of ancestor folder collapse).
-      const nextTops = new Map<string, number>();
-      for (const node of nodes) {
-        nextTops.set(node.dataset.flipKey as string, node.offsetTop);
-      }
+function flipNodes(el: HTMLElement) {
+  return [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!c.dataset.flipKey);
+}
 
-      const shouldAnimate =
-        prevOrder.current !== null &&
-        prevOrder.current !== orderKey &&
-        !prefersReducedMotion() &&
-        typeof Element !== "undefined" &&
-        typeof el.animate === "function";
+/**
+ * Capture positions just before React moves the DOM. Mounting a long list
+ * needs no layout reads, and expanded children cannot leave stale offsets
+ * behind for a later reorder. offsetTop stays independent of scroll.
+ */
+export class FlipList extends Component<FlipListProps, unknown, Map<string, number> | null> {
+  private hostRef = createRef<HTMLDivElement>();
+  private activeAnims: Animation[] = [];
+  private cancelMeasure: (() => void) | undefined;
 
-      if (shouldAnimate) {
-        let addedCount = 0;
-        if (prevTops.current.size > 0) {
-          for (const node of nodes) {
-            const key = node.dataset.flipKey as string;
-            if (!prevTops.current.has(key)) addedCount++;
-          }
-        }
-        const animateAdded = prevTops.current.size > 0 && addedCount > 0 && addedCount <= 4;
-        for (const node of nodes) {
-          const key = node.dataset.flipKey as string;
-          const oldTop = prevTops.current.get(key);
-          const newTop = nextTops.get(key);
-          if (newTop === undefined) continue;
-          if (oldTop === undefined) {
-            if (!animateAdded) continue;
-            const anim = node.animate(
-              [
-                { opacity: 0, transform: "translateY(-6px) scale(0.985)" },
-                { opacity: 1, transform: "translateY(0) scale(1)" },
-              ],
-              {
-                duration: 240,
-                easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-              },
-            );
-            anim.finished?.catch(() => {});
-            activeAnims.current.push(anim);
-            continue;
-          }
-          const delta = oldTop - newTop;
-          if (Math.abs(delta) < 1 || Math.abs(delta) > 480) continue;
-          const anim = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], {
-            duration: 240,
-            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-          });
-          anim.finished?.catch(() => {});
-          activeAnims.current.push(anim);
-        }
-      }
+  private cancelAnimations() {
+    for (const animation of this.activeAnims) animation.cancel();
+    this.activeAnims = [];
+  }
 
-      prevTops.current = nextTops;
-      prevOrder.current = orderKey;
+  override getSnapshotBeforeUpdate(prev: FlipListProps) {
+    // Several commits before layout share one snapshot of the last painted order.
+    if (prev.orderKey === this.props.orderKey || this.cancelMeasure) return null;
+    this.cancelAnimations();
+    const el = this.hostRef.current;
+    if (!el || typeof el.animate !== "function" || prefersReducedMotion()) return null;
+    const tops = new Map<string, number>();
+    for (const node of flipNodes(el)) tops.set(node.dataset.flipKey as string, node.offsetTop);
+    return tops;
+  }
+
+  override componentDidUpdate(_prev: FlipListProps, _state: unknown, before?: Map<string, number> | null) {
+    const el = this.hostRef.current;
+    if (!el || !before?.size) return;
+    this.cancelMeasure = measureAfterLayout(el, () => {
+      this.cancelMeasure = undefined;
+      this.animateMoves(el, before);
     });
-  }, [orderKey]);
+  }
 
-  useEffect(
-    () => () => {
-      for (const a of activeAnims.current) a.cancel();
-      activeAnims.current = [];
-    },
-    [],
-  );
+  private animateMoves(el: HTMLElement, before: Map<string, number>) {
+    // Finish all layout reads before starting any animations.
+    const viewport = el.closest(".sbb")?.getBoundingClientRect();
+    const zoom = getActiveCssZoom();
+    const moves: { node: HTMLElement; delta: number | null }[] = [];
+    let arrivals = 0;
+    for (const node of flipNodes(el)) {
+      const oldTop = before.get(node.dataset.flipKey as string);
+      const delta = oldTop === undefined ? null : oldTop - node.offsetTop;
+      if (delta === 0) continue;
+      const jump = delta !== null && Math.abs(delta) > MAX_SLIDE_PX;
+      // Bulk replacements have no useful individual arrival sequence.
+      if (delta === null || jump) {
+        arrivals++;
+        if (arrivals > 4) return;
+      }
+      // Include the entire motion path so rows entering or leaving the
+      // scroller still glide. Rectangles are only used for clipping.
+      if (viewport && viewport.height > 0) {
+        const rect = node.getBoundingClientRect();
+        const shift = jump ? 0 : (delta ?? -6) * zoom;
+        if (rect.bottom + Math.max(0, shift) < viewport.top || rect.top + Math.min(0, shift) > viewport.bottom)
+          continue;
+      }
+      moves.push({ node, delta });
+    }
+    for (const { node, delta } of moves) {
+      let frames: Keyframe[];
+      if (delta === null) {
+        frames = [
+          { opacity: 0, transform: "translateY(-6px) scale(0.985)" },
+          { opacity: 1, transform: "translateY(0) scale(1)" },
+        ];
+      } else if (Math.abs(delta) > MAX_SLIDE_PX) {
+        // A distant pin lands in its final slot. Let the previous occupant
+        // glide clear before revealing the new title.
+        frames = [{ opacity: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }];
+      } else {
+        frames = [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }];
+      }
+      const animation = node.animate(frames, {
+        duration: 240,
+        easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+      });
+      animation.finished?.catch(() => {});
+      this.activeAnims.push(animation);
+    }
+  }
 
-  return (
-    <div ref={hostRef} className={`sb-flip${className ? ` ${className}` : ""}`}>
-      {children}
-    </div>
-  );
+  override componentWillUnmount() {
+    this.cancelMeasure?.();
+    this.cancelMeasure = undefined;
+    this.cancelAnimations();
+  }
+
+  override render() {
+    const { className, children } = this.props;
+    return (
+      <div ref={this.hostRef} className={`sb-flip${className ? ` ${className}` : ""}`}>
+        {children}
+      </div>
+    );
+  }
 }
 
 /** Single-item CSS-grid height reveal (`0fr` ↔ `1fr`) for dynamically arriving/exiting sidebar rows. */
