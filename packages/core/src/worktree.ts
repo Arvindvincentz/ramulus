@@ -402,15 +402,16 @@ export function normalizeGitCloneInput(raw: string): NormalizedGitCloneInput {
   while (trimmed.startsWith("`")) trimmed = trimmed.slice(1);
   while (trimmed.endsWith("`")) trimmed = trimmed.slice(0, -1);
   trimmed = trimmed.trim();
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-    trimmed = trimmed.slice(1, -1).trim();
-  }
+  // Only unwrap a single quoted value. A command can quote the executable and URL separately.
+  if (/^(?:"[^"]*"|'[^']*')$/.test(trimmed)) trimmed = trimmed.slice(1, -1).trim();
 
   let parsedBranch: string | null = null;
   let parsedDepth: number | null = null;
 
-  if (/^git\s+clone(?:\s|$)/i.test(trimmed)) {
-    const tokens = tokenizeCloneCommand(trimmed).slice(2);
+  const command = tokenizeCloneCommand(trimmed);
+  const start = command[0] === "&" ? 1 : 0;
+  if (/(?:^|[\\/])git(?:\.exe)?$/i.test(command[start] ?? "") && command[start + 1]?.toLowerCase() === "clone") {
+    const tokens = command.slice(start + 2);
     let urlToken: string | null = null;
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
@@ -532,7 +533,7 @@ export function normalizeGitCloneInput(raw: string): NormalizedGitCloneInput {
 
   const strippedQuery = /^https?:\/\//i.test(trimmed) ? trimmed.replace(/[?#].*$/, "") : trimmed;
   const lastSeg = strippedQuery
-    .replace(/\/+$/, "")
+    .replace(/[\\/]+$/, "")
     .split(/[/:\\]/)
     .pop();
   return {

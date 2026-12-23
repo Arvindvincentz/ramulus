@@ -114,6 +114,8 @@ Pure domain rules, contract schemas (zod), identity and ownership model.
 
 The optional `linkedAgentId` on workspaces and worktree entries identifies a linked top-level session. `worktree.linkAgent` accepts an active session from a different checkout on the same Host, project and repository. Pass `agentId: null` to clear the link. The creator (`createdByAgentId`) and session workspace (`workspaceId`) remain unchanged.
 
+`normalizeGitCloneInput` accepts pasted `git.exe clone` commands, including a quoted executable path with the PowerShell call operator. Worktree discovery normalizes separators while preserving the two leading slashes of UNC shares.
+
 `HostWorktreeDiscoverySettings` defaults to live discovery and automatic registration of Git worktrees, including those with a detached HEAD. The Host uses these defaults for missing fields and preserves saved choices and ignored paths.
 
 Scheduling contracts describe Workspace-bound automations, run records and their mutations. The calendar module computes deterministic occurrences for a cadence, reference instant and IANA time zone.

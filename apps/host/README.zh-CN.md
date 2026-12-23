@@ -148,6 +148,10 @@ Desktop 与操作者 CLI 共用本机 Host 加密保存的连接注册表。更�
 
 连接 Composio 时，Host 依次检查 `HTTPS_PROXY`、`ALL_PROXY` 和 `HTTP_PROXY`，然后检查 macOS 系统代理，并遵循 `NO_PROXY`。此规则适用于向 `connect.composio.dev`、`login.composio.dev` 和 `backend.composio.dev` 发出的 HTTPS 请求，包括 OAuth 元数据发现、客户端注册、令牌交换与刷新、API 和 MCP 调用。发现失败时，请检查运行连接器的 Host 的网络和代理设置。
 
+原生同步会保留现有 JSON、TOML 和 YAML 配置文件的 UTF-8 字节顺序标记和 CRLF 换行。即使源文本已经包含 CRLF，托管指令块也会使用一致的换行格式。其他程序仍可能独立改写这些文件。
+
+在 Windows 上，MCP 市场支持粘贴包含盘符路径和 UNC 共享路径的命令。运行时检测使用 Host 管理的 PATH。MCP 健康检查、路由连接与 npm 预安装共用 [Windows 启动器](../../packages/agents/README.zh-CN.md#windows-启动与隔离)。为了让 Git 操作能直接启动可执行文件，Host 在子进程的系统 PATH 末尾追加托管 MinGit 的 `cmd` 目录。
+
 Host 对 MCP 凭据仅保存环境变量引用或 Host `SecretVault` 凭据 ID，以及通过回环保护本地代理（`/mcp/proxy/:entryId`）提供的加密 OAuth 2.1/PKCE 令牌。`McpHealthService` 探测 stdio/HTTP/SSE 服务器并缓存工具列表（`GET /api/library/mcp/health`、`POST /api/library/mcp/check`）。健康报告只列出该条目的 MCP OAuth 账号和已配置的请求头账号。探测不会读取 Claude 或 Codex 的原生凭据文件来猜测登录状态。开启后，`McpRouterService` 在 `/mcp/router/*` 聚合共享 MCP 后端，提供双语按需工具发现（`find_tools`、`describe_tool`、`call_tool`）与隔离的 `run_code` 代码模式子进程工作器（`src/application/library/mcp-code-worker.ts`）。`SkillsSourceService` 驱动 Skill 市场发现（`skills.sh` + 精选目录）、GitHub/Git/本地探测安装、带本地编辑漂移保护的 ETag 缓存更新检查，以及便携的 Skill/Profile/Suite 目录导出与导入。
 
 适配器在 Host 数据目录下暂存会话文件。对已安装的内置适配器，原生同步默认开启，操作者可以全局或按 Agent 关闭。分配资源可能写入全局和项目文件。自定义 ACP 执行器可按其协议能力接收会话资源。账号配置的额外分配仅在会话中生效。原生文件操作限操作者使用，包括 `GET /api/library/global-files`、`GET/PUT /api/library/global-files/:executor` 和 `POST /api/library/global-files/:executor/write-block`。使用 `GET /api/library/effective` 检查预计启动配置，通过 `GET /api/library/entries/:id/revisions` 查看历史。请结合写入记录和冲突状态判断文件是否仍然有效。回执确认了文件操作，运行中的会话可能仍使用旧快照。
@@ -220,6 +224,8 @@ Agent 权限偏好保存在 Host SQLite 中，通过快照和 `host.permissions.
 - **权限边界**：本机操作者（`Ramulus-Host`）拥有完整历史访问权与独占 `POST /api/history/reindex`。远程 `DeviceGrant` 令牌需具备 `read` 权限并严格收敛至已授权工作区（调用 `reindex` 返回 `403`；`agent.archiveBatch` 需具备 `operate` 权限）。`Ramulus-Agent` 令牌仅可见 `agentVisible` 的 Ramulus Agent，访问 `/api/history/status` 与 `/api/history/reindex` 返回 `403`。详见[历史与全链路搜索架构设计](../../docs/zh-CN/architecture/history-and-search.md)。
 
 ## Agent 权限、Worktree、编排与 Peer Host
+
+工作区查找会区分 Windows 盘符和 UNC 共享目录。在不区分大小写的卷上，文件和文件夹可以只更改名称的大小写。目标为另一个已有条目时仍会报告冲突。Git 差异和冲突列表保留 Unicode 路径，按文件筛选时可使用正斜杠或反斜杠。Windows 工作树发现支持识别 `git.exe worktree add -b` 命令中的显式路径。暂存、取消暂存和放弃更改的请求最多可携带 2,000 个路径，JSON 请求体上限为 1 MiB。Host 会把较长的路径列表拆成多条 Git 命令执行。
 
 在自动发现模式下，Host 会在启动时和监听到仓库变化时检查从外部移除的工作树。只有主检出可用、完整的 Git 登记列表中已无此路径、工作树目录消失且父目录仍可访问时，Host 才会归档对应的空工作区。该规则也适用于自定义路径和分离头指针的工作树。若仍有活动任务、未关闭的会话、依赖该工作区的子工作树或结果未确定的操作，Host 会跳过该工作区。归档会保留文件、分支和历史记录。在原路径重新创建工作树后，可用 `worktree.adopt` 恢复注册。
 

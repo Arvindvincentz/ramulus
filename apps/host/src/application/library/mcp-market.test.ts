@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ComposioToolkitItem, MarketMcpItem, MarketMcpPage, McpMarketView, Routes } from "@ramulus/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHost } from "../../host.ts";
 import { createApp } from "../../server.ts";
 import { createControlledAdapter } from "../../testing/controlled-adapter.ts";
@@ -150,6 +150,30 @@ describe("Curated MCP catalog & Composio catalog integrity", () => {
 });
 
 describe("Supercharged Smart Paste (parseCustomMcpQueries)", () => {
+  it("preserves Windows paths and recognizes launcher extensions when pasting commands", () => {
+    const [cli] = parseCustomMcpQueries(
+      '"C:\\Program Files\\Codex\\codex.exe" mcp add files -- "C:\\Program Files\\nodejs\\NPX.CMD" -y @org/files D:\\资料 "\\\\nas\\team share"',
+    );
+    expect(cli).toMatchObject({
+      runtime: "npx",
+      packageName: "@org/files",
+      server: {
+        command: "C:\\Program Files\\nodejs\\NPX.CMD",
+        args: ["-y", "@org/files", "D:\\资料", "\\\\nas\\team share"],
+      },
+    });
+    expect(parseCustomMcpQueries('npx.cmd files "C:\\" D:\\ --verbose')[0]?.server).toMatchObject({
+      args: ["files", "C:\\", "D:\\", "--verbose"],
+    });
+    expect(parseCustomMcpQueries('uvx.exe files ".\\my folder"')[0]).toMatchObject({
+      runtime: "uvx",
+      server: { command: "uvx.exe", args: ["files", ".\\my folder"] },
+    });
+    expect(parseCustomMcpQueries('node ./some\\ file.js "a\\"b"')[0]?.server).toMatchObject({
+      args: ["./some file.js", 'a"b'],
+    });
+  });
+
   it("parses multi-server mcpServers, mcp, and VS Code servers JSON snippets into ALL servers", () => {
     const claudeJson = JSON.stringify({
       mcpServers: {
@@ -274,6 +298,25 @@ describe("Supercharged Smart Paste (parseCustomMcpQueries)", () => {
 });
 
 describe("McpMarketService live multi-source aggregation & enrichment", () => {
+  it("checks Windows runtime availability on the Host's managed Path", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "MCP path "));
+    try {
+      writeFileSync(join(dir, "uv.exe"), "");
+      writeFileSync(
+        join(dir, "uvx.cmd"),
+        `@echo off\r\nREM ramulus-managed-runtime-shim\r\n"${join(dir, "uv.exe")}" tool run %*\r\n`,
+      );
+      writeFileSync(join(dir, "npx"), "#!/bin/sh\n");
+      if (process.platform !== "win32")
+        vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      const market = new McpMarketService(makeStubRepo(), { getEnv: () => ({ Path: dir }) });
+      expect(await market.detectRuntimes()).toEqual({ npx: false, uvx: true, docker: false });
+    } finally {
+      vi.unstubAllGlobals();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("enriches bare npm package paste via npm registry and falls back to PyPI on 404 for unscoped Python packages", async () => {
     const mockFetch = (async (input: string | URL) => {
       const url = String(input);

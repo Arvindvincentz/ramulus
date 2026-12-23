@@ -123,9 +123,13 @@ export function forwardingTarget(binary: string, text: string): Forward | null {
   if (/\.cmd$/i.test(binary)) {
     const last = lines.pop() ?? "";
     const head = lines.join("\n").toLowerCase();
-    if (head === "@echo off\nrem ramulus-managed-runtime-shim") {
-      const match = /^"([^"%!]+\.exe)"(?: (x|tool run))? %\*$/i.exec(last);
-      const path = match?.[1];
+    const managed = "@echo off\nrem ramulus-managed-runtime-shim";
+    if (head === managed || head === `${managed}\nsetlocal disabledelayedexpansion`) {
+      const match =
+        head === managed
+          ? /^"([^"%!]+\.exe)"(?: (x|tool run))? %\*$/i.exec(last)
+          : /^"((?:[^"%]|%%)+\.exe)"(?: (x|tool run))? %\*$/i.exec(last);
+      const path = match?.[1]?.replaceAll("%%", "%");
       if (path && (win32.isAbsolute(path) || isAbsolute(path)))
         return { path, native: true, leading: match?.[2]?.split(" ") ?? [] };
     } else if (head === "" || head === "@echo off" || head === "echo off") {

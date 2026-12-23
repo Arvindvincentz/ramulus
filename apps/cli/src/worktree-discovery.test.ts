@@ -8,8 +8,9 @@ import {
   type HostWorktreeDiscoverySettings,
   type WorktreeDiscoverySnapshot,
 } from "@ramulus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "./cli.ts";
+import * as connections from "./framework/client.ts";
 import { EXIT_OK } from "./framework/envelope.ts";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -129,6 +130,33 @@ async function startMockDiscoveryServer() {
 }
 
 describe("CLI worktree auto-discovery commands", () => {
+  it("sends remote drive paths, UNC shares and POSIX paths without adding the CLI working directory", async () => {
+    const mock = await startMockDiscoveryServer();
+    const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };
+    const target = await connections.openLocalClient(env);
+    const remote = vi.spyOn(connections, "resolveSingleTarget").mockResolvedValue({ ...target, local: false });
+    try {
+      const drive = "D:\\工作区\\new repo";
+      const share = "\\\\NAS\\projects\\topic";
+      const calls = [
+        ["workspace", "add", drive],
+        ["worktree", "create", "topic", "--workspace", "w-main", "--path", share],
+        ["workspace", "add", "/srv/other"],
+        ["worktree", "discovery-config", "--ignore", drive],
+        ["worktree", "discovery-config", "--unignore", "d:/工作区/NEW REPO/"],
+      ];
+      for (const args of calls) {
+        const result = await runCli([...args, "--json"], env);
+        expect(result.exitCode, result.stderr).toBe(EXIT_OK);
+      }
+      expect(mock.commands.map((c) => c.path)).toEqual([drive, share, "/srv/other"]);
+      expect(mock.putPayloads.map((p) => p.ignoredPaths)).toEqual([[drive], []]);
+    } finally {
+      remote.mockRestore();
+      target.close();
+    }
+  });
+
   it("links and clears a worktree without sending a prompt or transferring the session", async () => {
     const mock = await startMockDiscoveryServer();
     const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };

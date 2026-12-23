@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +81,55 @@ function createRouterHost(root: string) {
     { adapters: [adapter], probeOnStart: false, nativeSyncHome: root },
   );
 }
+
+it("probes a Windows stdio server with mixed-case env names and separate HOME and USERPROFILE", async () => {
+  const root = mkdtempSync(join(tmpdir(), "MCP health "));
+  const host = createRouterHost(root);
+  try {
+    writeFileSync(join(root, "local.cmd"), '@echo off\r\nnode "%~dp0\\local.cjs" %*\r\n');
+    writeFileSync(
+      join(root, "local.cjs"),
+      [
+        'require("node:readline").createInterface({input:process.stdin}).on("line", line => {',
+        "  const { id } = JSON.parse(line);",
+        "  if (id === undefined) return;",
+        '  const title = [...process.argv.slice(2), process.env.LABEL].join("|");',
+        '  console.log(JSON.stringify({jsonrpc:"2.0", id, result:{serverInfo:{title},tools:[]}}));',
+        "});",
+      ].join("\n"),
+    );
+    const added = await executeCommand(host, {
+      type: "library.add",
+      commandId: "mcp-add-local",
+      resource: {
+        kind: "mcp",
+        name: "local",
+        server: {
+          transport: "stdio",
+          command: "local",
+          args: ["%USERPROFILE%", "$HOME"],
+          env: [{ name: "LABEL", variable: "DEMO_LABEL" }],
+        },
+      },
+      targets: [{ workspaceId: null, executor: "opencode" }],
+    });
+    const health = new McpHealthService({
+      repo: host.repo,
+      vault: host.vault,
+      oauth: host.mcpOAuth,
+      env: { Path: root, HOME: "D:\\home", UserProfile: "C:\\Users\\example", Demo_Label: "ready" },
+    });
+    if (process.platform !== "win32")
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    const report = await health.checkOne(added.result?.entryId ?? "");
+    expect(report.status, report.error ?? "").toBe("ok");
+    expect(report.serverTitle).toBe("C:\\Users\\example|D:\\home|ready");
+  } finally {
+    vi.unstubAllGlobals();
+    await host.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 it("prunes only pooled backends and stops the timer after the last one expires", async () => {
   const root = mkdtempSync(join(tmpdir(), "ramulus-mcp-idle-"));

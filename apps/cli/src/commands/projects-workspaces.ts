@@ -1,18 +1,33 @@
 // Project, Workspace, and Git Worktree CLI commands.
-import { resolve } from "node:path";
+import { posix, resolve, win32 } from "node:path";
 import {
   type ChangeArea,
   DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type HostWorktreeDiscoverySettings,
   type HostWorktreeDiscoverySettingsUpdate,
+  normalizePathComparisonKey,
 } from "@ramulus/core";
 import { flagBool, flagInt, flagList, flagStr } from "../framework/args.ts";
-import { resolveSingleTarget, resolveTargets } from "../framework/client.ts";
+import { resolveSingleTarget, resolveTargets, type TargetConnection } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
 import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 import { terminalText } from "../terminal-text.ts";
 import { worktreePs } from "./worktree-ps.ts";
+
+/** A paired Host can use a different path syntax from the machine running the CLI. */
+function hostPath(target: TargetConnection, raw: string): string {
+  if (!target.local && (posix.isAbsolute(raw) || win32.isAbsolute(raw))) return raw;
+  return resolve(raw);
+}
+
+function discoveryPathKey(target: TargetConnection, raw: string): string {
+  const path = hostPath(target, raw);
+  if (/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(path)) {
+    return normalizePathComparisonKey(win32.normalize(path), true);
+  }
+  return posix.resolve(path);
+}
 
 export function registerProjectWorkspaceCommands(registry: CommandRegistry): void {
   // ── project ──
@@ -289,9 +304,9 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     usage: "ramulus workspace locate [path] [--json]",
     requiredCapabilities: ["workspace.read"],
     handler: async ({ parsed, args, env }) => {
-      const p = resolve(args[0] ?? flagStr(parsed, "path") ?? process.cwd());
       const target = await resolveSingleTarget(parsed, env);
       try {
+        const p = hostPath(target, args[0] ?? flagStr(parsed, "path") ?? process.cwd());
         if (!target.client.workspaceLocate) {
           throw new CliError({
             exitCode: EXIT_ERROR,
@@ -326,9 +341,9 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     mutating: true,
     requiredCapabilities: ["workspace.register"],
     handler: async ({ parsed, args, env }) => {
-      const path = resolve(args[0] ?? flagStr(parsed, "path") ?? process.cwd());
       const target = await resolveSingleTarget(parsed, env);
       try {
+        const path = hostPath(target, args[0] ?? flagStr(parsed, "path") ?? process.cwd());
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "workspace.add",
@@ -356,12 +371,12 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     ],
     requiredCapabilities: ["workspace.register"],
     handler: async ({ parsed, args, env }) => {
-      const rootPath = resolve(args[0] ?? flagStr(parsed, "path") ?? process.cwd());
       const depthRaw = flagInt(parsed, "depth");
       const maxDepth = depthRaw === 2 ? 2 : 1;
       const includeHidden = flagBool(parsed, "include-hidden");
       const target = await resolveSingleTarget(parsed, env);
       try {
+        const rootPath = hostPath(target, args[0] ?? flagStr(parsed, "path") ?? process.cwd());
         if (!target.client.fsScan) {
           throw new CliError({
             exitCode: EXIT_ERROR,
@@ -418,7 +433,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
             {
               projectId,
               createProject: !projectId && createName ? { name: createName, groupKey } : null,
-              items: args.map((p) => ({ path: resolve(p) })),
+              items: args.map((p) => ({ path: hostPath(target, p) })),
             },
             flagStr(parsed, "command-id"),
           ),
@@ -499,7 +514,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
             "workspace.create",
             {
               projectId: flagStr(parsed, "project") ?? null,
-              path: path.startsWith("~") ? path : resolve(path),
+              path: path.startsWith("~") ? path : hostPath(target, path),
               name: flagStr(parsed, "name") ?? null,
               mode,
             },
@@ -876,7 +891,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
               branch,
               createBranch: !flagBool(parsed, "existing-branch"),
               baseRef: flagStr(parsed, "from", "base-ref") ?? null,
-              path: pathFlag ? resolve(pathFlag) : null,
+              path: pathFlag ? hostPath(target, pathFlag) : null,
               name: flagStr(parsed, "name") ?? null,
               projectId: flagStr(parsed, "project") ?? null,
               grantToCaller: true,
@@ -1005,7 +1020,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
                     baseRef: flagStr(parsed, "from", "base-ref") ?? null,
                     path: (() => {
                       const pathArg = flagStr(parsed, "path");
-                      return pathArg ? resolve(pathArg) : null;
+                      return pathArg ? hostPath(target, pathArg) : null;
                     })(),
                     name: flagStr(parsed, "name") ?? null,
                     carryChanges: carryRaw,
@@ -1103,7 +1118,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
             "worktree.adopt",
             {
               sourceWorkspaceId,
-              path: resolve(path),
+              path: hostPath(target, path),
               name: flagStr(parsed, "name") ?? null,
               projectId: flagStr(parsed, "project") ?? null,
             },
@@ -1251,11 +1266,18 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
 
         let nextIgnored = current.ignoredPaths;
         if (ignorePaths.length > 0) {
-          nextIgnored = [...new Set([...nextIgnored, ...ignorePaths.map((p) => resolve(p))])];
+          const keys = new Set(nextIgnored.map((p) => discoveryPathKey(target, p)));
+          nextIgnored = [...nextIgnored];
+          for (const p of ignorePaths) {
+            const key = discoveryPathKey(target, p);
+            if (keys.has(key)) continue;
+            keys.add(key);
+            nextIgnored.push(hostPath(target, p));
+          }
         }
         if (unignorePaths.length > 0) {
-          const drop = new Set(unignorePaths.map((p) => resolve(p)));
-          nextIgnored = nextIgnored.filter((p) => !drop.has(resolve(p)));
+          const drop = new Set(unignorePaths.map((p) => discoveryPathKey(target, p)));
+          nextIgnored = nextIgnored.filter((p) => !drop.has(discoveryPathKey(target, p)));
         }
 
         const next: HostWorktreeDiscoverySettingsUpdate = reset
@@ -1294,7 +1316,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     handler: async ({ parsed, env }) => {
       const projectId = flagStr(parsed, "project");
       const allDiscovered = flagBool(parsed, "all-discovered");
-      const explicitPaths = flagList(parsed, "path").map((p) => resolve(p));
+      const explicitPaths = flagList(parsed, "path");
       if (!projectId || (!allDiscovered && explicitPaths.length === 0)) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1320,7 +1342,8 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
         const chosen = allDiscovered
           ? proj.candidates
           : explicitPaths.map((p) => {
-              const found = allItems.find((item) => resolve(item.path) === p);
+              const key = discoveryPathKey(target, p);
+              const found = allItems.find((item) => discoveryPathKey(target, item.path) === key);
               if (!found) {
                 throw new CliError({
                   exitCode: EXIT_ERROR,

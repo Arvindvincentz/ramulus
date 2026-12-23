@@ -5,6 +5,8 @@ import {
   type DiscoveredWorktree,
   HostWorktreeDiscoverySettings,
   HostWorktreeDiscoverySettingsUpdate,
+  normalizeDiscoveryPath,
+  normalizePathComparisonKey,
   sanitizeHostWorktreeDiscoverySettings,
   suggestWorktreeDisplayName,
 } from "./worktree-discovery.ts";
@@ -96,6 +98,19 @@ describe("worktree-discovery core logic (unified Host settings without pattern r
     );
     expect(res.candidates).toHaveLength(0);
     expect(res.ignored.map((i) => i.path)).toEqual(["/Users/Dev/WT-One"]);
+  });
+
+  it("preserves UNC roots when matching discovered and ignored worktrees", () => {
+    expect(normalizeDiscoveryPath("\\\\NAS\\share\\demo\\")).toBe("//NAS/share/demo");
+    expect(normalizePathComparisonKey("//NAS/share/demo", true)).toBe("//nas/share/demo");
+    expect(normalizeDiscoveryPath("/nas//share/demo")).toBe("/nas/share/demo");
+    expect(normalizeDiscoveryPath("D:\\")).toBe("D:/");
+    const result = classifyDiscoveredWorktrees(
+      [makeWorktree({ path: "//nas/share/demo" }), makeWorktree({ path: "/nas/share/demo" })],
+      { ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS, ignoredPaths: ["\\\\NAS\\share\\demo"] },
+      { caseInsensitive: true },
+    );
+    expect(result.ignored.map((w) => w.path)).toEqual(["//nas/share/demo"]);
   });
 
   it("suggests display names from branch or path basename", () => {

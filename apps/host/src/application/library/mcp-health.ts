@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
+import { windowsEnv } from "@ramulus/agents";
 import type { LibraryEntry, LibraryMcp, McpHealthReport } from "@ramulus/core";
 import { type McpServerConfig, probeMcpServer } from "@ramulus/mcp-client";
 import type { SecretVault } from "../../security/vault.ts";
@@ -48,13 +49,20 @@ export async function loadLoginShellEnv(baseEnv: NodeJS.ProcessEnv = process.env
   return loginShellEnvFlight;
 }
 
+function envValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  return process.platform === "win32" ? windowsEnv(env, key.toUpperCase()) : env[key];
+}
+
 /** Expands leading `~/` and `$HOME` / `${HOME}` / `%USERPROFILE%` in MCP stdio command/args. */
 function expandMcpPathVars(value: string, env: NodeJS.ProcessEnv): string {
-  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  const profile = envValue(env, "USERPROFILE")?.trim();
+  const home = envValue(env, "HOME")?.trim() || profile || homedir();
   let out = value;
   if (out === "~") out = home;
   else if (out.startsWith("~/") || out.startsWith("~\\")) out = `${home}${out.slice(1)}`;
-  out = out.replaceAll(["$", "{HOME}"].join(""), home).replaceAll("$HOME", home).replaceAll("%USERPROFILE%", home);
+  out = out.replace(/\$\{HOME\}|\$HOME|%USERPROFILE%/g, (token) =>
+    token === "%USERPROFILE%" ? profile || home : home,
+  );
   return out;
 }
 
@@ -83,7 +91,7 @@ export async function resolveLibraryMcpConfig(
         const field = item.credentialField ?? "apiKey";
         val = rec?.secrets[field] ?? Object.values(rec?.secrets ?? {})[0];
       } else {
-        val = mergedEnv[item.variable];
+        val = envValue(mergedEnv, item.variable);
       }
       if (!val) throw new Error(`Missing environment variable or Vault credential: ${item.variable}`);
       envMap[item.name] = val;
@@ -126,7 +134,7 @@ export async function resolveLibraryMcpConfig(
       headers[h.name] = val;
     } else {
       headers[h.name] = h.value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, k: string) => {
-        const val = mergedEnv[k];
+        const val = envValue(mergedEnv, k);
         if (!val) throw new Error(`Missing environment variable: ${k}`);
         return val;
       });
@@ -143,7 +151,7 @@ export async function resolveLibraryMcpConfig(
       if (!val) throw new Error("Missing Vault Bearer Token credential");
       headers.Authorization = `Bearer ${val}`;
     } else if (effectiveBearerEnv) {
-      const val = mergedEnv[effectiveBearerEnv];
+      const val = envValue(mergedEnv, effectiveBearerEnv);
       if (!val) throw new Error(`Missing Bearer environment variable: ${effectiveBearerEnv}`);
       headers.Authorization = `Bearer ${val}`;
     }

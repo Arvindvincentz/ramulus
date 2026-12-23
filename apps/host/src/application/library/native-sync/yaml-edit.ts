@@ -1,6 +1,7 @@
 // Comment-preserving YAML managed block editor for Goose `config.yaml` (`extensions:`)
 // and Hermes Agent `config.yaml` (`mcp_servers:`).
 import type { LibraryMcp } from "@ramulus/core";
+import { configText, formatConfigText } from "./config-text.ts";
 
 const RAMULUS_BEGIN = "  # ramulus:begin · managed by Ramulus Library";
 const RAMULUS_END = "  # ramulus:end";
@@ -243,14 +244,14 @@ function cleanupEmptySectionHeader(lines: string[], sectionKey: string): string[
 }
 
 function extractYamlSectionEntry(yaml: string, sectionKey: string, entryName: string): string | null {
-  const lines = yaml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(yaml).split("\n");
   const span = findEntrySpan(lines, sectionKey, entryName);
   if (!span) return null;
   return lines.slice(span.start, span.end).join("\n");
 }
 
 function isInsideYamlManagedBlock(yaml: string, sectionKey: string, entryName: string): boolean {
-  const lines = yaml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(yaml).split("\n");
   const span = findEntrySpan(lines, sectionKey, entryName);
   if (!span) return false;
   let beginIdx = -1;
@@ -267,7 +268,7 @@ function isInsideYamlManagedBlock(yaml: string, sectionKey: string, entryName: s
 }
 
 function readYamlSectionNames(yaml: string, sectionKey: string): string[] {
-  const lines = yaml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(yaml).split("\n");
   const range = findSectionRange(lines, sectionKey);
   if (!range) return [];
   const names: string[] = [];
@@ -286,7 +287,7 @@ function readYamlSectionNames(yaml: string, sectionKey: string): string[] {
 }
 
 function removeYamlSectionEntry(yaml: string, sectionKey: string, entryName: string): string {
-  const normalized = yaml.replaceAll("\r\n", "\n");
+  const normalized = configText(yaml);
   const lines = normalized.split("\n");
   const span = findEntrySpan(lines, sectionKey, entryName);
   if (!span) return yaml;
@@ -296,11 +297,11 @@ function removeYamlSectionEntry(yaml: string, sectionKey: string, entryName: str
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return clean ? `${clean}\n` : "";
+  return clean ? formatConfigText(yaml, `${clean}\n`) : "";
 }
 
 function mergeYamlSection(existing: string | null, sectionKey: string, renderedEntries: string): string | null {
-  const normalized = (existing ?? "").replaceAll("\r\n", "\n");
+  const normalized = configText(existing ?? "");
   const startIdx = normalized.indexOf(RAMULUS_BEGIN);
   let base = normalized;
   if (startIdx >= 0) {
@@ -312,36 +313,41 @@ function mergeYamlSection(existing: string | null, sectionKey: string, renderedE
     }
   }
   if (!renderedEntries.trim()) {
+    if (base === normalized) return existing;
     const cleanedLines = cleanupEmptySectionHeader(base.split("\n"), sectionKey);
     const clean = cleanedLines
       .join("\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim();
-    return clean ? `${clean}\n` : null;
+    return clean ? formatConfigText(existing, `${clean}\n`) : null;
   }
   const block = `${RAMULUS_BEGIN}\n${renderedEntries}\n${RAMULUS_END}`;
   const sectionHeaderRe = new RegExp(`^(${sectionKey}\\s*:)(?:\\s*\\{\\s*\\})?(.*)$`, "m");
   if (sectionHeaderRe.test(base)) {
-    const updated = base.replace(sectionHeaderRe, `$1$2\n${block}`);
-    return `${updated.trim()}\n`;
+    const updated = base.replace(sectionHeaderRe, (_, key, tail) => `${key}${tail}\n${block}`);
+    return formatConfigText(existing, `${updated.trim()}\n`);
   }
   const trimmed = base.trim();
-  return trimmed ? `${trimmed}\n\n${sectionKey}:\n${block}\n` : `${sectionKey}:\n${block}\n`;
+  return formatConfigText(
+    existing,
+    trimmed ? `${trimmed}\n\n${sectionKey}:\n${block}\n` : `${sectionKey}:\n${block}\n`,
+  );
 }
 
 function insertOutsideManagedBlock(yaml: string | null, sectionKey: string, snippet: string): string {
-  const normalized = (yaml ?? "").replaceAll("\r\n", "\n").trim();
-  if (!normalized) return `${sectionKey}:\n${snippet}\n`;
+  const normalized = configText(yaml ?? "").trim();
+  if (!normalized) return formatConfigText(yaml, `${sectionKey}:\n${snippet}\n`);
   const endIdx = normalized.indexOf(RAMULUS_END);
   if (endIdx >= 0) {
     const pos = endIdx + RAMULUS_END.length;
-    return `${normalized.slice(0, pos)}\n${snippet}${normalized.slice(pos)}\n`;
+    return formatConfigText(yaml, `${normalized.slice(0, pos)}\n${snippet}${normalized.slice(pos)}\n`);
   }
   const sectionHeaderRe = new RegExp(`^(${sectionKey}\\s*:)(?:\\s*\\{\\s*\\})?(.*)$`, "m");
   if (sectionHeaderRe.test(normalized)) {
-    return `${normalized.replace(sectionHeaderRe, `$1$2\n${snippet}`).trim()}\n`;
+    const updated = normalized.replace(sectionHeaderRe, (_, key, tail) => `${key}${tail}\n${snippet}`);
+    return formatConfigText(yaml, `${updated.trim()}\n`);
   }
-  return `${normalized}\n\n${sectionKey}:\n${snippet}\n`;
+  return formatConfigText(yaml, `${normalized}\n\n${sectionKey}:\n${snippet}\n`);
 }
 
 export function mergeGooseConfigYaml(existing: string | null, renderedEntries: string): string | null {
@@ -402,7 +408,7 @@ export type HermesMcpSummary = GooseExtensionSummary;
 
 /** Read-only parser for MCP entries under `extensions:` in Goose `config.yaml` (secrets excluded). */
 export function listGooseMcpExtensions(yaml: string): GooseExtensionSummary[] {
-  const lines = yaml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(yaml).split("\n");
   const out: GooseExtensionSummary[] = [];
   let inExtensions = false;
   let extIndent = -1;
@@ -511,7 +517,7 @@ export function listGooseMcpExtensions(yaml: string): GooseExtensionSummary[] {
 
 /** Read-only parser for MCP entries under `mcp_servers:` in Hermes `config.yaml` (secrets excluded). */
 export function listHermesMcpServers(yaml: string): HermesMcpSummary[] {
-  const lines = yaml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(yaml).split("\n");
   const out: HermesMcpSummary[] = [];
   let inServers = false;
   let rootIndent = -1;

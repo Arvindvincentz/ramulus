@@ -278,6 +278,21 @@ describe("Windows CLI launch selection", () => {
     });
   });
 
+  it("unwraps the managed Windows runtime template with escaped percent signs and literal bangs", () => {
+    const batch = join(dir, "uvx.cmd");
+    const binary = join(dir, "100% !special! %name%.exe");
+    writeFileSync(binary, "fixture");
+    const header = "@echo off\r\nREM ramulus-managed-runtime-shim\r\nsetlocal DisableDelayedExpansion\r\n";
+    writeFileSync(batch, `${header}"${binary.replaceAll("%", "%%")}" tool run %*\r\n`);
+    expect(resolveLaunchCommand(batch, ["a&b", "%value%"], {}, "win32")).toEqual({
+      binary,
+      args: ["tool", "run", "a&b", "%value%"],
+      windowsVerbatimArguments: false,
+    });
+    writeFileSync(batch, `${header}"${binary}" tool run %*\r\n`);
+    expect(resolveLaunchCommand(batch, ["demo"], {}, "win32").windowsVerbatimArguments).toBe(true);
+  });
+
   it("does not interpret custom shell logic or pass expansion through a batch fallback", () => {
     const batch = join(dir, "custom.bat");
     writeFileSync(batch, "@echo off\r\nset MODE=login\r\nnode cli.js %*");

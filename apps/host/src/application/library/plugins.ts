@@ -739,6 +739,7 @@ export class LibraryPluginService {
       });
       handle?.update({ phase: "registering", percent: 98, detail: null });
       const rev = await execFileAsync("git", ["-C", dir, "rev-parse", "HEAD"], {
+        windowsHide: true,
         env: cleanEnv,
         timeout: 10_000,
       }).catch(() => ({ stdout: "" }));

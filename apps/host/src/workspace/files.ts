@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import {
@@ -19,6 +19,7 @@ import {
   resumableBinarySuffix,
   type WorkspaceTree,
 } from "@ramulus/core";
+import { isWindowsDeviceName, relativePathInside } from "../util/paths.ts";
 
 export class FileAccessError extends Error {
   readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 503;
@@ -107,7 +108,16 @@ export async function resolveMutationTarget(
     throw new FileAccessError(404, "Workspace not found");
   });
   const segments = norm.split("/");
-  if (segments.some((seg) => seg === "\0" || seg.includes("\0"))) {
+  if (
+    process.platform === "win32" &&
+    segments.some(
+      (part) =>
+        isWindowsDeviceName(part) || /[<>:"|?*]|[. ]$/.test(part) || [...part].some((ch) => ch.charCodeAt(0) < 32),
+    )
+  ) {
+    throw new FileAccessError(400, "Invalid Windows file or folder name");
+  }
+  if (norm.includes("\0")) {
     throw new FileAccessError(400, "Path contains invalid characters");
   }
   // Walk existing ancestors to ensure no existing symlink redirects outside realRoot.
@@ -480,7 +490,7 @@ export async function renameEntry(root: string, fromRel: string, toRel: string):
     if (!st) throw new FileAccessError(404, "File or folder not found");
     return { from: source.rel, to: dest.rel, kind: st.isDirectory() ? "dir" : "file" };
   }
-  if (dest.rel.startsWith(`${source.rel}/`)) {
+  if (relativePathInside(source.abs, dest.abs)) {
     throw new FileAccessError(400, "Cannot move a folder into its own subdirectory");
   }
   const srcStat = await lstat(source.abs).catch(() => null);
@@ -490,10 +500,23 @@ export async function renameEntry(root: string, fromRel: string, toRel: string):
     if (!target || !isInside(source.root, target)) throw new FileAccessError(403, "Path cannot escape the workspace");
   }
   const dstStat = await lstat(dest.abs).catch(() => null);
-  if (dstStat)
-    throw new FileAccessError(409, "A file or folder with that name already exists at the destination", {
-      code: "already_exists",
-    });
+  if (dstStat) {
+    // On case-insensitive volumes both lookups resolve to one entry. Distinct
+    // hard links can also share an inode, so check the actual directory spelling.
+    const from = basename(source.abs);
+    const to = basename(dest.abs);
+    const sameEntry =
+      srcStat.dev === dstStat.dev &&
+      srcStat.ino === dstStat.ino &&
+      dirname(source.abs) === dirname(dest.abs) &&
+      from.toLowerCase() === to.toLowerCase();
+    const names = sameEntry ? await readdir(dirname(source.abs)) : [];
+    if (!names.includes(from) || names.includes(to)) {
+      throw new FileAccessError(409, "A file or folder with that name already exists at the destination", {
+        code: "already_exists",
+      });
+    }
+  }
 
   await ensureParentDirInside(dest.root, dest.abs);
   await rename(source.abs, dest.abs);

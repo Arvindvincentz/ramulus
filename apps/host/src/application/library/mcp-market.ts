@@ -2,6 +2,7 @@
 // + local runtime availability hints (npx/uvx/docker) + supercharged smart paste (multi-server JSON, claude/codex mcp add, bare npm, GitHub owner/repo, URLs, CLI commands).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { preparePathSpawn } from "@ramulus/agents/launch";
 import type {
   LibraryMcp,
   MarketMcpEnvSpec,
@@ -12,6 +13,7 @@ import type {
 } from "@ramulus/core";
 import type { CommandStore } from "../ports.ts";
 import { CURATED_MCP_SERVERS } from "./mcp-market-catalog.ts";
+import { mcpCommandName } from "./mcp-npx.ts";
 
 export type { McpMarketView };
 
@@ -39,23 +41,24 @@ export interface LocalMcpRuntimes {
 }
 
 export interface McpMarketServiceOptions {
+  getEnv?: () => NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch | undefined;
 }
 
 function inferRuntime(server: LibraryMcp): MarketMcpRuntime {
   if (server.transport !== "stdio") return "remote";
-  const cmd = server.command.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  const cmd = mcpCommandName(server.command);
   if (cmd === "npx" || cmd === "bunx" || cmd === "pnpm") return "npx";
   if (cmd === "uvx" || cmd === "uv") return "uvx";
   if (cmd === "docker" || cmd === "podman") return "docker";
   return "binary";
 }
 
-async function probeBinaryAvailable(bin: string): Promise<boolean> {
-  if (process.env.VITEST) return true;
-  const checker = process.platform === "win32" ? "where" : "which";
+async function probeBinaryAvailable(bin: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   try {
-    await execFileAsync(checker, [bin], { timeout: 1_500 });
+    if (process.platform === "win32") return Boolean(await preparePathSpawn(bin, [], env));
+    if (process.env.VITEST) return true;
+    await execFileAsync("which", [bin], { env, timeout: 1_500 });
     return true;
   } catch {
     return false;
@@ -104,7 +107,7 @@ function inferAuthKind(server: LibraryMcp, requiredEnv: readonly string[]): "non
 
 function inferPackageName(server: LibraryMcp): string | null {
   if (server.transport !== "stdio") return null;
-  const cmd = server.command.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  const cmd = mcpCommandName(server.command);
   if (cmd === "npx" || cmd === "bunx" || cmd === "uvx") {
     const pkg = server.args.find((a) => !a.startsWith("-"));
     return pkg ? stripPackageVersionTag(pkg) : null;
@@ -229,18 +232,23 @@ function splitShellArgs(raw: string): string[] {
   let quote: "'" | '"' | null = null;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i] ?? "";
-    if (quote) {
-      if (ch === "\\" && quote === '"' && i + 1 < raw.length) {
-        cur += raw[++i] ?? "";
-      } else if (ch === quote) {
-        quote = null;
-      } else {
-        cur += ch;
+    // Drive and UNC paths can end in a separator immediately before a space or closing quote.
+    // Elsewhere keep shell escapes for spaces and punctuation, but leave e.g. relative\file intact.
+    if (ch === "\\" && quote !== "'" && i + 1 < raw.length) {
+      const next = raw[i + 1] ?? "";
+      const windowsPath = /^(?:[a-z]:|\\\\|\.{1,2}\\)/i.test(cur);
+      if (
+        !windowsPath &&
+        (next === '"' || (next === "\\" && cur.length > 0) || (!quote && /[\s'&|<>;$()]/.test(next)))
+      ) {
+        cur += next;
+        i++;
+        continue;
       }
-      continue;
     }
-    if (ch === "\\" && i + 1 < raw.length) {
-      cur += raw[++i] ?? "";
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -405,12 +413,7 @@ function parseJsonMcpSnippets(raw: string): Omit<MarketMcpItem, "installedEntryI
   }
 }
 
-function parseCliMcpAdd(raw: string): Omit<MarketMcpItem, "installedEntryId">[] {
-  if (!/^(?:claude|codex)\s+mcp\s+add\b/i.test(raw)) return [];
-  const tokens = splitShellArgs(raw);
-  if (tokens.length < 4) return [];
-  const rest = tokens.slice(3);
-
+function parseCliMcpAdd(rest: string[]): Omit<MarketMcpItem, "installedEntryId">[] {
   let transport: "http" | "sse" | "stdio" | null = null;
   let flagUrl: string | null = null;
   const envEntries: Array<{ name: string; variable: string }> = [];
@@ -568,8 +571,10 @@ export function parseCustomMcpQueries(query: string): Omit<MarketMcpItem, "insta
   }
 
   // 1. Pasted CLI install command (`claude mcp add ...` / `codex mcp add ...`)
-  if (/^(?:claude|codex)\s+mcp\s+add\b/i.test(q)) {
-    return parseCliMcpAdd(q);
+  const [cmd, ...args] = splitShellArgs(q);
+  const tool = cmd && mcpCommandName(cmd);
+  if ((tool === "claude" || tool === "codex") && args[0]?.toLowerCase() === "mcp" && args[1]?.toLowerCase() === "add") {
+    return parseCliMcpAdd(args.slice(2));
   }
 
   // 2. Direct HTTP/SSE URL or GitHub repo URL
@@ -621,11 +626,14 @@ export function parseCustomMcpQueries(query: string): Omit<MarketMcpItem, "insta
   }
 
   // 3. Pasted command (`npx -y @org/pkg`, `uvx pkg`, `bunx ...`, `pnpm dlx ...`, `docker ...`, `node ...`, `python ...`)
-  if (/^(?:npx|uvx|bunx|pnpm\s+dlx|node|python3?|docker)\s+/i.test(q)) {
-    const [cmd, ...args] = splitShellArgs(q);
-    if (!cmd) return [];
+  if (
+    cmd &&
+    args.length &&
+    tool &&
+    (/^(?:npx|uvx|bunx|node|python3?|docker)$/.test(tool) || (tool === "pnpm" && args[0] === "dlx"))
+  ) {
     const pkgTok =
-      cmd.toLowerCase() === "pnpm" && args[0] === "dlx"
+      tool === "pnpm"
         ? (args.slice(1).find((a) => !a.startsWith("-")) ?? cmd)
         : ([...args].reverse().find((a) => !a.startsWith("-")) ?? cmd);
     const name = packageNameToSlug(pkgTok);
@@ -783,6 +791,7 @@ function communityQualityScore(item: Omit<MarketMcpItem, "installedEntryId">, ql
 
 export class McpMarketService {
   readonly #repo: CommandStore;
+  readonly #getEnv: () => NodeJS.ProcessEnv;
   readonly #fetchImpl?: typeof fetch | undefined;
   readonly #cache = new Map<
     string,
@@ -793,6 +802,7 @@ export class McpMarketService {
 
   constructor(repo: CommandStore, options?: McpMarketServiceOptions) {
     this.#repo = repo;
+    this.#getEnv = options?.getEnv ?? (() => process.env);
     this.#fetchImpl = options?.fetchImpl;
   }
 
@@ -826,10 +836,11 @@ export class McpMarketService {
       return this.#runtimesCache.value;
     }
     if (this.#runtimesFlight) return this.#runtimesFlight;
+    const env = this.#getEnv();
     this.#runtimesFlight = Promise.all([
-      probeBinaryAvailable("npx"),
-      probeBinaryAvailable("uvx"),
-      probeBinaryAvailable("docker"),
+      probeBinaryAvailable("npx", env),
+      probeBinaryAvailable("uvx", env),
+      probeBinaryAvailable("docker", env),
     ])
       .then(([npx, uvx, docker]) => {
         const value = { npx, uvx, docker };

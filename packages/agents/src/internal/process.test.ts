@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   AgentProcess,
   findAgentBinary,
@@ -61,6 +61,25 @@ it("never exposes ACP binding markers or the Host gateway secret to CLI version 
   expect(env.RAMULUS_MAGPIE_API_KEY).toBe("gateway-secret");
 });
 
+it("uses a working Windows temp directory for all stale aliases, even after a cached directory disappears", () => {
+  const root = mkdtempSync(join(tmpdir(), "Windows temp "));
+  try {
+    if (process.platform !== "win32")
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    const old = join(root, "old");
+    mkdirSync(old);
+    const env = { Temp: old, tMp: root, TMPDIR: old };
+    expect(resolveSafeTempDir(env)).toBe(old);
+    rmSync(old, { recursive: true });
+    expect(resolveSafeTempDir(env)).toBe(root);
+    expect(sanitizeChildTempEnv(env)).toEqual({ Temp: root, tMp: root, TMPDIR: root });
+    expect(env.Temp).toBe(old);
+  } finally {
+    vi.unstubAllGlobals();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("repairs missing TMPDIR/TMP/TEMP before spawning child processes", async () => {
   const missing = join(tmpdir(), `ramulus-missing-tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const brokenEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: missing, TMP: missing, TEMP: missing };
@@ -70,11 +89,9 @@ it("repairs missing TMPDIR/TMP/TEMP before spawning child processes", async () =
   expect(safe).not.toBe(missing);
 
   const sanitized = sanitizeChildTempEnv(brokenEnv);
-  expect(sanitized.TMP).toBeUndefined();
-  expect(sanitized.TEMP).toBeUndefined();
-  if (process.platform !== "win32") {
-    expect(sanitized.TMPDIR).toBe(safe);
-  }
+  expect(sanitized.TMPDIR).toBe(safe);
+  expect(sanitized.TMP).toBe(process.platform === "win32" ? safe : undefined);
+  expect(sanitized.TEMP).toBe(process.platform === "win32" ? safe : undefined);
 
   const res = await runCommand(process.execPath, ["-e", "process.stdout.write(process.env.TMPDIR ?? '')"], {
     env: brokenEnv,

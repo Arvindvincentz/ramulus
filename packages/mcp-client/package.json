@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ramulus/agents": "workspace:*",
     "@ramulus/core": "workspace:*"
   }
 }

@@ -1,6 +1,7 @@
 // Marker-block merge & extraction for shared Agent instruction files (CLAUDE.md, AGENTS.md, GEMINI.md, etc.).
 // Preserves user prose outside markers and respects existing CRLF/LF line endings.
 import { createHash } from "node:crypto";
+import { configText, formatConfigText } from "./config-text.ts";
 
 const RAMULUS_MARKER_BEGIN = "<!-- ramulus:begin · managed by Ramulus Library -->";
 const RAMULUS_MARKER_END = "<!-- ramulus:end -->";
@@ -40,7 +41,7 @@ export function mergeMarkerBlock(
   body: string | null,
   options: { newFileHeader?: string } = {},
 ): { nextContent: string | null; blockHash: string | null } {
-  const trimmedBody = body?.trim() ?? "";
+  const trimmedBody = configText(body ?? "").trim();
   if (existingContent === null) {
     if (!trimmedBody) return { nextContent: null, blockHash: null };
     const header = options.newFileHeader ?? "";
@@ -49,19 +50,18 @@ export function mergeMarkerBlock(
   }
 
   const parsed = extractMarkerBlock(existingContent);
-  const eol = parsed.eol;
   if (!trimmedBody) {
     if (!parsed.hasBlock) return { nextContent: existingContent, blockHash: null };
     const cleanOutside = parsed.outsideText.trim();
     if (!cleanOutside) return { nextContent: null, blockHash: null };
-    return { nextContent: `${cleanOutside.replaceAll("\n", eol)}${eol}`, blockHash: null };
+    return { nextContent: formatConfigText(existingContent, `${cleanOutside}\n`), blockHash: null };
   }
 
   const block = `${RAMULUS_MARKER_BEGIN}\n${trimmedBody}\n${RAMULUS_MARKER_END}`;
   const outside = parsed.outsideText.trim();
   const merged = outside ? `${outside}\n\n${block}\n` : `${block}\n`;
   return {
-    nextContent: merged.replaceAll("\n", eol),
+    nextContent: formatConfigText(existingContent, merged),
     blockHash: sha256Hex(trimmedBody),
   };
 }

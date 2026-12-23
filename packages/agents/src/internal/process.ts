@@ -158,6 +158,7 @@ export async function findExecutableOnPath(
   wanted: string,
   directories: readonly (string | undefined)[],
   env: NodeJS.ProcessEnv = process.env,
+  options: { fresh?: boolean } = {},
 ): Promise<string | null> {
   if (!wanted) return null;
   const windows = process.platform === "win32";
@@ -178,7 +179,7 @@ export async function findExecutableOnPath(
   const epoch = binaryCacheEpoch;
   const cacheKey = `${epoch}\0${wanted}\0${dirs.join("\0")}\0${pathext}`;
   const now = Date.now();
-  const cached = binaryPathCache.get(cacheKey);
+  const cached = options.fresh ? undefined : binaryPathCache.get(cacheKey);
   if (cached) {
     if (now < cached.expiresAt) {
       binaryPathCache.delete(cacheKey);
@@ -543,7 +544,8 @@ function isUsableTempDir(dir: string | undefined): boolean {
   const trimmed = dir?.trim();
   if (!trimmed) return false;
   const now = Date.now();
-  const cached = tempDirCache.get(trimmed);
+  // Windows installers and shells can replace their scratch directory between two launches.
+  const cached = process.platform === "win32" ? undefined : tempDirCache.get(trimmed);
   if (cached && now < cached.expiresAt) return cached.ok;
   let ok = false;
   try {
@@ -559,6 +561,7 @@ function isUsableTempDir(dir: string | undefined): boolean {
   } catch {
     ok = false;
   }
+  if (process.platform === "win32") return ok;
   if (tempDirCache.size > 64) tempDirCache.clear();
   tempDirCache.set(trimmed, { ok, expiresAt: now + TEMP_DIR_CACHE_TTL_MS });
   return ok;
@@ -570,11 +573,16 @@ function isUsableTempDir(dir: string | undefined): boolean {
  */
 export function resolveSafeTempDir(env: NodeJS.ProcessEnv = process.env): string {
   const candidates =
-    process.platform === "win32" ? [env.TEMP, env.TMP, tmpdir()] : [env.TMPDIR, env.TMP, env.TEMP, tmpdir(), "/tmp"];
+    process.platform === "win32"
+      ? [windowsEnv(env, "TEMP"), windowsEnv(env, "TMP"), windowsEnv(env, "TMPDIR"), tmpdir()]
+      : [env.TMPDIR, env.TMP, env.TEMP, tmpdir(), "/tmp"];
   for (const candidate of candidates) {
     if (candidate && isUsableTempDir(candidate)) return candidate.trim();
   }
-  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  const home =
+    process.platform === "win32"
+      ? windowsEnv(env, "USERPROFILE")?.trim() || windowsEnv(env, "HOME")?.trim() || homedir()
+      : env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
   if (isUsableTempDir(home)) return home;
   return tmpdir();
 }
@@ -591,15 +599,12 @@ export function sanitizeChildTempEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
     return safeDir;
   };
   for (const key of Object.keys(env)) {
-    const isTempKey =
-      process.platform === "win32"
-        ? key.toLowerCase() === "temp" || key.toLowerCase() === "tmp"
-        : key === "TMPDIR" || key === "TMP" || key === "TEMP";
-    if (!isTempKey) continue;
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+    if (name !== "TEMP" && name !== "TMP" && name !== "TMPDIR") continue;
     if (isUsableTempDir(env[key])) continue;
     next ??= { ...env };
-    if (process.platform !== "win32" && key === "TMPDIR") {
-      next.TMPDIR = getSafeDir();
+    if (process.platform === "win32" || name === "TMPDIR") {
+      next[key] = getSafeDir();
     } else {
       delete next[key];
     }

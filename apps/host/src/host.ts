@@ -1173,7 +1173,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     env: getRuntimeEnv,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
-  const mcpMarket = new McpMarketService(repo);
+  const mcpMarket = new McpMarketService(repo, { getEnv: getRuntimeEnv });
   const skillsSource = new SkillsSourceService(
     repo,
     options.runtime?.now,

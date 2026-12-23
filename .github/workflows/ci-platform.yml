@@ -46,6 +46,19 @@ jobs:
         run: node --test scripts/npm/launcher/*.test.mjs
       - name: Verify Agent launch and discovery isolation on Windows
         run: pnpm --filter @ramulus/agents test src/internal/windows-launch.test.ts src/internal/isolation-links.test.ts src/software/recovery.test.ts --maxWorkers=1
+      - name: Check Windows MCP launchers, MinGit and terminal paths
+        run: |
+          pnpm --filter @ramulus/mcp-client test src/index.test.ts --maxWorkers=1
+          pnpm --filter @ramulus/host test src/application/library/mcp-{market,npx,router}.test.ts src/runtime/runtime.test.ts src/workspace/terminals.test.ts -t 'Windows (paths|runtime availability|npx|stdio server)|makes managed MinGit|terminal OSC 7|MSYS-only SHELL' --maxWorkers=1
+      - name: Verify Windows CLI installation, temporary paths and config sync
+        run: |
+          pnpm --filter @ramulus/agents test src/internal/process.test.ts -t 'Windows temp directory|repairs missing TMPDIR' --maxWorkers=1
+          pnpm --filter @ramulus/host test src/util/cli-shim.test.ts src/runtime/cli-install.test.ts -t 'Windows' --maxWorkers=1
+          pnpm --filter @ramulus/host test src/application/library/native-sync/windows-config.test.ts --maxWorkers=1
+      - name: Check Git, case-only renames and UNC paths on Windows
+        run: |
+          pnpm --filter @ramulus/core test src/git-clone.test.ts src/worktree-discovery.test.ts --maxWorkers=1
+          pnpm --filter @ramulus/host test src/workspace/windows-paths.test.ts --maxWorkers=1
       - name: Exercise ConPTY sign-in and isolated Agent accounts
         run: pnpm --filter @ramulus/host test src/agent-auth-vault-profiles.test.ts src/agent-software.test.ts -t 'runs real node-pty|separates Antigravity|Windows installation fallback|Kimi upgrade' --maxWorkers=1
       - name: Verify Agent install, update and recovery on Windows

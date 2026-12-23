@@ -167,7 +167,7 @@ export async function buildDoctorReport(options: BuildDoctorReportOptions): Prom
       ...(options.cliInstallDir ? { installDir: options.cliInstallDir } : {}),
       ...(options.profileCatalog ? { profileCatalog: options.profileCatalog } : {}),
     });
-  if (cli.ramulus.status === "installed" && cli.installDirOnPath) {
+  if (cli.ramulus.status === "installed" && cli.ramulus.onPath) {
     checks.push({
       id: "cli.ramulus",
       category: "cli",
@@ -177,7 +177,7 @@ export async function buildDoctorReport(options: BuildDoctorReportOptions): Prom
       action: null,
       runtimeId: null,
     });
-  } else if (cli.ramulus.status === "installed" && !cli.installDirOnPath) {
+  } else if (cli.ramulus.status === "installed") {
     checks.push({
       id: "cli.ramulus",
       category: "cli",

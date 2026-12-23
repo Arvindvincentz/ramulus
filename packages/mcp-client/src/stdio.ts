@@ -1,6 +1,7 @@
 // Stdio NDJSON JSON-RPC 2.0 MCP client with process-group isolation.
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { normalizeWindowsEnv, type PreparedSpawn, preparePathSpawn } from "@ramulus/agents/launch";
 import { inferManagedRuntimeForCommand } from "@ramulus/core";
 import {
   extractContentText,
@@ -18,28 +19,16 @@ const MCP_PROTOCOL_VERSION = "2025-03-26";
 const MAX_TOOL_PAGES = 20;
 
 function mergeProcessEnv(baseEnv: NodeJS.ProcessEnv, overrides?: Record<string, string>): NodeJS.ProcessEnv {
-  const merged: NodeJS.ProcessEnv = { ...baseEnv };
   if (process.platform === "win32") {
-    const pathKey = Object.keys(merged).find((k) => k.toLowerCase() === "path");
-    const canonicalPath = merged.PATH ?? (pathKey ? merged[pathKey] : undefined);
-    if (canonicalPath !== undefined) {
-      for (const k of Object.keys(merged)) {
-        if (k.toLowerCase() === "path" && k !== "PATH") delete merged[k];
-      }
-      merged.PATH = canonicalPath;
-    }
+    return { ...normalizeWindowsEnv(baseEnv), ...normalizeWindowsEnv(overrides ?? {}) };
   }
-  if (overrides) {
-    for (const [k, v] of Object.entries(overrides)) {
-      if (process.platform === "win32" && k.toLowerCase() === "path") {
-        for (const existing of Object.keys(merged)) {
-          if (existing.toLowerCase() === "path" && existing !== k) delete merged[existing];
-        }
-      }
-      merged[k] = v;
-    }
-  }
-  return merged;
+  return { ...baseEnv, ...overrides };
+}
+
+function missingCommand(serverName: string, command: string): string {
+  const runtimeId = inferManagedRuntimeForCommand(command);
+  const hint = runtimeId ? ` (managed runtime "${runtimeId}" is missing from PATH)` : "";
+  return `MCP server ${serverName} command not found (ENOENT): "${command}"${hint}`;
 }
 
 interface PendingRequest {
@@ -64,12 +53,14 @@ class StdioMcpConnection implements McpServerConnection {
     serverName: string,
     config: Extract<McpServerConfig, { transport: "stdio" }>,
     options: McpConnectionOptions,
+    launch: PreparedSpawn,
   ) {
     this.serverName = serverName;
     this.#defaultTimeoutMs = options.timeoutMs ?? 20_000;
-    this.#child = spawn(config.command, [...config.args], {
+    this.#child = spawn(launch.binary, [...launch.args], {
       cwd: config.cwd,
-      env: mergeProcessEnv(options.baseEnv ?? process.env, config.env),
+      env: launch.env,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -117,9 +108,7 @@ class StdioMcpConnection implements McpServerConnection {
     };
     this.#child.once("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") {
-        const runtimeId = inferManagedRuntimeForCommand(config.command);
-        const hint = runtimeId ? ` (managed runtime "${runtimeId}" is missing from PATH)` : "";
-        failAll(`MCP server ${serverName} command not found (ENOENT): "${config.command}"${hint}`);
+        failAll(missingCommand(serverName, config.command));
         return;
       }
       failAll(`MCP server ${serverName} spawn error (${config.command}): ${err.message}`);
@@ -309,7 +298,11 @@ export async function connectStdioMcp(
   config: Extract<McpServerConfig, { transport: "stdio" }>,
   options: McpConnectionOptions = {},
 ): Promise<McpServerConnection> {
-  const conn = new StdioMcpConnection(serverName, config, options);
+  const env = mergeProcessEnv(options.baseEnv ?? process.env, config.env);
+  const launch = await preparePathSpawn(config.command, config.args, env, config.cwd);
+  if (!launch) throw new Error(missingCommand(serverName, config.command));
+  options.signal?.throwIfAborted();
+  const conn = new StdioMcpConnection(serverName, config, options, launch);
   try {
     await conn.initialize(options);
     return conn;

@@ -75,6 +75,22 @@ describe("normalizeGitCloneInput & redactGitUrlCredentials", () => {
     );
   });
 
+  it("extracts Windows git.exe and PowerShell clone commands with drive or UNC sources", () => {
+    expect(normalizeGitCloneInput('git.exe clone --depth 2 "D:\\Team Repos\\app.git\\"')).toMatchObject({
+      url: "D:\\Team Repos\\app.git\\",
+      repoName: "app",
+      depth: 2,
+    });
+    expect(
+      normalizeGitCloneInput('& "C:\\Program Files\\Git\\cmd\\git.exe" clone -b next "\\\\server\\share\\my repo.git"'),
+    ).toMatchObject({
+      url: "\\\\server\\share\\my repo.git",
+      repoName: "my-repo",
+      branch: "next",
+    });
+    expect(normalizeGitCloneInput('"C:\\Program Files\\Git\\bin\\git.exe" clone "acme/demo"').slug).toBe("acme/demo");
+  });
+
   it("preserves local paths and file:// URLs without rewriting", () => {
     expect(normalizeGitCloneInput("/tmp/bare-repo.git")).toMatchObject({
       url: "/tmp/bare-repo.git",

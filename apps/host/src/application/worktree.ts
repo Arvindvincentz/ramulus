@@ -3,7 +3,7 @@
 // zero-side-effect conflict probing, and archive-blocker safety before removal.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   type CommandOf,
   type GitBranchListResult,
@@ -31,7 +31,7 @@ import {
 } from "@ramulus/core";
 import { CachedFetcher } from "../util/cached-fetcher.ts";
 import { newId } from "../util/ids.ts";
-import { expandHomePath } from "../util/paths.ts";
+import { expandHomePath, isWindowsDeviceName, relativePathInside } from "../util/paths.ts";
 import { readWorkspaceDetails } from "../workspace/directory.ts";
 import type { GitCloneTracker } from "../workspace/git-clone.ts";
 import {
@@ -98,18 +98,13 @@ export interface WorktreeServiceOptions {
 }
 
 function slugifyBranch(raw: string): string {
-  return (
+  const slug =
     raw
       .toLowerCase()
       .replaceAll(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || `wt-${Date.now().toString(36)}`
-  );
-}
-
-function pathWithin(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.includes(`\0`));
+      .slice(0, 48) || `wt-${Date.now().toString(36)}`;
+  return process.platform === "win32" && isWindowsDeviceName(slug) ? `wt-${slug}` : slug;
 }
 
 function canonicalPathForWorktree(path: string): string {
@@ -124,11 +119,6 @@ function canonicalPathForWorktree(path: string): string {
       return abs;
     }
   }
-}
-
-function toPosixRelative(parent: string, child: string): string {
-  const rel = relative(parent, child);
-  return rel ? rel.replaceAll("\\", "/") : "";
 }
 
 /** Walks up from `probe` (bounded to 24 levels) to locate the nearest Git checkout root containing `.git`. */
@@ -287,8 +277,7 @@ export class WorktreeService {
           ws.worktree &&
           !ws.primary &&
           ws.unavailable &&
-          pathWithin(managedRoot, canonicalPathForWorktree(ws.path)) &&
-          managedRoot !== canonicalPathForWorktree(ws.path),
+          Boolean(relativePathInside(managedRoot, canonicalPathForWorktree(ws.path))),
       )
       .sort((a, b) => {
         const depth = (ws: Workspace) => {
@@ -919,27 +908,29 @@ export class WorktreeService {
     }
     const allWorkspaces = this.repo.workspaces().filter((w) => w.hostId === this.hostId);
     const matchingWorkspaces = allWorkspaces
-      .filter((w) => pathWithin(w.path, probe))
-      .sort((a, b) => b.path.length - a.path.length);
-    const matchedWs = matchingWorkspaces.find((w) => !w.archived) ?? matchingWorkspaces[0] ?? null;
+      .map((ws) => ({ ws, relativePath: relativePathInside(ws.path, probe) }))
+      .filter((match) => match.relativePath !== null)
+      .sort((a, b) => b.ws.path.length - a.ws.path.length);
+    const match = matchingWorkspaces.find(({ ws }) => !ws.archived) ?? matchingWorkspaces[0];
+    const matchedWs = match?.ws ?? null;
     const project = matchedWs ? this.repo.project(matchedWs.projectId) : null;
 
     let unregisteredWorktree: WorkspaceLocateResult["unregisteredWorktree"] = null;
     let discoveredGit = matchedWs?.git ?? null;
     let discoveredBranch = matchedWs?.branch ?? null;
     let discoveredWorktree = matchedWs?.worktree ?? false;
-    let relativePath: string | null = matchedWs ? toPosixRelative(matchedWs.path, probe) : null;
+    let relativePath = match?.relativePath ?? null;
 
     if ((!matchedWs || !matchedWs.git) && exists) {
       const gitRoot = findEnclosingGitRoot(probe);
-      if (gitRoot && (!matchedWs || gitRoot !== matchedWs.path)) {
+      if (gitRoot && (!matchedWs || relativePathInside(matchedWs.path, gitRoot) !== "")) {
         const details = readWorkspaceDetails(gitRoot);
         if (details.git?.repoKey) {
           const familyCandidates = allWorkspaces.filter((w) => !w.archived && w.git?.repoKey === details.git?.repoKey);
           const familyAnchor = familyCandidates.find((w) => w.primary) ?? familyCandidates[0] ?? null;
-          if (familyAnchor && !allWorkspaces.some((w) => !w.archived && w.path === gitRoot)) {
+          if (familyAnchor && !allWorkspaces.some((w) => !w.archived && relativePathInside(w.path, gitRoot) === "")) {
             const familyProject = this.repo.project(familyAnchor.projectId);
-            const rel = toPosixRelative(gitRoot, probe);
+            const rel = relativePathInside(gitRoot, probe) ?? "";
             discoveredGit = details.git;
             discoveredBranch = details.branch;
             discoveredWorktree = details.worktree;
@@ -994,7 +985,7 @@ export class WorktreeService {
               projectName: project.name,
               name: matchedWs.name,
               path: matchedWs.path,
-              exact: matchedWs.path === probe,
+              exact: relativePath === "",
               archived: matchedWs.archived,
             }
           : null,

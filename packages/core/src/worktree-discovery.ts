@@ -71,7 +71,10 @@ export type WorktreeDiscoverySnapshot = z.infer<typeof WorktreeDiscoverySnapshot
 export function normalizeDiscoveryPath(raw: string): string {
   let out = raw.trim().replaceAll("\\", "/");
   if (!out) return "";
+  // Keep the authority of a UNC share distinct from a local /server/share directory.
+  const unc = /^\/\/[^/]+\/+[^/]/.test(out);
   out = out.replace(/\/+/g, "/");
+  if (unc) out = `/${out}`;
   if (out.length > 1 && !/^[A-Za-z]:\/$/.test(out)) {
     out = out.replace(/\/+$/, "");
   }

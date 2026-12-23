@@ -234,6 +234,10 @@ Codex 声明 `skipPolicy: "individual"`。跳过的 RPC 问题按原标识返回
 
 ## Windows 启动与隔离
 
+Windows 启动子进程前会重新检查临时目录。若 `TEMP`、`TMP` 或 `TMPDIR` 指定的目录已不存在，子进程会改用可写目录。父进程环境保持不变。
+
+MCP 通过 Node 入口 `@ramulus/agents/launch` 复用 Windows 启动器处理逻辑。`preparePathSpawn` 按显式文件路径或传入的 PATH 查找命令，相对路径以调用方的工作目录为基准。找不到 Windows 启动器时返回 `null`。查找时不使用 Agent 专属覆盖配置或安装目录。其他平台原样传递命令和参数。
+
 每个 Agent 依次检查显式路径或命令、已选托管版本、PATH、原始用户的安装目录（包括 npm 前缀、APPDATA 下的 npm、pnpm、WinGet 和用户级 bin）。显式覆盖无效时停止，并跳过 PATH 中单个不可访问的候选项。每个目录内先找 .exe 和 .com，再找 .cmd 和 .bat，最后检查无扩展入口。PATHEXT 只调整同类顺序。就绪结果的 binary 保留选中的启动器路径。
 
 原生程序、显式 JS 文件、Node 脚本和可完整识别的 npm 转发模板直接接收参数数组。Node 转发优先使用同目录的 node.exe，其次使用 Host 运行时。Electron 先查 PATH 中的 node.exe，最后才以 Node 模式运行自身。带额外初始化的批处理交给系统 cmd.exe，关闭自动运行和延迟展开。参数包含引号、展开符、控制换行、重定向或管道等不安全字符时拒绝执行，请改选原生程序或 JS 入口。未知 POSIX 脚本无法在 Windows 直接运行。启动器不会在子进程失败后换一种方式重放命令。

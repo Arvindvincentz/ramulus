@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { NativeMcpFormat } from "@ramulus/agents";
 import type { LibraryMcp, LibraryMcpHeader } from "@ramulus/core";
-import { extractCodexMcpSection } from "./toml-edit.ts";
+import { extractCodexMcpSection, parseTomlStringValue } from "./toml-edit.ts";
 import {
   extractGooseExtensionEntry,
   extractHermesMcpEntry,
@@ -83,21 +83,6 @@ function parseSafeHeaders(raw: unknown): { headers: LibraryMcpHeader[]; bearerTo
     if (headers.length >= 24) break;
   }
   return { headers, bearerTokenEnv };
-}
-
-function parseTomlStringValue(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    try {
-      return String(JSON.parse(trimmed));
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-    return trimmed.slice(1, -1);
-  }
-  return null;
 }
 
 function parseTomlStringArray(raw: string): string[] {

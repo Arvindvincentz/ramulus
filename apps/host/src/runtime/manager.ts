@@ -40,6 +40,7 @@ import {
   type RuntimeMirrorPreset,
   type RuntimeStatusEntry,
 } from "@ramulus/core";
+import { batchPath } from "../util/paths.ts";
 
 export const RUNTIME_SHIM_MARKER = "ramulus-managed-runtime-shim";
 
@@ -344,7 +345,7 @@ function readSmallTextPrefix(filePath: string, maxBytes = 2048): string | null {
 function extractForwardedTargetPath(scriptText: string, platform: NodeJS.Platform): string | null {
   if (platform === "win32") {
     const m = /^\s*"([^"]+)"(?:\s|$)/mu.exec(scriptText.replace(/^@echo off\r?\n(?:REM [^\r\n]*\r?\n)?/iu, ""));
-    return m?.[1] ?? null;
+    return m?.[1]?.replaceAll("%%", "%") ?? null;
   }
   const single = /\bexec\s+'([^']+)'/u.exec(scriptText);
   if (single?.[1]) return single[1];
@@ -412,7 +413,7 @@ export function renderRuntimeShim(options: {
     const argPart = leading.length > 0 ? ` ${leading.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}` : "";
     return {
       filename: `${options.name}.cmd`,
-      content: `@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\n"${options.targetPath}"${argPart} %*\r\n`,
+      content: `@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\nsetlocal DisableDelayedExpansion\r\n"${batchPath(options.targetPath)}"${argPart} %*\r\n`,
     };
   }
   const argPart = leading.length > 0 ? ` ${leading.map((a) => shellQuote(a)).join(" ")}` : "";
@@ -823,6 +824,7 @@ export class RuntimeManager {
     { path: string; mtimeMs: number; size: number; error: string }
   >();
   #hasManagedPrependCandidate = false;
+  #minGitCmdDir: string | undefined;
 
   constructor(options: RuntimeManagerOptions) {
     this.platform = options.platform ?? process.platform;
@@ -965,6 +967,7 @@ export class RuntimeManager {
     mkdirSync(this.managedBinDir, { recursive: true, mode: 0o700 });
     const activeFiles = new Set<string>();
     let hasPrepend = false;
+    let minGitCmdDir: string | undefined;
 
     for (const id of MANAGED_RUNTIME_IDS) {
       const spec = MANAGED_RUNTIME_SPECS[id];
@@ -973,6 +976,17 @@ export class RuntimeManager {
 
       if (found.source === "override" || spec.preferManagedWhenActive) {
         hasPrepend = true;
+      }
+
+      // Node's shell-free spawn("git") cannot run git.cmd. MinGit provides a dedicated
+      // cmd/ directory for PATH. Never add an override's siblings or mingw64/bin.
+      if (
+        this.platform === "win32" &&
+        id === "git" &&
+        found.source !== "override" &&
+        /[\\/]cmd[\\/]git\.exe$/i.test(found.path)
+      ) {
+        minGitCmdDir = dirname(found.path);
       }
 
       const primary = renderRuntimeShim({
@@ -1039,6 +1053,7 @@ export class RuntimeManager {
       // ignore cleanup errors
     }
     this.#hasManagedPrependCandidate = hasPrepend;
+    this.#minGitCmdDir = minGitCmdDir;
   }
 
   /**
@@ -1051,6 +1066,7 @@ export class RuntimeManager {
     let resolved = preferManaged
       ? prependPathDirs(baseEnv, [this.managedBinDir], this.platform)
       : appendPathDirs(baseEnv, [this.managedBinDir], this.platform);
+    if (this.#minGitCmdDir) resolved = appendPathDirs(resolved, [this.#minGitCmdDir], this.platform);
     if (options.extraPrependDirs?.length) {
       resolved = prependPathDirs(resolved, options.extraPrependDirs, this.platform);
     }

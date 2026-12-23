@@ -234,6 +234,10 @@ Unknown server requests are answered with a JSON-RPC "method not found" error, n
 
 ## Windows launch and isolation
 
+Windows launches recheck temporary directories before spawning the child. A missing directory in `TEMP`, `TMP` or `TMPDIR` falls back to a writable directory in the child environment. The parent environment stays unchanged.
+
+The Node entry point `@ramulus/agents/launch` shares Windows launcher handling with MCP. `preparePathSpawn` looks up an explicit file or a command on the supplied PATH, honors the caller’s working directory for relative files and returns `null` for a missing Windows launcher. Agent-specific overrides and installation directories do not participate. On other platforms the command and arguments pass through unchanged.
+
 Each Agent checks an explicit path or command, the selected managed release, PATH and the original user's installation directories, including npm prefixes, npm under APPDATA, pnpm, WinGet and user bin directories. An invalid override stops lookup. Inaccessible PATH candidates are skipped individually. Each directory prefers .exe and .com, then .cmd and .bat, then recognized extensionless entries. PATHEXT orders candidates within each group. The readiness binary field retains the selected launcher path.
 
 Native programs, explicit JS files, Node scripts and fully recognized npm forwarding templates receive an argument array directly. Node forwarding prefers a sibling node.exe and then the Host runtime. Electron checks PATH for node.exe before using its own Node mode. Batch scripts with additional setup run through the system cmd.exe with AutoRun and delayed expansion disabled. For arguments containing quotes, expansion characters, line breaks, redirection or other unsafe operators, select a native or JS entry instead. Unknown POSIX scripts cannot run directly on Windows. The launcher never replays a failed child through another interpreter.

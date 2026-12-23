@@ -75,6 +75,8 @@ On the owning Host, an operator or writable Companion Main turn can run `avatar 
 
 `ramulus host capacity` shows the active count and any queued work. `ramulus host recommend` reports estimated scheduling headroom. The Host uses these estimates to rank candidates and can dispatch more tasks even when headroom reaches zero. Scripts can read the numeric fields with `--json`.
 
+For a paired Host, pass an absolute path in the target system’s format. For example, `ramulus workspace locate 'D:\Work Trees\demo' --host studio` sends the Windows path unchanged from a macOS or Linux CLI. This also works for UNC shares. Relative paths still resolve from the local CLI working directory.
+
 Desktop and the operator CLI use the paired connections owned by the local Host service. A Host paired in Desktop is available in `ramulus host list`. Use its alias or Host ID with `--host`.
 
 1. On the Host machine, run `ramulus host invite` with exactly one access scope flag. Use `--full-access` for all workspaces and Host files, `--all-workspaces` for all current and future workspaces, or repeat `--workspace <id>` for specific workspaces. Pass `--capability` for each allowed action. The `register` capability requires `--full-access`. Repeat `--dispatch-workspace <id>` to allow delegated Agent runs in specific workspaces within the grant, with the `run` capability. Pass `--relay` to allow the Host's configured Relay.

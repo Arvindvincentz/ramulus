@@ -144,11 +144,23 @@ function validateChangePaths(paths: readonly string[]): string[] {
   return [...unique];
 }
 
-function chunkPaths(paths: readonly string[], size = 200): string[][] {
+function chunkPaths(paths: readonly string[]): string[][] {
+  // CreateProcess counts UTF-16 code units, including quotes and separators.
+  // Leave room for the executable, fixed Git arguments and terminating NUL.
   const out: string[][] = [];
-  for (let i = 0; i < paths.length; i += size) {
-    out.push(paths.slice(i, i + size));
+  let chunk: string[] = [];
+  let length = 0;
+  for (const path of paths) {
+    const cost = path.length + 3;
+    if (chunk.length && (chunk.length >= 200 || length + cost > 28_000)) {
+      out.push(chunk);
+      chunk = [];
+      length = 0;
+    }
+    chunk.push(path);
+    length += cost;
   }
+  if (chunk.length) out.push(chunk);
   return out;
 }
 
@@ -200,6 +212,7 @@ async function runGitWrite(
         exec("git", ["--literal-pathspecs", ...args], {
           cwd: root,
           env: cleanGitWriteEnv(baseEnv),
+          windowsHide: true,
           signal,
           timeout: timeoutMs,
           maxBuffer: 4 * 1024 * 1024,
@@ -249,7 +262,14 @@ async function checkout(
 
   // Fix repository discovery to the Workspace. Read operations must not invoke configured helpers.
   const env = Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !key.startsWith("GIT_")));
-  const baseFlags = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false"];
+  const baseFlags = [
+    "--no-optional-locks",
+    "--literal-pathspecs",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.quotePath=false",
+  ];
   const flags = [...baseFlags];
   const run = async (args: string[], ignoreExitOne = false, activeSignal: AbortSignal = signal) => {
     try {
@@ -258,6 +278,7 @@ async function checkout(
           exec("git", [...flags, ...args], {
             cwd: root,
             env: { ...env, GIT_NO_LAZY_FETCH: "1" },
+            windowsHide: true,
             signal: activeSignal,
             timeout: 5000,
             maxBuffer: 1024 * 1024,
@@ -292,6 +313,7 @@ async function checkout(
               {
                 cwd: root,
                 env: { ...env, GIT_NO_LAZY_FETCH: "1" },
+                windowsHide: true,
                 signal: fetchSignal,
                 timeout: 5000,
                 maxBuffer: 1024 * 1024,
@@ -743,17 +765,23 @@ export async function readCommitDetail(
   };
 }
 
+function diffPath(raw: string): string {
+  const path = raw.replaceAll("\\", "/");
+  if (!path || normalizeRelativePath(path) !== path || /^[a-z]:\//i.test(path) || path.includes("\0")) {
+    throw new FileAccessError(400, "Invalid change file path");
+  }
+  return path;
+}
+
 export async function readCommitDiff(
   root: string,
   rawHash: string,
-  path: string,
+  rawPath: string,
   signal: AbortSignal,
   env?: NodeJS.ProcessEnv,
 ): Promise<WorkspaceDiff> {
   const hash = validateCommitHash(rawHash);
-  if (!path || normalizeRelativePath(path) !== path || path.includes("\0")) {
-    throw new FileAccessError(400, "Invalid change file path");
-  }
+  const path = diffPath(rawPath);
   const git = await checkout(root, signal, env);
   if (!git) return { patch: "" };
   const resolved = (await git.run(["rev-parse", "--verify", "-q", `${hash}^{commit}`], true)).trim();
@@ -778,14 +806,12 @@ export async function readCommitDiff(
 
 export async function readDiff(
   root: string,
-  path: string,
+  rawPath: string,
   area: ChangeArea,
   signal: AbortSignal,
   env?: NodeJS.ProcessEnv,
 ): Promise<WorkspaceDiff> {
-  if (!path || normalizeRelativePath(path) !== path || path.includes("\0")) {
-    throw new FileAccessError(400, "Invalid change file path");
-  }
+  const path = diffPath(rawPath);
   const git = await checkout(root, signal, env);
   if (!git) return { patch: "" };
   const args = ["diff", ...diffOptions, "--patch", "--no-relative", "--diff-algorithm=myers"];

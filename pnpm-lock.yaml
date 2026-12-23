@@ -758,6 +758,9 @@ importers:
 
   packages/mcp-client:
     dependencies:
+      '@ramulus/agents':
+        specifier: workspace:*
+        version: link:../agents
       '@ramulus/core':
         specifier: workspace:*
         version: link:../core

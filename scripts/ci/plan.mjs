@@ -14,8 +14,14 @@ const rustMacosOnly = /^native\/computer\/crates\/ramulus-computer-macos\//;
 const rustWindowsOnly = /^native\/computer\/crates\/(ramulus-computer-windows|ramulus-computer-uia)\//;
 const macosRunnerInputs = new Set([".github/workflows/ci-macos-runner.yml", "scripts/ci/macos-runner.mjs"]);
 const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\/ci\/smoke-platform\.mjs)$/;
-const windowsRuntimeInputs =
-  /^(packages\/(?:host-service|agents)\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(agents\/|(?:agent-auth-vault-profiles|agent-software)\.test\.ts$|application\/(?:agents\/|usage\.ts$)|runtime\/manager\.ts$|storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
+const windowsRuntimeInputs = [
+  /^(?:packages\/(?:host-service|agents|mcp-client)\/|apps\/cli\/|apps\/desktop\/(?:src\/main\/|scripts\/)|scripts\/npm\/|pnpm-lock\.yaml$)/,
+  /^packages\/core\/src\/(?:worktree(?:-discovery)?|git-clone)\./,
+  /^apps\/host\/src\/(?:agents\/|(?:agent-auth-vault-profiles|agent-software)\.test\.ts$|storage\/|terminal|(?:config|main|maintenance|agent-software)\.ts$)/,
+  /^apps\/host\/src\/(?:application\/library\/native-sync\/|util\/cli-shim\.|runtime\/(?:cli-install|doctor)\.)/,
+  /^apps\/host\/src\/application\/(?:agents\/|library\/mcp-(?:health|market|npx|router)\.|worktree(?:-links)?\.|usage\.ts$)/,
+  /^apps\/host\/src\/(?:workspace\/(?:changes|files|worktree|windows-paths|terminal-osc|terminals|pty-holder-daemon)\.|util\/paths\.|runtime\/(?:runtime\.test|manager)\.ts$)/,
+];
 const crossPlatformRiskInputs = /^(apps\/host\/src\/storage\/|pnpm-lock\.yaml$)/;
 const dependencyLockfiles = /^(pnpm-lock\.yaml|native\/computer\/Cargo\.lock)$/;
 const prodH5Inputs =
@@ -157,7 +163,8 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     crossPlatformOptIn ||
     platformWorkflow ||
     platformRisk ||
-    (event === "pull_request" && (unknown || files.some((file) => windowsRuntimeInputs.test(file))));
+    (event === "pull_request" &&
+      (unknown || files.some((file) => windowsRuntimeInputs.some((pattern) => pattern.test(file)))));
   const platformMacos = manual || crossPlatformOptIn || platformWorkflow || platformRisk || macosRunner;
   const lockfileAudit = files.some((file) => dependencyLockfiles.test(file));
   const npmAudit = files.includes("pnpm-lock.yaml");

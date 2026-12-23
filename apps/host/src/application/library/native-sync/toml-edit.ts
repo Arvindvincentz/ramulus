@@ -1,5 +1,21 @@
 // Comment-preserving TOML editor scoped specifically to `[mcp_servers.<name>]` sections in Codex & Grok Build config.toml.
 import type { LibraryMcp } from "@ramulus/core";
+import { configText, formatConfigText } from "./config-text.ts";
+
+export function parseTomlStringValue(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    try {
+      return String(JSON.parse(trimmed));
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1);
+  }
+  return null;
+}
 
 function tomlKey(key: string): string {
   return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
@@ -32,7 +48,7 @@ function matchesServerSection(header: string, serverName: string): boolean {
 
 /** Extracts the raw TOML snippet for `[mcp_servers.<name>]` (including sub-tables like `.env`) if present. */
 export function extractCodexMcpSection(toml: string, serverName: string): string | null {
-  const lines = toml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(toml).split("\n");
   const out: string[] = [];
   let inTarget = false;
   for (const line of lines) {
@@ -50,7 +66,7 @@ export function extractCodexMcpSection(toml: string, serverName: string): string
 export function listCodexMcpServers(
   toml: string,
 ): Array<{ name: string; transport: "stdio" | "http"; summary: string }> {
-  const lines = toml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(toml).split("\n");
   const byName = new Map<string, { command?: string; url?: string }>();
   let current: string | null = null;
   for (const line of lines) {
@@ -66,12 +82,14 @@ export function listCodexMcpServers(
       continue;
     }
     if (!current) continue;
-    const kv = /^\s*(command|url)\s*=\s*"([^"]*)"/.exec(line);
+    const kv = /^\s*(command|url)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*')/.exec(line);
     if (kv && kv[2] !== undefined) {
       const rec = byName.get(current);
       if (!rec) continue;
-      if (kv[1] === "command") rec.command = kv[2];
-      if (kv[1] === "url") rec.url = kv[2];
+      const value = parseTomlStringValue(kv[2]);
+      if (value === null) continue;
+      if (kv[1] === "command") rec.command = value;
+      if (kv[1] === "url") rec.url = value;
     }
   }
   const out: Array<{ name: string; transport: "stdio" | "http"; summary: string }> = [];
@@ -211,8 +229,7 @@ export function renderGrokMcpSection(
 
 /** Removes `[mcp_servers.<name>]` (and sub-tables) from a TOML string while preserving all other sections and comments. */
 export function removeCodexMcpSection(toml: string, serverName: string): string {
-  const eol = toml.includes("\r\n") ? "\r\n" : "\n";
-  const lines = toml.replaceAll("\r\n", "\n").split("\n");
+  const lines = configText(toml).split("\n");
   const kept: string[] = [];
   let skipping = false;
   for (const line of lines) {
@@ -226,13 +243,12 @@ export function removeCodexMcpSection(toml: string, serverName: string): string 
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return clean ? `${clean.replaceAll("\n", eol)}${eol}` : "";
+  return clean ? formatConfigText(toml, `${clean}\n`) : "";
 }
 
 /** Replaces or appends `[mcp_servers.<name>]` cleanly without altering unrelated TOML content. */
 export function upsertCodexMcpSection(toml: string, serverName: string, renderedSection: string): string {
-  const eol = toml.includes("\r\n") ? "\r\n" : "\n";
-  const without = removeCodexMcpSection(toml, serverName).replaceAll("\r\n", "\n").trim();
+  const without = configText(removeCodexMcpSection(toml, serverName)).trim();
   const next = without ? `${without}\n\n${renderedSection.trim()}\n` : `${renderedSection.trim()}\n`;
-  return next.replaceAll("\n", eol);
+  return formatConfigText(toml, next);
 }

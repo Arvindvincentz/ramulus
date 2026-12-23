@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -200,7 +201,13 @@ describe("Managed Runtime Manager", () => {
       platform: "win32",
     });
     expect(npxWin.filename).toBe("npx.cmd");
-    expect(npxWin.content).toBe(`@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\n"C:\\Ramulus\\runtimes\\bun.exe" x %*\r\n`);
+    expect(npxWin.content).toBe(
+      `@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\nsetlocal DisableDelayedExpansion\r\n"C:\\Ramulus\\runtimes\\bun.exe" x %*\r\n`,
+    );
+
+    expect(
+      renderRuntimeShim({ name: "uv", targetPath: "C:\\%tools%\\bin!\\uv.exe", platform: "win32" }).content,
+    ).toContain('"C:\\%%tools%%\\bin!\\uv.exe" %*');
 
     const uvxWin = renderRuntimeShim({
       name: "uvx",
@@ -210,7 +217,7 @@ describe("Managed Runtime Manager", () => {
     });
     expect(uvxWin.filename).toBe("uvx.cmd");
     expect(uvxWin.content).toBe(
-      `@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\n"C:\\Ramulus\\runtimes\\uv.exe" tool run %*\r\n`,
+      `@echo off\r\nREM ${RUNTIME_SHIM_MARKER}\r\nsetlocal DisableDelayedExpansion\r\n"C:\\Ramulus\\runtimes\\uv.exe" tool run %*\r\n`,
     );
 
     // Materialized shims in <RAMULUS_HOME>/runtimes/bin/
@@ -248,6 +255,37 @@ describe("Managed Runtime Manager", () => {
       expect(execFileSync(uvxPath, ["mcp-server-fetch"], { encoding: "utf8" }).trim()).toBe("ARGS:mcp-server-fetch");
     }
   }, 15_000);
+
+  it("makes managed MinGit available to Windows subprocesses without a shell", () => {
+    const root = makeTempDir("MinGit 工具 ");
+    const runtimesDir = join(root, "runtimes");
+    const cmd = join(runtimesDir, "git", "cmd");
+    const exe = join(cmd, "git.exe");
+    mkdirSync(cmd, { recursive: true });
+    // A renamed Node executable verifies CreateProcess lookup without relying on a system Git install.
+    if (process.platform === "win32") copyFileSync(process.execPath, exe);
+    else writeFileSync(exe, "fixture");
+    const mgr = new RuntimeManager({ runtimesDir, bundledRuntimesDir: null, platform: "win32", env: { Path: "" } });
+    const env = mgr.resolveEnv();
+    expect(env.PATH?.split(";")).toContain(cmd);
+    expect(env.Path).toBeUndefined();
+    if (process.platform === "win32") {
+      expect(execFileSync("git", ["-p", "process.version"], { env, cwd: root, encoding: "utf8" }).trim()).toBe(
+        process.version,
+      );
+    }
+    const system = join(root, "system");
+    expect(mgr.resolveEnv({ Path: system }).PATH?.split(";")[0]).toBe(system);
+    expect(
+      mgr
+        .resolveEnv({ PATH: cmd })
+        .PATH?.split(";")
+        .filter((p) => p === cmd),
+    ).toHaveLength(1);
+    rmSync(exe);
+    mgr.syncShims();
+    expect(mgr.resolveEnv().PATH?.split(";")).not.toContain(cmd);
+  });
 
   it("merges managedBinDir into PATH via resolveEnv (prepends when bundled/managed active, appends as fallback)", () => {
     const root = makeTempDir("ramulus-rt-env-");

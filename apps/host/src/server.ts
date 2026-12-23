@@ -7450,7 +7450,7 @@ export function createApp(
       etag,
     });
   });
-  app.post("/api/workspaces/:id/changes/stage", limitBody(CONTROL_BODY_BYTES), async (c) => {
+  app.post("/api/workspaces/:id/changes/stage", limitBody(COMMAND_BODY_BYTES), async (c) => {
     const wsId = c.req.param("id");
     const root = writableWorkspaceRoot(c);
     const parsed = ChangesPathsInput.safeParse(await c.req.json().catch(() => ({})));
@@ -7460,7 +7460,7 @@ export function createApp(
     invalidateWorkspaceFiles(root, wsId, "git");
     return c.json(changes);
   });
-  app.post("/api/workspaces/:id/changes/unstage", limitBody(CONTROL_BODY_BYTES), async (c) => {
+  app.post("/api/workspaces/:id/changes/unstage", limitBody(COMMAND_BODY_BYTES), async (c) => {
     const wsId = c.req.param("id");
     const root = writableWorkspaceRoot(c);
     const parsed = ChangesPathsInput.safeParse(await c.req.json().catch(() => ({})));
@@ -7470,7 +7470,7 @@ export function createApp(
     invalidateWorkspaceFiles(root, wsId, "git");
     return c.json(changes);
   });
-  app.post("/api/workspaces/:id/changes/discard", limitBody(CONTROL_BODY_BYTES), async (c) => {
+  app.post("/api/workspaces/:id/changes/discard", limitBody(COMMAND_BODY_BYTES), async (c) => {
     const wsId = c.req.param("id");
     const root = writableWorkspaceRoot(c);
     const parsed = ChangesDiscardInput.safeParse(await c.req.json().catch(() => null));

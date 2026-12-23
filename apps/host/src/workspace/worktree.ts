@@ -17,7 +17,7 @@ import {
   statSync,
   symlinkSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   type GhCliStatus,
   type GitBranchInfo,
@@ -35,7 +35,7 @@ import {
   type WorktreeConflictReport,
   type WorktreeDiffResult,
 } from "@ramulus/core";
-import { expandHomePath } from "../util/paths.ts";
+import { expandHomePath, relativePathInside } from "../util/paths.ts";
 import { readWorkspaceDetails } from "./directory.ts";
 import { buildCloneGitEnv, GitCloneError, type ParsedGitCloneProgress, runGitClone } from "./git-clone.ts";
 import { hostGitLimiter } from "./git-limiter.ts";
@@ -154,15 +154,21 @@ export interface PorcelainWorktree {
 async function computeDirtyFilesOf(repoPath: string, signal?: AbortSignal): Promise<string[]> {
   const res = await runGit(
     repoPath,
-    ["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty"],
+    ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignore-submodules=dirty"],
     30_000,
     signal,
   );
-  if (!res.ok || !res.stdout.trim()) return [];
-  return res.stdout
-    .split(/\r?\n/)
-    .filter((l) => l.length > 3)
-    .map((l) => l.slice(3).trim());
+  if (!res.ok) return [];
+  const records = res.stdout.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i];
+    if (!row || row.length <= 3) continue;
+    files.push(row.slice(3));
+    // In porcelain -z the destination comes first, followed by the old path.
+    if (/[RC]/.test(row.slice(0, 2))) i++;
+  }
+  return files;
 }
 
 function prefetchDirtyFilesBounded(paths: readonly string[], signal?: AbortSignal): void {
@@ -551,8 +557,7 @@ function isStrictlyInsideRoot(rootPath: string | null | undefined, targetPath: s
   if (!rootPath) return false;
   const canonicalRoot = canonicalizePath(rootPath);
   const canonicalTarget = canonicalizePath(targetPath);
-  const rel = relative(canonicalRoot, canonicalTarget);
-  return Boolean(rel && !isAbsolute(rel) && rel !== "." && rel !== ".." && !rel.startsWith(`..${sep}`));
+  return Boolean(relativePathInside(canonicalRoot, canonicalTarget));
 }
 
 function isPrimaryGitRepoDir(dirPath: string): boolean {
@@ -723,10 +728,11 @@ export async function diffGitRefs(options: {
     options.mode === "three-dot"
       ? `${options.baseRef}...${options.targetRef}`
       : `${options.baseRef}..${options.targetRef}`;
-  const commonArgs = [range, ...(options.path ? ["--", options.path] : [])];
+  const diff = ["--literal-pathspecs", "-c", "core.quotePath=false", "diff"];
+  const commonArgs = [range, ...(options.path ? ["--", options.path.replaceAll("\\", "/")] : [])];
   const [statRes, shortStatRes, mbRes, headRes, targetDirtyFiles] = await Promise.all([
-    runGit(options.repoPath, ["diff", "--numstat", ...commonArgs], 30_000, signal),
-    runGit(options.repoPath, ["diff", "--stat", ...commonArgs], 30_000, signal),
+    runGit(options.repoPath, [...diff, "--numstat", "-z", ...commonArgs], 30_000, signal),
+    runGit(options.repoPath, [...diff, "--stat", ...commonArgs], 30_000, signal),
     runGit(options.repoPath, ["merge-base", options.baseRef, options.targetRef], 30_000, signal),
     runGit(options.repoPath, ["rev-parse", options.targetRef], 30_000, signal),
     dirtyFilesOf(options.targetPath, signal),
@@ -739,9 +745,14 @@ export async function diffGitRefs(options: {
     );
   }
   const files: WorktreeDiffResult["files"] = [];
-  for (const line of statRes.stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const [addRaw, delRaw, filePath] = line.split("\t");
+  const stats = statRes.stdout.split("\0");
+  for (let i = 0; i < stats.length; i++) {
+    const row = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(stats[i] ?? "");
+    if (!row) continue;
+    const [, addRaw, delRaw, path] = row;
+    // For a rename or copy, --numstat -z emits an empty field, then old and new names.
+    if (!path) i += 2;
+    const filePath = path || stats[i];
     if (!filePath) continue;
     files.push({
       path: filePath,
@@ -752,7 +763,7 @@ export async function diffGitRefs(options: {
   }
   let patch: string | null = null;
   if (!options.statOnly) {
-    const patchRes = await runGit(options.repoPath, ["diff", ...commonArgs], 30_000, signal);
+    const patchRes = await runGit(options.repoPath, [...diff, ...commonArgs], 30_000, signal);
     if (patchRes.ok) patch = patchRes.stdout;
   }
   return {
@@ -786,7 +797,7 @@ export async function checkConflictsMergeTree(options: {
   const [res, mbRes, srcCommit, tgtCommit, sourceDirty, targetDirty] = await Promise.all([
     runGit(
       options.repoPath,
-      ["merge-tree", "--write-tree", "--name-only", options.targetRef, options.sourceRef],
+      ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", options.targetRef, options.sourceRef],
       30_000,
       signal,
     ),
@@ -813,22 +824,8 @@ export async function checkConflictsMergeTree(options: {
       targetDirty,
     };
   }
-  const lines = res.stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const firstIsOid = Boolean(lines[0] && /^[a-f0-9]{40}$/i.test(lines[0]));
-  const conflictedFiles: string[] = [];
-  for (const line of lines.slice(firstIsOid ? 1 : 0)) {
-    if (line.startsWith("CONFLICT") || line.startsWith("Auto-merging")) continue;
-    if (!conflictedFiles.includes(line)) conflictedFiles.push(line);
-  }
-  if (conflictedFiles.length === 0) {
-    for (const line of `${res.stdout}\n${res.stderr}`.split(/\r?\n/)) {
-      const m = /CONFLICT \([^)]+\): .* in (.+)$/.exec(line);
-      if (m?.[1] && !conflictedFiles.includes(m[1].trim())) conflictedFiles.push(m[1].trim());
-    }
-  }
+  // The first field is the result tree OID. Without messages the rest are literal file names.
+  const conflictedFiles = res.stdout.split("\0").slice(1).filter(Boolean);
   return {
     repoKey: options.repoKey,
     sourceWorkspaceId: options.sourceWorkspaceId,
@@ -1287,7 +1284,12 @@ function runGitBuffer(
   return hostGitLimiter.run(
     () =>
       new Promise((done, reject) => {
-        const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn("git", args, {
+          cwd,
+          env: cleanGitEnv(),
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
         const outChunks: Buffer[] = [];
         const errChunks: Buffer[] = [];
         let totalBytes = 0;
@@ -1348,7 +1350,12 @@ function runGitWithStdin(
   return hostGitLimiter.run(
     () =>
       new Promise((done, reject) => {
-        const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawn("git", args, {
+          cwd,
+          env: cleanGitEnv(),
+          windowsHide: true,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
         const outChunks: Buffer[] = [];
         const errChunks: Buffer[] = [];
         let settled = false;
@@ -1398,8 +1405,7 @@ function isSafeRelativePath(root: string, relPath: string): string | null {
   if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) return null;
   const rootReal = existsSync(root) ? realpathSync(root) : resolve(root);
   const full = resolve(rootReal, relPath);
-  const rel = relative(rootReal, full);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`)) return null;
+  if (!relativePathInside(rootReal, full)) return null;
   return full;
 }
 

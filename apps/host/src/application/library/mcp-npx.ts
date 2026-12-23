@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { preparePathSpawn } from "@ramulus/agents/launch";
 import type { LibraryMcp } from "@ramulus/core";
 
 const execFileAsync = promisify(execFile);
@@ -15,10 +16,21 @@ export interface NpxPreinstallResult {
   message: string;
 }
 
+export function mcpCommandName(command: string): string {
+  return (
+    command
+      .trim()
+      .split(/[\\/]/)
+      .at(-1)
+      ?.replace(/\.(?:exe|cmd|bat|com)$/i, "")
+      .toLowerCase() ?? ""
+  );
+}
+
 function extractNpxPackage(server: LibraryMcp): { pkg: string; extraArgs: string[] } | null {
   if (server.transport !== "stdio") return null;
   const cmd = (server.localOverride?.command ?? server.command).trim();
-  if (cmd !== "npx" && !cmd.endsWith("/npx")) return null;
+  if (mcpCommandName(cmd) !== "npx") return null;
   const args = server.localOverride?.args ?? server.args;
   for (const [i, a] of args.entries()) {
     if (a === "-y" || a === "--yes" || a === "--quiet" || a === "-q") continue;
@@ -47,8 +59,13 @@ export async function preinstallNpxMcp(
   mkdirSync(cacheDir, { recursive: true });
 
   try {
-    await execFileAsync("npm", ["install", "--prefix", cacheDir, "--no-audit", "--no-fund", "--silent", parsed.pkg], {
-      env,
+    const args = ["install", "--prefix", cacheDir, "--no-audit", "--no-fund", "--silent", parsed.pkg];
+    const launch = await preparePathSpawn("npm", args, env);
+    if (!launch) throw new Error("npm not found on PATH");
+    await execFileAsync(launch.binary, [...launch.args], {
+      env: launch.env,
+      windowsHide: true,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
       timeout: 120_000,
     });
     const binDir = join(cacheDir, "node_modules", ".bin");

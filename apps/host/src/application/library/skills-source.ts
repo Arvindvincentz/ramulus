@@ -993,6 +993,7 @@ export class SkillsSourceService {
       });
       handle?.update({ phase: "registering", percent: 98, detail: null });
       const rev = await execFileAsync("git", ["-C", dir, "rev-parse", "HEAD"], {
+        windowsHide: true,
         env: cleanEnv,
         timeout: 10_000,
       }).catch(() => ({ stdout: "" }));
@@ -1496,6 +1497,7 @@ export class SkillsSourceService {
       const gitEnv = this.cleanGitEnv();
       try {
         const ls = await execFileAsync("git", ["ls-remote", url, ref === "HEAD" ? "HEAD" : `refs/heads/${ref}`], {
+          windowsHide: true,
           env: gitEnv,
           timeout: 15_000,
           signal,
@@ -1503,6 +1505,7 @@ export class SkillsSourceService {
         latestCommit = ls.stdout.trim().split(/\s+/)[0] || null;
         if (!latestCommit && ref !== "HEAD") {
           const fallback = await execFileAsync("git", ["ls-remote", url, "HEAD"], {
+            windowsHide: true,
             env: gitEnv,
             timeout: 15_000,
             signal,

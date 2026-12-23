@@ -1,5 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,6 +82,42 @@ describe("cli-shim", () => {
     expect(electron.content).toContain('"C:\\Program Files\\Ramulus\\Ramulus.exe" "%RAMULUS_CLI%" %*');
     expect(electron.content).toContain("for %%I in (node.exe)");
   });
+
+  it("quotes Windows Node fallback candidates and keeps literal percent and exclamation marks", () => {
+    for (const electronAsNode of [false, true]) {
+      const shim = renderHostCliShim({
+        nodeBin: "C:\\Program Files\\Ramulus!\\Ramulus.exe",
+        cliEntry: "C:\\100%\\%demo%\\cli\\main.mjs",
+        platform: "win32",
+        electronAsNode,
+        distribution: "stable",
+      });
+      expect(shim.content).toContain('if exist "%%~P"');
+      expect(shim.content).toContain("setlocal DisableDelayedExpansion");
+      expect(shim.content).toContain('set "RAMULUS_CLI=C:\\100%%\\%%demo%%\\cli\\main.mjs"');
+    }
+  });
+
+  it.runIf(process.platform === "win32")(
+    "starts the Windows CLI from a spaced ProgramFiles fallback without Node on PATH",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "cli shim "));
+      cleanup.push(root);
+      const programFiles = join(root, "Program Files");
+      mkdirSync(join(programFiles, "nodejs"), { recursive: true });
+      copyFileSync(process.execPath, join(programFiles, "nodejs", "node.exe"));
+      const cliEntry = join(root, "100% !demo! %demo%.cjs");
+      writeFileSync(cliEntry, "console.log(JSON.stringify(process.argv.slice(2)))");
+      const dir = ensureHostCliShim(root, { cliEntry, distribution: "stable", electronAsNode: false });
+      const env = { SystemRoot: process.env.SystemRoot, PATH: dir, ProgramFiles: programFiles, demo: "wrong" };
+      const result = execFileSync(
+        join(process.env.SystemRoot!, "System32", "cmd.exe"),
+        ["/d", "/v:on", "/c", "ramulus.cmd", "hello world"],
+        { cwd: dir, env, encoding: "utf8", windowsHide: true, timeout: 5000 },
+      );
+      expect(JSON.parse(result)).toEqual(["hello world"]);
+    },
+  );
 
   it("names Nightly shims separately and stamps their distribution", () => {
     const posix = renderHostCliShim({

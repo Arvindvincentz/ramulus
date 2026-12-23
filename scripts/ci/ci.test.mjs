@@ -141,6 +141,21 @@ test("PR Windows guard selects windows-latest on platform-sensitive paths and bo
   for (const file of [
     "packages/host-service/src/client.ts",
     "packages/agents/src/internal/windows-launch.ts",
+    "packages/mcp-client/src/stdio.ts",
+    "apps/host/src/application/library/mcp-health.ts",
+    "apps/host/src/application/library/native-sync/config-text.ts",
+    "apps/host/src/runtime/cli-install.ts",
+    "apps/host/src/runtime/doctor.ts",
+    "apps/host/src/util/cli-shim.ts",
+    "packages/core/src/worktree.ts",
+    "packages/core/src/worktree-discovery.ts",
+    "apps/host/src/application/worktree.ts",
+    "apps/host/src/application/worktree-links.ts",
+    "apps/host/src/workspace/worktree.ts",
+    "apps/host/src/workspace/changes.ts",
+    "apps/host/src/workspace/files.ts",
+    "apps/host/src/workspace/terminal-osc.ts",
+    "apps/host/src/workspace/pty-holder-daemon.ts",
     "apps/host/src/agents/profiles.ts",
     "apps/host/src/application/agents/auth-service.ts",
     "apps/host/src/runtime/manager.ts",
@@ -792,6 +807,11 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
     platform,
     /@ramulus\/agents test src\/internal\/windows-launch\.test\.ts src\/internal\/isolation-links\.test\.ts/,
   );
+  assert.match(platform, /@ramulus\/mcp-client test src\/index\.test\.ts/);
+  assert.match(platform, /@ramulus\/host test src\/workspace\/windows-paths\.test\.ts/);
+  assert.match(platform, /native-sync\/windows-config\.test\.ts/);
+  assert.match(platform, /Windows temp directory/);
+  assert.match(platform, /makes managed MinGit\|terminal OSC 7/);
   assert.match(platform, /agent-auth-vault-profiles\.test\.ts .*runs real node-pty/);
   assert.match(platform, /macos-runner:\s+if: inputs\.macos/);
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);

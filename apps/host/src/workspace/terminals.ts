@@ -26,6 +26,7 @@ import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { newId } from "../util/ids.ts";
 import { ensureSpawnHelper } from "../util/pty-spawn.ts";
 import { PtyHolderClient, type PtyHolderEvent } from "./pty-holder-client.ts";
+import { cleanOscTitle, parseOsc7Cwd } from "./terminal-osc.ts";
 
 export { EXITED_TERMINAL_TTL_MS, TerminalScrollback, trimScrollback };
 
@@ -39,8 +40,12 @@ const PTY_CLOSE_KILL_GRACE_MS = 1_500;
 export class TerminalUnavailableError extends Error {}
 
 export function terminalShell(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  if (platform === "win32") {
+    // Git Bash can export /usr/bin/bash, which is relative to its own installation.
+    const shell = env.SHELL?.trim().replace(/^"(.*)"$/, "$1");
+    return shell && !/^\/(?!\/)/.test(shell) ? shell : "powershell.exe";
+  }
   if (env.SHELL) return env.SHELL;
-  if (platform === "win32") return "powershell.exe";
   if (platform === "darwin") return "/bin/zsh";
   return existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
 }
@@ -98,26 +103,6 @@ export function stripAnsiOutput(raw: string): string {
     out.push(resolved);
   }
   return out.join("\n");
-}
-
-function cleanOscTitle(raw: string): string | null {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip non-printable control bytes from OSC title
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
-  if (!cleaned) return null;
-  return cleaned.length > 160 ? `${cleaned.slice(0, 159)}…` : cleaned;
-}
-
-function parseOsc7Cwd(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "file:") return null;
-    const decoded = decodeURIComponent(url.pathname);
-    return decoded || null;
-  } catch {
-    return null;
-  }
 }
 
 export type TerminalStreamMessage =

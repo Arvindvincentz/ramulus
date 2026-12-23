@@ -49,6 +49,7 @@ import type { CommandStore, NativeAppliedRecord } from "../../ports.ts";
 import { resolveEntryResource, resolveInstructionText } from "../catalog.ts";
 import { copySkillDirFiltered, type SkillStoreService } from "../skill-store.ts";
 import { workspaceAssetPaths } from "./assets.ts";
+import { configText, formatConfigText, readJsonConfig, readJsonObject } from "./config-text.ts";
 import { extractMarkerBlock, sha256Hex } from "./markers.ts";
 import { parseMcpFromNativeFile } from "./mcp-import.ts";
 import { currentInstructionRecord, type InstructionOwner, reconcileInstructionFile } from "./project-instructions.ts";
@@ -93,18 +94,6 @@ function writeAtomic(filePath: string, content: string): void {
       return;
     }
     throw err;
-  }
-}
-
-function readJsonObject(filePath: string): Record<string, unknown> | null {
-  if (!existsSync(filePath)) return {};
-  try {
-    const raw = readFileSync(filePath, "utf8").trim();
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
   }
 }
 
@@ -184,7 +173,7 @@ function updateGitInfoExclude(excludePath: string, patterns: readonly string[]):
     ...new Set(patterns.map((p) => p.replaceAll("\\", "/").replace(/^\/+/, "").trim()).filter(Boolean)),
   ].sort();
   const existing = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
-  const lines = existing ? existing.split(/\r?\n/) : [];
+  const lines = existing ? configText(existing).split("\n") : [];
   const startIdx = lines.findIndex((l) => l.trim() === EXCLUDE_START);
   const endIdx = startIdx >= 0 ? lines.findIndex((l, i) => i > startIdx && l.trim() === EXCLUDE_END) : -1;
 
@@ -201,14 +190,14 @@ function updateGitInfoExclude(excludePath: string, patterns: readonly string[]):
 
   if (unique.length === 0) {
     if (startIdx < 0) return 0; // nothing to clean
-    const next = outsideLines.length > 0 ? `${outsideLines.join("\n")}\n` : "";
+    const next = formatConfigText(existing, outsideLines.length > 0 ? `${outsideLines.join("\n")}\n` : "");
     if (next !== existing) writeAtomic(excludePath, next);
     return 0;
   }
 
   const block = [EXCLUDE_START, ...unique, EXCLUDE_END];
   const nextLines = outsideLines.length > 0 ? [...outsideLines, "", ...block] : block;
-  const nextContent = `${nextLines.join("\n")}\n`;
+  const nextContent = formatConfigText(existing, `${nextLines.join("\n")}\n`);
   if (nextContent !== existing) {
     writeAtomic(excludePath, nextContent);
   }
@@ -801,7 +790,8 @@ export class ProjectSyncService {
       const renderToml = mcpSpec.format === "grok-toml" ? renderGrokMcpSection : renderCodexMcpSection;
       for (const rootDir of mirrorRoots) {
         const filePath = join(rootDir, mcpSpec.path);
-        let content = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+        const original = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+        let content = original;
         for (const prev of prevServerRecs) {
           if (!wantedNames.has(prev.entryKey)) content = removeCodexMcpSection(content, prev.entryKey);
         }
@@ -821,7 +811,8 @@ export class ProjectSyncService {
           content = upsertCodexMcpSection(content, disabledName, section);
         }
         if (content.trim()) {
-          writeAtomic(filePath, `${content.trimEnd()}\n`);
+          const next = formatConfigText(original, `${content.trimEnd()}\n`);
+          if (next !== original) writeAtomic(filePath, next);
           if (rootDir === primaryRoot && !isGitTracked(primaryRoot, mcpSpec.path)) {
             excludePatterns.add(mcpSpec.path);
           }
@@ -881,8 +872,9 @@ export class ProjectSyncService {
     ) {
       for (const rootDir of mirrorRoots) {
         const filePath = join(rootDir, mcpSpec.path);
-        const root = readJsonObject(filePath);
-        if (!root) continue;
+        const config = readJsonConfig(filePath);
+        if (!config) continue;
+        const { root } = config;
         const container =
           root[containerKey] && typeof root[containerKey] === "object" && !Array.isArray(root[containerKey])
             ? { ...(root[containerKey] as Record<string, unknown>) }
@@ -926,7 +918,7 @@ export class ProjectSyncService {
         }
 
         if (Object.keys(root).length > 0) {
-          writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+          writeAtomic(filePath, config.serialize());
           if (rootDir === primaryRoot && !isGitTracked(primaryRoot, mcpSpec.path)) {
             excludePatterns.add(mcpSpec.path);
           }
@@ -988,8 +980,9 @@ export class ProjectSyncService {
     ) {
       for (const rootDir of mirrorRoots) {
         const filePath = join(rootDir, mcpSpec.localDisableFile);
-        const root = readJsonObject(filePath);
-        if (!root) continue;
+        const config = readJsonConfig(filePath);
+        if (!config) continue;
+        const { root } = config;
         if (disabledGlobalNames.length > 0 || prevDisableRecs.length > 0) {
           const current = Array.isArray(root.disabledMcpServers)
             ? root.disabledMcpServers.filter((x): x is string => typeof x === "string")
@@ -1021,7 +1014,7 @@ export class ProjectSyncService {
           else delete root.permissions;
         }
         if (Object.keys(root).length > 0) {
-          writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+          writeAtomic(filePath, config.serialize());
           if (rootDir === primaryRoot && !isGitTracked(primaryRoot, mcpSpec.localDisableFile)) {
             excludePatterns.add(mcpSpec.localDisableFile);
           }
@@ -1086,8 +1079,9 @@ export class ProjectSyncService {
 
     for (const rootDir of mirrorRoots) {
       const filePath = join(rootDir, hookSpec.path);
-      const root = readJsonObject(filePath);
-      if (!root) continue;
+      const config = readJsonConfig(filePath);
+      if (!config) continue;
+      const { root } = config;
       const hooksObj =
         root.hooks && typeof root.hooks === "object" && !Array.isArray(root.hooks)
           ? { ...(root.hooks as Record<string, unknown[]>) }
@@ -1114,14 +1108,14 @@ export class ProjectSyncService {
       }
       if (Object.keys(hooksObj).length > 0) {
         root.hooks = hooksObj;
-        writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+        writeAtomic(filePath, config.serialize());
         if (rootDir === primaryRoot && !isGitTracked(primaryRoot, hookSpec.path)) {
           excludePatterns.add(hookSpec.path);
         }
       } else {
         delete root.hooks;
         if (Object.keys(root).length === 0) rmSync(filePath, { force: true });
-        else writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+        else writeAtomic(filePath, config.serialize());
       }
     }
 

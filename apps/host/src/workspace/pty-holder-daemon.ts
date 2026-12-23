@@ -30,6 +30,7 @@ import { EXITED_TERMINAL_TTL_MS, TerminalScrollback } from "@ramulus/host-servic
 import type { IPty } from "node-pty";
 import { createHolderIdleTimer } from "../runtime/holder-idle.ts";
 import { ensureSpawnHelper } from "../util/pty-spawn.ts";
+import { cleanOscTitle, parseOsc7Cwd } from "./terminal-osc.ts";
 
 const MAX_HELD_TERMINALS = 32;
 const OSC_TAIL_LIMIT = 512;
@@ -53,26 +54,6 @@ interface HeldTerminal {
   paused: boolean;
   exited: Promise<void>;
   disposePty: (() => void) | null;
-}
-
-function cleanOscTitle(raw: string): string | null {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip non-printable control bytes from OSC title
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
-  if (!cleaned) return null;
-  return cleaned.length > 160 ? `${cleaned.slice(0, 159)}…` : cleaned;
-}
-
-function parseOsc7Cwd(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "file:") return null;
-    const decoded = decodeURIComponent(url.pathname);
-    return decoded || null;
-  } catch {
-    return null;
-  }
 }
 
 function writeFrame(socket: Socket | null, msg: PtyHolderServerMessage): void {
@@ -183,7 +164,7 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
           nextTitle = cleaned;
         }
       } else if (code === "7") {
-        const parsed = parseOsc7Cwd(payload);
+        const parsed = parseOsc7Cwd(payload, options.platform);
         if (parsed && parsed !== term.info.cwd) {
           term.info = { ...term.info, cwd: parsed, updatedAt: now() };
           nextCwd = parsed;

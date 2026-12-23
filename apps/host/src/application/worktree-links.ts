@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, win32 } from "node:path";
 import { canLinkWorktreeAgent, type Item, type Workspace } from "@ramulus/core";
 import { z } from "zod";
 import type { CommandStore } from "./ports.ts";
@@ -19,7 +19,7 @@ const evidence = z.object({
 });
 type Evidence = z.infer<typeof evidence>;
 
-export function worktreeAddInput(input: unknown) {
+export function worktreeAddInput(input: unknown, platform: NodeJS.Platform = process.platform) {
   if (!input || typeof input !== "object" || !("command" in input)) return null;
   const raw = input.command;
   if (typeof raw !== "string" || raw.length > 32768 || !raw.includes("worktree add")) return null;
@@ -48,11 +48,18 @@ export function worktreeAddInput(input: unknown) {
       continue;
     }
     const match =
-      /^git worktree add (?:--(?:no-track|quiet) )*-b ([\w./-]+) (?:"([^"]+)"|'([^']+)'|([^\s;]+))(?:\s+[\w./-]+)?$/.exec(
+      /^git(?:\.exe)? worktree add (?:--(?:no-track|quiet) )*-b ([\w./-]+) (?:"([^"]+)"|'([^']+)'|([^\s;]+))(?:\s+[\w./-]+)?$/.exec(
         line,
       );
     if (!match?.[1]) return null;
     const path = match[3] ?? expand(match[2] ?? match[4] ?? "");
+    if (platform === "win32") {
+      // Require a drive or an explicit UNC share. Never guess a drive or evaluate
+      // batch or PowerShell expressions when attributing a checkout to an Agent.
+      if (!/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(path)) return null;
+      if (path.length > 4096 || /[$%`!^&<>|*?[\]"']/.test(path)) return null;
+      return { branch: match[1], path: win32.resolve(path) };
+    }
     if (path.length > 4096 || !isAbsolute(path) || /[$`<>|\\*?[\]"']/.test(path)) return null;
     return { branch: match[1], path: resolve(path) };
   }

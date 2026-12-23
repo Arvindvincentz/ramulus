@@ -68,6 +68,7 @@ import { resolveEntryResource, resolveInstructionText } from "../catalog.ts";
 import { copySkillDirFiltered, extractSkillMetadataFromDir, SkillStoreService } from "../skill-store.ts";
 import { nativeAssetStatus, syncNativeAssets } from "./assets.ts";
 import { NativeSyncBackupStore } from "./backups.ts";
+import { formatConfigText, readJsonConfig, readJsonObject } from "./config-text.ts";
 import { previewInstructionSet } from "./instruction-set-preview.ts";
 import { extractMarkerBlock, mergeInstructionBlock, mergeMarkerBlock, sha256Hex } from "./markers.ts";
 import { parseMcpFromNativeFile } from "./mcp-import.ts";
@@ -131,19 +132,6 @@ export interface NativeSyncServiceOptions {
   skillStore?: SkillStoreService;
   /** Whether installation detection may also inspect PATH binaries (defaults to true only for real user home). */
   checkPath?: boolean;
-}
-
-function readJsonObject(filePath: string): Record<string, unknown> | null {
-  if (!existsSync(filePath)) return {};
-  try {
-    const raw = readFileSync(filePath, "utf8").trim();
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
 }
 
 function writeAtomic(filePath: string, content: string): void {
@@ -2202,12 +2190,12 @@ export class NativeSyncService {
             skipped++;
           }
         } else {
-          const root = readJsonObject(filePath);
+          const config = readJsonConfig(filePath);
           const key = mcpContainerKey(spec.mcp.format);
-          const container = root?.[key] as Record<string, unknown> | undefined;
-          if (root && container && Object.hasOwn(container, item.name)) {
+          const container = config?.root[key] as Record<string, unknown> | undefined;
+          if (config && container && Object.hasOwn(container, item.name)) {
             delete container[item.name];
-            writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+            writeAtomic(filePath, config.serialize());
             removed++;
           } else {
             skipped++;
@@ -2745,6 +2733,7 @@ export class NativeSyncService {
         });
       }
 
+      content = formatConfigText(original, content);
       if (content !== original) {
         if (!content.trim() && !existsSync(filePath)) return;
         writeAtomic(filePath, content);
@@ -2834,6 +2823,7 @@ export class NativeSyncService {
         next = insertManual(next, snippet);
       }
 
+      if (next !== null) next = formatConfigText(existing, next);
       if (next !== existing) {
         if (next === null || !next.trim()) {
           if (existsSync(filePath)) rmSync(filePath, { force: true });
@@ -2859,8 +2849,8 @@ export class NativeSyncService {
 
     // Format 3: JSON formats (claude, opencode, gemini, standard, agy)
     if (directEntries.length === 0 && prevRecords.length === 0 && prevToolDenyRecords.length === 0) return;
-    const root = readJsonObject(filePath);
-    if (root === null) {
+    const config = readJsonConfig(filePath);
+    if (!config) {
       problems.push({
         id: `mcp:${spec.executor}:parse`,
         executor: spec.executor,
@@ -2875,6 +2865,7 @@ export class NativeSyncService {
       return;
     }
 
+    const { root } = config;
     const containerKey = mcpContainerKey(mcpSpec.format);
     const existingContainer = root[containerKey];
     const container: Record<string, unknown> =
@@ -3001,7 +2992,7 @@ export class NativeSyncService {
     if (changed) {
       if (Object.keys(container).length > 0) root[containerKey] = container;
       else delete root[containerKey];
-      writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+      writeAtomic(filePath, config.serialize());
     }
 
     // Claude Code disabledTools: `permissions.deny` entries (`mcp__<server>__<tool>`) in ~/.claude/settings.json
@@ -3029,8 +3020,9 @@ export class NativeSyncService {
     now: number,
   ) {
     if (desiredRules.size === 0 && prevRecords.length === 0) return;
-    const settingsRoot = readJsonObject(settingsPath);
-    if (settingsRoot === null) return;
+    const config = readJsonConfig(settingsPath);
+    if (!config) return;
+    const { root: settingsRoot } = config;
     const perms =
       settingsRoot.permissions &&
       typeof settingsRoot.permissions === "object" &&
@@ -3076,7 +3068,7 @@ export class NativeSyncService {
       else delete perms[bucket];
       if (Object.keys(perms).length > 0) settingsRoot.permissions = perms;
       else delete settingsRoot.permissions;
-      writeAtomic(settingsPath, `${JSON.stringify(settingsRoot, null, 2)}\n`);
+      writeAtomic(settingsPath, config.serialize());
     }
   }
 
@@ -3459,8 +3451,8 @@ export class NativeSyncService {
     }
 
     if (wanted.length === 0 && prevRecords.length === 0) return;
-    const root = readJsonObject(filePath);
-    if (root === null) {
+    const config = readJsonConfig(filePath);
+    if (!config) {
       problems.push({
         id: `hook:${spec.executor}:parse`,
         executor: spec.executor,
@@ -3475,6 +3467,7 @@ export class NativeSyncService {
       return;
     }
 
+    const { root } = config;
     const containerKey = hookSpec.format === "agy" ? "ramulus-library" : "hooks";
     const hooksContainer =
       root[containerKey] && typeof root[containerKey] === "object" && !Array.isArray(root[containerKey])
@@ -3530,7 +3523,7 @@ export class NativeSyncService {
 
     if (Object.keys(hooksContainer).length > 0) root[containerKey] = hooksContainer;
     else delete root[containerKey];
-    writeAtomic(filePath, `${JSON.stringify(root, null, 2)}\n`);
+    writeAtomic(filePath, config.serialize());
   }
 
   #syncSubagents(
