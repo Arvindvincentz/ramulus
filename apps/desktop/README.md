@@ -33,6 +33,8 @@ Site decisions live in private per-profile files under `browser-permissions/`. F
 
 ### Desktop integration
 
+On Windows, the Workbench shares its header with the native minimize, maximize and close buttons. Open the application menu at the left of the header. Menu actions follow the current window and its configured shortcuts.
+
 On macOS, use **Window → Move & Resize** or `Fn+Control+←` / `Fn+Control+→` to tile the Workbench where supported. The system manages window placement. `Cmd+W` still closes the active Workbench tab. On Windows and Linux, use the window manager’s shortcuts. Quick Entry defaults to `Option+Space` on macOS and `Ctrl+Alt+Space` on Windows and Linux. Existing `Alt+Space` bindings remain in place. Change them under **Settings → General → Desktop App** to free the window menu shortcut.
 
 The Workbench sends shortcut overrides through the trusted Desktop bridge. Desktop removes obsolete menu accelerators and uses `@ramulus/workbench-ui/shortcuts` to forward matching browser, tab and global actions from embedded pages. Other key combinations stay with the page or system.

@@ -2,6 +2,7 @@
 export { completePairing, pairCodeFromLocation } from "./connection-helpers.ts";
 export {
   type AppCodeSignatureKind,
+  type AppMenuItemDescriptor,
   type BrowserActivity,
   type BrowserActivityAction,
   type BrowserAppearanceOverride,

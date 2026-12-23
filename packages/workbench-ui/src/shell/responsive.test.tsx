@@ -1559,6 +1559,71 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("keeps the Windows menu usable across hover, click, compact layout and full screen", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    store.start();
+    const runAppMenuItem = vi.fn(async (_path: number[]) => {});
+    const showAppMenu = vi.fn(async () => {});
+    let fullscreen = false;
+    const changes = new EventTarget();
+    const platform = {
+      ...webPlatform(),
+      kind: "desktop" as const,
+      window: {
+        titleBarOverlay: true,
+        getAppMenu: async () => [
+          {
+            path: [3],
+            type: "submenu" as const,
+            label: "File",
+            enabled: true,
+            submenu: [{ path: [3, 7], type: "normal" as const, label: "New Window", enabled: true }],
+          },
+        ],
+        showAppMenu,
+        runAppMenuItem,
+        fullscreen: {
+          isActive: () => fullscreen,
+          subscribe(onChange: () => void) {
+            changes.addEventListener("change", onChange);
+            return () => changes.removeEventListener("change", onChange);
+          },
+          toggle: async () => {
+            fullscreen = !fullscreen;
+            changes.dispatchEvent(new Event("change"));
+          },
+        },
+      },
+    };
+    try {
+      setViewport(1440, 900);
+      const { container } = render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
+      const app = container.querySelector(".app");
+      expect(app?.getAttribute("data-titlebar-overlay")).toBe("on");
+      expect(app?.getAttribute("data-lights")).toBe("off");
+      fireEvent.click(await screen.findByRole("button", { name: "应用菜单" }));
+      const file = await screen.findByRole("menuitem", { name: "File" });
+      fireEvent.mouseEnter(file);
+      fireEvent.click(file);
+      fireEvent.click(screen.getByRole("menuitem", { name: "New Window" }));
+      expect(runAppMenuItem).toHaveBeenCalledExactlyOnceWith([3, 7]);
+      await act(() => platform.window.fullscreen.toggle());
+      expect(app?.hasAttribute("data-titlebar-overlay")).toBe(false);
+      await act(() => platform.window.fullscreen.toggle());
+      expect(app?.getAttribute("data-titlebar-overlay")).toBe("on");
+      act(() => setViewport(390, 844));
+      fireEvent.click(await screen.findByRole("button", { name: "应用菜单" }));
+      expect(showAppMenu).toHaveBeenCalledTimes(1);
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("restores the native traffic-light clearance after leaving full screen", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;

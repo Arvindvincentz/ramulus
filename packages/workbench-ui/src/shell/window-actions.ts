@@ -39,6 +39,11 @@ export function useWindowTrafficLights(windowHints?: WindowHints) {
   return windowHints?.trafficLights === true && !fullscreen;
 }
 
+export function useWindowTitleBarOverlay(windowHints?: WindowHints) {
+  const fullscreen = useWindowFullscreen(windowHints?.titleBarOverlay ? windowHints.fullscreen : undefined);
+  return windowHints?.titleBarOverlay === true && !fullscreen;
+}
+
 export function useFullscreenAction() {
   const { platform, overlays } = useShell();
   const t = useT();

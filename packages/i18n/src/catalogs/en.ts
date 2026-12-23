@@ -8952,6 +8952,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "palette.manageCliSearch": "cli path ramulus ramulus-computer install doctor terminal",
   "keys.rail": "Toggle navigation rail",
   "shell.switchDest": "Switch destination",
+  "shell.appMenu": "Application menu",
   "shell.switchMode": "Switch mode",
   "shell.companionMode": "Companion",
   "shell.showRail": "Show navigation rail",

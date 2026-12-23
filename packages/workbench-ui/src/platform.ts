@@ -545,9 +545,27 @@ export interface MobileUpdates {
   openUpdate(): Promise<void>;
 }
 
+export interface AppMenuItemDescriptor {
+  path: number[];
+  label: string;
+  type: "normal" | "separator" | "submenu" | "checkbox" | "radio";
+  accelerator?: string;
+  enabled: boolean;
+  checked?: boolean;
+  submenu?: AppMenuItemDescriptor[];
+}
+
 export interface WindowHints {
   /** The OS draws macOS-style traffic lights inside the title bar in windowed mode. */
   trafficLights?: boolean;
+  /** The OS draws native window controls (Windows titleBarOverlay) overlaid on the top-right of the title bar. */
+  titleBarOverlay?: boolean;
+  /** Opens the native application menu (File/Edit/View/Window/Help) anchored at client CSS coordinates. */
+  showAppMenu?: (anchor?: { x: number; y: number }) => Promise<void>;
+  /** Returns the serialized live application menu tree for theme-synced in-app menu rendering. */
+  getAppMenu?: () => Promise<AppMenuItemDescriptor[]>;
+  /** Executes a live application menu item by its command ID path. */
+  runAppMenuItem?: (path: number[]) => Promise<void>;
   /** The window can show the desktop through its chrome (vibrancy / Mica). */
   translucency?: boolean;
   /** The title bar is a drag region for moving the window. */

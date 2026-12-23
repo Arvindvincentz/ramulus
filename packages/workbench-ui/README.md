@@ -330,6 +330,8 @@ History list and search pages share a request lifetime with their current query.
 
 ## Desktop window state
 
+On Windows, Desktop supplies the title bar overlay and application menu through `platform.window`. In windowed mode the inspector tabs sit below the caption controls. Full screen reclaims this space.
+
 The optional `platform.desktop.windows` adapter supplies an immutable launch identity and typed commands and events. The full workbench keeps its responsive tiers. A floating shell uses the same Stage and tab components with a smaller header and no mobile navigation. Web and mobile clients omit the adapter.
 
 `windowStorageKey` assigns the previous `ramulus.workbench.v1` key exclusively to the initial window. Its existing drafts and `ramulus.outbox.v1` queues stay in place. Other windows use independent keys from boot through disposal. The shared preferences record excludes per-window display choices. Attachment cleanup checks references in recoverable windows and pending transfers.

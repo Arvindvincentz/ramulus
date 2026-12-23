@@ -43,6 +43,8 @@ const native = vi.hoisted(() => {
     on: vi.fn(),
     once: vi.fn(),
     loadFile: vi.fn<(path: string) => void>(),
+    setTitleBarOverlay: vi.fn(),
+    setMenuBarVisibility: vi.fn(),
     setWindowButtonPosition: vi.fn<(pos: { x: number; y: number }) => void>(),
     setVibrancy: vi.fn<(type: string | null) => void>(),
     setBackgroundColor: vi.fn<(color: string) => void>(),
@@ -422,6 +424,30 @@ describe("Desktop renderer bridge", () => {
     }
   });
 
+  it("reserves native caption controls only on Windows", async () => {
+    const [options] = native.createWindow.mock.calls[0] ?? [];
+    if (process.platform === "win32") {
+      expect(options).toMatchObject({
+        titleBarStyle: "hidden",
+        autoHideMenuBar: true,
+        titleBarOverlay: { height: 44 },
+      });
+      expect(native.win.setMenuBarVisibility).toHaveBeenCalledWith(false);
+      await native.invoke("ramulus:set-window-zoom", 1.25, 44);
+      expect(native.win.setTitleBarOverlay).toHaveBeenLastCalledWith(expect.objectContaining({ height: 55 }));
+      await bridge.setWindowAppearance("dark");
+      expect(native.win.setTitleBarOverlay).toHaveBeenLastCalledWith(
+        expect.objectContaining({ height: 55, symbolColor: "#e6e6e8" }),
+      );
+      await bridge.setWindowAppearance("system");
+    } else {
+      expect(options).not.toHaveProperty("titleBarOverlay");
+      expect(options).toMatchObject({ titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default" });
+      expect(native.win.setMenuBarVisibility).not.toHaveBeenCalled();
+      expect(native.handlers.has("ramulus:run-app-menu-item")).toBe(false);
+    }
+  });
+
   it("names the application and scopes both Electron data paths to the selected product home", () => {
     expect(native.setName).toHaveBeenCalledExactlyOnceWith("Ramulus");
     expect(native.setPath.mock.calls).toEqual([
@@ -482,6 +508,7 @@ describe("Desktop renderer bridge", () => {
       "desktop",
       "diagnoseLocalHost",
       "dismissNotification",
+      ...(process.platform === "win32" ? ["getAppMenu"] : []),
       "getWindowFullscreen",
       "host",
       "loadHostBindings",
@@ -510,12 +537,14 @@ describe("Desktop renderer bridge", () => {
       "revealLocalHostLog",
       "revealPath",
       "reviewLocalHost",
+      ...(process.platform === "win32" ? ["runAppMenuItem"] : []),
       "sandboxFrame",
       "saveFile",
       "saveHostBindings",
       "setWindowAppearance",
       "setWindowTranslucency",
       "setWindowZoomFactor",
+      ...(process.platform === "win32" ? ["showAppMenu"] : []),
       "systemPermissions",
       "toggleWindowFullscreen",
     ]);

@@ -3,7 +3,7 @@
 // - Never registers `role: "close"` (Cmd+W), `role: "reload"` (Cmd+R), or Chromium `webFrame` zoom accelerators.
 import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import type { Locale } from "@ramulus/i18n/runtime";
-import type { DesktopMenuAction } from "@ramulus/workbench-ui";
+import type { AppMenuItemDescriptor, DesktopMenuAction } from "@ramulus/workbench-ui";
 import type { ShortcutPrefs } from "@ramulus/workbench-ui/shortcuts";
 import type { BaseWindow, MenuItemConstructorOptions } from "electron";
 import { DESKTOP_MENU_COPY, DESKTOP_TRAY_COPY, normalizeDesktopLocale, STUDIO_LABEL } from "./i18n.ts";
@@ -274,4 +274,63 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
   };
 
   return [...appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu];
+}
+
+function cleanMenuLabel(label: string): string {
+  return label.replace(/&&/g, "\0").replace(/&/g, "").replace(/\0/g, "&");
+}
+
+function formatMenuAccelerator(accel: string | null | undefined): string | undefined {
+  if (!accel) return undefined;
+  return accel
+    .replace(/CmdOrCtrl/gi, "Ctrl")
+    .replace(/CommandOrControl/gi, "Ctrl")
+    .replace(/Command/gi, "Ctrl")
+    .replace(/Control/gi, "Ctrl");
+}
+
+export function serializeMenuItems(items: Electron.MenuItem[], prefix: number[] = []): AppMenuItemDescriptor[] {
+  const out: AppMenuItemDescriptor[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || item.visible === false) continue;
+    const path = [...prefix, item.commandId];
+    const hasSub = Boolean(item.submenu && item.submenu.items.length > 0);
+    const type: AppMenuItemDescriptor["type"] =
+      item.type === "separator"
+        ? "separator"
+        : hasSub
+          ? "submenu"
+          : item.type === "checkbox"
+            ? "checkbox"
+            : item.type === "radio"
+              ? "radio"
+              : "normal";
+    const accel = formatMenuAccelerator(item.accelerator);
+    out.push({
+      path,
+      label: cleanMenuLabel(item.label ?? ""),
+      type,
+      ...(accel ? { accelerator: accel } : {}),
+      enabled: item.enabled !== false,
+      ...(type === "checkbox" || type === "radio" ? { checked: Boolean(item.checked) } : {}),
+      ...(hasSub && item.submenu ? { submenu: serializeMenuItems(item.submenu.items, path) } : {}),
+    });
+  }
+  return out;
+}
+
+// Electron assigns new command IDs on rebuild. An old popup must never run the
+// command that now occupies the same slot in a changed Window or File menu.
+export function resolveAppMenuItem(menu: Electron.Menu, path: unknown): Electron.MenuItem | undefined {
+  if (!Array.isArray(path) || !path.length) return;
+  let current: Electron.Menu | undefined = menu;
+  let item: Electron.MenuItem | undefined;
+  for (const id of path) {
+    if (!Number.isSafeInteger(id) || !current) return;
+    item = current.items.find((candidate) => candidate.commandId === id);
+    if (!item?.enabled || !item.visible) return;
+    current = item.submenu;
+  }
+  if (item && !item.submenu && ["normal", "checkbox", "radio"].includes(item.type)) return item;
 }

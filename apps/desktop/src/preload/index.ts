@@ -205,6 +205,9 @@ export interface RamulusDesktopBridge {
   setWindowAppearance(appearance: WindowAppearance, bgColor?: string): Promise<ResolvedWindowAppearance>;
   setWindowTranslucency(enabled: boolean, bgColor?: string): Promise<boolean>;
   setWindowZoomFactor(factor: number, headerHeight?: number): void;
+  showAppMenu?(anchor?: { x: number; y: number }): Promise<void>;
+  getAppMenu?(): Promise<import("@ramulus/workbench-ui").AppMenuItemDescriptor[]>;
+  runAppMenuItem?(path: number[]): Promise<void>;
   getWindowFullscreen(): Promise<boolean>;
   toggleWindowFullscreen(): Promise<void>;
   onWindowFullscreenChanged(listener: (active: boolean) => void): () => void;
@@ -389,6 +392,14 @@ const bridge: RamulusDesktopBridge = {
   copyFile: (payload) => ipcRenderer.invoke("ramulus:copy-file", payload),
   copyImage: (payload) => ipcRenderer.invoke("ramulus:copy-image", payload),
   setWindowAppearance: (appearance, bgColor) => ipcRenderer.invoke("ramulus:set-appearance", appearance, bgColor),
+  ...(process.platform === "win32"
+    ? {
+        showAppMenu: (anchor: { x: number; y: number } | undefined) =>
+          ipcRenderer.invoke("ramulus:show-app-menu", anchor),
+        getAppMenu: () => ipcRenderer.invoke("ramulus:get-app-menu"),
+        runAppMenuItem: (path: number[]) => ipcRenderer.invoke("ramulus:run-app-menu-item", path),
+      }
+    : {}),
   getWindowFullscreen: () => ipcRenderer.invoke("ramulus:window-fullscreen"),
   toggleWindowFullscreen: () => ipcRenderer.invoke("ramulus:toggle-window-fullscreen"),
   onWindowFullscreenChanged: (listener) => {

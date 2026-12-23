@@ -30,6 +30,9 @@
 .app[data-compact="false"] .set-hd {
   padding-left: max(10px, var(--corner-tl-x));
 }
+.app[data-titlebar-overlay="on"][data-compact="false"] .set-hd {
+  padding-right: calc(var(--win-controls-w) + 8px);
+}
 .set-hd .btn,
 .set-hd button {
   -webkit-app-region: no-drag;

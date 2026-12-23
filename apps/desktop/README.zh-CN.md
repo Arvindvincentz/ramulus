@@ -33,6 +33,8 @@ Ramulus Desktop 基于 Electron 运行。
 
 ### 桌面端集成
 
+在 Windows 上，工作台顶栏与系统的最小化、最大化和关闭按钮共用一行。点击顶栏左侧的应用菜单可查看当前窗口的操作和快捷键。
+
 在支持窗口平铺的 macOS 上，通过「窗口 → 移动与调整大小」或 `Fn+Control+←` / `Fn+Control+→` 将工作台平铺到屏幕左侧或右侧。系统负责排列窗口，`Cmd+W` 仍关闭当前工作台标签页。Windows 和 Linux 使用窗口管理器的快捷键。快速提问在 macOS 上默认为 `Option+Space`，在 Windows 和 Linux 上默认为 `Ctrl+Alt+Space`。已保存的 `Alt+Space` 绑定会保留，可在「设置 → 通用 → 桌面应用」中改键，腾出系统窗口菜单快捷键。
 
 工作台通过受信任的桌面桥接接口发送自定义快捷键。桌面端移除已失效的菜单快捷键，并通过 `@ramulus/workbench-ui/shortcuts` 仅转发内嵌网页中匹配浏览器、标签页和全局操作的按键。其余组合键留给网页或系统处理。

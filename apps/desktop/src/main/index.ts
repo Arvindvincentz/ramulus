@@ -74,7 +74,7 @@ import {
   type LiveCapsuleSubmission,
 } from "./live-capsule.ts";
 import { invokeDesktopStop, liveTarget } from "./live-stop.ts";
-import { buildDesktopMenuTemplate } from "./menu.ts";
+import { buildDesktopMenuTemplate, resolveAppMenuItem, serializeMenuItems } from "./menu.ts";
 import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
   loadDesktopShellPreferences,
@@ -1572,6 +1572,44 @@ function persistWindowChrome(next: WindowChromePrefs): void {
   flush();
 }
 
+const WIN_TITLEBAR_OVERLAY_HEIGHT = 44;
+function winTitleBarOverlay(isDark: boolean, height = WIN_TITLEBAR_OVERLAY_HEIGHT): Electron.TitleBarOverlayOptions {
+  return {
+    color: "#00000000",
+    symbolColor: isDark ? "#e6e6e8" : "#1f1f24",
+    height: Math.max(32, Math.min(72, Math.round(height))),
+  };
+}
+const lastWinOverlayHeight = new WeakMap<BrowserWindow, number>();
+
+if (process.platform === "win32") {
+  handle("ramulus:show-app-menu", (win, anchor?: unknown) => {
+    const menu = Menu.getApplicationMenu();
+    if (!menu || typeof menu.popup !== "function") return;
+    const raw = anchor && typeof anchor === "object" ? (anchor as { x?: unknown; y?: unknown }) : {};
+    const zoom = win.webContents?.getZoomFactor?.() ?? 1;
+    const x = typeof raw.x === "number" && Number.isFinite(raw.x) ? Math.round(raw.x * zoom) : undefined;
+    const y = typeof raw.y === "number" && Number.isFinite(raw.y) ? Math.round(raw.y * zoom) : undefined;
+    menu.popup({
+      window: win,
+      ...(x !== undefined && y !== undefined ? { x, y } : {}),
+    });
+  });
+
+  handle("ramulus:get-app-menu", () => {
+    const menu = Menu.getApplicationMenu();
+    return menu ? serializeMenuItems(menu.items) : [];
+  });
+
+  handle("ramulus:run-app-menu-item", (win, path: unknown) => {
+    const menu = Menu.getApplicationMenu();
+    const item = menu && resolveAppMenuItem(menu, path);
+    if (!item) throw new Error("Application menu changed");
+    // Use Electron's MenuItem wrapper so built-in roles target this window's web contents.
+    item.click({}, win, win.webContents);
+  });
+}
+
 handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   if (mode !== "system" && mode !== "light" && mode !== "dark") throw new Error("Invalid window appearance");
   if (nativeTheme.themeSource !== mode) {
@@ -1585,6 +1623,10 @@ handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
     if (lastWindowBgColor.get(win) !== nextBg) {
       lastWindowBgColor.set(win, nextBg);
       win.setBackgroundColor?.(nextBg);
+    }
+    if (process.platform === "win32" && !win.isDestroyed()) {
+      const h = lastWinOverlayHeight.get(win) ?? WIN_TITLEBAR_OVERLAY_HEIGHT;
+      win.setTitleBarOverlay?.(winTitleBarOverlay(resolved === "dark", h));
     }
   } else {
     material?.update(nativeTheme.prefersReducedTransparency, { bgColor: nextBg });
@@ -1645,6 +1687,12 @@ handle("ramulus:set-window-zoom", (win, factor: unknown, headerHeight?: unknown)
     if (lastWindowButtonY.get(win) !== y) {
       lastWindowButtonY.set(win, y);
       win.setWindowButtonPosition?.({ x: 14, y });
+    }
+  } else if (process.platform === "win32" && !win.isDestroyed()) {
+    const h = Math.max(32, Math.min(72, Math.round(hdr * clamped)));
+    if (lastWinOverlayHeight.get(win) !== h) {
+      lastWinOverlayHeight.set(win, h);
+      win.setTitleBarOverlay?.(winTitleBarOverlay(nativeTheme.shouldUseDarkColors, h));
     }
   }
   return clamped;
@@ -2116,8 +2164,14 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     minWidth: 390,
     minHeight: 560,
     show: false,
-    titleBarStyle: isMac ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : isWin ? "hidden" : "default",
     trafficLightPosition: { x: 14, y: 16 },
+    ...(isWin
+      ? {
+          titleBarOverlay: winTitleBarOverlay(nativeTheme.shouldUseDarkColors),
+          autoHideMenuBar: true,
+        }
+      : {}),
     ...(isMac
       ? {
           // Chromium chooses an alpha-capable compositor at creation. A window
@@ -2149,6 +2203,10 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     }
   } else {
     win = new BrowserWindow(baseWindowOptions);
+  }
+  if (isWin) {
+    win.setMenuBarVisibility?.(false);
+    lastWinOverlayHeight.set(win, WIN_TITLEBAR_OVERLAY_HEIGHT);
   }
   const contents = win.webContents;
   const registration = content.attach(win, record);
@@ -2798,10 +2856,17 @@ if (gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     await webAuthnReady;
     if (quitting) return;
-    if (process.platform === "darwin") {
+    if (process.platform === "darwin" || process.platform === "win32") {
       nativeTheme.on("updated", () => {
         const reduced = nativeTheme.prefersReducedTransparency;
-        for (const { win } of content.ordered()) windowMaterials.get(win)?.update(reduced);
+        const isDark = nativeTheme.shouldUseDarkColors;
+        for (const { win } of content.ordered()) {
+          windowMaterials.get(win)?.update(reduced);
+          if (process.platform === "win32" && !win.isDestroyed()) {
+            const h = lastWinOverlayHeight.get(win) ?? WIN_TITLEBAR_OVERLAY_HEIGHT;
+            win.setTitleBarOverlay?.(winTitleBarOverlay(isDark, h));
+          }
+        }
       });
     }
     if (typeof protocol?.handle === "function") {
