@@ -8219,6 +8219,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "Use até 500 termos únicos, com no máximo 64 caracteres cada. Confira a grafia e a pontuação.",
   "voice.defaults": "Restaurar padrão",
   "voice.termsSummarySub": "Adicione nomes, siglas e termos para que o reconhecimento de voz os escreva corretamente.",
+  "voice.termsLegacy":
+    "Este Host aceita 48 termos de 48 caracteres cada. Atualize-o para incluir apelidos ou mais termos.",
   "voice.termsHintBrowser":
     "A entrada de voz do navegador ignora o vocabulário deste Host. Mude para um modelo local para usá-lo.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",

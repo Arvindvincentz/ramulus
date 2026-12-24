@@ -3659,15 +3659,6 @@
   }
 }
 
-.voice-stack-row textarea.voice-terms {
-  height: auto;
-  min-height: 7em;
-  max-height: 35dvh;
-  resize: vertical;
-  line-height: 1.5;
-  border-radius: var(--radius-nav);
-}
-
 .voice-term-table-wrap {
   max-height: min(340px, 34dvh);
   overflow: auto;
@@ -3726,9 +3717,6 @@
   overflow-wrap: anywhere;
   color: var(--secondary);
 }
-.voice-term-reading > span {
-  color: var(--tertiary);
-}
 .voice-term-empty {
   color: var(--tertiary);
 }
@@ -3755,8 +3743,8 @@
   background: color-mix(in oklab, var(--text) 1.2%, transparent);
 }
 .voice-term-editor-row.has-error {
-  border-color: color-mix(in oklab, var(--status-danger) 55%, var(--border));
-  background: color-mix(in oklab, var(--status-danger) 5%, transparent);
+  border-color: color-mix(in oklab, var(--status-error) 55%, var(--border));
+  background: color-mix(in oklab, var(--status-error) 5%, transparent);
 }
 .voice-term-editor-fields {
   display: grid;
@@ -3790,14 +3778,14 @@
   background: transparent;
 }
 .voice-term-remove:focus-visible {
-  color: var(--status-danger);
-  border-color: color-mix(in oklab, var(--status-danger) 45%, var(--border));
+  color: var(--status-error);
+  border-color: color-mix(in oklab, var(--status-error) 45%, var(--border));
   background: var(--control-fill);
 }
 @media (hover: hover) and (pointer: fine) {
   .voice-term-remove:hover:not(:disabled) {
-    color: var(--status-danger);
-    border-color: color-mix(in oklab, var(--status-danger) 45%, var(--border));
+    color: var(--status-error);
+    border-color: color-mix(in oklab, var(--status-error) 45%, var(--border));
     background: var(--control-fill);
   }
 }
@@ -3806,7 +3794,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  color: var(--status-danger);
+  color: var(--status-error);
   font-size: var(--text-micro);
 }
 .voice-term-row-errors span::before {
@@ -3830,12 +3818,28 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 480px) {
   .voice-term-editor-fields {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
-  .voice-term-editor-fields label:last-child {
+  .voice-term-remove {
+    align-self: start;
+  }
+  .voice-stack-row > .voice-vocab-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .voice-vocab-footer .btn {
+    min-height: 44px;
+    white-space: normal;
+  }
+  .voice-vocab-footer .primary:nth-child(3) {
     grid-column: 1 / -1;
+  }
+}
+@media (pointer: coarse) {
+  .voice-term-editor-fields .input {
+    min-height: 44px;
   }
 }
 

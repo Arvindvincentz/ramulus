@@ -7740,6 +7740,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "最多 500 個不重複的詞，每詞最多 64 個字元。請檢查用詞和符號。",
   "voice.defaults": "還原預設",
   "voice.termsSummarySub": "新增常說的人名、縮寫與專業詞彙，讓語音辨識準確寫出正確拼法。",
+  "voice.termsLegacy": "目前的 Host 最多支援 48 個詞條，每條最多 48 個字元。升級 Host 後即可使用別名和更大的詞彙表。",
   "voice.termsHintBrowser": "瀏覽器語音輸入不會經過此 Host 的詞彙表。切換到本機模型後才能使用。",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
   "voice.termPlaceholder": "例如 API 或工作階段",

@@ -21,6 +21,7 @@ import {
   VOICE_CATALOG_ACCEPT,
   VOICE_KOKORO_ACCEPT,
   VOICE_TERMS_MAX,
+  VOICE_VOCABULARY_ACCEPT,
   VoiceRoutes,
   VoiceTranscribeResult,
 } from "@ramulus/core";
@@ -538,7 +539,7 @@ describe("Wave 5 Host Backend", () => {
 
   it("persists aliases through the operator HTTP config route and rejects more than 500 terms", async () => {
     const h = await startHarness();
-    const headers = { ...h.operator, accept: VOICE_CATALOG_ACCEPT, "content-type": "application/json" };
+    const headers = { ...h.operator, accept: VOICE_VOCABULARY_ACCEPT, "content-type": "application/json" };
     const terms = [{ term: "Magpie", aliases: ["Mac泰", "Megpie"] }];
     const update = await fetch(h.origin + VoiceRoutes.config, {
       method: "PUT",
@@ -549,6 +550,37 @@ describe("Wave 5 Host Backend", () => {
     expect((await update.json()).terms).toEqual(terms);
     expect(h.host.voice.getConfig().terms).toEqual(terms);
 
+    const legacy = { ...headers, accept: VOICE_KOKORO_ACCEPT };
+    const oldStatus = await (await fetch(h.origin + VoiceRoutes.status, { headers: legacy })).json();
+    expect(oldStatus.config).not.toHaveProperty("terms");
+    const replace = await fetch(h.origin + VoiceRoutes.config, {
+      method: "PUT",
+      headers: legacy,
+      body: JSON.stringify({ terms: [] }),
+    });
+    expect(replace.status).toBe(409);
+    const other = await fetch(h.origin + VoiceRoutes.config, {
+      method: "PUT",
+      headers: legacy,
+      body: JSON.stringify({ language: "en" }),
+    });
+    expect(other.status).toBe(200);
+    expect(h.host.voice.getConfig()).toMatchObject({ terms, language: "en" });
+
+    const large = Array.from({ length: VOICE_TERMS_MAX }, (_, i) => ({
+      term: "词".repeat(61) + String(i).padStart(3, "0"),
+      pronunciation: "音".repeat(64),
+      aliases: Array.from({ length: 10 }, (_, j) => "别".repeat(60) + String(i).padStart(3, "0") + j),
+    }));
+    const body = JSON.stringify({ terms: large });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(1024 * 1024);
+    const saved = await fetch(h.origin + VoiceRoutes.config, { method: "PUT", headers, body });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).terms).toEqual(large);
+    const status = await (await fetch(h.origin + VoiceRoutes.status, { headers })).json();
+    expect(status.extendedVocabulary).toBe(true);
+    expect(status.config.terms).toEqual(large);
+
     const tooMany = await fetch(h.origin + VoiceRoutes.config, {
       method: "PUT",
       headers,
@@ -557,7 +589,7 @@ describe("Wave 5 Host Backend", () => {
       }),
     });
     expect(tooMany.status).toBe(400);
-    expect(h.host.voice.getConfig().terms).toEqual(terms);
+    expect(h.host.voice.getConfig().terms).toEqual(large);
   });
 
   describe("4. Usage Analytics & Monthly Budget Alerts", () => {

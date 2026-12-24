@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  requiresExtendedVocabulary,
   VOICE_ASR_HOTWORDS_MAX,
   VOICE_TERM_MAX_ALIASES,
   VOICE_TERM_MAX_CHARS,
@@ -9,6 +10,13 @@ import {
 } from "./voice.ts";
 
 describe("voice vocabulary contracts", () => {
+  it("keeps regular legacy vocabularies editable and detects each extended feature", () => {
+    const terms = Array.from({ length: 48 }, (_, i) => ({ term: String(i).padStart(48, "a") }));
+    expect(requiresExtendedVocabulary(terms)).toBe(false);
+    expect(requiresExtendedVocabulary([...terms, { term: "one more" }])).toBe(true);
+    expect(requiresExtendedVocabulary([{ term: "a".repeat(49) }])).toBe(true);
+    expect(requiresExtendedVocabulary([{ term: "issue", aliases: ["衣袖"] }])).toBe(true);
+  });
   it("accepts the expanded limits and keeps legacy records compatible", () => {
     const terms = Array.from({ length: VOICE_TERMS_MAX }, (_, index) => ({ term: `Term-${index}` }));
     expect(VoiceTerms.safeParse(terms).success).toBe(true);

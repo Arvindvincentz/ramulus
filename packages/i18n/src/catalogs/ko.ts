@@ -8009,6 +8009,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "최대 500개의 고유 용어를 입력할 수 있으며 각 용어는 64자까지입니다. 표기와 기호를 확인하세요.",
   "voice.defaults": "기본값 복원",
   "voice.termsSummarySub": "자주 말하는 이름, 약어, 전문 용어를 추가하면 음성 인식이 정확하게 표기합니다.",
+  "voice.termsLegacy":
+    "이 Host는 48자 이내 용어를 최대 48개 지원합니다. 별칭을 사용하거나 용어를 더 추가하려면 Host를 업데이트하세요.",
   "voice.termsHintBrowser": "브라우저 음성 입력은 이 Host 용어집을 사용하지 않습니다. 로컬 모델로 전환하세요.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
   "voice.termPlaceholder": "예: API 또는 세션",

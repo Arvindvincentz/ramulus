@@ -7553,6 +7553,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       syncActiveVoiceModels();
       return {
         livePreviewReady: fixtureVoiceModels.some((m) => m.id === "x-asr-160ms" && m.installed),
+        extendedVocabulary: true,
         config: clone(fixtureVoiceConfig),
         models: clone(fixtureVoiceModels),
         ttsModels: clone(fixtureTtsModels),

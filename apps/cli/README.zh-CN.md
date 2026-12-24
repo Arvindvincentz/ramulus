@@ -59,7 +59,7 @@ Nightly 版本使用独立的 `ramulus-nightly` 命令、`~/.ramulus-nightly` �
 
 ## 语音词表
 
-使用 `ramulus voice terms` 查看所选 Host 使用的词表。可通过 `ramulus voice terms add <term> [--pronunciation <text>]`、`ramulus voice terms remove <term>`、`ramulus voice terms clear` 与 `ramulus voice terms reset` 追加、移除、清空或恢复词条。这些命令仅限操作者使用，Pinned Agent Mode 无法读取或修改 Host 的语音设置。词表由 Host 的语音识别与文本归一化层消费，修正后的听写文本才会交给 Agent。
+使用 `ramulus voice terms` 查看所选 Host 使用的词表。可通过 `ramulus voice terms add <term> [--alias <list>] [--pronunciation <text>]`、`ramulus voice terms remove <term>`、`ramulus voice terms clear` 与 `ramulus voice terms reset` 追加、移除、清空或恢复词条。可以重复传入 `--alias`，也可以用逗号分隔多个误识别结果。例如，`ramulus voice terms add issue --alias 衣袖 --alias 依修` 会将两种说法都替换为 `issue`。这些命令仅限操作者使用，Pinned Agent Mode 无法读取或修改 Host 的语音设置。词表由 Host 的语音识别与文本归一化层消费，修正后的听写文本才会交给 Agent。
 
 ## 定时计划
 

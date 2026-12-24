@@ -8354,6 +8354,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Utilisez jusqu’à 500 termes uniques de 64 caractères maximum. Vérifiez l’écriture et les symboles.",
   "voice.defaults": "Valeurs par défaut",
   "voice.termsSummarySub": "Ajoutez noms, sigles et termes pour que la reconnaissance vocale les orthographie bien.",
+  "voice.termsLegacy":
+    "Ce Host accepte 48 termes de 48 caractères chacun. Mettez-le à jour pour ajouter des alias ou plus de termes.",
   "voice.termsHintBrowser":
     "La saisie vocale du navigateur contourne le vocabulaire de cet Host. Passez à un modèle local pour l’utiliser.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",

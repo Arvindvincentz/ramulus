@@ -250,6 +250,7 @@ import {
   type RuntimeInstallInput,
   RuntimeInstallResult,
   type RuntimeSessionLifecycle,
+  requiresExtendedVocabulary,
   ScheduleForecast,
   type ScheduleForecastInput,
   SchedulingRecommendation,
@@ -305,6 +306,7 @@ import {
   VaultStatus,
   VOICE_CATALOG_ACCEPT,
   VOICE_KOKORO_ACCEPT,
+  VOICE_VOCABULARY_ACCEPT,
   VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
@@ -3005,8 +3007,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
   });
   const voiceOperator = (signal?: AbortSignal, method?: "POST" | "PUT", body?: unknown) => ({
     ...operator(signal, method, body),
-    headers: { accept: `${VOICE_KOKORO_ACCEPT}, ${VOICE_CATALOG_ACCEPT}, application/json` },
+    headers: {
+      accept: `${VOICE_VOCABULARY_ACCEPT}, ${VOICE_KOKORO_ACCEPT}, ${VOICE_CATALOG_ACCEPT}, application/json`,
+    },
   });
+  let extendedVocabulary = false;
+  const getVoiceStatus = async (signal?: AbortSignal) => {
+    const status = await json(LocalVoiceStatus, VoiceRoutes.status, voiceOperator(signal));
+    extendedVocabulary = status.extendedVocabulary === true;
+    return status;
+  };
   const readConnections = (signal?: AbortSignal) =>
     json(HostConnections, HostAccessRoutes.connections, operator(signal));
 
@@ -4556,7 +4566,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(input ?? {}),
         signal: signal ?? null,
       }),
-    getVoiceStatus: (signal) => json(LocalVoiceStatus, VoiceRoutes.status, voiceOperator(signal)),
+    getVoiceStatus,
     previewVoiceDictation: async (input, signal) =>
       (
         await json(z.object({ text: z.string() }), VoiceRoutes.preview, {
@@ -4567,8 +4577,20 @@ export function createHostClient(options: HostClientOptions): HostClient {
       ).text,
     prepareVoiceDictation: async (signal) =>
       (await json(OkResponse, VoiceRoutes.prepare, operator(signal, "POST", {}))).ok,
-    updateVoiceConfig: (patch, signal) =>
-      json(VoiceConfigResponse, VoiceRoutes.config, voiceOperator(signal, "PUT", patch)),
+    updateVoiceConfig: async (patch, signal) => {
+      // Old Hosts strip unknown alias fields. Check support before writing, including
+      // for SDK callers that have not loaded the settings page.
+      if (patch.terms && requiresExtendedVocabulary(patch.terms) && !extendedVocabulary) {
+        if (!(await getVoiceStatus(signal)).extendedVocabulary) {
+          throw new HostRequestError(
+            409,
+            "voice_vocabulary_upgrade_required",
+            "Update the Host to use this vocabulary",
+          );
+        }
+      }
+      return json(VoiceConfigResponse, VoiceRoutes.config, voiceOperator(signal, "PUT", patch));
+    },
     installVoiceRuntime: (mirror, signal, opts) =>
       json(SherpaRuntimeStatus, VoiceRoutes.installRuntime, {
         ...operator(signal, "POST", {

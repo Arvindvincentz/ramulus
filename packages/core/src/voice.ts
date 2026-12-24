@@ -151,6 +151,7 @@ export const SherpaRuntimeStatus = z.object({
 });
 export type SherpaRuntimeStatus = z.infer<typeof SherpaRuntimeStatus>;
 
+export const VOICE_VOCABULARY_ACCEPT = "application/vnd.ramulus.voice.v4+json";
 export const VOICE_KOKORO_ACCEPT = "application/vnd.ramulus.voice.v3+json";
 export const VOICE_CATALOG_ACCEPT = "application/vnd.ramulus.voice.v2+json";
 export function extendedSttModel(id: string | null) {
@@ -161,6 +162,8 @@ export const VOICE_TERMS_MAX = 500;
 export const VOICE_TERM_MAX_CHARS = 64;
 export const VOICE_TERM_MAX_ALIASES = 10;
 export const VOICE_ASR_HOTWORDS_MAX = 64;
+export const LEGACY_VOICE_TERMS_MAX = 48;
+export const LEGACY_VOICE_TERM_MAX_CHARS = 48;
 
 const VoiceAlias = z
   .string()
@@ -200,6 +203,14 @@ export const VoiceTerm = z
     return normalized;
   });
 export type VoiceTerm = z.infer<typeof VoiceTerm>;
+/** Only send a complete vocabulary to a client that can round-trip it. */
+export function requiresExtendedVocabulary(terms: readonly VoiceTerm[]): boolean {
+  return (
+    terms.length > LEGACY_VOICE_TERMS_MAX ||
+    terms.some((entry) => entry.term.length > LEGACY_VOICE_TERM_MAX_CHARS || entry.aliases?.length)
+  );
+}
+
 export const VoiceTerms = z
   .array(VoiceTerm)
   .max(VOICE_TERMS_MAX)
@@ -325,6 +336,8 @@ export function isLocalTtsActive(config: VoiceConfig, id: LocalTtsModelId): bool
 }
 
 export const LocalVoiceStatus = z.object({
+  /** Host supports aliases and 500 entries. Absent on pre-v4 Hosts. */
+  extendedVocabulary: z.boolean().optional(),
   /** Host supports preparing a reusable recognizer before local PCM dictation. */
   livePreviewReady: z.boolean().optional(),
   incrementalDictation: z.boolean().optional(),

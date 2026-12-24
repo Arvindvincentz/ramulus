@@ -8127,6 +8127,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "最大 500 件、各 64 文字までの重複しない用語を使えます。表記と記号を確認してください。",
   "voice.defaults": "既定値に戻す",
   "voice.termsSummarySub": "よく話す人名・略語・専門用語を登録すると、音声認識が正しく表記します。",
+  "voice.termsLegacy":
+    "この Host は 48 文字以内の用語を 48 件まで登録できます。別名やより多くの用語を使うには Host を更新してください。",
   "voice.termsHintBrowser":
     "ブラウザー音声入力ではこの Host の用語集を使いません。ローカルモデルに切り替えてください。",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",

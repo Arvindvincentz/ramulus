@@ -8041,6 +8041,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "До 500 уникальных терминов по 64 символа. Проверьте написание и знаки.",
   "voice.defaults": "Восстановить значения",
   "voice.termsSummarySub": "Добавьте имена, аббревиатуры и термины, чтобы распознавание речи писало их правильно.",
+  "voice.termsLegacy":
+    "Этот Host поддерживает 48 терминов по 48 символов. Обновите его, чтобы добавить варианты или больше терминов.",
   "voice.termsHintBrowser": "Браузерный ввод речи обходит словарь этого Host. Переключитесь на локальную модель.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
   "voice.termPlaceholder": "Например API или сеанс",

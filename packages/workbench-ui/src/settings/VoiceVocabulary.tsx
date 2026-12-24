@@ -1,13 +1,15 @@
 import {
   DEFAULT_VOICE_TERMS,
+  LEGACY_VOICE_TERM_MAX_CHARS,
+  LEGACY_VOICE_TERMS_MAX,
   VOICE_TERM_MAX_ALIASES,
   VOICE_TERM_MAX_CHARS,
   VOICE_TERMS_MAX,
   VoiceTerm,
-  VoiceTerms,
   type VoiceTerm as VoiceTermType,
 } from "@ramulus/core";
-import { useEffect, useMemo, useState } from "react";
+import { formatList } from "@ramulus/i18n/runtime";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -17,15 +19,14 @@ const TERM_PATTERN = /^[\p{L}\p{N}._+# /-]+$/u;
 const ALIAS_PATTERN = /^[\p{L}\p{N}\p{M}._+# /-]+$/u;
 
 type DraftRow = {
-  id: string;
+  id: number;
   term: string;
   aliases: string;
   pronunciation: string;
 };
 
-let draftRowSequence = 0;
-
 type RowErrorKey =
+  | "voice.termsLegacy"
   | "voice.termErrorEmpty"
   | "voice.termErrorDuplicate"
   | "voice.termErrorLong"
@@ -36,21 +37,14 @@ type RowErrorKey =
   | "voice.termErrorPronunciationLong"
   | "voice.termErrorPronunciationChars";
 
-function toDraftRow(item: VoiceTermType): DraftRow {
+function toDraftRow(item: VoiceTermType, id: number): DraftRow {
   return {
-    id: `voice-term-${++draftRowSequence}`,
+    id,
     term: item.term,
     aliases: item.aliases?.join(", ") ?? "",
     pronunciation: item.pronunciation ?? "",
   };
 }
-
-const emptyDraftRow = (): DraftRow => ({
-  id: `voice-term-${++draftRowSequence}`,
-  term: "",
-  aliases: "",
-  pronunciation: "",
-});
 
 function draftRowsFor(terms: readonly VoiceTermType[]): DraftRow[] {
   return terms.map(toDraftRow);
@@ -63,21 +57,19 @@ function splitAliases(raw: string): string[] {
     .filter(Boolean);
 }
 
-function draftValues(rows: readonly DraftRow[]) {
-  return rows.map(({ id: _id, ...row }) => row);
-}
-
-function validateRows(rows: readonly DraftRow[]) {
+const defaults = JSON.stringify(DEFAULT_VOICE_TERMS);
+function validateRows(rows: readonly DraftRow[], extended: boolean) {
   const seen = new Set<string>();
-  const errors: Array<RowErrorKey[]> = rows.map(() => []);
+  const errors = new Map<number, RowErrorKey[]>();
   const normalized: VoiceTermType[] = [];
   rows.forEach((row, index) => {
-    const rowErrors = errors[index] ?? [];
+    const rowErrors: RowErrorKey[] = [];
     const term = row.term.trim();
     const aliases = splitAliases(row.aliases);
     const pronunciation = row.pronunciation.trim();
     if (!term) rowErrors.push("voice.termErrorEmpty");
-    else if (term.length > VOICE_TERM_MAX_CHARS) rowErrors.push("voice.termErrorLong");
+    else if (term.length > (extended ? VOICE_TERM_MAX_CHARS : LEGACY_VOICE_TERM_MAX_CHARS))
+      rowErrors.push(extended ? "voice.termErrorLong" : "voice.termsLegacy");
     else if (!TERM_PATTERN.test(term)) rowErrors.push("voice.termErrorChars");
     const folded = term.toLowerCase();
     if (term && seen.has(folded)) rowErrors.push("voice.termErrorDuplicate");
@@ -95,62 +87,153 @@ function validateRows(rows: readonly DraftRow[]) {
       ...(pronunciation ? { pronunciation } : {}),
     });
     if (rowErrors.length === 0 && parsed.success) normalized.push(parsed.data);
+    if (rowErrors.length) errors.set(index, rowErrors);
   });
-  if (rows.length > VOICE_TERMS_MAX) return { errors, normalized, listError: true };
-  const parsed = VoiceTerms.safeParse(normalized);
-  return { errors, normalized, listError: !parsed.success && normalized.length > VOICE_TERMS_MAX };
+  return { errors, normalized, listError: rows.length > (extended ? VOICE_TERMS_MAX : LEGACY_VOICE_TERMS_MAX) };
 }
 
-export type VoiceVocabularyMode = "hotwords" | "normalize" | "browser" | "auto";
+const noErrors: RowErrorKey[] = [];
+const TermRow = memo(function TermRow({
+  row,
+  index,
+  extended,
+  disabled,
+  rowErrors,
+  updateRow,
+  removeRow,
+}: {
+  row: DraftRow;
+  index: number;
+  extended: boolean;
+  disabled: boolean;
+  rowErrors: RowErrorKey[];
+  updateRow: (index: number, field: keyof DraftRow, value: string) => void;
+  removeRow: (index: number) => void;
+}) {
+  const t = useT();
+  const hasError = (...keys: RowErrorKey[]) => keys.some((key) => rowErrors.includes(key));
+  return (
+    <div className={`voice-term-editor-row${rowErrors.length ? " has-error" : ""}`} data-row-index={index}>
+      <div className="voice-term-editor-fields">
+        <label>
+          <span>{t("voice.termColumn")}</span>
+          <input
+            className="input"
+            maxLength={extended ? undefined : LEGACY_VOICE_TERM_MAX_CHARS}
+            aria-label={`${t("voice.termColumn")} ${index + 1}`}
+            aria-invalid={hasError(
+              "voice.termErrorEmpty",
+              "voice.termErrorDuplicate",
+              "voice.termErrorLong",
+              "voice.termErrorChars",
+            )}
+            disabled={disabled}
+            value={row.term}
+            placeholder={t("voice.termPlaceholder")}
+            onChange={(event) => updateRow(index, "term", event.currentTarget.value)}
+          />
+        </label>
+        <label>
+          <span>{t("voice.aliasColumn")}</span>
+          <input
+            className="input"
+            aria-label={`${t("voice.aliasColumn")} ${index + 1}`}
+            aria-invalid={hasError("voice.termErrorAliases", "voice.termErrorAliasLong", "voice.termErrorAliasChars")}
+            disabled={disabled || !extended}
+            value={row.aliases}
+            placeholder={t("voice.aliasPlaceholder")}
+            onChange={(event) => updateRow(index, "aliases", event.currentTarget.value)}
+          />
+        </label>
+        <label>
+          <span>{t("voice.pronunciationColumn")}</span>
+          <input
+            className="input"
+            aria-label={`${t("voice.pronunciationColumn")} ${index + 1}`}
+            aria-invalid={hasError("voice.termErrorPronunciationLong", "voice.termErrorPronunciationChars")}
+            disabled={disabled}
+            value={row.pronunciation}
+            placeholder={t("voice.pronunciationPlaceholder")}
+            onChange={(event) => updateRow(index, "pronunciation", event.currentTarget.value)}
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        className="voice-term-remove"
+        aria-label={`${t("voice.removeTerm")} ${index + 1}`}
+        disabled={disabled}
+        onClick={() => removeRow(index)}
+      >
+        <Icon name="x" cls="sm" />
+      </button>
+      {rowErrors.length ? (
+        <div className="voice-term-row-errors" role="alert">
+          {[...new Set(rowErrors)].map((error) => (
+            <span key={error}>{t(error)}</span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+});
 
 export function VoiceVocabulary({
   terms,
+  extended,
   disabled,
   saved,
   save,
-  mode = "normalize",
+  browserOnly,
 }: {
   terms: VoiceTermType[];
+  extended: boolean;
   disabled: boolean;
   saved: boolean;
-  save: (terms: VoiceTermType[]) => void;
-  mode?: VoiceVocabularyMode;
+  save: (terms: VoiceTermType[]) => Promise<boolean>;
+  browserOnly: boolean;
 }) {
   const t = useT();
   const locale = useLocale();
-  const [editing, setEditing] = useState(false);
-  const [rows, setRows] = useState<DraftRow[]>(() => draftRowsFor(terms));
-  const validation = useMemo(() => validateRows(rows), [rows]);
-  const original = useMemo(() => {
-    const parsed = VoiceTerms.safeParse(terms);
-    return JSON.stringify(parsed.success ? parsed.data : terms);
-  }, [terms]);
+  const [draft, setDraft] = useState<DraftRow[] | null>(null);
+  const section = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const focusNew = useRef(false);
+  const rows = useMemo(() => draft ?? [], [draft]);
+  const validation = useMemo(() => validateRows(rows, extended), [rows, extended]);
+  const original = useMemo(() => JSON.stringify(terms), [terms]);
   const current = JSON.stringify(validation.normalized);
   const dirty = current !== original;
-  const hasErrors =
-    validation.listError ||
-    validation.normalized.length !== rows.length ||
-    validation.errors.some((row) => row.length > 0);
-
-  useEffect(() => {
-    if (!editing) setRows(draftRowsFor(terms));
-  }, [editing, terms]);
-  useEffect(() => {
-    if (saved && !dirty) setEditing(false);
-  }, [saved, dirty]);
-
-  const updateRow = (index: number, field: keyof DraftRow, value: string) => {
-    setRows((currentRows) =>
-      currentRows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)),
-    );
+  const hasErrors = validation.listError || validation.normalized.length !== rows.length;
+  const updateRow = useCallback((index: number, field: keyof DraftRow, value: string) => {
+    setDraft((items) => items?.map((row, i) => (i === index ? { ...row, [field]: value } : row)) ?? null);
+  }, []);
+  const removeRow = useCallback((index: number) => {
+    setDraft((items) => items?.filter((_, i) => i !== index) ?? null);
+  }, []);
+  const addRow = () => {
+    focusNew.current = true;
+    setDraft([...rows, toDraftRow({ term: "" }, (rows.at(-1)?.id ?? -1) + 1)]);
   };
-  const addRow = () => setRows((currentRows) => [...currentRows, emptyDraftRow()]);
-  const removeRow = (index: number) =>
-    setRows((currentRows) => currentRows.filter((_, rowIndex) => rowIndex !== index));
-  const restoreDefaults = () => setRows(DEFAULT_VOICE_TERMS.map(toDraftRow));
+  useLayoutEffect(() => {
+    if (!focusNew.current) return;
+    focusNew.current = false;
+    const added = editor.current?.querySelector<HTMLElement>(`[data-row-index="${rows.length - 1}"]`);
+    added?.querySelector("input")?.focus({ preventScroll: true });
+    added?.scrollIntoView({ block: "nearest" });
+  }, [rows.length]);
+  const saveDraft = async () => {
+    if (hasErrors || !dirty || !(await save(validation.normalized))) return;
+    setDraft((latest) => (latest === draft ? null : latest));
+    // The shorter table can otherwise land above the phone viewport after the editor closes.
+    requestAnimationFrame(() => {
+      const root = section.current;
+      if (root?.querySelector("details[open]") && !editor.current) root.scrollIntoView({ block: "nearest" });
+    });
+  };
 
   return (
-    <div className="voice-disc-anchor" data-setting="voice.terms">
+    <div className="voice-disc-anchor" data-setting="voice.terms" ref={section}>
       <Disclosure
         variant="section"
         className="set-disc-in-group voice-vocab-disc"
@@ -171,12 +254,12 @@ export function VoiceVocabulary({
         }
       >
         <div className="set-row voice-stack-row">
-          {mode === "browser" ? (
+          {browserOnly ? (
             <p className="set-sub voice-vocab-browser-note" data-vocab-mode="browser">
               {t("voice.termsHintBrowser")}
             </p>
           ) : null}
-          {!editing && terms.length > 0 ? (
+          {!draft && terms.length > 0 ? (
             <>
               <div className="voice-term-table-wrap" onScroll={clipTableBody}>
                 <table className="voice-term-table" aria-label={t("voice.terms")}>
@@ -193,18 +276,13 @@ export function VoiceVocabulary({
                         <td className="voice-term-name">{item.term}</td>
                         <td className="voice-term-aliases">
                           {item.aliases?.length ? (
-                            item.aliases.join(locale.startsWith("zh") ? String.fromCodePoint(0x3001) : ", ")
+                            formatList(item.aliases, locale)
                           ) : (
                             <span className="voice-term-empty">—</span>
                           )}
                         </td>
                         <td className="voice-term-reading">
-                          {item.pronunciation ? (
-                            <>
-                              <span aria-hidden="true">=</span>
-                              {item.pronunciation}
-                            </>
-                          ) : (
+                          {item.pronunciation || (
                             <span className="voice-term-empty" aria-hidden="true">
                               —
                             </span>
@@ -216,105 +294,44 @@ export function VoiceVocabulary({
                 </table>
               </div>
               <div className="voice-model-acts">
-                <button type="button" className="btn sm" disabled={disabled} onClick={() => setEditing(true)}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={disabled}
+                  onClick={() => setDraft(draftRowsFor(terms))}
+                >
                   {t("voice.termsEdit")}
                 </button>
               </div>
             </>
           ) : (
             <>
-              <span className="set-sub">{t("voice.termsSub")}</span>
+              <span className="set-sub">{t(extended ? "voice.termsSub" : "voice.termsLegacy")}</span>
               {validation.listError ? (
                 <div className="set-note err" role="alert">
                   {t("voice.termsLimitError")}
                 </div>
               ) : null}
-              <fieldset className="voice-term-editor">
+              <fieldset ref={editor} className="voice-term-editor">
                 <legend className="sr-only">{t("voice.terms")}</legend>
-                {rows.map((row, index) => {
-                  const rowErrors = validation.errors[index] ?? [];
-                  const hasError = (...keys: RowErrorKey[]) => keys.some((key) => rowErrors.includes(key));
-                  return (
-                    <div
-                      className={`voice-term-editor-row${rowErrors.length ? " has-error" : ""}`}
-                      data-row-index={index}
-                      key={row.id}
-                    >
-                      <div className="voice-term-editor-fields">
-                        <label>
-                          <span>{t("voice.termColumn")}</span>
-                          <input
-                            className="input"
-                            aria-label={`${t("voice.termColumn")} ${index + 1}`}
-                            aria-invalid={hasError(
-                              "voice.termErrorEmpty",
-                              "voice.termErrorDuplicate",
-                              "voice.termErrorLong",
-                              "voice.termErrorChars",
-                            )}
-                            disabled={disabled}
-                            value={row.term}
-                            placeholder={t("voice.termPlaceholder")}
-                            onChange={(event) => updateRow(index, "term", event.currentTarget.value)}
-                          />
-                        </label>
-                        <label>
-                          <span>{t("voice.aliasColumn")}</span>
-                          <input
-                            className="input"
-                            aria-label={`${t("voice.aliasColumn")} ${index + 1}`}
-                            aria-invalid={hasError(
-                              "voice.termErrorAliases",
-                              "voice.termErrorAliasLong",
-                              "voice.termErrorAliasChars",
-                            )}
-                            disabled={disabled}
-                            value={row.aliases}
-                            placeholder={t("voice.aliasPlaceholder")}
-                            onChange={(event) => updateRow(index, "aliases", event.currentTarget.value)}
-                          />
-                        </label>
-                        <label>
-                          <span>{t("voice.pronunciationColumn")}</span>
-                          <input
-                            className="input"
-                            aria-label={`${t("voice.pronunciationColumn")} ${index + 1}`}
-                            aria-invalid={hasError(
-                              "voice.termErrorPronunciationLong",
-                              "voice.termErrorPronunciationChars",
-                            )}
-                            disabled={disabled}
-                            value={row.pronunciation}
-                            placeholder={t("voice.pronunciationPlaceholder")}
-                            onChange={(event) => updateRow(index, "pronunciation", event.currentTarget.value)}
-                          />
-                        </label>
-                      </div>
-                      <button
-                        type="button"
-                        className="voice-term-remove"
-                        aria-label={`${t("voice.removeTerm")} ${index + 1}`}
-                        disabled={disabled}
-                        onClick={() => removeRow(index)}
-                      >
-                        <Icon name="x" cls="sm" />
-                      </button>
-                      {rowErrors.length ? (
-                        <div className="voice-term-row-errors" role="alert">
-                          {rowErrors.map((error) => (
-                            <span key={error}>{t(error)}</span>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                {rows.map((row, index) => (
+                  <TermRow
+                    key={row.id}
+                    row={row}
+                    index={index}
+                    extended={extended}
+                    disabled={disabled}
+                    rowErrors={validation.errors.get(index) ?? noErrors}
+                    updateRow={updateRow}
+                    removeRow={removeRow}
+                  />
+                ))}
               </fieldset>
               <div className="voice-model-acts voice-vocab-footer">
                 <button
                   type="button"
                   className="btn sm ghost"
-                  disabled={disabled || rows.length >= VOICE_TERMS_MAX}
+                  disabled={disabled || rows.length >= (extended ? VOICE_TERMS_MAX : LEGACY_VOICE_TERMS_MAX)}
                   onClick={addRow}
                 >
                   <Icon name="plus" cls="sm" />
@@ -323,17 +340,13 @@ export function VoiceVocabulary({
                 <button
                   type="button"
                   className="btn sm ghost"
-                  disabled={
-                    disabled ||
-                    JSON.stringify(draftValues(rows)) ===
-                      JSON.stringify(draftValues(DEFAULT_VOICE_TERMS.map(toDraftRow)))
-                  }
-                  onClick={restoreDefaults}
+                  disabled={disabled || (!hasErrors && current === defaults)}
+                  onClick={() => setDraft(draftRowsFor(DEFAULT_VOICE_TERMS))}
                 >
                   {t("voice.defaults")}
                 </button>
-                {editing ? (
-                  <button type="button" className="btn sm ghost" disabled={disabled} onClick={() => setEditing(false)}>
+                {draft ? (
+                  <button type="button" className="btn sm ghost" disabled={disabled} onClick={() => setDraft(null)}>
                     {t("common.cancel")}
                   </button>
                 ) : null}
@@ -341,7 +354,7 @@ export function VoiceVocabulary({
                   type="button"
                   className="btn sm primary"
                   disabled={disabled || !dirty || hasErrors}
-                  onClick={() => save(validation.normalized)}
+                  onClick={saveDraft}
                 >
                   {t("common.save")}
                 </button>

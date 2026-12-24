@@ -8314,6 +8314,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "voice.termsInvalid": "Bis zu 500 eindeutige Begriffe mit je 64 Zeichen. Schreibweise und Symbole prüfen.",
   "voice.defaults": "Standard wiederherstellen",
   "voice.termsSummarySub": "Namen, Kürzel und Fachbegriffe hinzufügen, damit die Spracherkennung sie korrekt schreibt.",
+  "voice.termsLegacy":
+    "Dieser Host unterstützt 48 Begriffe mit je 48 Zeichen. Aktualisiere ihn für Aliasse und weitere Begriffe.",
   "voice.termsHintBrowser":
     "Die Browser-Spracheingabe umgeht diesen Host-Wortschatz. Wechseln Sie zu einem lokalen Modell.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",

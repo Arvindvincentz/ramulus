@@ -48,7 +48,7 @@ import {
 import { notifyVoiceStatusUpdated } from "../workbench/voice-stt-router.ts";
 import { HostPicker, hostSourceLabel, PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
-import { VoiceVocabulary, type VoiceVocabularyMode } from "./VoiceVocabulary.tsx";
+import { VoiceVocabulary } from "./VoiceVocabulary.tsx";
 
 const LANGUAGE_OPTIONS = ["auto", "zh", "en", "ja", "ko", "es", "fr", "de"] as const;
 const VOICE_PREVIEW_ID = "settings:voice-preview";
@@ -400,11 +400,11 @@ export function VoiceSettingsPage({
   const canEdit = !readOnly && !grantReadOnly;
 
   const patchConfig = async (patch: VoiceConfigUpdate, key: string, activeModelName?: string) => {
-    if (!targetClient.updateVoiceConfig || !canEdit) return;
+    if (!targetClient.updateVoiceConfig || !canEdit) return false;
     setSavingKey(key);
     try {
       const updated = await targetClient.updateVoiceConfig(patch);
-      if (targetClient !== activeClient.current || !mountedRef.current) return;
+      if (targetClient !== activeClient.current || !mountedRef.current) return false;
       abortRef.current?.abort();
       notifyVoiceConfigUpdated(targetClient, updated);
       setStatus((prev) => {
@@ -427,10 +427,12 @@ export function VoiceSettingsPage({
       triggerHaptic(api.platform, api.ui, "selection");
       flashSaved(key);
       if (activeModelName) api.overlays.toast(t("voice.activeToast", { name: activeModelName }), { kind: "ok" });
+      return true;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       api.overlays.toast(formatUserError(err, t), { kind: "err" });
       if (activeModelName) void loadStatus(true);
+      return false;
     } finally {
       if (mountedRef.current) setSavingKey(null);
     }
@@ -637,14 +639,6 @@ export function VoiceSettingsPage({
   const installedSttModels = models.filter((m) => m.installed);
   const installedSttCount = installedSttModels.length;
   const activeSttModel = installedSttModels.find((m) => m.id === config.activeModelId) ?? installedSttModels[0] ?? null;
-  const vocabularyMode: VoiceVocabularyMode =
-    config.sttProvider === "os_dictation"
-      ? "browser"
-      : config.sttProvider === "auto"
-        ? "auto"
-        : activeSttModel?.modelKind === "qwen_asr"
-          ? "hotwords"
-          : "normalize";
   const recommendedSttModel = models.find((m) => m.recommended) ?? models[0] ?? null;
   const anySttDownloading = models.some(isDownloading);
   const recommendedSttDownloading = recommendedSttModel ? isDownloading(recommendedSttModel) : false;
@@ -1110,10 +1104,11 @@ export function VoiceSettingsPage({
               <VoiceVocabulary
                 key={effectiveKey}
                 terms={config.terms}
-                mode={vocabularyMode}
+                browserOnly={config.sttProvider === "os_dictation"}
                 disabled={!canEdit || !!savingKey}
                 saved={savedKey === "terms"}
-                save={(terms) => void patchConfig({ terms }, "terms")}
+                extended={status?.extendedVocabulary === true}
+                save={(terms) => patchConfig({ terms }, "terms")}
               />
             ) : null}
             <div className="voice-disc-anchor" data-setting="voice.modelsSection" tabIndex={-1}>

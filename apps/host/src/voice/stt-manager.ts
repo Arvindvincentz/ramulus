@@ -69,7 +69,7 @@ import {
   synthesizeWithSherpaLocal,
 } from "./tts-service.ts";
 import type { VadMode } from "./vad.ts";
-import { applyVoiceTerms } from "./voice-terms.ts";
+import { applyVoiceTerms, createDictationMatcher } from "./voice-terms.ts";
 
 const execFileAsync = promisify(execFile);
 const VOICE_CONFIG_KV_KEY = "voice_config";
@@ -291,6 +291,7 @@ export class LocalVoiceManager {
   readonly #inFlight = new Map<string, Promise<LocalSttModelStatus>>();
   readonly #ttsInFlight = new Map<string, Promise<LocalTtsModelStatus>>();
   readonly #onlineWorker = new SherpaWorker();
+  readonly #normalizeDictation = createDictationMatcher();
   readonly #asrWorker = new SherpaWorker();
   readonly #ttsWorker = new SherpaWorker();
   readonly #addonInfo: SherpaAddonInfo | null;
@@ -1241,7 +1242,7 @@ export class LocalVoiceManager {
       signal,
     );
     if (!result) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
-    return applyVoiceTerms(parseSherpaAsrOutput(result).text, config.terms, "dictation");
+    return this.#normalizeDictation(parseSherpaAsrOutput(result).text, config.terms);
   }
 
   discardPreview(owner: string, session: string): void {
@@ -1328,7 +1329,7 @@ export class LocalVoiceManager {
           .trim();
 
         return {
-          text: applyVoiceTerms(text, config.terms, "dictation"),
+          text: this.#normalizeDictation(text, config.terms),
           language: language === "auto" ? null : language,
           durationMs: Math.max(0, this.#now() - startedAt),
           engine: "whisper_cpp",
@@ -1395,7 +1396,7 @@ export class LocalVoiceManager {
             });
       const parsed = parseSherpaAsrOutput(stdout, stderr);
       return {
-        text: applyVoiceTerms(parsed.text, config.terms, "dictation"),
+        text: this.#normalizeDictation(parsed.text, config.terms),
         language: parsed.language ?? (language === "auto" ? null : language),
         durationMs: Math.max(0, this.#now() - startedAt),
         engine: "sherpa_onnx",

@@ -36,6 +36,7 @@ function config(terms: Array<{ term: string; aliases?: string[]; pronunciation?:
 function status(terms: Array<{ term: string; aliases?: string[]; pronunciation?: string }>) {
   return {
     config: config(terms),
+    extendedVocabulary: true,
     models: [],
     ttsModels: [],
     sherpaRuntime: {
@@ -133,15 +134,26 @@ describe("voice CLI vocabulary maintenance", () => {
     const host = await startVoiceHost();
     const env = { RAMULUS_HOME: host.home, RAMULUS_HOST_URL: host.baseUrl, RAMULUS_LOCALE: "en" };
     const add = await runCli(
-      ["voice", "terms", "add", "Magpie", "--alias", "Mac泰, Megpie，麦派", "--pronunciation", "Mag pie"],
+      [
+        "voice",
+        "terms",
+        "add",
+        "Magpie",
+        "--alias",
+        "Mac泰, Megpie，麦派",
+        "--alias",
+        "Mac Pie",
+        "--pronunciation",
+        "Mag pie",
+      ],
       env,
     );
     expect(add.exitCode).toBe(EXIT_OK);
-    expect(add.stdout).toContain("Magpie [Mac泰, Megpie, 麦派] = Mag pie");
+    expect(add.stdout).toContain("Magpie [Mac泰, Megpie, 麦派, Mac Pie] = Mag pie");
     const json = await runCli(["voice", "terms", "--json"], env);
     expect(JSON.parse(json.stdout).data.terms).toEqual([
       { term: "Ramulus" },
-      { term: "Magpie", aliases: ["Mac泰", "Megpie", "麦派"], pronunciation: "Mag pie" },
+      { term: "Magpie", aliases: ["Mac泰", "Megpie", "麦派", "Mac Pie"], pronunciation: "Mag pie" },
     ]);
   });
 

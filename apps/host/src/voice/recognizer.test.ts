@@ -2,7 +2,7 @@ import { DEFAULT_VOICE_TERMS, LOCAL_STT_MODELS, VOICE_ASR_HOTWORDS_MAX, VoiceTer
 import { expect, it } from "vitest";
 import { recognizerFor } from "./recognizer.ts";
 import { compressSpeech } from "./speech-encoding.ts";
-import { applyVoiceTerms } from "./voice-terms.ts";
+import { applyVoiceTerms, createDictationMatcher } from "./voice-terms.ts";
 
 it("uses the same model files in both adapters without leaking vocabulary via argv", () => {
   const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;
@@ -64,6 +64,21 @@ it("keeps Latin boundaries, protects canonical terms, and never recurses", () =>
   expect(applyVoiceTerms("😀AI", [{ term: "Artificial Intelligence", aliases: ["AI"] }], "dictation")).toBe(
     "😀Artificial Intelligence",
   );
+});
+
+it("refreshes the current Host dictionary, prefers the longest match and keeps mixed spelling", () => {
+  const normalize = createDictationMatcher();
+  const terms = [
+    { term: "issue", aliases: ["衣袖"] },
+    { term: "issues", aliases: ["衣袖列表"] },
+    { term: "Claude Code" },
+  ];
+  expect(normalize("查看衣袖列表和 Claude C O D E", terms)).toBe("查看issues和 Claude Code");
+  expect(normalize("提交衣袖", structuredClone(terms))).toBe("提交issue");
+  terms[0]!.aliases = ["依修"];
+  expect(normalize("衣袖和依修", terms)).toBe("衣袖和issue");
+  expect(normalize("依修", [])).toBe("依修");
+  expect(applyVoiceTerms("依修", terms, "speech")).toBe("依修");
 });
 it("caps canonical ASR hotwords without leaking aliases", () => {
   const terms = Array.from({ length: VOICE_ASR_HOTWORDS_MAX + 8 }, (_, index) => ({

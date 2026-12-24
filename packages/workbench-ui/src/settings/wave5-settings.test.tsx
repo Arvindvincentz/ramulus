@@ -106,7 +106,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
 
       const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
       // Vocabulary summary renders inline helper copy right beside the title even while collapsed, with no callout box
-      expect(within(group).getByText("添加常说的人名、缩写与专业词，让语音识别准确写出正确写法。")).toBeTruthy();
+      expect(within(group).getByText("让听写识别常用人名、缩写和专业术语。")).toBeTruthy();
       fireEvent.click(group.querySelector("summary")!);
       expect(group.querySelector(".voice-vocab-hint")).toBeNull();
       expect(within(group).getByText("TypeScript")).toBeTruthy();
@@ -332,6 +332,33 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       expect(within(group).queryByText("请输入词条。")).toBeNull();
       expect(within(group).getByRole("button", { name: "添加词条" })).toBeTruthy();
       expect((within(group).getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(within(group).getByRole("button", { name: "添加词条" }));
+      const term = within(group).getByRole("textbox", { name: "词条 1" });
+      expect(document.activeElement).toBe(term);
+      fireEvent.change(term, { target: { value: "issue" } });
+      fireEvent.change(within(group).getByRole("textbox", { name: "听写别名 1" }), { target: { value: "衣袖" } });
+      fireEvent.click(within(group).getByRole("button", { name: "保存" }));
+      expect(await within(group).findByRole("cell", { name: "衣袖" })).toBeTruthy();
+      fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
+      expect((within(group).getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).value).toBe("issue");
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps basic editing available without offering aliases on pre-v4 Hosts", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus!();
+    const app = mountWithClient({ ...fixture, getVoiceStatus: async () => ({ ...status, extendedVocabulary: false }) });
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      fireEvent.click(group.querySelector("summary")!);
+      fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
+      expect((within(group).getByRole("textbox", { name: "听写别名 1" }) as HTMLInputElement).disabled).toBe(true);
+      expect((within(group).getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).maxLength).toBe(48);
+      expect(within(group).getByText(/升级 Host 后可用别名/)).toBeTruthy();
     } finally {
       app.dispose();
       fixture.dispose();

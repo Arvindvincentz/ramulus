@@ -8125,10 +8125,12 @@ export const en: Record<keyof typeof zhCN, string> = {
   "voice.aliasColumn": "Heard as",
   "voice.pronunciationColumn": "Pronunciation",
   "voice.termsSub":
-    "Shared by this Host. Add one row for a term, dictation aliases separated by commas, and an optional reading.",
+    "Enter misheard phrases as aliases separated by commas. Pronunciations only affect offline read-aloud.",
   "voice.termsInvalid": "Use up to 500 unique terms, each up to 64 characters. Check the spelling and punctuation.",
   "voice.defaults": "Restore defaults",
   "voice.termsSummarySub": "Add names, acronyms, and terms so speech recognition spells them right.",
+  "voice.termsLegacy":
+    "This Host supports up to 48 terms of 48 characters each. Update it to add aliases or more terms.",
   "voice.termsHintBrowser": "Browser speech input bypasses this Host vocabulary. Switch to a local model to use it.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
   "voice.termPlaceholder": "For example API or Session",

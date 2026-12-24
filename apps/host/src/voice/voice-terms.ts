@@ -6,10 +6,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function firstCodePoint(value: string): string {
-  return Array.from(value)[0] ?? "";
-}
-
 function codePointBefore(value: string, index: number): string {
   if (index <= 0) return "";
   const start = index >= 2 && (value.codePointAt(index - 2) ?? 0) > 0xffff ? index - 2 : index - 1;
@@ -26,24 +22,15 @@ function isWordBoundaryChar(value: string): boolean {
   return Boolean(value) && WORD_BOUNDARY_CHAR.test(value);
 }
 
-/** Build a case-insensitive pattern while treating every whitespace run as equivalent. */
-function textPattern(value: string, allowCamelCaseSpacing: boolean): string {
-  const chars = Array.from(value);
-  let result = "";
-  let previous = "";
-  for (const char of chars) {
-    if (/\s/u.test(char)) {
-      if (!result.endsWith("\\s+")) result += "\\s+";
-      previous = char;
-      continue;
-    }
-    if (allowCamelCaseSpacing && /^[a-z]$/u.test(previous) && /^[A-Z]$/u.test(char) && !result.endsWith("\\s+")) {
-      result += "\\s*";
-    }
-    result += escapeRegExp(char);
-    previous = char;
-  }
-  return `^${result}`;
+/** Keep per-word spelling alternatives for names such as "Claude C O D E". */
+function textPattern(value: string, canonical: boolean): string {
+  const tokens = value.split(/\s+/u).map((token) => {
+    const escaped = escapeRegExp(token);
+    if (!canonical) return escaped;
+    const whole = escaped.replace(/([a-z])([A-Z])/g, "$1\\s*$2");
+    return /^[a-z]{2,16}$/i.test(token) ? `(?:${whole}|${token.split("").join("\\s+")})` : whole;
+  });
+  return `^${tokens.join("\\s+")}`;
 }
 
 type CandidateKind = "canonical" | "alias";
@@ -64,17 +51,11 @@ function addCandidate(buckets: Map<string, Candidate[]>, candidate: Candidate): 
   buckets.set(candidate.first, bucket);
 }
 
-function candidateFor(
-  source: string,
-  output: string,
-  kind: CandidateKind,
-  entryIndex: number,
-  allowCamelCaseSpacing: boolean,
-): Candidate {
+function candidateFor(source: string, output: string, kind: CandidateKind, entryIndex: number): Candidate {
   const chars = Array.from(source);
   return {
-    regex: new RegExp(textPattern(source, allowCamelCaseSpacing), "iu"),
-    first: firstCodePoint(source).toLowerCase(),
+    regex: new RegExp(textPattern(source, kind === "canonical"), "iu"),
+    first: codePointAfter(source, 0).toLowerCase(),
     output,
     kind,
     entryIndex,
@@ -99,40 +80,42 @@ function shouldReplace(candidate: Candidate, end: number, best: { candidate: Can
   return candidate.entryIndex < best.candidate.entryIndex;
 }
 
-function addCanonicalCandidates(buckets: Map<string, Candidate[]>, entry: VoiceTerm, entryIndex: number): void {
-  addCandidate(buckets, candidateFor(entry.term, entry.term, "canonical", entryIndex, true));
-  const tokens = entry.term.split(/\s+/u);
-  if (tokens.length === 0 || !tokens.every((token) => /^[a-z]{2,16}$/iu.test(token))) return;
-  // Preserve the legacy normalization for names such as `type script` and initialisms.
-  const spaced = tokens.join(" ");
-  if (spaced !== entry.term) addCandidate(buckets, candidateFor(spaced, entry.term, "canonical", entryIndex, false));
-  const spelled = tokens.map((token) => token.split("").join(" ")).join(" ");
-  addCandidate(buckets, candidateFor(spelled, entry.term, "canonical", entryIndex, false));
-}
-
-const matcherCache = new WeakMap<readonly VoiceTerm[], Map<string, Candidate[]>>();
-
 function bucketsFor(terms: readonly VoiceTerm[]): Map<string, Candidate[]> {
-  const cached = matcherCache.get(terms);
-  if (cached) return cached;
   const buckets = new Map<string, Candidate[]>();
   for (const [entryIndex, entry] of terms.entries()) {
-    addCanonicalCandidates(buckets, entry, entryIndex);
+    addCandidate(buckets, candidateFor(entry.term, entry.term, "canonical", entryIndex));
     for (const alias of entry.aliases ?? []) {
-      addCandidate(buckets, candidateFor(alias, entry.term, "alias", entryIndex, false));
+      addCandidate(buckets, candidateFor(alias, entry.term, "alias", entryIndex));
     }
   }
-  matcherCache.set(terms, buckets);
   return buckets;
 }
 
-function applyDictationTerms(text: string, terms: readonly VoiceTerm[]): string {
-  const buckets = bucketsFor(terms);
+// The Host reads a fresh array from SQLite for each preview. Retain just the last
+// compiled dictionary per voice manager, including across equal config snapshots.
+export function createDictationMatcher() {
+  let key: string | undefined;
+  let buckets = new Map<string, Candidate[]>();
+  return (text: string, terms: readonly VoiceTerm[] | undefined) => {
+    if (!terms?.length) {
+      buckets.clear();
+      key = undefined;
+      return text;
+    }
+    const next = JSON.stringify(terms);
+    if (next !== key) {
+      buckets = bucketsFor(terms);
+      key = next;
+    }
+    return applyDictationTerms(text, buckets);
+  };
+}
 
+function applyDictationTerms(text: string, buckets: Map<string, Candidate[]>): string {
   let result = "";
   let index = 0;
   while (index < text.length) {
-    const first = firstCodePoint(text.slice(index, index + 2)).toLowerCase();
+    const first = codePointAfter(text, index).toLowerCase();
     let best: { candidate: Candidate; end: number } | null = null;
     for (const candidate of buckets.get(first) ?? []) {
       const end = matchesAt(text, index, candidate);
@@ -171,5 +154,5 @@ function applySpeechTerms(text: string, terms: readonly VoiceTerm[]): string {
 
 export function applyVoiceTerms(text: string, terms: readonly VoiceTerm[] | undefined, mode: "dictation" | "speech") {
   if (!terms?.length) return text;
-  return mode === "speech" ? applySpeechTerms(text, terms) : applyDictationTerms(text, terms);
+  return mode === "speech" ? applySpeechTerms(text, terms) : applyDictationTerms(text, bucketsFor(terms));
 }
