@@ -1117,6 +1117,26 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(controller().pinned).toBe(false);
   });
 
+  it("lets a wheel gesture interrupt a jump before another card resizes", () => {
+    vi.useFakeTimers();
+    const { scroller, metrics, resize, controller } = renderPreviewThread();
+    fireEvent.wheel(scroller, { deltaY: -640 });
+    metrics.set({ scrollTop: 360 });
+    fireEvent.scroll(scroller);
+    act(() => controller().jumpToLatest());
+    act(() => vi.advanceTimersByTime(48));
+    expect(scroller.scrollTop).toBeGreaterThan(360);
+    expect(scroller.scrollTop).toBeLessThan(1000);
+    fireEvent.wheel(scroller, { deltaY: -230 });
+    const stopped = scroller.scrollTop - 230;
+    metrics.set({ scrollTop: stopped, scrollHeight: 1667 });
+    fireEvent.scroll(scroller);
+    resize(1667);
+    act(() => vi.advanceTimersByTime(500));
+    expect(controller().pinned).toBe(false);
+    expect(scroller.scrollTop).toBe(stopped);
+  });
+
   it("pauses a live glide while selecting and stays put when a reply grew beyond the jump threshold", () => {
     vi.useFakeTimers();
     const { column, scroller, metrics, resize, controller } = renderPreviewThread();
@@ -2561,7 +2581,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(mobileEst).toBeGreaterThan(desktopEst * 1.4);
   });
 
-  function virtualHistory(withSummary = false) {
+  function virtualHistory(withSummary = false, prependedIds?: ReadonlySet<string>) {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     const scroller = document.createElement("div");
     document.body.append(scroller);
@@ -2599,6 +2619,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
               pendingRequests: new Set(),
             }}
             freshIds={new Set()}
+            prependedIds={prependedIds}
             scrollRef={scrollRef}
           />
         </ShellContext.Provider>
@@ -2618,6 +2639,40 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     render(view(0), { container: scroller });
     expect(scroller.querySelector('[data-unit-key="45"]')).not.toBeNull();
     expect(scroller.querySelector('[data-unit-key="0"]')).toBeNull();
+  });
+
+  it("compensates overscan mounts and late card resizes before paint during ordinary reading", () => {
+    vi.useFakeTimers();
+    // Conversation passes an empty set between history requests.
+    const { scroller, view } = virtualHistory(false, new Set());
+    render(view(0), { container: scroller });
+    scroller.scrollTop = 1500;
+    fireEvent.scroll(scroller);
+    scroller.scrollTop = 1200;
+    fireEvent.scroll(scroller);
+    const row = scroller.querySelector<HTMLElement>(".thread-vrow")!;
+    const ro = MockResizeObserver.instances.find((observer) => observer.targets.has(row))!;
+    const measure = (target: HTMLElement, blockSize: number) => {
+      const entry: ResizeObserverEntry = {
+        target,
+        borderBoxSize: [{ blockSize, inlineSize: 780 }],
+        contentBoxSize: [],
+        contentRect: target.getBoundingClientRect(),
+        devicePixelContentBoxSize: [],
+      };
+      act(() => ro.cb([entry], ro as unknown as ResizeObserver));
+    };
+    // A note is estimated at 56px. The new row is shorter, then its
+    // content loads above the viewport. Neither correction can wait a frame.
+    measure(row, 36);
+    expect(scroller.scrollTop).toBe(1180);
+    measure(row, 263);
+    expect(scroller.scrollTop).toBe(1407);
+    measure(row, 36);
+    expect(scroller.scrollTop).toBe(1180);
+    measure(scroller.querySelector<HTMLElement>('[data-index="24"]')!, 180);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(scroller.scrollTop).toBe(1180);
   });
 
   it("keeps nearby rows mounted across a tail disclosure and releases its height guard on reversal", () => {

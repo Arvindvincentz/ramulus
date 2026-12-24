@@ -995,9 +995,11 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       body.firstElementChild!.getBoundingClientRect = () => new win.DOMRect(0, 0, 320, 50);
       let viewport = 240;
       let content = 5200;
+      let width = 0;
+      Object.defineProperty(win, "innerWidth", { get: () => width });
       Object.defineProperty(win, "innerHeight", { get: () => viewport });
       Object.defineProperties(body, {
-        offsetWidth: { value: 320 },
+        offsetWidth: { get: () => width || 4 },
         scrollHeight: { get: () => content },
       });
       const frames: FrameRequestCallback[] = [];
@@ -1015,19 +1017,30 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         observe() {}
       }
       const script = srcDoc.match(/<script>([\s\S]*?)<\/script>/i)![1]!;
-      new Function("window", "document", "parent", "requestAnimationFrame", "ResizeObserver", script)(
+      const timers: (() => void)[] = [];
+      new Function("window", "document", "parent", "requestAnimationFrame", "ResizeObserver", "setTimeout", script)(
         win,
         win.document,
         parent,
         raf,
         Observer,
+        (callback: () => void, ms: number) => {
+          if (ms === 50) timers.push(callback);
+        },
       );
       const layout = (height: number) => {
         content = height;
         resize();
         for (const callback of frames.splice(0)) callback(0);
       };
-      layout(5200);
+      // Padding alone can make offsetWidth positive before the frame gets
+      // a viewport. A suspended offscreen rAF must not stall the first size.
+      layout(7856);
+      expect(viewport).toBe(240);
+      width = 320;
+      content = 5200;
+      resize();
+      for (const callback of timers) callback();
       expect(viewport).toBe(5200);
       layout(300);
       expect(viewport).toBe(300);
@@ -1040,6 +1053,72 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     } finally {
       win.close();
     }
+  });
+
+  it("restores only the same owner's settled GenUI height at the same revision and width", () => {
+    const doc: GenuiSurfaceDocument = {
+      id: "gen_recycled",
+      ownerKind: "agent",
+      ownerId: "reader",
+      workspaceId: "workspace",
+      turnId: null,
+      title: "Report",
+      summary: null,
+      kind: "report",
+      libs: [],
+      heightHint: 240,
+      sha256: "rev1",
+      sizeBytes: 15,
+      createdAt: 0,
+      ref: "",
+      html: "<p>Report</p>",
+    };
+    let width = 716;
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches(".genui-frame, .genui-shell") ? width : 0;
+    });
+    const mount = (expected: number, revision = "rev1", owner = "reader", height?: number) => {
+      const view = renderInWorkbench(
+        <InlineGenui agentId={owner} directive={{ id: doc.id }} documentOverride={{ ...doc, sha256: revision }} />,
+      );
+      try {
+        const frame = view.container.querySelector<HTMLIFrameElement>(".genui-frame")!;
+        expect(frame.style.height).toBe(`${expected}px`);
+        if (height) {
+          const nonce = /"nonce":"([^"]+)"/.exec(frame.getAttribute("srcdoc") ?? "")?.[1];
+          const send = vi.spyOn(frame.contentWindow!, "postMessage");
+          act(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                source: frame.contentWindow,
+                data: { __ramulusGenuiReady: true, nonce },
+              }),
+            );
+          });
+          expect(send).toHaveBeenCalledWith({ __ramulusGenuiMeasure: true, nonce }, "*");
+          expect(frame.style.height).toBe(`${expected}px`);
+          act(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                source: frame.contentWindow,
+                data: { __ramulusGenuiHeight: true, nonce, height },
+              }),
+            );
+          });
+          expect(frame.style.height).toBe(`${height}px`);
+        }
+      } finally {
+        view.unmount();
+        view.dispose();
+      }
+    };
+    mount(240, "rev1", "reader", 467);
+    mount(467, "rev1", "reader", 310);
+    mount(310);
+    mount(240, "rev2");
+    mount(240, "rev1", "other");
+    width = 360;
+    mount(240);
   });
 
   it("fits long reports directly into the thread, resizes after filtering and bounds invalid height reports", () => {

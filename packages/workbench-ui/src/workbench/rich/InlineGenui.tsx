@@ -54,6 +54,7 @@ import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
 import { sanitizeUntrustedSvg } from "./InlineHtmlCard.tsx";
 import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
 import { adjacentImagePrefetch } from "./image-policy.ts";
+import { LruCache } from "./lru.ts";
 import { type LoadedMediaPreviewSource, useMediaPreview, type VideoPlaybackState } from "./MediaPreviewOverlay.tsx";
 import {
   copyMediaImage,
@@ -70,6 +71,9 @@ import { resolveFileTarget, type WorkspacePathCandidate } from "./workspace-href
 const GENUI_MEDIA_MIME = "application/vnd.ramulus.genui+json";
 const STREAM_PATCH_THROTTLE_MS = 85;
 const DOUBLE_BUFFER_SWAP_TIMEOUT_MS = 550;
+// Only retain geometry. Virtual rows may recycle a settled document many
+// times before its sandbox can report a new intrinsic height.
+const inlineSizes = new LruCache<string, { width: number; height: number }>(256);
 
 // Ensures at most one GenUI card displays a fine-pointer hover toolbar at a time (prevents sticky hover across fast iframe transitions).
 let activeGenuiHoverClear: (() => void) | null = null;
@@ -490,6 +494,13 @@ export const InlineGenui = memo(function InlineGenui({
   // A hint only seeds a new frame. Parent projections can supply a fresh
   // document object on every update long after the frame has measured itself.
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
+  const sizeKey = !streaming && doc ? JSON.stringify([surfaceStateKey, doc.sha256]) : null;
+  const shellRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!sizeKey || measuredHeight !== null) return;
+    const cached = inlineSizes.get(sizeKey);
+    if (cached && cached.width === shellRef.current?.offsetWidth) setMeasuredHeight(cached.height);
+  }, [sizeKey, measuredHeight]);
   const [fullscreen, setFullscreen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1563,6 +1574,7 @@ export const InlineGenui = memo(function InlineGenui({
   const inactive = useWindowInactive();
   const [inView, setInView] = useState(true);
   const observeCard = useCallback((node: HTMLDivElement | null) => {
+    shellRef.current = node;
     if (node) return observeMotionVisibility(node, setInView);
   }, []);
   const hidden = tabHidden || pageHidden || inactive;
@@ -2302,6 +2314,7 @@ export const InlineGenui = memo(function InlineGenui({
     readWorkspaceDiffForGenui,
     readWorkspaceFileForGenui,
     scheduleHoverClear,
+    sizeKey,
     surfaceStateKey,
     useStreamShellAsFinal,
   });
@@ -2316,6 +2329,7 @@ export const InlineGenui = memo(function InlineGenui({
     readWorkspaceDiffForGenui,
     readWorkspaceFileForGenui,
     scheduleHoverClear,
+    sizeKey,
     surfaceStateKey,
     useStreamShellAsFinal,
   };
@@ -2332,10 +2346,16 @@ export const InlineGenui = memo(function InlineGenui({
     >();
     const mediaRequests = new WeakMap<Window, Set<string>>();
     const downloads = new Map<string, MediaTransfer>();
-    const applyHeight = (height: number | undefined) => {
+    const applyHeight = (height: number | undefined, frame: HTMLIFrameElement | null) => {
       if (typeof height !== "number" || !Number.isFinite(height)) return;
       // A narrow intermediate width can briefly wrap every word. Follow reflow in both directions, even mid-stream.
-      setMeasuredHeight(Math.min(GENUI_MAX_INLINE_HEIGHT, Math.max(80, Math.ceil(height))));
+      const next = Math.min(GENUI_MAX_INLINE_HEIGHT, Math.max(80, Math.ceil(height)));
+      const key = bridgeRef.current.sizeKey;
+      if (key && frame && (frame === iframeRef.current || bridgeRef.current.useStreamShellAsFinal)) {
+        const width = frame.offsetWidth;
+        if (width > 0) inlineSizes.set(key, { width, height: next });
+      }
+      setMeasuredHeight(next);
     };
     const onMessage = (ev: MessageEvent) => {
       const fromInline = Boolean(iframeRef.current && ev.source === iframeRef.current.contentWindow);
@@ -2385,11 +2405,17 @@ export const InlineGenui = memo(function InlineGenui({
         // The retiring shell can still acknowledge a patch after the canonical frame takes over.
         if (fromStream && !b.useStreamShellAsFinal && !streamingRef.current && b.canonicalReady) return;
         if (data.__ramulusGenuiStreamAck && fromStream) setStreamShellPainted(true);
-        applyHeight(data.height);
+        applyHeight(data.height, sourceFrameRef.current);
         return;
       }
       if (data.__ramulusGenuiReady && fromInline) {
-        applyHeight(data.height);
+        // A frame can load before layout, then have its animation frames
+        // and timers throttled until it crosses the viewport. Ask for its
+        // first size from the visible parent once it has a real width.
+        if (data.height === undefined && iframeRef.current?.offsetWidth) {
+          sourceWin?.postMessage({ __ramulusGenuiMeasure: true, nonce }, "*");
+        }
+        applyHeight(data.height, sourceFrameRef.current);
         setCanonicalReady(true);
         return;
       }
@@ -2782,7 +2808,13 @@ export const InlineGenui = memo(function InlineGenui({
 
   if (showPureSkeleton) {
     return (
-      <div className="genui-shell is-loading" data-genui-streaming={streaming ? "true" : undefined} aria-busy="true">
+      <div
+        ref={shellRef}
+        className="genui-shell is-loading"
+        style={{ minHeight: measuredHeight ?? undefined }}
+        data-genui-streaming={streaming ? "true" : undefined}
+        aria-busy="true"
+      >
         {statusHeader}
       </div>
     );
@@ -3044,7 +3076,7 @@ export const InlineGenui = memo(function InlineGenui({
               ) : null}
             </>
           ) : srcDoc || keepStreamShellMounted ? (
-            <div className="genui-frame-wrap is-pending" aria-busy="true">
+            <div className="genui-frame-wrap is-pending" style={{ minHeight: frameHeight }} aria-busy="true">
               {isLiveStreamingChrome ? null : statusHeader}
             </div>
           ) : null}

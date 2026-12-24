@@ -33,6 +33,7 @@ import {
   Suspense,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -4992,10 +4993,10 @@ const VirtualizedThreadUnits = forwardRef<
     getItemKey,
     overscan: 6,
     rangeExtractor: extractRange,
-    // A row correction can resize the enclosing column. Batch it outside
-    // the observer delivery. History prepends (including readers that don't
-    // report which items were prepended) still need synchronous anchoring.
-    useAnimationFrameWithResizeObserver: pinned || prependedIds?.size === 0,
+    // Rows are in normal flow. While reading, compensate new overscan rows
+    // and late resizes above the reader in the same paint as their layout.
+    // The live tail still batches measurements outside observer delivery.
+    useAnimationFrameWithResizeObserver: pinned,
     scrollMargin,
     initialRect,
     initialOffset: computeInitialOffset,
@@ -5088,6 +5089,11 @@ const VirtualizedThreadUnits = forwardRef<
   // never unmount/remount or replay entrance animations when switching tabs.
   const vItems = liveItems.length > 0 ? liveItems : lastValidItemsRef.current.filter((vi) => vi.index < units.length);
   const totalHeight = liveItems.length > 0 ? liveTotalSize : Math.max(liveTotalSize, lastTotalSizeRef.current);
+  // Releasing the old minimum in a synchronous row correction would resize
+  // the observed parent column inside ResizeObserver delivery. Defer only
+  // this floor, never the row offsets or the reader's scroll adjustment.
+  const readingFloor = useDeferredValue(pinned ? null : totalHeight);
+  const minHeight = pinned ? totalHeight : (readingFloor ?? totalHeight);
 
   // WebKit can clamp scrollTop as rows leave the DOM, before their replacement
   // padding lands. Keep the virtual extent on the persistent list throughout
@@ -5166,7 +5172,7 @@ const VirtualizedThreadUnits = forwardRef<
       style={{
         // Live previews and automatic folds shrink between virtual measurements.
         // Let the mounted tail set the bottom while the thread follows it.
-        minHeight: liveTail || indexes === foldWindow ? undefined : totalHeight,
+        minHeight: liveTail || indexes === foldWindow ? undefined : minHeight,
         paddingTop: Math.max(0, before),
         paddingBottom: after,
       }}

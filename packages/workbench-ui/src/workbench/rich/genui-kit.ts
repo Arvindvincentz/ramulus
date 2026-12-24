@@ -6842,6 +6842,10 @@ function buildGenuiBridgeScript(
       applySnapshot(data.snapshot);
       return;
     }
+    if (data.__ramulusGenuiMeasure && !lastH) {
+      postHeight();
+      return;
+    }
     if (data.__ramulusGenuiStreamPatch && cfg.streamMode) {
       applyStreamPatch(data);
       return;
@@ -6934,12 +6938,14 @@ function buildGenuiBridgeScript(
   }
   function measure() {
     var b = document.body;
-    if (!b) return 0;
+    // A newly attached frame can still have a zero viewport while body
+    // padding gives it a nonzero offsetWidth and wraps every character.
+    if (!b || !global.innerWidth || !b.offsetWidth) return 0;
     // In fullscreen the player is out of flow. Its remaining caption must
     // never replace the inline height and move the conversation behind it.
     if (document.fullscreenElement || document.webkitFullscreenElement) return lastH;
     var h = measureContentHeight();
-    if (!h || !b.offsetWidth) return 0;
+    if (!h) return 0;
     var vh = global.innerHeight;
     // A 100vh panel plus a heading can grow by much more than 48px on each
     // resize. Stop following repeated viewport growth, regardless of the size of the heading.
@@ -6982,6 +6988,7 @@ function buildGenuiBridgeScript(
   function scheduleMeasure() {
     if (!raf) raf = requestAnimationFrame(postHeight);
   }
+  global.addEventListener("resize", scheduleMeasure, { passive: true });
   // Reset oscillation lock on genuine user interaction inside the surface (e.g. tab switch / accordion).
   document.addEventListener("click", function() { lockH = 0; lockUntil = 0; hist.length = 0; }, { passive: true, capture: true });
   document.addEventListener("input", function() { lockH = 0; lockUntil = 0; hist.length = 0; }, { passive: true, capture: true });
@@ -7045,8 +7052,16 @@ function buildGenuiBridgeScript(
   } else {
     attachObservers();
   }
-  setTimeout(function() { hydrateZoomableMedia(document.body); scheduleMeasure(); }, 50);
-  setTimeout(function() { hydrateZoomableMedia(document.body); scheduleMeasure(); }, 220);
+  // Offscreen sandbox frames can have animation frames suspended until
+  // they intersect. Retry the first real layout on the existing timers so
+  // a card can settle while it is still in the thread's overscan window.
+  function checkInitialLayout() {
+    hydrateZoomableMedia(document.body);
+    if (!lastH) postHeight();
+    else scheduleMeasure();
+  }
+  setTimeout(checkInitialLayout, 50);
+  setTimeout(checkInitialLayout, 220);
 
   // Graceful inline runtime error reporting (sync + unhandled Promise rejections, including early <head> errors)
   var errShown = false;
