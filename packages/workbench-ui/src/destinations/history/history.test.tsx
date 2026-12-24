@@ -24,6 +24,7 @@ const disposers: (() => void)[] = [];
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   while (disposers.length) disposers.pop()?.();
   useHistoryUi.getState().resetForTest();
   if (typeof localStorage !== "undefined") localStorage.clear();
@@ -469,6 +470,17 @@ describe("History Destination UI & Fixture Client (M5)", () => {
     const sidebar = screen.getByTestId("sidebar");
     const searchInput = within(sidebar).getByLabelText("Search history, messages or paths…");
 
+    const highlights = new Map<string, unknown>();
+    vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+    vi.stubGlobal(
+      "Highlight",
+      class {
+        ranges: AbstractRange[];
+        constructor(...ranges: AbstractRange[]) {
+          this.ranges = ranges;
+        }
+      },
+    );
     fireEvent.change(searchInput, { target: { value: "SQLITE_BUSY outcome_unknown" } });
     fireEvent.keyDown(searchInput, { key: "Enter" });
 
@@ -492,13 +504,13 @@ describe("History Destination UI & Fixture Client (M5)", () => {
 
     // Preview displays match navigator and archived actions ("Restore & continue" inline + "Open read-only" in overflow menu)
     await waitFor(() => expect(screen.getByText(/Match \d+ \/ \d+/)).toBeTruthy());
-    // Matched preview messages keep rendered Markdown (<div class="md hist-md">) with injected <mark class="hist-mark">
+    // Use the conversation's CSS ranges without rewriting Markdown text nodes.
     const previewRoot = container.querySelector(".hist-preview");
-    expect(previewRoot?.querySelector(".hist-md")).not.toBeNull();
-    expect(previewRoot?.querySelectorAll(".hist-md mark.hist-mark").length).toBeGreaterThan(0);
-    expect(previewRoot?.querySelector(".hist-prose-highlighted")).toBeNull();
-    expect(previewRoot).toBeTruthy();
-    fireEvent.click(within(previewRoot as HTMLElement).getByRole("button", { name: "More actions" }));
+    expect(previewRoot?.querySelector(".prose-a code")).toBeTruthy();
+    expect(previewRoot?.querySelector(".prose-a mark.hist-mark")).toBeNull();
+    await waitFor(() => expect(highlights.has("ramulus-find-active")).toBe(true));
+    expect(highlights.has("ramulus-find")).toBe(true);
+    fireEvent.click(previewRoot!.querySelector(".hist-prev-more")!);
     const openReadOnlyItem = await screen.findByRole("menuitem", { name: "Open read-only" });
     fireEvent.click(openReadOnlyItem);
     expect(openTab).toHaveBeenCalledWith("agent:a-arch-sqlite", { dest: "workbench" });
@@ -530,7 +542,7 @@ describe("History Destination UI & Fixture Client (M5)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const preview = document.querySelector<HTMLElement>(".hist-preview");
     expect(preview).toBeTruthy();
-    fireEvent.click(within(preview!).getByRole("button", { name: "More actions" }));
+    fireEvent.click(preview!.querySelector(".hist-prev-more")!);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Copy context" }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(commandSpy).not.toHaveBeenCalled();
@@ -660,29 +672,83 @@ describe("History Destination UI & Fixture Client (M5)", () => {
     expect(openTab).toHaveBeenCalledWith(expect.stringMatching(/^agent:/), { dest: "workbench" });
   });
 
-  it("folds multi-step reasoning/tool runs in HistoryPreview into one 2-level process group and auto-expands matched steps", async () => {
-    const { container } = await mountHistory();
+  it("uses the conversation bubbles, final answers and two-level activity rows without starting or editing the Agent", async () => {
+    const { container, commandSpy } = await mountHistory();
     const stage = within(screen.getByTestId("stage"));
-
-    // Open archived SQLite session without an active search query: multi-step work starts folded calmly.
     fireEvent.click(stage.getByRole("button", { name: "Archived" }));
     fireEvent.click(await stage.findByRole("button", { name: /优化 SQLite FTS5 trigram 索引与脱敏管线/ }));
-    await waitFor(() => expect(container.querySelector(".hist-preview")).toBeTruthy());
+    const preview = await screen.findByText(/定位到根因/);
+    const root = preview.closest(".hist-preview")!;
+    expect(root.querySelectorAll(".m.user > .bubble")).toHaveLength(2);
+    expect(root.querySelectorAll(".m.prose[data-has-foot] > .md.prose-a")).toHaveLength(2);
+    expect(root.querySelectorAll(".turn-foot [aria-label='Copy answer']")).toHaveLength(2);
+    expect(root.querySelector(".turn-foot[data-latest]")).toBeTruthy();
+    expect(root.querySelectorAll(".hist-turn:last-child .prose-a li")).toHaveLength(4);
+    expect(root.querySelector(".prose-a li code")?.textContent).toBe("checkpointItem");
+    expect(root.querySelector(".card.fail .err-guide")).toBeNull();
+    expect(root.querySelector(".composer-editor, .live, details")).toBeNull();
+    expect(root.querySelector(".msg-acts [aria-label='Edit & resend']")).toBeNull();
 
-    const procHead = container.querySelector<HTMLButtonElement>(".hist-process-group > .hist-process-head");
-    if (procHead) {
-      expect(procHead.getAttribute("aria-expanded")).toBe("false");
-      fireEvent.click(procHead);
-      expect(procHead.getAttribute("aria-expanded")).toBe("true");
-      const detailTrigger = container.querySelector<HTMLButtonElement>(".hist-process-body .hist-detail-sum");
-      expect(detailTrigger).toBeTruthy();
-      expect(detailTrigger?.getAttribute("aria-expanded")).toBe("false");
-      if (detailTrigger) {
-        fireEvent.click(detailTrigger);
-        expect(detailTrigger.getAttribute("aria-expanded")).toBe("true");
-      }
-    }
-    // Zero raw <details> black-triangle wrappers remain inside HistoryPreview.
-    expect(container.querySelector(".hist-preview details")).toBeNull();
+    const proc = container.querySelector<HTMLButtonElement>(".hist-preview .turn-group > .work-head")!;
+    expect(proc.getAttribute("aria-expanded")).toBe("false");
+    expect(proc.querySelector(".work-dur")?.textContent).toMatch(/Worked for/);
+    expect(proc.querySelector(".work-digest")?.textContent).toMatch(/Read 1 file/);
+    fireEvent.click(proc);
+    expect(proc.getAttribute("aria-expanded")).toBe("true");
+    const tool = root.querySelector<HTMLButtonElement>(".proc-body button.tool")!;
+    expect(tool.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(tool);
+    expect(tool.getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelector(".tool-detail")?.textContent).toContain("export function saveItem");
+    fireEvent.click(proc);
+    expect(proc.getAttribute("aria-expanded")).toBe("false");
+    expect(commandSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps progress and command output inline and attaches answer actions only to the closing reply", async () => {
+    const { fixture, container, commandSpy } = await mountHistory();
+    const search = await fixture.history!.search({ q: "SQLITE_BUSY" });
+    const session = search.hits.find((hit) => hit.session.agentId === "a-arch-sqlite")!.session;
+    const page = await fixture.conversation("a-arch-sqlite");
+    const turn = page.turns[0]!;
+    const reply = page.items.find((item) => item.kind === "agent_message")!;
+    const tool = page.items.find((item) => item.kind === "tool_call")!;
+    vi.spyOn(fixture, "conversation").mockResolvedValueOnce({
+      ...page,
+      turns: [turn],
+      items: [
+        { ...reply, id: "progress", order: 1, text: "Checking the index" },
+        { ...tool, order: 2, toolKind: "execute", title: "pnpm test", exitCode: 0 },
+        { ...reply, order: 3, text: "## Results\n\nAll tests passed." },
+      ],
+    });
+    act(() => useHistoryUi.getState().selectPreview(session));
+    await waitFor(() => expect(container.querySelector(".hist-preview .turn-foot")).toBeTruthy());
+    const rows = container.querySelectorAll(".hist-preview .m.prose");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector(".prose-a")?.textContent).toContain("Checking the index");
+    expect(rows[0]?.querySelector(".turn-foot")).toBeNull();
+    expect(container.querySelector(".hist-preview .tool .tg")?.textContent).toContain("pnpm test");
+    expect(container.querySelector(".hist-preview .tool .tm")?.textContent).toContain("exit 0");
+    expect(rows[1]?.querySelector(".prose-a")?.textContent).toContain("All tests passed.");
+    expect(rows[1]?.querySelector(".turn-foot .msg-acts")).toBeTruthy();
+    expect(commandSpy).not.toHaveBeenCalled();
+  });
+
+  it("opens a search hit inside a folded tool and allows it to be folded again", async () => {
+    const { container, fixture } = await mountHistory();
+    const search = await fixture.history!.search({ q: "SQLITE_BUSY" });
+    const session = search.hits.find((hit) => hit.session.agentId === "a-arch-sqlite")!.session;
+    act(() => useHistoryUi.getState().selectPreview(session, { query: "export" }));
+    const root = () => container.querySelector(".hist-preview");
+    await waitFor(() =>
+      expect(root()?.querySelector(".proc-body [data-find-hit='active'] .tool-detail")?.textContent).toContain(
+        "export function saveItem",
+      ),
+    );
+    const tool = root()!.querySelector<HTMLButtonElement>(".proc-body button.tool")!;
+    expect(tool.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(tool);
+    expect(tool.getAttribute("aria-expanded")).toBe("false");
   });
 });

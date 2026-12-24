@@ -8,43 +8,36 @@ import {
   parseHistoryQuery,
   unscopeIdentifier,
 } from "@ramulus/core";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { runCommand, useHostTree } from "../../host.tsx";
-import type { T } from "../../i18n.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Glyph, Icon } from "../../icons.tsx";
-import { type FileOpenTargetOptions, Markdown } from "../../markdown.tsx";
+import type { FileOpenTargetOptions } from "../../markdown.tsx";
 import { historyCopyItems } from "../../model/entity-copy.ts";
-import { useShell } from "../../shell/context.ts";
-import { Collapsible } from "../../ui/Collapsible.tsx";
+import { useShell, useTabHidden } from "../../shell/context.ts";
 import { foldSubmenu, type MenuItem, useOverlays } from "../../ui/overlays.tsx";
-import { focusComposerForTarget, openAgentDraftWithContext } from "../../workbench/actions.tsx";
+import { focusComposerForTarget, openAgentDraftWithContext, writeClipboardText } from "../../workbench/actions.tsx";
 import { SessionIdBadge } from "../../workbench/EntityIdChip.tsx";
-import { extractGoalCommand } from "../../workbench/GoalDock.tsx";
-import { agentKey } from "../../workbench/keys.ts";
-import { formatWorkCounts } from "../../workbench/labels.ts";
-import {
-  isCodemodeToolCall,
-  parseCodemodeOutput,
-  summarizeNestedCallsForHeader,
-} from "../../workbench/model/codemode.ts";
+import { agentKey, diffKey } from "../../workbench/keys.ts";
 import { formatSnippetForPrompt } from "../../workbench/model/composer-snippet.ts";
-import { isHiddenSystemNote, summarizeToolCalls, type WorkStats } from "../../workbench/model/entries.ts";
+import { buildTurnEntries, isHiddenSystemNote } from "../../workbench/model/entries.ts";
 import {
   openWorkspaceFile,
   openWorkspaceFileLink,
   toWorkspaceCandidates,
 } from "../../workbench/model/file-navigation.ts";
 import { fileMentions } from "../../workbench/model/mentions.ts";
-import type { WorkspacePathCandidate } from "../../workbench/rich/workspace-href.ts";
+import { copyRichMarkdown } from "../../workbench/rich-copy.ts";
+import { type ThreadActions, type ThreadMeta, ThreadSnapshotTurn } from "../../workbench/Thread.tsx";
 import {
   attachQuoteToTarget,
   buildQuoteSnippetMaterial,
   ThreadSelectionBar,
   type ThreadSelectionQuote,
 } from "../../workbench/ThreadSelectionBar.tsx";
-import { UserMessageContent } from "../../workbench/UserMessageContent.tsx";
-import { HighlightText, type HistorySessionActions } from "./HistoryList.tsx";
+import { TurnRecord } from "../../workbench/TurnRecord.tsx";
+import { escapeFindAttr, scrollToFindMatch, useThreadHighlights } from "../../workbench/thread-find.ts";
+import type { HistorySessionActions } from "./HistoryList.tsx";
 import {
   fileBasename,
   formatCostUsd,
@@ -66,7 +59,6 @@ function itemMatchesNeedles(item: Item, needles: readonly string[]): boolean {
   if (needles.length === 0) return false;
   switch (item.kind) {
     case "user_message":
-    case "follow_up":
     case "agent_message":
     case "reasoning":
       return hasAnyMatch(item.text, needles);
@@ -87,595 +79,37 @@ function itemMatchesNeedles(item: Item, needles: readonly string[]): boolean {
   }
 }
 
-type HistoryProcessStep = Extract<Item, { kind: "reasoning" | "tool_call" }>;
-type HistoryDisplayBlock =
-  | { k: "item"; id: string; item: Item }
-  | {
-      k: "process";
-      id: string;
-      steps: HistoryProcessStep[];
-      stats: WorkStats;
-      reasoningCount: number;
-      failedCount: number;
-    };
-
-/** Groups contiguous runs of 2+ reasoning/tool steps per turn into one flat 2-level process group. */
-function groupHistoryTurnItems(items: readonly Item[]): HistoryDisplayBlock[] {
-  const blocks: HistoryDisplayBlock[] = [];
-  let run: HistoryProcessStep[] = [];
-  const flush = () => {
-    const first = run[0];
-    if (!first) return;
-    if (run.length === 1) {
-      blocks.push({ k: "item", id: first.id, item: first });
-    } else {
-      const toolCalls: Extract<Item, { kind: "tool_call" }>[] = [];
-      let reasoningCount = 0;
-      let failedCount = 0;
-      for (const step of run) {
-        if (step.kind === "reasoning") {
-          reasoningCount += 1;
-        } else {
-          toolCalls.push(step);
-          if (step.status === "failed") failedCount += 1;
-        }
-      }
-      blocks.push({
-        k: "process",
-        id: `hist-proc:${first.id}`,
-        steps: run,
-        stats: summarizeToolCalls(toolCalls),
-        reasoningCount,
-        failedCount,
-      });
-    }
-    run = [];
-  };
-  for (const item of items) {
-    if (item.kind === "reasoning") {
-      if (!item.text.trim()) continue;
-      run.push(item);
-      continue;
-    }
-    if (item.kind === "tool_call") {
-      run.push(item);
-      continue;
-    }
-    if (item.kind === "note" && isHiddenSystemNote(item)) continue;
-    if (item.kind === "follow_up" && (item.status === "withdrawn" || item.action === "compact")) continue;
-    flush();
-    blocks.push({ k: "item", id: item.id, item });
-  }
-  flush();
-  return blocks;
-}
-
-/** Smooth Collapsible disclosure card for history preview items & process groups. */
-function HistoryDisclosure({
-  className,
-  summaryClassName,
-  autoOpenKey,
-  itemId,
-  matched,
-  focused,
-  summary,
-  children,
-}: {
-  className: string;
-  summaryClassName: string;
-  autoOpenKey: string | null;
-  itemId?: string;
-  matched?: boolean;
-  focused?: boolean;
-  summary: ReactNode;
-  children: ReactNode;
-}) {
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const [suppressedKey, setSuppressedKey] = useState<string | null>(null);
-  const autoOpen = autoOpenKey !== null && suppressedKey !== autoOpenKey;
-  const open = (userOpen ?? false) || autoOpen;
-  const toggle = useCallback(() => {
-    if (autoOpen && !userOpen) {
-      setSuppressedKey(autoOpenKey);
-      return;
-    }
-    if (suppressedKey !== null) setSuppressedKey(null);
-    setUserOpen(!open);
-  }, [autoOpen, autoOpenKey, open, suppressedKey, userOpen]);
-
-  return (
-    <div
-      className={className}
-      data-open={open ? "true" : undefined}
-      data-hist-item={itemId}
-      data-hist-match={matched ? "true" : undefined}
-      data-hist-focused={focused ? "true" : undefined}
-    >
-      <button type="button" className={summaryClassName} aria-expanded={open} onClick={toggle}>
-        {summary}
-      </button>
-      <Collapsible open={open}>{children}</Collapsible>
-    </div>
-  );
-}
-
-function withOccurrenceKeys<T>(items: readonly T[], baseKey: (item: T) => string): Array<{ item: T; key: string }> {
-  const seen = new Map<string, number>();
-  return items.map((item) => {
-    const base = baseKey(item);
-    const occ = (seen.get(base) ?? 0) + 1;
-    seen.set(base, occ);
-    return { item, key: `${base}#${occ}` };
-  });
-}
-
-const EMPTY_NEEDLES: readonly string[] = [];
-const SKIP_HIGHLIGHT_ANCESTOR_SELECTOR = "script, style, svg, .katex-mathml, mark.hist-mark, button, .rich-card-head";
-
-/**
- * Applies `<mark class="hist-mark">` search highlights directly onto rendered Markdown / rich DOM
- * text nodes so matched history messages keep full Markdown formatting instead of dropping to raw source.
- */
-function RenderedSearchHighlight({
-  needles,
-  signature,
-  children,
-}: {
-  needles: readonly string[];
-  signature: string;
-  children: ReactNode;
-}) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const needlesKey = needles.join("\0");
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-apply DOM marks when rendered message text or query needles change
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root || needles.length === 0) return;
-    const doc = root.ownerDocument;
-    if (!doc || typeof doc.createTreeWalker !== "function") return;
-
-    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const hits: Array<{ node: Text; ranges: ReturnType<typeof computeHighlightRanges> }> = [];
-    let current = walker.nextNode();
-    while (current) {
-      const textNode = current as Text;
-      const value = textNode.nodeValue ?? "";
-      const parentEl = textNode.parentElement;
-      if (value && parentEl && !parentEl.closest(SKIP_HIGHLIGHT_ANCESTOR_SELECTOR)) {
-        const ranges = computeHighlightRanges(value, needles, 24);
-        if (ranges.length > 0) hits.push({ node: textNode, ranges });
-      }
-      current = walker.nextNode();
-    }
-    if (hits.length === 0) return;
-
-    const injectedMarks: HTMLElement[] = [];
-    for (const { node, ranges } of hits) {
-      const parent = node.parentNode;
-      if (!parent) continue;
-      const value = node.nodeValue ?? "";
-      const frag = doc.createDocumentFragment();
-      let cursor = 0;
-      for (const [start, end] of ranges) {
-        if (start > cursor) frag.appendChild(doc.createTextNode(value.slice(cursor, start)));
-        const mark = doc.createElement("mark");
-        mark.className = "hist-mark";
-        mark.dataset.histInjected = "1";
-        mark.textContent = value.slice(start, end);
-        frag.appendChild(mark);
-        injectedMarks.push(mark);
-        cursor = end;
-      }
-      if (cursor < value.length) frag.appendChild(doc.createTextNode(value.slice(cursor)));
-      parent.replaceChild(frag, node);
-    }
-
-    return () => {
-      const touchedParents = new Set<Node>();
-      for (const mark of injectedMarks) {
-        const parent = mark.parentNode;
-        if (!parent || !mark.isConnected) continue;
-        parent.replaceChild(doc.createTextNode(mark.textContent ?? ""), mark);
-        touchedParents.add(parent);
-      }
-      for (const parent of touchedParents) parent.normalize();
-    };
-  }, [needlesKey, signature]);
-
-  return (
-    <div ref={rootRef} className="hist-hl-wrap">
-      {children}
-    </div>
-  );
-}
-
-function ReadOnlyRamulusItem({
-  item,
-  needles,
-  focused,
-  t,
-  hostScopeId,
-  workspaceId,
-  workspacePath,
-  workspaces,
-  onOpenFile,
-  onLink,
-}: {
-  item: Item;
-  needles: readonly string[];
-  focused: boolean;
-  t: T;
-  hostScopeId?: string | undefined;
-  workspaceId?: string | undefined;
-  workspacePath?: string | null | undefined;
-  workspaces?: readonly WorkspacePathCandidate[] | undefined;
-  onOpenFile?: ((path: string, line?: number, opts?: FileOpenTargetOptions) => void) | undefined;
-  onLink?: ((href: string) => void) | undefined;
-}) {
-  const matched = useMemo(() => itemMatchesNeedles(item, needles), [item, needles]);
-  const autoOpenKey = focused ? `focus:${item.id}` : matched ? `match:${needles.join("\0")}` : null;
-
+// The preview is a saved window. Keep queued messages in place and leave live
+// controls (approval, recovery, orchestration) in the original conversation.
+function previewItem(item: Item): Item | null {
   switch (item.kind) {
-    case "user_message":
-    case "follow_up": {
-      if (item.kind === "follow_up" && (item.status === "withdrawn" || item.action === "compact")) return null;
-      const goalCmd = extractGoalCommand(item.text, item.mentions, false);
-      const strippedGoal = goalCmd && !goalCmd.isControl ? goalCmd : null;
-      return (
-        <div
-          className="hist-msg is-user"
-          data-hist-item={item.id}
-          data-hist-match={matched ? "true" : undefined}
-          data-hist-focused={focused ? "true" : undefined}
-        >
-          <div className="hist-user-bubble">
-            <RenderedSearchHighlight needles={matched ? needles : EMPTY_NEEDLES} signature={item.text}>
-              <UserMessageContent
-                text={item.text}
-                mentions={item.mentions}
-                goalCaption="none"
-                forceExpanded={focused || matched}
-                workspaceId={workspaceId}
-                workspacePath={workspacePath}
-                workspaces={workspaces}
-                onOpenFile={onOpenFile}
-                onLink={onLink}
-              />
-            </RenderedSearchHighlight>
-          </div>
-          {strippedGoal ? (
-            <div className="user-goal-caption">
-              <Icon name="goal" cls="xs" />
-              <span>
-                {strippedGoal.name === "goal" ? t("goal.sentAs") : t("goal.sentAsCommand", { cmd: strippedGoal.token })}
-              </span>
-            </div>
-          ) : null}
-        </div>
-      );
-    }
-
-    case "agent_message":
-      return (
-        <div
-          className="hist-msg is-assistant"
-          data-hist-item={item.id}
-          data-hist-match={matched ? "true" : undefined}
-          data-hist-focused={focused ? "true" : undefined}
-        >
-          <RenderedSearchHighlight needles={matched ? needles : EMPTY_NEEDLES} signature={item.text}>
-            <Markdown
-              text={item.text}
-              cls="hist-md"
-              renderVisualizations
-              agentId={item.agentId}
-              hostScopeId={hostScopeId}
-              workspaceId={workspaceId}
-              workspacePath={workspacePath}
-              workspaces={workspaces}
-              onOpenFile={onOpenFile}
-              onLink={onLink}
-            />
-          </RenderedSearchHighlight>
-        </div>
-      );
-
+    case "follow_up":
+      return item.status === "withdrawn" || item.action === "compact" ? null : { ...item, kind: "user_message" };
     case "reasoning":
       if (!item.text.trim()) return null;
-      return (
-        <HistoryDisclosure
-          className="hist-detail-card is-reasoning"
-          summaryClassName="hist-detail-sum"
-          autoOpenKey={autoOpenKey}
-          itemId={item.id}
-          matched={matched}
-          focused={focused}
-          summary={
-            <>
-              <Icon name="spark" cls="xs hist-detail-ico" />
-              <span className="hist-detail-label">{t("history.field.reasoning")}</span>
-              <span className="hist-detail-trail">
-                <Icon name="chev" cls="xs hist-detail-chev" />
-              </span>
-            </>
-          }
-        >
-          <div className="hist-detail-md">
-            <RenderedSearchHighlight needles={matched ? needles : EMPTY_NEEDLES} signature={item.text}>
-              <Markdown
-                text={item.text}
-                cls="hist-md prose-think"
-                hostScopeId={hostScopeId}
-                workspaceId={workspaceId}
-                workspacePath={workspacePath}
-                workspaces={workspaces}
-                onOpenFile={onOpenFile}
-                onLink={onLink}
-              />
-            </RenderedSearchHighlight>
-          </div>
-        </HistoryDisclosure>
-      );
-
-    case "tool_call": {
-      const isCm = isCodemodeToolCall(item);
-      const cmSummary =
-        isCm && item.nestedCalls?.length ? summarizeNestedCallsForHeader(item.nestedCalls, false) : null;
-      const cmOut = isCm ? parseCodemodeOutput(item.output) : null;
-      const displayOut =
-        isCm && cmOut
-          ? [cmOut.scriptError, cmOut.mainOutput, cmOut.consoleOutput].filter(Boolean).join("\n\n")
-          : item.output;
-      const displayTitle = cmSummary
-        ? `${item.title} · ${cmSummary.primary}${cmSummary.secondary ? ` ${cmSummary.secondary}` : ""}`
-        : item.title;
-      return (
-        <HistoryDisclosure
-          className="hist-detail-card is-tool"
-          summaryClassName="hist-detail-sum"
-          autoOpenKey={autoOpenKey}
-          itemId={item.id}
-          matched={matched}
-          focused={focused}
-          summary={
-            <>
-              <Icon
-                name={
-                  isCm ? "code" : item.toolKind === "edit" ? "edit" : item.toolKind === "execute" ? "term" : "wrench"
-                }
-                cls="xs hist-detail-ico"
-              />
-              <span className="ell mono hist-tool-title">
-                <HighlightText text={displayTitle} needles={needles} />
-              </span>
-              <span className="hist-detail-trail">
-                <span className={`tag ${item.status === "failed" ? "err" : item.status === "completed" ? "ok" : ""}`}>
-                  {item.status}
-                </span>
-                <Icon name="chev" cls="xs hist-detail-chev" />
-              </span>
-            </>
-          }
-        >
-          <div className="hist-tool-body">
-            {item.locations.length > 0 ? (
-              <div className="hist-files">
-                {withOccurrenceKeys(item.locations.slice(0, 4), (loc) => `${loc.path}:${loc.line ?? ""}`).map(
-                  ({ item: loc, key }) => (
-                    <span key={key} className="hist-file-chip mono" title={loc.path}>
-                      <Icon name="file" cls="xs" />
-                      <span>
-                        {fileBasename(loc.path)}
-                        {loc.line ? `:${loc.line}` : ""}
-                      </span>
-                    </span>
-                  ),
-                )}
-              </div>
-            ) : null}
-            {withOccurrenceKeys(item.diffs, (d) => d.path).map(({ item: d, key }) => (
-              <div key={key} className="hist-diff-block">
-                <div className="hist-diff-path mono">{d.path}</div>
-                {d.patch ? (
-                  <pre className="hist-tool-out mono">
-                    <HighlightText text={d.patch.slice(0, 1200)} needles={needles} />
-                  </pre>
-                ) : (
-                  <>
-                    {d.oldText ? (
-                      <pre className="diff-del mono">
-                        <HighlightText text={d.oldText.slice(0, 600)} needles={needles} />
-                      </pre>
-                    ) : null}
-                    {d.newText ? (
-                      <pre className="diff-add mono">
-                        <HighlightText text={d.newText.slice(0, 600)} needles={needles} />
-                      </pre>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            ))}
-            {displayOut.trim() ? (
-              <pre className="hist-tool-out mono">
-                <HighlightText text={displayOut.slice(0, 1200)} needles={needles} />
-              </pre>
-            ) : null}
-          </div>
-        </HistoryDisclosure>
-      );
-    }
-
-    case "error":
-      return (
-        <div
-          className="hist-error-card"
-          data-hist-item={item.id}
-          data-hist-match={matched ? "true" : undefined}
-          data-hist-focused={focused ? "true" : undefined}
-        >
-          <Icon name="shield" cls="sm" />
-          <div className="hist-error-copy">
-            <strong className="mono">{item.code}</strong>
-            <p>
-              <HighlightText text={item.message} needles={needles} />
-            </p>
-          </div>
-        </div>
-      );
-
-    case "agent_report":
-      return (
-        <div
-          className="hist-note-card"
-          data-hist-item={item.id}
-          data-hist-match={matched ? "true" : undefined}
-          data-hist-focused={focused ? "true" : undefined}
-        >
-          <div className="hist-note-h">
-            <Icon name="article" cls="xs" />
-            <span>{t("history.field.report")}</span>
-          </div>
-          <p>
-            <HighlightText text={item.summary} needles={needles} />
-          </p>
-        </div>
-      );
-
+      return item.streaming ? { ...item, streaming: false } : item;
+    case "agent_message":
+      return item.streaming ? { ...item, streaming: false } : item;
+    case "question":
+      return item.status === "pending" ? null : item;
+    case "user_message":
+    case "tool_call":
     case "plan":
-      return (
-        <div className="hist-note-card" data-hist-item={item.id}>
-          <div className="hist-note-h">
-            <Icon name="list" cls="xs" />
-            <span>{t("history.flag.plan")}</span>
-          </div>
-          <ul className="hist-plan-list">
-            {withOccurrenceKeys(item.entries, (entry) => entry.text).map(({ item: entry, key }) => (
-              <li key={key} data-status={entry.status}>
-                {entry.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      );
-
+    case "error":
+    case "agent_report":
     case "note":
-      if (isHiddenSystemNote(item)) return null;
-      return (
-        <div
-          className="hist-note-card"
-          data-hist-item={item.id}
-          data-hist-match={matched ? "true" : undefined}
-          data-hist-focused={focused ? "true" : undefined}
-        >
-          <Icon name="info" cls="xs" />
-          <span>
-            <HighlightText text={item.text} needles={needles} />
-          </span>
-        </div>
-      );
-
     case "carried_context":
-      return (
-        <div className="hist-note-card" data-hist-item={item.id}>
-          <Icon name="context" cls="xs" />
-          <span>{item.bundle.sourceTitle}</span>
-        </div>
-      );
-
+      return item;
     default:
       return null;
   }
-}
-
-function ReadOnlyProcessGroup({
-  block,
-  needles,
-  focusedItemId,
-  t,
-  hostScopeId,
-  workspaceId,
-  workspacePath,
-  workspaces,
-  onOpenFile,
-  onLink,
-}: {
-  block: Extract<HistoryDisplayBlock, { k: "process" }>;
-  needles: readonly string[];
-  focusedItemId: string | null | undefined;
-  t: T;
-  hostScopeId?: string | undefined;
-  workspaceId?: string | undefined;
-  workspacePath?: string | null | undefined;
-  workspaces?: readonly WorkspacePathCandidate[] | undefined;
-  onOpenFile?: ((path: string, line?: number, opts?: FileOpenTargetOptions) => void) | undefined;
-  onLink?: ((href: string) => void) | undefined;
-}) {
-  const containsFocused = Boolean(focusedItemId && block.steps.some((s) => s.id === focusedItemId));
-  const containsMatch = useMemo(
-    () => needles.length > 0 && block.steps.some((s) => itemMatchesNeedles(s, needles)),
-    [block.steps, needles],
-  );
-  const autoOpenKey = containsFocused ? `focus:${focusedItemId}` : containsMatch ? `match:${needles.join("\0")}` : null;
-
-  const isPureReasoning = block.stats.stepCount === 0;
-  const summaryText = isPureReasoning
-    ? t("think.n", { n: block.reasoningCount })
-    : formatWorkCounts(t, block.stats) || t("tool.process");
-  const hasDiff = block.stats.diffStats.add > 0 || block.stats.diffStats.del > 0;
-
-  return (
-    <HistoryDisclosure
-      className="hist-process-group"
-      summaryClassName="hist-process-head"
-      autoOpenKey={autoOpenKey}
-      matched={containsMatch}
-      summary={
-        <>
-          <Icon name={isPureReasoning ? "spark" : "wrench"} cls="xs hist-detail-ico" />
-          <span className="hist-process-title ell" title={summaryText}>
-            {summaryText}
-          </span>
-          <span className="hist-detail-trail">
-            {hasDiff ? (
-              <span className="diffn hist-process-diff">
-                {block.stats.diffStats.add > 0 ? <span className="p">+{block.stats.diffStats.add}</span> : null}
-                {block.stats.diffStats.del > 0 ? <span className="m">−{block.stats.diffStats.del}</span> : null}
-              </span>
-            ) : null}
-            {block.failedCount > 0 ? <span className="tag err">{block.failedCount}</span> : null}
-            <Icon name="chev" cls="xs hist-detail-chev" />
-          </span>
-        </>
-      }
-    >
-      <div className="hist-process-body">
-        {block.steps.map((step) => (
-          <ReadOnlyRamulusItem
-            key={step.id}
-            item={step}
-            needles={needles}
-            focused={focusedItemId === step.id}
-            t={t}
-            hostScopeId={hostScopeId}
-            workspaceId={workspaceId}
-            workspacePath={workspacePath}
-            workspaces={workspaces}
-            onOpenFile={onOpenFile}
-            onLink={onLink}
-          />
-        ))}
-      </div>
-    </HistoryDisclosure>
-  );
 }
 
 // ── Main Preview Component ───────────────────────────────────────────────────
 
 interface PreviewMatchAnchor {
   turnIndex: number;
-  itemId?: string;
+  itemId: string;
 }
 
 export function HistoryPreview({
@@ -785,11 +219,13 @@ export function HistoryPreview({
     };
   }, [mode, onClose]);
 
-  // Group Ramulus items by turn
+  // Preserve turn anchors for paging, search and quotes. A running preview has no live plan dock.
   const groupedRamulus = useMemo(() => {
     if (!convData) return [];
     const byTurn = new Map<string, Item[]>();
-    for (const item of convData.items) {
+    for (const raw of convData.items) {
+      const item = previewItem(raw);
+      if (!item) continue;
       const arr = byTurn.get(item.turnId) ?? [];
       arr.push(item);
       byTurn.set(item.turnId, arr);
@@ -797,12 +233,16 @@ export function HistoryPreview({
     return convData.turns
       .slice()
       .sort((a, b) => a.index - b.index)
-      .map((turn) => {
+      .map((turn, index, turns) => {
         const items = (byTurn.get(turn.id) ?? []).slice().sort((a, b) => a.order - b.order);
         return {
           turn,
           items,
-          blocks: groupHistoryTurnItems(items),
+          entries: buildTurnEntries(
+            turn,
+            items,
+            index === turns.length - 1 && !convData.hasNewer && turn.status !== "running",
+          ).filter((e) => e.k !== "live" && e.k !== "unknownTurn"),
         };
       });
   }, [convData]);
@@ -835,7 +275,6 @@ export function HistoryPreview({
     const list: PreviewMatchAnchor[] = [];
     for (const { turn, items } of groupedRamulus) {
       for (const item of items) {
-        if (item.kind === "follow_up" && (item.status === "withdrawn" || item.action === "compact")) continue;
         if (itemMatchesNeedles(item, highlightNeedles)) list.push({ turnIndex: turn.index, itemId: item.id });
       }
     }
@@ -866,26 +305,104 @@ export function HistoryPreview({
   const focusedTurn = activeAnchor?.turnIndex ?? previewJumpTurn;
   const focusedItemId = activeAnchor?.itemId ?? previewJumpItemId;
 
-  // Scroll to focused turn / item cleanly once loaded
+  const hidden = useTabHidden();
+  useThreadHighlights(scrollRef, highlightNeedles, focusedItemId, hidden || loading || !!error);
+  const threadMeta = useMemo<ThreadMeta>(() => {
+    const ids = new Set(matches.map((match) => match.itemId));
+    return {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+      activeFindEntryId: focusedItemId,
+      findMatchEntryIds: ids,
+      findAutoExpandEntryIds: ids,
+    };
+  }, [focusedItemId, matches]);
+
+  const threadActions = useMemo<ThreadActions>(() => {
+    const agentId = session.agentId;
+    const readOutput = api.host.client.readToolOutput?.bind(api.host.client);
+    return {
+      agent: {
+        id: agentId ?? session.key,
+        workspaceId: effectiveWsId ?? "",
+        workspacePath: effectiveWsPath ?? undefined,
+        executor: session.executor,
+        title: session.title,
+      },
+      workspaces: workspaceCandidates,
+      openFile: handleOpenFile,
+      onLink: handleLink,
+      openDiff: (path, workspaceId) => {
+        const id = workspaceId ?? effectiveWsId;
+        if (id) api.openTab(diffKey(id, "unstaged", path), { dest: "workbench", beside: true });
+      },
+      openAgent: (id) => api.openTab(agentKey(id), { dest: "workbench", beside: true }),
+      copy: (text) =>
+        void writeClipboardText(text).then((ok) => {
+          if (ok) api.overlays.toast(t("msg.copied"));
+        }),
+      copyRich: (text) =>
+        void copyRichMarkdown(text).then((ok) => {
+          if (ok) api.overlays.toast(t("msg.copied"));
+        }),
+      ...(agentId
+        ? {
+            forkFromTurn: async (turnId) => {
+              await actions.forkSession(session, turnId);
+            },
+            copyContextUpToTurn: (turnId) => actions.copyContext(session, turnId),
+          }
+        : {}),
+      ...(agentId && readOutput
+        ? {
+            readToolOutput: (itemId, offset, limit, signal) =>
+              readOutput(agentId, itemId, { offset, limit, ...(signal ? { signal } : {}) }),
+          }
+        : {}),
+      inspectTurn: (turnId, output) => {
+        const data = groupedRamulus.find(({ turn }) => turn.id === turnId);
+        if (data)
+          api.overlays.dialog(() => <TurnRecord turn={data.turn} items={data.items} />, {
+            title: t(output ? "recovery.output" : "recovery.record"),
+            cls: "wide",
+          });
+      },
+      canAnswer: false,
+      canStop: false,
+      answerPermission: () => {},
+      focusQuestion: () => {},
+      stop: () => {},
+      checkTurn: () => {},
+      restoreInput: () => {},
+    };
+  }, [
+    session,
+    api,
+    actions,
+    effectiveWsId,
+    effectiveWsPath,
+    workspaceCandidates,
+    handleOpenFile,
+    handleLink,
+    groupedRamulus,
+    t,
+  ]);
+
   useEffect(() => {
-    if (loading) return;
+    if (loading || hidden) return;
     const scroller = scrollRef.current;
     if (!scroller || scroller.dataset.histSession !== session.key) return;
-    const esc = (v: string) =>
-      typeof CSS !== "undefined" && typeof CSS.escape === "function"
-        ? CSS.escape(v)
-        : v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    let target: HTMLElement | null = null;
-    if (focusedItemId) {
-      target = scroller.querySelector<HTMLElement>(`[data-hist-item="${esc(focusedItemId)}"]`);
-    }
-    if (!target && focusedTurn != null) {
-      target = scroller.querySelector<HTMLElement>(`[data-hist-turn="${focusedTurn}"]`);
-    }
-    if (target && typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }, [focusedItemId, focusedTurn, loading, session.key]);
+    const entry = focusedItemId
+      ? scroller.querySelector<HTMLElement>(`[data-find-entry="${escapeFindAttr(focusedItemId)}"]`)
+      : null;
+    if (entry && highlightNeedles.length && scrollToFindMatch(scroller, entry, highlightNeedles)) return;
+    const target =
+      entry ?? (focusedTurn != null ? scroller.querySelector<HTMLElement>(`[data-hist-turn="${focusedTurn}"]`) : null);
+    target?.scrollIntoView?.({ block: "center" });
+  }, [focusedItemId, focusedTurn, loading, hidden, session.key, highlightNeedles]);
 
   const runAction = async (fn: () => Promise<unknown>) => {
     if (actionBusy) return;
@@ -1219,7 +736,7 @@ export function HistoryPreview({
             <span>{error}</span>
           </div>
         ) : (
-          <>
+          <div className="col hist-transcript">
             {convData?.hasMore ? (
               <div className="hist-prev-older">
                 <button
@@ -1236,7 +753,7 @@ export function HistoryPreview({
             {groupedRamulus.length === 0 ? (
               <div className="hist-prev-state">{t("history.preview.emptyTurns")}</div>
             ) : (
-              groupedRamulus.map(({ turn, blocks }) => (
+              groupedRamulus.map(({ turn, entries }) => (
                 <section
                   key={turn.id}
                   className="hist-turn"
@@ -1253,41 +770,16 @@ export function HistoryPreview({
                       <span className={`tag ${turn.status === "failed" ? "err" : "att"}`}>{turn.status}</span>
                     ) : null}
                   </div>
-                  {blocks.map((block) =>
-                    block.k === "process" ? (
-                      <ReadOnlyProcessGroup
-                        key={block.id}
-                        block={block}
-                        needles={highlightNeedles}
-                        focusedItemId={focusedItemId}
-                        t={t}
-                        hostScopeId={sessionHostScope}
-                        workspaceId={effectiveWsId}
-                        workspacePath={effectiveWsPath}
-                        workspaces={workspaceCandidates}
-                        onOpenFile={handleOpenFile}
-                        onLink={handleLink}
-                      />
-                    ) : (
-                      <ReadOnlyRamulusItem
-                        key={block.id}
-                        item={block.item}
-                        needles={highlightNeedles}
-                        focused={focusedItemId === block.item.id}
-                        t={t}
-                        hostScopeId={sessionHostScope}
-                        workspaceId={effectiveWsId}
-                        workspacePath={effectiveWsPath}
-                        workspaces={workspaceCandidates}
-                        onOpenFile={handleOpenFile}
-                        onLink={handleLink}
-                      />
-                    ),
-                  )}
+                  <ThreadSnapshotTurn
+                    hostScopeId={sessionHostScope}
+                    entries={entries}
+                    actions={threadActions}
+                    meta={threadMeta}
+                  />
                 </section>
               ))
             )}
-          </>
+          </div>
         )}
       </div>
       <ThreadSelectionBar

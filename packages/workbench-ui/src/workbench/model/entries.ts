@@ -610,7 +610,7 @@ function isRedundantRamulusCliCall(
   return false;
 }
 
-function turnEntries(
+export function buildTurnEntries(
   turn: Turn,
   items: Item[],
   latestTurn: boolean,
@@ -1150,7 +1150,7 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
         out.push(...cached.entries);
         continue;
       }
-      const built = turnEntries(
+      const built = buildTurnEntries(
         turn,
         turnItems,
         isLatest,
@@ -1169,7 +1169,7 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
       out.push(...built);
       continue;
     }
-    const built = turnEntries(
+    const built = buildTurnEntries(
       turn,
       turnItems,
       isLatest,

@@ -150,20 +150,17 @@ function resolveQuoteProvenance(
 
   if (surface === "history") {
     const turnEl = startEl.closest<HTMLElement>("[data-hist-turn]");
-    const itemEl = startEl.closest<HTMLElement>("[data-hist-item]");
+    const itemEl = startEl.closest<HTMLElement>("[data-find-entry]");
     const turnId = turnEl?.dataset.histTurnId ?? null;
     const rawIdx = turnEl?.dataset.histTurn;
     const parsedIdx = rawIdx ? Number.parseInt(rawIdx, 10) : Number.NaN;
-    const role: "user" | "assistant" | null = itemEl?.classList.contains("is-user")
-      ? "user"
-      : itemEl?.classList.contains("is-assistant")
-        ? "assistant"
-        : null;
+    const role: "user" | "assistant" | null =
+      itemEl?.dataset.msgRole === "user" ? "user" : itemEl?.dataset.msgRole === "assistant" ? "assistant" : null;
     return {
       turnId,
       turnIndex: Number.isFinite(parsedIdx) && parsedIdx > 0 ? parsedIdx : null,
       role,
-      messageId: itemEl?.dataset.histItem ?? null,
+      messageId: itemEl?.dataset.findEntry ?? null,
     };
   }
 

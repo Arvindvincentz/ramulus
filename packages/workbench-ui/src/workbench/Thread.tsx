@@ -444,11 +444,15 @@ function Elapsed({ since, cls }: { since: number; cls: string }) {
   return <span className={cls}>{formatCompactDuration(secs)}</span>;
 }
 
-/** Raw persisted disclosure state (`undefined` = untouched default) for a single thread key. */
+/** A saved turn keeps its own disclosure and speech state, separate from the live tab. */
+const SnapshotContext = createContext<{ hostScopeId: string | undefined } | null>(null);
+
 function useThreadOpenState(agentId: string, id: string): [boolean | undefined, (next: boolean) => void] {
   const api = useShell();
+  const snapshot = useContext(SnapshotContext);
+  const local = useState<boolean>();
   const key = `thread:${agentId}:${id}`;
-  const stored = useUi((s) => s.open[key]);
+  const stored = useUi((s) => (snapshot ? undefined : s.open[key]));
   const setStored = useCallback(
     (next: boolean) =>
       api.ui.getState().set((s) => ({
@@ -456,7 +460,7 @@ function useThreadOpenState(agentId: string, id: string): [boolean | undefined, 
       })),
     [api, key],
   );
-  return [stored, setStored];
+  return snapshot ? local : [stored, setStored];
 }
 
 /** Granular disclosure subscription: toggling one item re-renders ONLY that single item. */
@@ -1577,7 +1581,8 @@ function LiveToolRow(props: ToolRowProps) {
 const ToolRow = memo(function ToolRow(props: ToolRowProps) {
   const everLiveRef = useRef(props.item.status === "running");
   if (props.item.status === "running") everLiveRef.current = true;
-  if (everLiveRef.current) return <LiveToolRow {...props} />;
+  const snapshot = useContext(SnapshotContext);
+  if (!snapshot && everLiveRef.current) return <LiveToolRow {...props} />;
   return <ToolRowBody {...props} />;
 });
 
@@ -1938,11 +1943,13 @@ const ToolRowBody = memo(function ToolRowBody({
 });
 
 function ThinkStreamBody({ text, streaming, actions }: { text: string; streaming: boolean; actions: ThreadActions }) {
+  const snapshot = useContext(SnapshotContext);
   return (
     <div className="think-text">
       <Markdown
         text={text}
         cls="prose-think"
+        hostScopeId={snapshot?.hostScopeId}
         streaming={streaming}
         workspaceId={actions.agent.workspaceId}
         workspacePath={actions.agent.workspacePath}
@@ -2962,6 +2969,7 @@ function ErrorEntryCard({
   const api = useShell();
   const item = e.item;
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const snapshot = useContext(SnapshotContext);
   const [copiedDetails, setCopiedDetails] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -3483,7 +3491,7 @@ function ErrorEntryCard({
             {pres.showCompactCodeBadge ? <span className="err-code-pill mono">{pres.nativeCode}</span> : null}
             <span className="card-when">{clock(t, item.createdAt)}</span>
           </div>
-          <p className="err-guide">{pres.guide}</p>
+          {!snapshot ? <p className="err-guide">{pres.guide}</p> : null}
         </div>
       </div>
 
@@ -3676,21 +3684,23 @@ const ProseEntryBody = memo(function ProseEntryBody({
   const [localForking, setLocalForking] = useState(false);
   const forking = localForking || Boolean(forkingTurn);
   const [reverting, setReverting] = useState(false);
-  const speechPhase = useEntrySpeechPhase(e.id);
+  const snapshot = useContext(SnapshotContext);
+  const speechId = snapshot ? `snapshot:${actions.agent.id}:${e.id}` : e.id;
+  const speechPhase = useEntrySpeechPhase(speechId);
   const ttsEnabled = useVoiceTtsEnabled(api.host?.client);
   const speaking = speechPhase !== "idle";
   const speechLoading = speechPhase === "loading";
 
   useEffect(
     () => () => {
-      stopSpeechIfActive(e.id);
+      stopSpeechIfActive(speechId);
     },
-    [e.id],
+    [speechId],
   );
 
   const toggleReadAloud = useCallback(() => {
     void speakEntryMarkdown({
-      entryId: e.id,
+      entryId: speechId,
       markdown: e.item.text,
       client: api.host?.client,
       onUnsupported: () => {
@@ -3701,7 +3711,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
         api.overlays.toast(t("voice.ttsFallbackNotice"), { kind: "info" });
       },
     });
-  }, [api.host?.client, api.overlays, e.id, e.item.text, t]);
+  }, [api.host?.client, api.overlays, speechId, e.item.text, t]);
 
   return (
     <div
@@ -3725,6 +3735,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
         streaming={e.item.streaming}
         animateInitial={fresh && e.item.streaming}
         agentId={actions.agent.id}
+        hostScopeId={snapshot?.hostScopeId}
         workspaceId={actions.agent.workspaceId}
         workspacePath={actions.agent.workspacePath}
         workspaces={actions.workspaces}
@@ -3736,7 +3747,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
         onSendComposer={actions.sendComposer}
         onCopy={actions.copy}
       />
-      {!e.item.streaming && e.item.text.includes("composio.dev") ? (
+      {!snapshot && !e.item.streaming && e.item.text.includes("composio.dev") ? (
         <Suspense fallback={null}>
           <LazyComposioConnectCards text={e.item.text} onContinue={actions.fillComposer} />
         </Suspense>
@@ -5179,6 +5190,35 @@ const VirtualizedThreadUnits = forwardRef<
     >
       {rows}
     </div>
+  );
+});
+
+const NO_ARRIVALS = new Set<string>();
+const NO_PROSE_FEET = new Set<string>();
+
+/** Render one saved turn in normal flow, without live scrolling, arrival or voice preload effects. */
+export const ThreadSnapshotTurn = memo(function ThreadSnapshotTurn({
+  hostScopeId,
+  entries,
+  actions,
+  meta,
+}: {
+  entries: Entry[];
+  actions: ThreadActions;
+  meta: ThreadMeta;
+  hostScopeId?: string | undefined;
+}) {
+  const snapshot = useMemo(() => ({ hostScopeId }), [hostScopeId]);
+  const ref = useRef(entries);
+  useLayoutEffect(() => {
+    ref.current = entries;
+  }, [entries]);
+  return (
+    <SnapshotContext.Provider value={snapshot}>
+      <ThreadEntriesContext.Provider value={ref}>
+        {entries.map((entry) => renderEntry(entry, actions, meta, NO_ARRIVALS, NO_PROSE_FEET))}
+      </ThreadEntriesContext.Provider>
+    </SnapshotContext.Provider>
   );
 });
 

@@ -1093,9 +1093,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   padding: 16px 18px 48px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  overflow-anchor: none;
 }
 
 .hist-prev-state {
@@ -1113,343 +1111,51 @@
 }
 
 .hist-prev-older {
+  margin-bottom: 16px;
   display: flex;
   justify-content: center;
 }
 
-.hist-turn {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--hairline);
-  background: var(--stage-card);
-  transition:
-    border-color var(--motion-surface) var(--ease-standard),
-    box-shadow var(--motion-surface) var(--ease-standard);
+.hist-transcript.col {
+  padding: 0;
 }
 
-.hist-turn[data-hist-focused="true"] {
-  border-color: var(--brand-accent);
-  box-shadow: var(--focus-glow);
+.hist-turn {
+  display: flow-root;
+  min-width: 0;
 }
 
 .hist-turn-h {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-bottom: 12px;
+  color: var(--secondary);
   font-size: var(--text-caption);
 }
 
-.hist-turn-model {
-  font-size: var(--text-micro);
-}
-
-.hist-msg {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 8px;
-  margin-inline: -8px;
-  border-radius: var(--radius-control);
-  transition: box-shadow var(--motion-surface) var(--ease-standard);
-}
-
-.hist-msg[data-hist-focused="true"] {
-  box-shadow: var(--focus-glow);
-}
-
-.hist-msg.is-user {
-  align-items: flex-end;
-}
-
-.hist-user-bubble {
-  max-width: 90%;
-  min-width: 0;
-  padding: 10px 15px;
-  border-radius: var(--radius-message);
-  background: var(--message-fill);
-  color: var(--text);
-  font-family: var(--font-prose);
-  font-size: var(--text-control);
-  line-height: var(--leading-prose);
-  overflow-wrap: anywhere;
-}
-
-.hist-user-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.hist-msg-mentions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 6px;
-}
-
-.hist-msg.is-assistant {
-  font-size: var(--text-control);
-  line-height: var(--leading-prose);
-}
-
-.hist-prose-highlighted {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: var(--leading-prose);
-}
-
-.hist-process-group {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--stage-inset);
-  overflow: hidden;
-}
-
-.hist-process-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 11px;
-  font-size: var(--text-caption);
-  color: var(--secondary);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
-}
-
-.hist-process-group[data-open="true"] > .hist-process-head {
-  color: var(--text);
-  border-bottom: 1px solid color-mix(in oklab, var(--hairline) 75%, transparent);
-}
-
-.hist-process-title {
-  flex: 1 1 0%;
-  min-width: 0;
-  font-weight: var(--weight-medium);
-  color: var(--text);
-}
-
-.hist-process-diff {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: 500 var(--text-micro) / 1 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.hist-process-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px 10px;
-}
-
-.hist-detail-card {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--stage-inset);
-  overflow: hidden;
-}
-
-.hist-process-body > .hist-detail-card {
-  border-radius: var(--radius-nav);
-  background: var(--code-header-fill);
-}
-
-.hist-detail-card[data-hist-focused="true"] {
-  border-color: var(--brand-accent);
-  box-shadow: var(--focus-glow);
-}
-
-.hist-detail-sum {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 8px 11px;
-  font-size: var(--text-caption);
-  color: var(--secondary);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
-}
-
-.hist-detail-ico {
-  flex: none;
-}
-
-.hist-detail-label {
-  flex: 1 1 0%;
-  min-width: 0;
-  color: var(--text);
-}
-
-.hist-detail-trail {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  margin-left: auto;
-}
-
-.hist-detail-chev {
-  flex: none;
-  color: var(--secondary);
-  opacity: 0.62;
-  transition:
-    transform var(--motion-feedback) var(--ease-spring),
-    color var(--motion-feedback) var(--ease-standard),
-    opacity var(--motion-feedback) var(--ease-standard);
-}
-
-.hist-process-head[aria-expanded="true"] .hist-detail-chev,
-.hist-detail-sum[aria-expanded="true"] .hist-detail-chev {
-  transform: rotate(90deg);
-  color: var(--text);
-  opacity: 0.95;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hist-process-head:hover,
-  .hist-detail-sum:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .hist-process-head:hover .hist-detail-chev,
-  .hist-detail-sum:hover .hist-detail-chev {
-    color: var(--text);
-    opacity: 0.95;
-  }
-}
-
-.hist-tool-title {
+.hist-turn-h::after {
+  content: "";
   flex: 1;
-  min-width: 0;
-  color: var(--text);
+  height: 1px;
+  background: var(--hairline);
 }
 
-.hist-detail-text {
-  padding: 0 12px 10px;
-  font-size: var(--text-meta);
-  line-height: 1.55;
-  color: var(--secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.hist-turn[data-hist-focused="true"] .hist-turn-h {
+  color: var(--brand-accent);
 }
 
-.hist-detail-md {
-  padding: 0 12px 10px;
-  font-size: var(--text-meta);
-  line-height: 1.55;
-  color: var(--secondary);
+/* Several adjacent results can be open at once. Keep the active row distinct
+   and let the shared word highlights identify the remaining matches. */
+@supports selector(::highlight(ramulus-find)) {
+  .hist-transcript [data-find-hit="match"]:not(.user),
+  .hist-transcript .user[data-find-hit="match"] > .bubble {
+    box-shadow: none;
+  }
 }
 
-.hist-hl-wrap {
-  display: contents;
-}
-
-.hist-tool-body {
-  padding: 0 11px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hist-tool-body .hist-files {
-  padding-left: 0;
-}
-
-.hist-diff-block {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.hist-diff-path {
-  font-size: var(--text-micro);
-  color: var(--secondary);
-}
-
-.hist-diff-block pre,
-.hist-tool-out {
-  font-size: var(--text-caption);
-  line-height: 1.5;
-  padding: 7px 9px;
-  border-radius: var(--radius-mark);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.hist-tool-out {
-  background: var(--code-fill);
-  color: var(--secondary);
-}
-
-.hist-native-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.hist-error-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklab, var(--status-error) 36%, var(--border));
-  background: color-mix(in oklab, var(--status-error) 8%, var(--stage-card));
-  color: var(--status-error);
-  font-size: var(--text-meta);
-}
-
-.hist-error-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.hist-error-copy p {
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.hist-note-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 9px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--text) 3%, var(--stage-inset));
-  font-size: var(--text-meta);
-  color: var(--secondary);
-}
-
-.hist-note-h {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.hist-plan-list {
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.hist-turn-h + .m.user {
+  margin-top: 0;
 }
 
 /* ── Responsive: Narrow Panes, Tablet, Mobile & Touch Targets ─────────────── */
@@ -1747,9 +1453,6 @@
   .hist-snippet,
   .hist-syntax-btn,
   .hist-check,
-  .hist-process-head,
-  .hist-detail-sum,
-  .hist-detail-chev,
   .whist-row {
     transition: none;
   }
