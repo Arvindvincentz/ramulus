@@ -2,6 +2,89 @@
 import { expect, it, vi } from "vitest";
 import { bindVideoGestures } from "./video-gestures.ts";
 
+it("keeps inline recordings clear when paused and reveals the controls without a touch pausing playback", async () => {
+  vi.useFakeTimers();
+  const stage = document.createElement("div");
+  const video = document.createElement("video");
+  const controls = document.createElement("div");
+  const more = document.createElement("button");
+  controls.append(more);
+  stage.append(video, controls);
+  document.body.append(stage);
+  const click = vi.fn();
+  video.addEventListener("click", click);
+  const resting = () => stage.hasAttribute("data-resting");
+  const unbind = bindVideoGestures(stage, video, controls, vi.fn());
+  try {
+    expect(resting()).toBe(true);
+    stage.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse" }));
+    expect(resting()).toBe(false);
+    vi.advanceTimersByTime(2500);
+    expect(resting()).toBe(true);
+    stage.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
+    expect(resting()).toBe(false);
+    more.setAttribute("aria-expanded", "true");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(resting()).toBe(false);
+    more.setAttribute("aria-expanded", "false");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(resting()).toBe(true);
+
+    Object.defineProperty(video, "paused", { value: false });
+    controls.style.pointerEvents = "none";
+    video.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    stage.dispatchEvent(new FocusEvent("focusin"));
+    video.dispatchEvent(new MouseEvent("click"));
+    expect(click).not.toHaveBeenCalled();
+    expect(resting()).toBe(false);
+    video.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    video.dispatchEvent(new PointerEvent("click", { pointerType: "touch" }));
+    expect(click).toHaveBeenCalledOnce();
+    controls.classList.add("is-scrubbing");
+    stage.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(false);
+    controls.classList.remove("is-scrubbing");
+    controls.dispatchEvent(new PointerEvent("pointerup"));
+    vi.advanceTimersByTime(3000);
+    expect(resting()).toBe(true);
+  } finally {
+    unbind();
+    stage.remove();
+    vi.useRealTimers();
+  }
+});
+
+it("treats touch double taps as one play or pause, never the mouse expand shortcut", () => {
+  const stage = document.createElement("div");
+  const video = document.createElement("video");
+  const controls = document.createElement("div");
+  stage.append(video, controls);
+  document.body.append(stage);
+  const unbind = bindVideoGestures(stage, video, controls, vi.fn());
+  const expand = vi.fn();
+  const toggle = vi.fn();
+  video.addEventListener("dblclick", expand);
+  video.addEventListener("click", toggle);
+  const tap = () => {
+    for (const type of ["pointerdown", "pointerup", "click"]) {
+      video.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+    }
+  };
+  try {
+    tap();
+    tap();
+    video.dispatchEvent(new MouseEvent("dblclick"));
+    expect(toggle).toHaveBeenCalledOnce();
+    expect(expand).not.toHaveBeenCalled();
+    video.dispatchEvent(new PointerEvent("dblclick", { pointerType: "mouse" }));
+    expect(expand).toHaveBeenCalledOnce();
+  } finally {
+    unbind();
+    stage.remove();
+  }
+});
+
 it("keeps fullscreen touches local, restores held speed and commits a swipe once", () => {
   vi.useFakeTimers();
   const stage = document.createElement("div");
@@ -106,12 +189,14 @@ it("toggles paused controls, closes menus first and suppresses compatibility cli
     vi.advanceTimersByTime(300);
     expect(stage.hasAttribute("data-resting")).toBe(true);
     tap();
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(300);
     expect(stage.hasAttribute("data-resting")).toBe(false);
     stage.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
     expect(stage.hasAttribute("data-resting")).toBe(true);
     stage.dispatchEvent(new KeyboardEvent("keydown", { key: "H" }));
     expect(stage.hasAttribute("data-resting")).toBe(false);
+    vi.advanceTimersByTime(2500);
+    expect(stage.hasAttribute("data-resting")).toBe(true);
     stage.classList.remove("is-fullscreen");
     video.click();
     expect(click).toHaveBeenCalledOnce();

@@ -5,6 +5,7 @@
 
 import { fileCopyItems } from "../model/entity-copy.ts";
 import { absoluteFilePath } from "../model/file-reference.ts";
+import { cachedLocalPreview } from "./preview/local-media.ts";
 import "./preview/preview.css";
 import { type FilePlayback, HostRequestError } from "@ramulus/client";
 import {
@@ -420,6 +421,8 @@ export function FileView({
   );
   const readStream = useCallback(
     async (signal: AbortSignal, prefetch: boolean): Promise<Read> => {
+      const local = prefetch && cachedLocalPreview(host, ws, path);
+      if (local) return { kind: "binary", content: local };
       const cached = prefetch ? takePrefetchedStreamTicket(ws, path) : null;
       const ticket =
         cached?.status === "ready"
@@ -450,7 +453,7 @@ export function FileView({
       );
       return { kind: "binary", content };
     },
-    [allowLargeOverRelay, format?.kind, host.client, openPlayback, path, ws],
+    [allowLargeOverRelay, format?.kind, host, openPlayback, path, ws],
   );
 
   const canResumeMedia = useEffectEvent(() => {

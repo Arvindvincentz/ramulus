@@ -1653,7 +1653,7 @@
   border-radius: 0;
   box-shadow: none;
 }
-/* Keep the inline transport below the picture. Fullscreen overlays it without resizing the video. */
+/* Let the picture fill the stage, even while the controls are visible. */
 .preview-media-video {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   padding: 12px;
@@ -1672,8 +1672,8 @@
 .preview-video-shell {
   position: relative;
   container: video / inline-size;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
-  --video-target: 36px;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  --video-target: 44px;
   display: grid;
   place-items: center;
   width: min(100%, 1120px);
@@ -1714,7 +1714,7 @@
   border-radius: 0;
   background: var(--surface);
 }
-.preview-video-shell.is-fullscreen :is(.preview-video-el, .preview-video-hud) {
+.preview-video-shell.is-fullscreen .preview-video-el {
   background: var(--video-background);
 }
 .preview-video-shell .preview-video-download {
@@ -1748,27 +1748,13 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.preview-video-shell:not(.is-fullscreen) .preview-video-el {
+  touch-action: manipulation;
+}
 .preview-video-shell.is-fullscreen .preview-video-el {
   touch-action: none;
   -webkit-touch-callout: none;
   user-select: none;
-}
-.preview-video-shell.is-fullscreen .preview-video-hud {
-  --video-target: 44px;
-  --brand-accent: white;
-  grid-area: 1 / 1;
-  align-self: end;
-  padding: 0 max(12px, var(--sar)) max(16px, var(--sab-eff)) max(12px, var(--sal));
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 45%);
-  isolation: isolate;
-}
-.preview-video-shell.is-fullscreen .preview-video-hud::before {
-  content: "";
-  position: absolute;
-  inset: -54px 0 0;
-  pointer-events: none;
-  z-index: -1;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.58) 55%, transparent);
 }
 .preview-video-shell.is-fullscreen .preview-video-time,
 .preview-video-shell.is-fullscreen .preview-hud-pill {
@@ -1778,11 +1764,9 @@
   width: 21px;
   height: 21px;
 }
-.preview-video-shell.is-fullscreen .preview-scrub {
-  height: 44px;
-}
-.preview-video-shell.is-fullscreen[data-resting] .preview-video-hud:not(:has(:focus-visible, .is-scrubbing)) {
+.preview-video-shell[data-resting] .preview-video-hud:not(:has(:focus-visible, .is-scrubbing, [aria-expanded="true"])) {
   opacity: 0;
+  transform: translateY(6px);
   pointer-events: none;
 }
 .preview-video-shell.is-fullscreen[data-resting] video {
@@ -1803,10 +1787,10 @@
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-transparency: reduce) {
-  .preview-video-shell.is-fullscreen .preview-video-hud {
+  .preview-video-shell .preview-video-hud {
     background: var(--video-background);
   }
-  .preview-video-shell.is-fullscreen .preview-video-hud::before {
+  .preview-video-shell .preview-video-hud::before {
     display: none;
   }
 }
@@ -1835,32 +1819,27 @@
 .preview-video-center-play {
   position: absolute;
   z-index: 3;
-  width: 62px;
-  height: 62px;
+  width: 44px;
+  height: 44px;
+  padding: 5px;
   border-radius: var(--radius-round);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(20, 21, 24, 0.66);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  color: #ffffff;
+  background: rgba(20, 21, 24, 0.54);
+  background-clip: content-box;
+  color: rgba(255, 255, 255, 0.9);
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
-  transition:
-    transform var(--motion-feedback) var(--ease-standard),
-    background var(--motion-feedback) var(--ease-standard);
+  transition: opacity var(--motion-feedback) var(--ease-standard);
 }
 .preview-video-center-play .i {
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
   margin-left: 2px;
 }
-@media (hover: hover) and (pointer: fine) {
-  .preview-video-center-play:hover {
-    transform: scale(1.06);
-    background: rgba(20, 21, 24, 0.82);
-  }
+/* Only one play affordance at a time. The picture itself remains tappable. */
+.preview-video-shell:not([data-resting]) .preview-video-center-play:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
 }
 .preview-video-status-pill {
   position: absolute;
@@ -1891,10 +1870,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 12px 16px;
+  padding: 8px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(18, 19, 22, 0.72);
-  color: #ffffff;
+  background: rgba(18, 19, 22, 0.54);
+  color: rgba(255, 255, 255, 0.9);
   pointer-events: none;
   animation: preview-media-flash 480ms var(--ease-expo) forwards;
 }
@@ -1912,21 +1891,42 @@
     transform: scale(1.12);
   }
 }
+
+/* Keep the transport within comfortable reach without stretching a row of
+   buttons across the entire screen. Its visual track has a 44px hit area. */
 .preview-video-hud {
-  position: relative;
-  grid-area: 2 / 1;
-  justify-self: stretch;
-  min-width: 0;
-  padding: 0 12px 8px;
-  color: rgba(255, 255, 255, 0.94);
-  transition: opacity var(--motion-surface) var(--ease-standard);
+  --brand-accent: white;
+  position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
+  bottom: 12px;
+  width: min(920px, 100% - 24px);
+  z-index: 3;
+  padding: 3px 6px;
+  background: color-mix(in srgb, var(--video-background) 82%, transparent);
+  backdrop-filter: var(--glass-tip-blur);
+  -webkit-backdrop-filter: var(--glass-tip-blur);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    var(--elevation-raised),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: white;
+  transition:
+    opacity var(--motion-surface) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-standard);
+}
+.preview-video-shell.is-fullscreen .preview-video-hud {
+  bottom: max(16px, var(--sab-eff));
+  width: min(920px, 100% - 24px - var(--sal) - var(--sar));
 }
 .preview-video-hud .preview-scrub {
-  height: 26px;
-  margin-inline: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--video-target);
+  margin-inline: 12px;
 }
 .preview-video-hud .preview-scrub-rail {
-  height: 5px;
+  height: 4px;
   background: color-mix(in srgb, white 24%, var(--video-background));
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
 }
@@ -1934,8 +1934,8 @@
   background: white;
 }
 .preview-video-hud .preview-scrub-thumb {
-  width: 17px;
-  height: 17px;
+  width: 14px;
+  height: 14px;
   border-color: var(--video-background);
 }
 .preview-video-hud .preview-scrub:focus-visible {
@@ -1943,25 +1943,15 @@
   box-shadow: inset 0 0 0 2px currentColor;
 }
 @media (hover: hover) and (pointer: fine) {
-  .preview-video-shell:not(.is-fullscreen)[data-resting] .preview-video-hud:not(:hover, :has(:focus-visible)) {
-    opacity: 0.8;
-  }
   .preview-video-shell:not(.is-fullscreen)[data-resting]
     .preview-scrub:not(:focus-visible, :hover, .is-scrubbing)
     .preview-scrub-thumb {
     transform: translate(-50%, -50%) scale(0);
   }
 }
-:root[data-glass="off"] .preview-video-center-play,
-:root[data-theme-transition="radial"] .preview-video-center-play {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: rgba(20, 21, 24, 0.9);
-}
 .preview-video-controls {
   min-height: var(--video-target);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -1973,7 +1963,7 @@
   flex: none;
 }
 .preview-video-sound {
-  margin-inline-start: auto;
+  margin-inline-start: 4px;
 }
 .preview-video-sound .preview-vol-slider {
   margin-inline-end: 10px;
@@ -1984,10 +1974,10 @@
 .preview-video-controls[data-panel="more"] .preview-video-extra {
   position: absolute;
   z-index: 5;
-  inset-inline: 8px;
-  bottom: 100%;
+  inset-inline: auto 0;
+  bottom: calc(100% + 8px);
   width: fit-content;
-  max-width: calc(100% - 16px);
+  max-width: 100%;
   padding: 4px;
   margin-inline: auto;
   border-radius: var(--radius-dialog);
@@ -2023,12 +2013,17 @@
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
 }
-.preview-hud-btn.is-primary {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+.preview-video-hud .preview-hud-btn.is-primary .i {
+  width: 16px;
+  height: 16px;
 }
-.preview-hud-btn.preview-video-more {
+.preview-video-extra {
   display: none;
+}
+.preview-video-controls[data-panel="more"] .preview-video-extra {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
 }
 .preview-hud-btn[aria-expanded="true"],
 .preview-hud-pill[aria-expanded="true"],
@@ -2067,14 +2062,25 @@
   visibility: hidden;
 }
 .preview-video-time {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   font-size: var(--text-caption);
   color: rgba(255, 255, 255, 0.86);
   white-space: nowrap;
 }
-.preview-video-time-sep {
-  opacity: 0.48;
-  margin-inline: 3px;
+.preview-video-time[data-duration] {
+  display: grid;
+}
+.preview-video-time[data-duration] > span,
+.preview-video-time[data-duration]::before {
+  grid-area: 1 / 1;
+}
+.preview-video-time[data-duration]::before {
+  content: attr(data-duration);
+  visibility: hidden;
+}
+.preview-video-time.preview-video-total {
+  margin: 0;
+  opacity: 0.8;
 }
 
 /* Shared pill media scrubber (video HUD + audio card) */
@@ -2778,11 +2784,214 @@
     padding-block: var(--sat-eff, 0px) 0;
     min-height: 44px;
   }
-  .preview-video-hud {
-    padding-bottom: 2px;
+}
+/* A single picture above the conversation. Only the picture and floating
+   controls take pointer input. The rest of the viewport dismisses it. */
+:root .att-preview-backdrop[data-expanded-video] {
+  --video-background: #111214;
+  --video-inset: clamp(12px, 3vmin, 36px);
+  --video-chrome: color-mix(in srgb, var(--video-background) 76%, transparent);
+  --video-radius: var(--radius-card);
+  padding: max(var(--video-inset), var(--sat-eff), var(--sab-eff)) max(var(--video-inset), var(--sal), var(--sar));
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  touch-action: pan-x pinch-zoom;
+  isolation: isolate;
+  animation: none;
+  transition: opacity var(--motion-sheet-exit) var(--ease-standard);
+}
+.att-preview-backdrop[data-expanded-video]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--video-background) 86%, transparent);
+  backdrop-filter: var(--glass-tip-blur);
+  -webkit-backdrop-filter: var(--glass-tip-blur);
+  opacity: var(--video-dim, 1);
+  transition: opacity var(--motion-surface) var(--ease-standard);
+  animation: attPreviewVeilIn var(--motion-overlay) var(--ease-standard);
+}
+:root[data-glass="off"] .att-preview-backdrop[data-expanded-video]::before {
+  background: var(--video-background);
+}
+:root .att-preview-backdrop[data-expanded-video] .att-preview-modal.is-video {
+  position: relative;
+  container-type: size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  overflow: visible;
+  pointer-events: none;
+  animation: none;
+  transition: none;
+  transform: none;
+  opacity: 1;
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-body {
+  --video-ratio: calc(16 / 9);
+  width: min(100%, max(280px, 100cqh * var(--video-ratio)));
+  height: auto;
+  min-height: min(160px, 100%);
+  max-height: 100%;
+  aspect-ratio: var(--video-ratio);
+  padding: 0;
+  border-radius: var(--video-radius);
+  pointer-events: auto;
+  background: var(--video-background);
+  box-shadow: var(--elevation-overlay);
+  transform: var(--video-pull, none);
+  transition: transform var(--motion-sheet) var(--ease-expo);
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-body[data-opening],
+.att-preview-backdrop[data-expanded-video].is-closing .att-preview-body {
+  transform: var(--video-origin, scale(0.97));
+  transition: transform var(--motion-sheet-exit) var(--ease-standard);
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-body[data-opening],
+.att-preview-backdrop[data-pulling] .att-preview-body,
+.att-preview-backdrop[data-pulling]::before {
+  transition: none;
+}
+/* The height query resolves against the centered modal, not the inline-size
+   container on the video. Use spare space below a letterboxed picture. */
+.att-preview-backdrop[data-expanded-video]
+  :is(.att-preview-body, .preview-media-video, .preview-video-shell:not(.is-fullscreen)) {
+  scrollbar-gutter: auto;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+.att-preview-backdrop[data-expanded-video] .preview-video-shell:not(.is-fullscreen) .preview-video-el {
+  border-radius: var(--video-radius);
+  background: var(--video-background);
+  box-shadow: var(--elevation-overlay);
+}
+.att-preview-backdrop[data-expanded-video] .preview-video-shell:not(.is-fullscreen) .preview-video-hud {
+  bottom: calc(50% - 50cqh + max(16px, 2cqh));
+}
+:root .att-preview-backdrop[data-expanded-video]:is([data-pulling], .is-closing) {
+  --video-radius: var(--radius-card);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Let the picture leave its original slot before revealing either toolbar. */
+  .att-preview-backdrop[data-expanded-video]:not(.is-closing, [data-pulling])
+    :is(.att-preview-head, .preview-video-hud) {
+    animation: attPreviewVeilIn var(--motion-surface) var(--ease-standard) var(--motion-feedback) backwards;
   }
-  .preview-video-hud .preview-scrub {
-    height: 22px;
+}
+
+.att-preview-backdrop[data-expanded-video] .preview-video-shell:not(.is-fullscreen) .preview-video-el {
+  touch-action: pan-x pinch-zoom;
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-head {
+  position: absolute;
+  z-index: 4;
+  inset: 0 0 auto;
+  padding: 10px;
+  border: 0;
+  min-height: 0;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-surface) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-standard);
+}
+.att-preview-backdrop[data-expanded-video][data-traffic-lights] .att-preview-head {
+  padding-inline-start: var(--traffic-lights-w, 88px);
+}
+.att-preview-backdrop[data-expanded-video]
+  .att-preview-head
+  > :is(button, .att-preview-title-group, .fv-slot:not(:empty)) {
+  background: var(--video-chrome);
+  color: white;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent);
+  backdrop-filter: var(--glass-tip-blur);
+  -webkit-backdrop-filter: var(--glass-tip-blur);
+  pointer-events: auto;
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-head > .att-preview-title-group {
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
+  min-height: 36px;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-title {
+  color: inherit;
+  max-width: 100%;
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-sub {
+  color: color-mix(in srgb, white 78%, transparent);
+  font-size: var(--text-caption);
+}
+.att-preview-backdrop[data-expanded-video] .att-preview-head > .ibtn {
+  width: 36px;
+  height: 36px;
+  color: white;
+}
+:root[data-tier="mobile"] .att-preview-backdrop[data-expanded-video] .att-preview-head > .ibtn {
+  width: 44px;
+  height: 44px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .att-preview-backdrop[data-expanded-video] .att-preview-head > button:hover {
+    background: color-mix(in srgb, var(--video-background) 80%, white);
+  }
+}
+.att-preview-backdrop[data-expanded-video]:is([data-pulling], .is-closing, :has(.preview-video-shell[data-resting]))
+  .att-preview-head:not(:has(:focus-visible, [aria-busy="true"])) {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.att-preview-backdrop[data-expanded-video]:is([data-pulling], .is-closing, :has(.preview-video-shell[data-resting]))
+  .att-preview-head:not(:has(:focus-visible, [aria-busy="true"]))
+  > *,
+.att-preview-backdrop:is([data-pulling], .is-closing) .preview-video-hud {
+  pointer-events: none;
+}
+.att-preview-backdrop:is([data-pulling], .is-closing) .preview-video-hud {
+  opacity: 0;
+}
+@media (max-width: 719px), (max-height: 500px) {
+  :root .att-preview-backdrop[data-expanded-video] {
+    --video-inset: 0px;
+    --video-radius: 0px;
+  }
+  .att-preview-backdrop[data-expanded-video] .att-preview-sub {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .att-preview-backdrop[data-expanded-video],
+  .att-preview-backdrop[data-expanded-video]::before,
+  .att-preview-backdrop[data-expanded-video] .att-preview-head,
+  .att-preview-backdrop[data-expanded-video] .att-preview-body {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root .att-preview-backdrop[data-expanded-video] {
+    --video-chrome: var(--video-background);
+  }
+  .att-preview-backdrop[data-expanded-video]::before {
+    background: var(--video-background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 .inline-material.is-media {
@@ -3567,54 +3776,40 @@
     padding: 0 10px;
   }
 }
-@container video (width > 720px) {
-  .preview-video-controls[data-panel="more"] .preview-video-extra {
-    display: contents;
-  }
-}
 @container video (max-width: 720px) {
-  .preview-video-hud {
-    padding: 0 6px 5px;
-  }
   .preview-video-controls {
     gap: 0;
   }
-  .preview-video-sound .preview-vol-slider,
-  .preview-video-extra {
+  .preview-video-sound .preview-vol-slider {
     display: none;
   }
-  .preview-hud-btn.preview-video-more {
-    display: grid;
-  }
-  .preview-video-controls[data-panel="more"] .preview-video-extra {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-evenly;
-  }
 }
-@container video (max-width: 440px) {
-  .preview-video-center-play {
-    width: 50px;
-    height: 50px;
-  }
-  .preview-video-center-play .i {
-    width: 20px;
-    height: 20px;
-  }
-  .preview-video-hud {
-    --video-target: 44px;
-  }
-}
-@container video (max-width: 380px) {
+@container video (max-width: 420px) {
   .preview-video-time {
     margin: 0;
   }
-  .preview-video-time.has-hours .preview-video-total {
+}
+@container video (max-width: 376px) {
+  .preview-video-total {
     display: none;
   }
 }
-@container video (max-width: 320px) {
-  .preview-video-total {
+@container video (max-width: 330px) {
+  .preview-video-time {
+    display: none;
+  }
+  .preview-video-hud {
+    width: 100%;
+    padding-inline: 2px;
+  }
+}
+@container video (max-width: 260px) {
+  .preview-video-group.preview-video-sound {
+    display: none;
+  }
+}
+@container video (max-width: 210px) {
+  .preview-video-more {
     display: none;
   }
 }
@@ -4082,7 +4277,7 @@
   .preview-video-hud .preview-scrub {
     height: 44px;
   }
-  .att-preview-modal.is-video .att-preview-head .ibtn {
+  .att-preview-backdrop .att-preview-modal.is-video .att-preview-head .ibtn {
     width: 44px;
     height: 44px;
   }
@@ -4092,7 +4287,7 @@
   .preview-video-status-pill {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    background: rgba(20, 21, 24, 0.94);
+    background-color: rgba(20, 21, 24, 0.94);
   }
   .editor-goto-float,
   .sel-handoff-pill,

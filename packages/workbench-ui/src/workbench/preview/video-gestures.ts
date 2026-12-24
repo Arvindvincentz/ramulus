@@ -27,19 +27,22 @@ export function bindVideoGestures(
   let pointerOver = false;
   let lastTouch = -Infinity;
   const fullscreen = () => stage.classList.contains("is-fullscreen");
-  const busy = () => stage.querySelector('[aria-expanded="true"], .is-scrubbing');
+  const surface = stage.closest<HTMLElement>("[data-expanded-video]") ?? stage;
+  const focused = () => surface.querySelector("button:focus-visible, [role=slider]:focus-visible, input:focus-visible");
+  const busy = () =>
+    surface.querySelector('[aria-expanded="true"], .is-scrubbing, [aria-busy="true"].file-quick-action');
   const hide = (manual = false) => {
     if (touch || busy()) return;
-    if (!manual && (video.paused || pointerOver || stage.querySelector(":focus-visible"))) return;
+    if (!manual && ((fullscreen() && pointerOver) || focused())) return;
     // Keyboard dismissal must not leave focus on an invisible transport button.
-    if (manual && stage.querySelector(":focus-visible")) stage.focus({ preventScroll: true });
+    if (manual && focused()) stage.focus({ preventScroll: true });
     stage.setAttribute("data-resting", "");
   };
-  // Inline players only dim the transport. In fullscreen the same timer retracts it.
+  // A paused recording still needs an unobstructed bottom edge for reading.
   const wake = () => {
     clearTimeout(idle);
     stage.removeAttribute("data-resting");
-    if (!video.paused) idle = setTimeout(hide, 2400);
+    idle = setTimeout(hide, 2400);
   };
   const show = (text: string, sticky = false) => {
     clearTimeout(flash);
@@ -87,18 +90,23 @@ export function bindVideoGestures(
     if (expanded !== fullscreen()) {
       expanded = fullscreen();
       cancel();
-    } else if (changes.some((change) => change.attributeName === "aria-expanded")) wake();
+    } else if (
+      changes.some((change) => change.attributeName === "aria-expanded" || change.attributeName === "aria-busy")
+    )
+      wake();
   });
   observer.observe(stage, { attributes: true, attributeFilter: ["class"] });
   observer.observe(controls, { attributes: true, subtree: true, attributeFilter: ["aria-expanded"] });
+  const header = surface.querySelector(".att-preview-head");
+  if (header) observer.observe(header, { attributes: true, subtree: true, attributeFilter: ["aria-busy"] });
   document.addEventListener("visibilitychange", cancel, { signal });
   stage.addEventListener("toggle", cancel, { signal });
   for (const event of ["fullscreenchange", "webkitfullscreenchange"])
     document.addEventListener(event, cancel, { signal });
   window.addEventListener("blur", cancel, { signal });
   window.addEventListener("ramulus:motionchange", cancel, { signal });
-  stage.addEventListener("focusin", wake, { signal });
-  stage.addEventListener("focusout", wake, { signal });
+  surface.addEventListener("focusin", wake, { signal });
+  surface.addEventListener("focusout", wake, { signal });
   controls.addEventListener("pointerup", wake, { signal });
   controls.addEventListener("pointercancel", wake, { signal });
   stage.addEventListener(
@@ -114,7 +122,7 @@ export function bindVideoGestures(
   stage.addEventListener(
     "keydown",
     (ev) => {
-      if (fullscreen() && ev.key.toLowerCase() === "h" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !busy()) {
+      if (ev.key.toLowerCase() === "h" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !busy()) {
         ev.preventDefault();
         if (ev.repeat) return;
         if (stage.hasAttribute("data-resting")) wake();
@@ -123,12 +131,55 @@ export function bindVideoGestures(
     },
     { signal },
   );
-  stage.addEventListener(
+  surface.addEventListener(
     "pointermove",
     (ev) => {
       if (ev.pointerType !== "touch" && !touch) wake();
     },
     { signal },
+  );
+  let revealTap = false;
+  stage.addEventListener(
+    "pointerdown",
+    (ev) => {
+      // Focus may wake the controls before click. Remember what was
+      // visible at touch-down, including on WebKit's compatibility click.
+      revealTap = false;
+      if (ev.target !== video || ev.pointerType !== "touch" || fullscreen()) return;
+      lastTouch = performance.now();
+      revealTap =
+        !video.paused && stage.hasAttribute("data-resting") && getComputedStyle(controls).pointerEvents === "none";
+    },
+    { capture: true, signal },
+  );
+  surface.addEventListener(
+    "pointerleave",
+    (ev) => {
+      if (!fullscreen() && ev.pointerType === "mouse") hide();
+    },
+    { signal },
+  );
+  // Two taps should toggle playback once, whether the first tap only
+  // revealed the controls or already paused/resumed the video.
+  let toggledAt = -Infinity;
+  video.addEventListener(
+    "click",
+    (ev) => {
+      if (fullscreen() || !touchClick(ev)) return;
+      const now = performance.now();
+      const paired = now - toggledAt < 300 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 48;
+      if (revealTap || paired) {
+        revealTap = false;
+        toggledAt = -Infinity;
+        ev.stopImmediatePropagation();
+        wake();
+      } else if (!busy()) {
+        toggledAt = now;
+        lastTapX = ev.clientX;
+        lastTapY = ev.clientY;
+      }
+    },
+    { capture: true, signal },
   );
   controls.addEventListener(
     "pointerenter",
@@ -281,21 +332,21 @@ export function bindVideoGestures(
     },
     { signal },
   );
-  // Suppress the synthetic clicks generated after a fullscreen touch.
+  function touchClick(ev: Event) {
+    const type = (ev as PointerEvent).pointerType;
+    return type === "touch" || (!type && performance.now() - lastTouch < 500);
+  }
+  // A touch double tap is never the mouse shortcut to expand the player.
   for (const event of ["click", "dblclick"])
     video.addEventListener(
       event,
       (ev) => {
-        if (
-          fullscreen() &&
-          ((ev as PointerEvent).pointerType === "touch" ||
-            (!(ev as PointerEvent).pointerType && performance.now() - lastTouch < 500))
-        )
-          ev.stopImmediatePropagation();
+        if ((fullscreen() || event === "dblclick") && touchClick(ev)) ev.stopImmediatePropagation();
       },
       { capture: true, signal },
     );
-  wake();
+  if (stage === surface && !fullscreen()) hide();
+  else wake();
   return () => {
     observer.disconnect();
     events.abort();

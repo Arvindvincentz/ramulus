@@ -186,6 +186,31 @@ describe("file-preload engine & frame-0 hydration", () => {
     }
   });
 
+  it("reuses warm local audio, video and PDF previews without requesting another stream ticket", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const ticket = vi.fn(async () => null);
+    Object.defineProperty(client, "createFileStreamTicket", { value: ticket });
+    const host = createHostStore(client, { reconnectDelayMs: 50 });
+    const local = { ...host, isLocalResource: () => true };
+    host.start();
+    try {
+      await vi.waitFor(() => expect(host.getState().connection).toBe("live"));
+      for (const path of ["demo.mp4", "sample.wav", "guide.pdf"]) {
+        const key = `filePreview:w-main:${path}`;
+        host.resources!.prime(key, new Blob(["cached preview"]));
+        prefetchWorkspaceFile(local, "w-main", path, { priority: "commit" });
+        expect(ticket).not.toHaveBeenCalled();
+        host.resources!.invalidate(key);
+        prefetchWorkspaceFile(local, "w-main", path, { priority: "commit" });
+        expect(ticket).toHaveBeenCalledExactlyOnceWith("w-main", path);
+        ticket.mockClear();
+      }
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
   it("prefetches workspace diffs into ResourceCache under the shared diff key and changes tag", async () => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
     const diffSpy = vi.spyOn(client, "workspaceDiff").mockResolvedValue({

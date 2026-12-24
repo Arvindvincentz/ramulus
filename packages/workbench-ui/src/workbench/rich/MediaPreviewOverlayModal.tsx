@@ -1,7 +1,17 @@
 // Lazy-loaded global Tier-4 frosted glass modal for video, audio, and PDF previews.
 // Shared across GenUI media cards, Thread attachments, and any Workbench surface via `useMediaPreview()`.
 import "../preview/preview.css";
-import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { formatUserError } from "../../errors.ts";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
@@ -26,6 +36,7 @@ import {
   saveMediaFile,
 } from "./media-actions.ts";
 import { usePreviewBackdrop } from "./use-preview-backdrop.ts";
+import { bindVideoPull, videoOriginTransform } from "./video-preview-motion.ts";
 
 const CLOSE_ANIMATION_MS = 140;
 
@@ -54,6 +65,8 @@ export function MediaPreviewOverlayModal({
   const modalRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [closing, setClosing] = useState(false);
+  const expandedVideo = request.kind === "video";
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const immediateSource = useMemo<LoadedMediaPreviewSource | null>(() => {
     if (request.streamUrl) {
@@ -90,13 +103,40 @@ export function MediaPreviewOverlayModal({
       onClose();
       return;
     }
+    let duration = CLOSE_ANIMATION_MS;
+    const body = bodyRef.current;
+    if (expandedVideo && body) {
+      const target = videoOriginTransform(body, request.videoOrigin?.() ?? null);
+      if (target) body.style.setProperty("--video-origin", target);
+      duration = Number.parseFloat(getComputedStyle(body).getPropertyValue("--motion-sheet-exit")) || duration;
+    }
     setClosing(true);
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       onClose();
-    }, CLOSE_ANIMATION_MS);
-  }, [closing, onClose, request]);
+    }, duration);
+  }, [closing, expandedVideo, onClose, request]);
   const backdrop = usePreviewBackdrop(requestClose);
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!expandedVideo || !body) return;
+    const rect = request.videoOrigin?.();
+    if (rect && rect.width && rect.height) body.style.setProperty("--video-ratio", String(rect.width / rect.height));
+    if (prefersReducedMotion()) return;
+    const origin = videoOriginTransform(body, rect ?? null);
+    if (origin) body.style.setProperty("--video-origin", origin);
+    body.setAttribute("data-opening", "");
+    // Resolve the source pose before transitioning to the centered picture.
+    body.getBoundingClientRect();
+    body.removeAttribute("data-opening");
+    body.style.removeProperty("--video-origin");
+  }, [expandedVideo, request.videoOrigin]);
+
+  useEffect(() => {
+    const veil = modalRef.current?.parentElement;
+    if (expandedVideo && !closing && veil) return bindVideoPull(veil, requestClose);
+  }, [expandedVideo, closing, requestClose]);
 
   useEffect(
     () => () => {
@@ -262,6 +302,7 @@ export function MediaPreviewOverlayModal({
       <div
         className={`att-preview-backdrop${closing ? " is-closing" : ""}`}
         data-media-preview-modal="true"
+        data-expanded-video={expandedVideo || undefined}
         data-traffic-lights={hasTrafficLights ? "true" : undefined}
         role="presentation"
         onPointerDownCapture={(e) => backdrop.press(e.button === 0 && e.target === e.currentTarget)}
@@ -282,9 +323,11 @@ export function MediaPreviewOverlayModal({
           tabIndex={-1}
         >
           <div className="att-preview-head">
-            <span className="att-preview-ic" aria-hidden="true">
-              <Icon name={iconName} cls="sm" />
-            </span>
+            {!expandedVideo && (
+              <span className="att-preview-ic" aria-hidden="true">
+                <Icon name={iconName} cls="sm" />
+              </span>
+            )}
             <div className="att-preview-title-group">
               <span
                 className="att-preview-title ell"
@@ -292,9 +335,7 @@ export function MediaPreviewOverlayModal({
               >
                 {request.title}
               </span>
-              {subtitleText || (kind === "video" && !loaded && !error) ? (
-                <span className="att-preview-sub ell">{subtitleText}</span>
-              ) : null}
+              {subtitleText ? <span className="att-preview-sub ell">{subtitleText}</span> : null}
             </div>
             <span className="preview-tools-spacer" />
             <div className="fv-slot" ref={headerHost.slotRef} />
@@ -335,7 +376,16 @@ export function MediaPreviewOverlayModal({
             </button>
           </div>
 
-          <div className="att-preview-body">
+          <div
+            ref={bodyRef}
+            className="att-preview-body"
+            onLoadedMetadataCapture={(event) => {
+              const video = event.target;
+              if (expandedVideo && video instanceof HTMLVideoElement && video.videoWidth && video.videoHeight) {
+                event.currentTarget.style.setProperty("--video-ratio", String(video.videoWidth / video.videoHeight));
+              }
+            }}
+          >
             {error ? (
               <PreviewStatus error={error} retry={retry} />
             ) : !loaded ? (
@@ -381,7 +431,6 @@ export function MediaPreviewOverlayModal({
                     onDownload={canDownload ? handleDownload : undefined}
                     initialMuted={request.initialMuted}
                     initialVolume={request.initialVolume}
-                    onExitInitialFullscreen={request.startFullscreen ? requestClose : undefined}
                     mime={loaded.mime ?? request.mime ?? undefined}
                     kind={kind}
                     name={request.title}

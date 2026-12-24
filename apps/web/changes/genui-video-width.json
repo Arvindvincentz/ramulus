@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Video controls fade when idle. Expand a chat video before going fullscreen, swipe down to return, or use More for playback speed and frame stepping.",
+  "zh-CN": "视频控制栏闲置时自动淡出。聊天视频先放大预览，再按需全屏。下滑返回聊天，在「更多」里调节倍速或逐帧查看。"
+}

@@ -1659,7 +1659,13 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   border-radius:var(--radius-control,16px);border:1px solid var(--hairline);
   background:var(--rm-block-fill);min-width:0;
 }
-/* Inline-size containment leaves a centered grid item with no intrinsic width. */
+/* A percentage alone can't size a shrink-to-fit parent. Give the query
+   container a preferred content width within the sandbox, leaving room
+   for padding and borders. Let flex and grid wrappers shrink below it. */
+.rm-media-card,.rm-media-stage.is-direct{contain-intrinsic-inline-size:90vw;}
+:where(.rm-media-card,.rm-media-stage.is-direct,:has(> :is(.rm-media-card,.rm-media-stage.is-direct))){
+  min-width:0;max-width:100%;
+}
 .rm-media-card{container-type:inline-size;width:100%;gap:0;padding:6px;border-radius:var(--radius-card);}
 /* Give the picture, transport and file details one shared surface. */
 :root .rm-card:has(> .rm-media-card:only-child){padding:0;border-radius:var(--radius-card);}
@@ -1679,6 +1685,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-stage:focus:not(:focus-visible){box-shadow:none;}
 .rm-media-stage > video{
   display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;outline:none;
+  touch-action:manipulation;
 }
 .rm-media-stage.is-direct:not(:is(:fullscreen, :-webkit-full-screen)){
   display:grid;grid-template-columns:minmax(0,1fr);
@@ -1694,7 +1701,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-card .rm-media-stage:not(.is-empty):not(:is(:fullscreen, :-webkit-full-screen)){
   display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
 }
-.rm-media-card .rm-media-stage > .rm-media-hud{grid-area:2/1;min-width:0;}
+.rm-media-stage > .rm-media-hud{grid-area:1/1;min-width:0;}
 /* Reserve both rows while loading. Once the dimensions are known, fit the
    picture to both bounds without narrowing the timeline under a tall clip. */
 .rm-media-card .rm-media-stage.is-empty::before,
@@ -1922,7 +1929,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud .rm-media-hud-btn{width:var(--rm-transport-height);height:var(--rm-transport-height);}
 .rm-media-hud .is-primary{color:var(--secondary);background:transparent;}
 .rm-media-hud .rm-ic{width:17px;height:17px;}
-.rm-media-hud .is-primary .rm-ic{width:19px;height:19px;stroke-width:2;}
+.rm-media-hud .is-primary .rm-ic{width:16px;height:16px;stroke-width:2;}
 .rm-media-hud:not(.is-playing) .is-primary .rm-ic,.rm-media-cover .rm-ic{fill:currentColor;}
 .rm-media-hud .rm-media-clock{color:var(--text);font-weight:var(--weight-semibold);}
 .rm-media-hud .rm-media-time{font-size:var(--text-meta);}
@@ -1939,8 +1946,46 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   .rm-audio-inline .rm-media-hud-btn::after{content:"";position:absolute;inset:-8px;}
   .rm-media-ctrls .is-download,.rm-media-status .is-download{width:44px;height:44px;}
 }
-/* Keep inline controls below the picture. In fullscreen the picture owns
-   the viewport, including the space behind the retractable controls. */
+/* The transport shares the picture's grid cell so waking it never changes
+   message height. Keep its hit area inside the visible pill. */
+.rm-media-stage:not(.is-fullscreen) > .rm-media-hud{
+  --text:white;--secondary:rgba(255,255,255,.88);--raised:#111214;
+  --hover:rgba(255,255,255,.15);--hairline:rgba(255,255,255,.22);--brand-accent:white;
+  align-self:end;z-index:2;flex-wrap:nowrap;margin:0 8px 8px;padding:2px 4px;
+  border-radius:var(--radius-pill);background:color-mix(in srgb,var(--raised) 82%,transparent);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),var(--elevation-raised);
+  -webkit-backdrop-filter:var(--glass-tip-blur);backdrop-filter:var(--glass-tip-blur);
+  transition:opacity var(--motion-surface) var(--ease-standard),transform var(--motion-surface) var(--ease-standard);
+}
+.rm-media-stage:not(.is-fullscreen) .rm-media-hud > .is-primary{order:-2;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-timeline .rm-media-time{order:-1;margin-inline-end:0;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-timeline .rm-media-time:last-child{order:1;margin-inline-end:6px;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-timeline .rm-media-time:last-child::before{content:none;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-timeline .rm-media-scrub{
+  order:0;flex:1 1 0;min-width:0;margin-inline:14px 10px;height:var(--rm-transport-height);
+}
+.rm-media-stage:not(.is-fullscreen) .rm-media-hud > .is-mute{order:2;margin:0;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-rate{display:none;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-more[aria-expanded="true"] + .rm-media-tools{flex-wrap:wrap;gap:4px;}
+.rm-media-stage:not(.is-fullscreen) .rm-media-more[aria-expanded="true"] + .rm-media-tools .rm-seg{
+  display:flex;flex:0 0 100%;background:var(--hover);margin:0;
+}
+.rm-media-stage:not(.is-fullscreen) .rm-seg > button{color:var(--text);}
+.rm-media-stage:not(.is-fullscreen) .rm-seg > button[aria-pressed="true"]{color:var(--raised);background:var(--text);}
+@media(prefers-reduced-transparency:reduce){
+  .rm-media-stage:not(.is-fullscreen) > .rm-media-hud{background:var(--raised);backdrop-filter:none;}
+}
+.rm-media-stage:not(.is-fullscreen)[data-resting] > .rm-media-hud:not(:has(:focus-visible,.is-scrubbing,[aria-expanded="true"])){
+  opacity:0;transform:translateY(6px);pointer-events:none;
+}
+@container (width < 440px){
+  .rm-media-stage:not(.is-fullscreen) .rm-media-clock ~ .rm-media-time{display:none;}
+}
+@container (width < 370px){
+  .rm-media-stage:not(.is-fullscreen) .rm-media-hud:not(:has(.is-mute[hidden])) .rm-media-clock{display:none;}
+}
+/* In fullscreen the picture owns the viewport, including the space behind
+   the retractable controls. */
 .rm-media-stage:is(:fullscreen, :-webkit-full-screen){
   display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;
   width:100%;height:100%;max-height:none;border:0;border-radius:0;background:#111214;overflow:hidden;
@@ -1969,8 +2014,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-stage.is-fullscreen .rm-media-hud .rm-media-scrub-buf{background:rgba(255,255,255,.32);}
 .rm-media-stage.is-fullscreen .rm-media-scrub-thumb{width:17px;height:17px;}
 .rm-media-stage.is-fullscreen .rm-media-hud .rm-ic{width:22px;height:22px;}
-.rm-media-stage.is-fullscreen .is-primary{color:var(--text);background:color-mix(in oklab,var(--text) 7%,transparent);}
-.rm-media-stage.is-fullscreen .is-primary .rm-ic{width:27px;height:27px;stroke-width:2.4;}
+.rm-media-stage.is-fullscreen .is-primary .rm-ic{width:18px;height:18px;}
 .rm-media-stage.is-fullscreen .rm-media-rate .rm-ic{width:14px;height:14px;}
 .rm-media-stage.is-fullscreen .rm-media-hud .rm-media-rate{font-size:var(--text-body);color:#fff;}
 .rm-media-stage.is-fullscreen .rm-media-hud .rm-seg{background:var(--raised);}
@@ -2002,7 +2046,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   background:#111214;color:white;padding:10px 18px;font-size:var(--text-body);
 }
 @media(prefers-reduced-motion:reduce){
-  .rm-media-stage.is-fullscreen > :is(.rm-media-hud,.rm-video-heading){transition:none;}
+  .rm-media-stage > :is(.rm-media-hud,.rm-video-heading){transition:none;}
 }
 @media(prefers-reduced-transparency:reduce){
   .rm-media-stage.is-fullscreen > .rm-media-hud{background:#111214;}
@@ -2025,7 +2069,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-ctrls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
 .rm-media-card .rm-media-bar{
   display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px 4px;
-  margin-inline:10px;padding:8px 0 4px;border-top:1px solid var(--hairline);
+  margin-inline:10px;padding:8px 0 4px;
 }
 .rm-media-card .rm-media-meta{overflow-wrap:anywhere;gap:3px;padding-right:6px;}
 .rm-media-card .rm-media-title{font-size:var(--text-body);line-height:1.35;text-wrap:pretty;}
@@ -2066,11 +2110,13 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-cover{display:none;}
 .rm-media-stage.is-cover:not(:is(:fullscreen, :-webkit-full-screen)) .rm-media-cover,
 .rm-media-stage .rm-media-cover.is-feedback{
-  display:grid;place-items:center;grid-area:1/1;justify-self:center;z-index:1;padding:0;cursor:pointer;
-  width:clamp(50px,9cqi,64px);aspect-ratio:1;border-radius:var(--radius-round);color:#fff;
-  background:rgba(20,21,24,0.78);border:1px solid rgba(255,255,255,0.24);box-shadow:var(--elevation-raised);
+  display:grid;place-items:center;grid-area:1/1;justify-self:center;z-index:1;padding:5px;cursor:pointer;
+  width:44px;aspect-ratio:1;border-radius:var(--radius-round);color:rgba(255,255,255,.9);
+  background:rgba(20,21,24,.54);background-clip:content-box;
+  transition:opacity var(--motion-feedback) var(--ease-standard);
 }
-.rm-media-cover .rm-ic{width:44%;height:44%;margin-left:4%;}
+.rm-media-cover .rm-ic{width:16px;height:16px;margin-left:2px;}
+.rm-media-stage:not([data-resting]) > button.rm-media-cover:not(:focus-visible){opacity:0;pointer-events:none;}
 .rm-media-cover:focus-visible{outline:var(--focus-ring-width,2px) solid currentColor;outline-offset:var(--focus-ring-offset,2px);}
 .rm-media-cover.is-feedback{pointer-events:none;animation:rmVideoFeedback calc(var(--motion-overlay) * 2) var(--ease-standard) both;}
 .rm-media-stage:is(:fullscreen, :-webkit-full-screen) .rm-media-cover.is-feedback{position:absolute;align-self:center;}
@@ -2082,9 +2128,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 @media(prefers-reduced-motion:reduce){
   .rm-media-stage .rm-media-cover.is-feedback{display:none;animation:none;}
 }
-:root[data-glass="off"] .rm-media-stage .rm-media-cover{background:#111214;}
 @media(prefers-reduced-transparency:reduce){
-  .rm-media-stage .rm-media-cover{background:#111214;}
+  .rm-media-stage .rm-media-cover{background-color:#111214;}
 }
 /* Short landscape phones have the width for a toolbar but little room for a footer. */
 @container (max-width:500px) or style(--rm-media-layout:compact){
@@ -2098,7 +2143,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
     display:flex;flex:0 0 100%;background:var(--hover);
   }
   .rm-media-card .rm-media-bar{
-    grid-template-columns:minmax(0,1fr) auto;gap:4px;margin-inline:6px;padding:2px 0 4px;border:0;
+    grid-template-columns:minmax(0,1fr) auto;gap:4px;margin-inline:6px;
   }
   .rm-media-card .rm-media-title{font-size:var(--text-body);}
   .rm-media-card .rm-media-meta{gap:1px;padding:0;}
@@ -2117,13 +2162,11 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 :root[data-tier="mobile"] .rm-media-hud .rm-media-scrub-rail{height:3px;}
 :root[data-tier="mobile"] .rm-media-hud .rm-media-scrub-thumb{width:12px;height:12px;border-width:1.5px;}
 :root[data-tier="mobile"] .rm-media-hud .rm-media-scrub.is-scrubbing .rm-media-scrub-rail{height:6px;}
-:root[data-tier="mobile"] .rm-media-stage:not(.is-fullscreen) .rm-media-cover{width:44px;}
 :root[data-tier="mobile"] .rm-media-card .rm-media-title{font-size:var(--text-control);}
 :root[data-tier="mobile"] .rm-media-card .rm-media-ctrls .rm-btn.is-ghost .rm-ic{width:16px;height:16px;}
 /* Fullscreen controls need more contrast against moving pictures. */
 :root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .rm-media-hud-btn{padding:5px;}
 :root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .rm-media-hud-btn .rm-ic{width:18px;height:18px;}
-:root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .is-primary .rm-ic{width:21px;height:21px;}
 :root[data-tier="mobile"] .is-fullscreen .rm-media-time{font-size:var(--text-meta);}
 :root[data-tier="mobile"] .is-fullscreen .rm-media-scrub-rail{height:4px;}
 :root[data-tier="mobile"] .is-fullscreen .rm-media-scrub-thumb{width:14px;height:14px;}
@@ -2143,13 +2186,41 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 /* A silent clip frees the mute slot for elapsed time on small phones. */
 @container (240px <= width <= 270px){
-  :root[data-tier="mobile"] .rm-media-hud:has(.is-mute[hidden]) .rm-media-clock:not(.has-hours){display:grid;}
-  :root[data-tier="mobile"] .rm-media-hud:has(.is-mute[hidden]):not(:has(.has-hours)) .is-primary{margin-inline-end:0;}
+  :root[data-tier="mobile"] .is-fullscreen .rm-media-hud:has(.is-mute[hidden]) .rm-media-clock:not(.has-hours){display:grid;}
+  :root[data-tier="mobile"] .is-fullscreen .rm-media-hud:has(.is-mute[hidden]):not(:has(.has-hours)) .is-primary{margin-inline-end:0;}
 }
-/* Let five 44px controls use the card padding before wrapping. */
-@container (width < 220px) {
-  .rm-media-card .rm-media-stage:not(.is-fullscreen) > .rm-media-hud{margin-inline:-6px;}
+/* Keep the seek target and the two essential buttons usable as a column
+   narrows. Secondary controls remain available in fullscreen. */
+@container (width < 308px){
+  .rm-media-stage:not(.is-fullscreen) .rm-media-hud > :is(.is-mute,.rm-media-more,.rm-media-tools),
+  .rm-media-stage:not(.is-fullscreen) .rm-media-hud .rm-media-clock{display:none;}
 }
+@container (width < 232px){
+  .rm-media-stage:not(.is-fullscreen) .rm-media-hud > .is-download{display:none;}
+  .rm-media-card :is(.rm-media-title,.rm-media-cap){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+}
+@container (width < 184px){
+  .rm-media-stage:not(.is-fullscreen) > .rm-media-hud{margin:0;padding:0;}
+}
+@container (width < 156px){
+  .rm-media-stage:not(.is-fullscreen) .rm-media-timeline .rm-media-scrub,.rm-media-card .rm-media-ctrls{display:none;}
+}
+/* Keep a measurable box even at zero width so revealing a hidden tab or
+   growing a column can restore this same player. */
+.rm-media-stage.is-folded:not(:is(:fullscreen, :-webkit-full-screen)){
+  height:1px;overflow:hidden;border-block:0;
+}
+.rm-media-stage.is-folded:not(:is(:fullscreen, :-webkit-full-screen)) > *{visibility:hidden;}
+.rm-media-card:has(> .rm-media-stage.is-folded){padding-block:0;border-block:0;border-color:transparent;background:transparent;}
+.rm-media-stage.is-folded + .rm-media-bar{display:none;}
+.rm-btn.rm-video-fallback{
+  display:flex;width:100%;min-width:0;min-height:44px;gap:8px;justify-content:flex-start;
+}
+.rm-video-fallback span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.rm-video-fallback .rm-ic{flex:none;}
+.rm-video-fallback .rm-ic:last-child{margin-inline-start:auto;}
+body > .rm-media-status.is-error .rm-row{justify-content:center;}
+body > .rm-media-status.is-error :is(.rm-btn,.rm-media-hud-btn){min-width:44px;min-height:44px;}
 @container (max-width:370px) or (500px < width <= 550px){
   .rm-media-hud:has(.has-hours) .rm-media-clock{margin-inline-end:auto;}
   .rm-media-stage .rm-media-clock.has-hours ~ .rm-media-time{display:none;}
@@ -4359,10 +4430,11 @@ function buildGenuiBridgeScript(
     var allowLarge = Boolean(opts && opts.allowLarge);
     var force = Boolean(opts && opts.force);
     var segmented = Boolean(opts && opts.segmented && (global.MediaSource || global.ManagedMediaSource));
-    var cacheKey = JSON.stringify([trimmed, allowLarge, segmented]);
+    var convert = Boolean(segmented && opts.convert);
+    var cacheKey = JSON.stringify([trimmed, allowLarge, segmented, convert]);
     if (!force && mediaUrlCache[cacheKey]) return Promise.resolve(mediaUrlCache[cacheKey]);
     if (!force && mediaPromiseCache[cacheKey]) return mediaPromiseCache[cacheKey];
-    var p = rpcCall("loadMedia", { path: trimmed, allowLarge: allowLarge, segmented: segmented }).then(async function(res) {
+    var p = rpcCall("loadMedia", { path: trimmed, allowLarge: allowLarge, segmented: segmented, convert: convert }).then(async function(res) {
       if (!res || (!res.blob && !res.parts)) throw new Error(lbl("mediaUnavailable", "Media unavailable"));
       var url = null;
       var detectedAudio = res.parts ? res.parts.hasAudio : null;
@@ -4377,6 +4449,8 @@ function buildGenuiBridgeScript(
       var out = {
         url: url,
         parts: res.parts,
+        canConvert: res.canConvert === true,
+        converted: convert,
         mime: res.mime || "video/mp4",
         name: res.name || trimmed.split(/[\\\\/]/).pop() || "media",
         path: res.path || trimmed,
@@ -4399,28 +4473,36 @@ function buildGenuiBridgeScript(
       media.addEventListener("error", fail, { once: true });
       media.src = original.url;
     }
-    if (!res.parts) { useOriginal(res); return; }
+    // A locally playable container can still hold an unsupported codec.
+    // Try the Host decoder once, without falling back to the same Blob again.
+    if (!res.parts) {
+      if (!res.canConvert) { useOriginal(res); return; }
+      media.addEventListener("error", recover, { once: true });
+      media.src = res.url;
+      return;
+    }
     var recovering = false;
     function recover(reason) {
       if (recovering || !media.isConnected) return;
       recovering = true;
       media.removeEventListener("error", recover);
       // A failed transfer must not silently switch to fetching the entire movie.
-      if (reason === "preview.mediaReadFailed") { fail(new Error(reason)); return; }
+      if (res.converted || reason === "preview.mediaReadFailed") { fail(new Error(reason)); return; }
       var time = media.currentTime;
       var resume = !media.paused && !media.ended;
       var rate = media.playbackRate;
       media.pause();
       media.removeAttribute("src");
       media.load();
-      loadMediaViaHost(rawPath, { allowLarge: allowLarge }).then(function(original) {
+      loadMediaViaHost(rawPath, { allowLarge: allowLarge, segmented: res.canConvert, convert: res.canConvert }).then(function(original) {
         if (!media.isConnected) return;
         media.addEventListener("loadedmetadata", function() {
           media.playbackRate = rate;
           if (time > 0) media.currentTime = Math.min(time, media.duration || Infinity);
           if (resume) media.play().catch(function() {});
         }, { once: true });
-        useOriginal(original);
+        if (res.canConvert) attachVideoSource(media, rawPath, original, fail, allowLarge);
+        else useOriginal(original);
       }).catch(fail);
     }
     var Source = global.MediaSource || global.ManagedMediaSource;
@@ -4487,6 +4569,11 @@ function buildGenuiBridgeScript(
   // placeholder while keeping the original media source seekable.
   function captureVideoPoster(video) {
     if (!video.isConnected || !video.paused || video.currentTime || video.poster || !video.videoWidth || !video.videoHeight) return;
+    var poster = videoFrameUrl(video);
+    if (poster) video.poster = poster;
+  }
+  function videoFrameUrl(video) {
+    if (!video.videoWidth || !video.videoHeight) return;
     try {
       var maxEdge = 960;
       var scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
@@ -4498,7 +4585,7 @@ function buildGenuiBridgeScript(
       var ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, width, height);
-      video.poster = canvas.toDataURL("image/jpeg", 0.82);
+      return canvas.toDataURL("image/jpeg", 0.82);
     } catch (_) {
       // Some managed playback implementations do not expose a drawable frame.
     }
@@ -4812,6 +4899,68 @@ function buildGenuiBridgeScript(
     return button;
   }
 
+  var expandLabel = cfg.inline ? lbl("expandPreview", "Expand preview") : lbl("fullscreen", "Fullscreen");
+  var expandIcon = cfg.inline ? "expandPreview" : "fullscreen";
+  // A generated wrapper can still force a zero-width track or clip its
+  // children. Put the expand action outside it without moving the
+  // video, fetching another source or rewriting the author's layout.
+  function guardVideoWidth(stage, events, options) {
+    if (typeof ResizeObserver === "undefined") return;
+    var fallback, frame;
+    function restore() {
+      if (!fallback) return;
+      if (options.error) stage.appendChild(fallback);
+      else fallback.remove();
+      fallback = null;
+      stage.classList.remove("is-folded");
+      if (!options.error) stage.tabIndex = 0;
+      scheduleMeasure();
+    }
+    function checkWidth() {
+      frame = 0;
+      if (events.signal.aborted) return;
+      if (!stage.isConnected) { events.abort(); return; }
+      // Do not fold hidden players or react to fullscreen geometry.
+      if (fullscreenElement(document) === stage) return;
+      if (stage.clientWidth >= 2 * 44 || !global.innerWidth || !stage.offsetHeight ||
+          global.getComputedStyle(stage).visibility !== "visible") {
+        restore();
+        return;
+      }
+      if (fallback) return;
+      // Reuse the real retry/consent panel on failure, including Relay's
+      // explicit load action. Never retry a download just because we resized.
+      fallback = options.error;
+      if (!fallback) {
+        fallback = document.createElement("button");
+        fallback.type = "button";
+        fallback.className = "rm-btn rm-video-fallback";
+        fallback.setAttribute("aria-label", expandLabel + " · " + options.title);
+        fallback.innerHTML = renderIconSvg("play", {size:16}) + "<span>" + escapeAttr(options.title) + "</span>" +
+          renderIconSvg(expandIcon, {size:16});
+        fallback.addEventListener("click", options.expand);
+        stage.tabIndex = -1;
+      }
+      stage.classList.add("is-folded");
+      document.body.appendChild(fallback);
+      scheduleMeasure();
+    }
+    function scheduleCheck() {
+      if (!frame) frame = requestAnimationFrame(checkWidth);
+    }
+    // Offscreen frames may not get a resize notification until they scroll
+    // into view. Check after hydration, then observe actual layout changes.
+    queueMicrotask(checkWidth);
+    var observer = new ResizeObserver(scheduleCheck);
+    observer.observe(stage);
+    if (!global.innerWidth) global.addEventListener("resize", scheduleCheck, {once:true, signal:events.signal});
+    events.signal.addEventListener("abort", function() {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      restore();
+    }, {once:true});
+  }
+
   function mountRamulusVideoPlayer(stage, video, opts) {
     var rawPath = opts.rawPath || "";
     var title = opts.title || lbl("video", "Video");
@@ -4820,6 +4969,7 @@ function buildGenuiBridgeScript(
     var hasAudio = typeof opts.hasAudio === "boolean" ? opts.hasAudio : null;
     var waitingForSource = Boolean(opts.waitingForSource);
     var playWhenReady = false;
+    var expandWhenReady = false;
     var started = false;
 
     video.controls = false;
@@ -4837,7 +4987,7 @@ function buildGenuiBridgeScript(
     back.type = "button";
     back.setAttribute("aria-label", lbl("exitFullscreen", "Exit fullscreen"));
     back.innerHTML = renderIconSvg("chev", { size: 24 });
-    back.addEventListener("click", toggleFullscreen);
+    back.addEventListener("click", toggleExpanded);
     var heading = document.createElement("span");
     heading.textContent = title;
     header.append(back, heading);
@@ -4910,9 +5060,6 @@ function buildGenuiBridgeScript(
     var expandBtn = document.createElement("button");
     expandBtn.type = "button";
     expandBtn.className = "rm-media-hud-btn is-expand";
-    expandBtn.setAttribute("aria-label", lbl("fullscreen", "Fullscreen"));
-    expandBtn.title = lbl("fullscreen", "Fullscreen");
-    expandBtn.innerHTML = renderIconSvg("fullscreen", { size: 14 });
 
     var tools = document.createElement("div");
     tools.className = "rm-media-tools";
@@ -5018,13 +5165,17 @@ function buildGenuiBridgeScript(
       var active = isStageFullscreen();
       if (!active && stage.classList.contains("is-fullscreen")) scheduleMeasure();
       stage.classList.toggle("is-fullscreen", active);
-      expandBtn.setAttribute("aria-label", active ? lbl("exitFullscreen", "Exit fullscreen") : lbl("fullscreen", "Fullscreen"));
-      expandBtn.title = active ? lbl("exitFullscreen", "Exit fullscreen") : lbl("fullscreen", "Fullscreen");
-      expandBtn.innerHTML = renderIconSvg(active ? "fullscreenExit" : "fullscreen", { size: 14 });
+      expandBtn.title = active ? lbl("exitFullscreen", "Exit fullscreen") : expandLabel;
+      expandBtn.setAttribute("aria-label", expandBtn.title);
+      expandBtn.innerHTML = renderIconSvg(active ? "fullscreenExit" : expandIcon, { size: 14 });
     }
     function openExpandedPreview() {
       if (document.documentElement.hasAttribute("data-rm-motion-hidden")) return;
-      var wasPlaying = !video.paused && !video.ended;
+      // The first read may still need consent over Relay. Wait for its
+      // result so the preview can also reuse the same segmented reader.
+      if (waitingForSource) { expandWhenReady = true; return; }
+      var wasPlaying = playWhenReady || (!video.paused && !video.ended);
+      if (playWhenReady) { playWhenReady = false; syncPlay(); }
       var curTime = isFinite(video.currentTime) ? video.currentTime : 0;
       var curRate = isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
       if (!video.paused) video.pause();
@@ -5042,8 +5193,16 @@ function buildGenuiBridgeScript(
           if (opts.onRateChange) opts.onRateChange(state.playbackRate);
           syncTime(); syncPlay(); syncMute();
         }};
+        // Only relative geometry crosses the sandbox. The Workbench owns
+        // the frame's actual position in the window, including app zoom.
+        var rect = video.getBoundingClientRect();
+        var origin = !stage.classList.contains("is-folded") && global.innerWidth && global.innerHeight
+          ? [rect.x / global.innerWidth, rect.y / global.innerHeight, rect.width / global.innerWidth, rect.height / global.innerHeight]
+          : undefined;
         sendAction("openMedia", {
           playbackId: playbackId,
+          origin: origin,
+          frame: video.readyState >= 2 && (curTime || !posterPath) ? videoFrameUrl(video) : undefined,
           muted: video.muted,
           volume: video.volume,
           path: rawPath,
@@ -5060,9 +5219,10 @@ function buildGenuiBridgeScript(
       }
     }
     var enterFullscreen = createFullscreenRequest(stage, video, events.signal, openExpandedPreview);
-    function toggleFullscreen() {
+    function toggleExpanded() {
       setVideoPanel(stage);
       if (isStageFullscreen()) leaveVideoFullscreen();
+      else if (cfg.inline) openExpandedPreview();
       else enterFullscreen();
     }
 
@@ -5089,7 +5249,7 @@ function buildGenuiBridgeScript(
       cue.addEventListener("animationend", function() { cue.remove(); }, { once: true });
       stage.appendChild(cue);
     });
-    video.addEventListener("dblclick", function(ev) { ev.preventDefault(); toggleFullscreen(); });
+    video.addEventListener("dblclick", function(ev) { ev.preventDefault(); toggleExpanded(); });
     prevBtn.addEventListener("click", function(ev) { ev.stopPropagation(); stepBy(-1 / 30, true); });
     nextBtn.addEventListener("click", function(ev) { ev.stopPropagation(); stepBy(1 / 30, true); });
     muteBtn.addEventListener("click", function(ev) {
@@ -5105,11 +5265,12 @@ function buildGenuiBridgeScript(
     });
     expandBtn.addEventListener("click", function(ev) {
       ev.stopPropagation();
-      toggleFullscreen();
+      toggleExpanded();
     });
     // The stage survives a retry. Retire the failed player's shortcuts
     // before binding the replacement to the same element.
     stage.__rmVideoEvents = events;
+    guardVideoWidth(stage, events, { title: title, expand: toggleExpanded });
     document.addEventListener("fullscreenchange", syncFullscreen, { signal: events.signal });
     document.addEventListener("webkitfullscreenchange", syncFullscreen, { signal: events.signal });
     events.signal.addEventListener("abort", bindGestures(stage, video, hud, function() { setVideoPanel(stage); }, preview), { once: true });
@@ -5125,7 +5286,7 @@ function buildGenuiBridgeScript(
       else if (k === ",") { ev.preventDefault(); stepBy(-1 / 30, true); }
       else if (k === ".") { ev.preventDefault(); stepBy(1 / 30, true); }
       else if ((k === "m" || k === "M") && hasAudio !== false) { ev.preventDefault(); video.muted = !video.muted; syncMute(); }
-      else if (k === "f" || k === "F") { ev.preventDefault(); if (!ev.repeat) toggleFullscreen(); }
+      else if (k === "f" || k === "F") { ev.preventDefault(); if (!ev.repeat) toggleExpanded(); }
     }, { signal: events.signal });
 
     function fitPicture() {
@@ -5182,6 +5343,10 @@ function buildGenuiBridgeScript(
       if (video.poster && !playWhenReady) ready();
       if (typeof audio === "boolean") hasAudio = audio;
       syncMute();
+      if (expandWhenReady && !document.hidden && !document.documentElement.hasAttribute("data-rm-motion-hidden")) {
+        openExpandedPreview();
+        return;
+      }
       if (!playWhenReady) return;
       playWhenReady = false;
       if (!document.hidden && !document.documentElement.hasAttribute("data-rm-motion-hidden")) startPlayback();
@@ -5356,6 +5521,10 @@ function buildGenuiBridgeScript(
             status.setAttribute("role", "status");
             status.textContent = lbl("mediaUnavailable", "Media preview unavailable");
             wrapStage.appendChild(status);
+            if (!wrapStage.__rmVideoEvents) {
+              wrapStage.__rmVideoEvents = new AbortController();
+              guardVideoWidth(wrapStage, wrapStage.__rmVideoEvents, { error: status });
+            }
           }
           Promise.resolve().then(function() {
             return loadMediaViaHost(rawPath, { segmented: !isAudio });
@@ -5476,6 +5645,7 @@ function buildGenuiBridgeScript(
         if (meta.hasChildNodes() || ctrls.hasChildNodes()) el.appendChild(bar);
 
         var runMediaLoad = function(allowLarge, force) {
+          if (stage.__rmVideoEvents) stage.__rmVideoEvents.abort();
           mediaElRef = null;
           stage.classList.remove("is-cover");
           rateBtn && rateBtn.setAttribute("aria-expanded", "false");
@@ -5598,7 +5768,7 @@ function buildGenuiBridgeScript(
                 var inspect = document.createElement("button");
                 inspect.type = "button";
                 inspect.className = "rm-btn is-primary is-sm";
-                inspect.textContent = lbl("openLightbox", "Inspect fullscreen");
+                inspect.textContent = lbl("expandPreview", "Expand preview");
                 inspect.addEventListener("click", function() {
                   global.ramulus.openMedia({ path: rawPath, title: title, caption: caption, playbackRate: activeRate, loop: loop });
                 });
@@ -5615,6 +5785,10 @@ function buildGenuiBridgeScript(
             }
             fb.appendChild(actRow);
             stage.appendChild(fb);
+            if (!isAudio) {
+              stage.__rmVideoEvents = new AbortController();
+              guardVideoWidth(stage, stage.__rmVideoEvents, { error: fb });
+            }
             scheduleMeasure();
           }
         };

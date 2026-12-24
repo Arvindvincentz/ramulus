@@ -412,7 +412,6 @@ export default function MediaPreview({
   initialRate,
   initialMuted = false,
   initialVolume = 1,
-  onExitInitialFullscreen,
   autoPlay = false,
   defaultLoop = false,
   posterUrl,
@@ -452,8 +451,6 @@ export default function MediaPreview({
   initialRate?: number | undefined;
   initialMuted?: boolean | undefined;
   initialVolume?: number | undefined;
-  /** Enter fullscreen on handoff and return to the inline player on exit. */
-  onExitInitialFullscreen?: (() => void) | undefined;
   /** Start playback automatically once metadata settles (used for seamless inline -> modal handoff). */
   autoPlay?: boolean | undefined;
   /** Initial loop state. */
@@ -865,9 +862,7 @@ export default function MediaPreview({
   }, [mediaSource, error, tabHidden]);
 
   // Sync fullscreen & Picture-in-Picture status when changed via Esc or OS chrome.
-  const enterOnMount = useRef(Boolean(onExitInitialFullscreen));
   const fullscreenAction = useRef<(() => void) | null>(null);
-  const returnToInline = useEffectEvent(() => onExitInitialFullscreen?.());
   useEffect(() => {
     if (kind !== "video" || !url || error || tabHidden) return;
     const shell = videoShellRef.current;
@@ -876,15 +871,11 @@ export default function MediaPreview({
     const events = new AbortController();
     const { signal } = events;
     if (document.activeElement === shell.closest(".att-preview-modal")) shell.focus({ preventScroll: true });
-    let active = fullscreenElement(document) === shell;
-    setIsFullscreen(active);
+    setIsFullscreen(fullscreenElement(document) === shell);
     setIsPip(document.pictureInPictureElement === video);
     let windowed = false;
     const onFsChange = () => {
-      const wasActive = active;
-      active = windowed || fullscreenElement(document) === shell;
-      setIsFullscreen(active);
-      if (wasActive && !active && shell.isConnected) returnToInline();
+      setIsFullscreen(windowed || fullscreenElement(document) === shell);
     };
     const leaveWindow = () => {
       windowed = false;
@@ -933,11 +924,6 @@ export default function MediaPreview({
     );
     video.addEventListener("enterpictureinpicture", () => setIsPip(true), { signal });
     video.addEventListener("leavepictureinpicture", () => setIsPip(false), { signal });
-    if (enterOnMount.current) {
-      enterOnMount.current = false;
-      if (navigator.userActivation?.isActive) enter();
-      else expandInWindow();
-    }
     return () => {
       events.abort();
       fullscreenAction.current = null;
@@ -1730,35 +1716,6 @@ export default function MediaPreview({
             ) : null}
 
             <div className="preview-video-hud">
-              <MediaScrubber
-                currentTime={currentTime}
-                duration={duration}
-                buffered={buffered}
-                onSeek={seekTo}
-                onScrubStateChange={(active, cancelled) => {
-                  setScrubbing(active);
-                  const media = mediaRef.current;
-                  if (!media) return;
-                  if (active) {
-                    resumeAfterScrub.current = !media.paused && !media.ended;
-                    if (resumeAfterScrub.current) media.pause();
-                  } else {
-                    if (
-                      !cancelled &&
-                      resumeAfterScrub.current &&
-                      !tabHidden &&
-                      !document.hidden &&
-                      !media.ended &&
-                      media.currentTime < media.duration
-                    ) {
-                      void media.play().catch(() => {});
-                    }
-                    resumeAfterScrub.current = false;
-                  }
-                }}
-                preview={videoPreview}
-                variant="video"
-              />
               <div className="preview-video-controls" data-panel={videoPanel}>
                 <div className="preview-video-group">
                   <button
@@ -1770,14 +1727,41 @@ export default function MediaPreview({
                   >
                     <Icon name={playing ? "pause" : "play"} cls="sm" />
                   </button>
-                  <span className={`preview-video-time num${duration >= 3600 ? " has-hours" : ""}`}>
+                  <span className="preview-video-time num" data-duration={formatMediaTime(duration)}>
                     <span>{formatMediaTime(currentTime)}</span>
-                    <span className="preview-video-total">
-                      <span className="preview-video-time-sep">/</span>
-                      {formatMediaTime(duration)}
-                    </span>
                   </span>
                 </div>
+                <MediaScrubber
+                  currentTime={currentTime}
+                  duration={duration}
+                  buffered={buffered}
+                  onSeek={seekTo}
+                  onScrubStateChange={(active, cancelled) => {
+                    setScrubbing(active);
+                    const media = mediaRef.current;
+                    if (!media) return;
+                    if (active) {
+                      resumeAfterScrub.current = !media.paused && !media.ended;
+                      if (resumeAfterScrub.current) media.pause();
+                    } else {
+                      if (
+                        !cancelled &&
+                        resumeAfterScrub.current &&
+                        !tabHidden &&
+                        !document.hidden &&
+                        !media.ended &&
+                        media.currentTime < media.duration
+                      ) {
+                        void media.play().catch(() => {});
+                      }
+                      resumeAfterScrub.current = false;
+                    }
+                  }}
+                  preview={videoPreview}
+                  variant="video"
+                />
+
+                <span className="preview-video-time preview-video-total num">{formatMediaTime(duration)}</span>
                 <div className="preview-video-group preview-video-sound">
                   {hasAudioTrack !== false ? (
                     <>
@@ -1807,7 +1791,36 @@ export default function MediaPreview({
                     </>
                   ) : null}
                 </div>
+                <button
+                  type="button"
+                  className="preview-hud-btn preview-video-more"
+                  aria-label={t("common.more")}
+                  aria-expanded={videoPanel !== null}
+                  onClick={() => setVideoPanel(videoPanel ? null : "more")}
+                >
+                  <Icon name="more" cls="sm" />
+                </button>
+                <button
+                  type="button"
+                  className="preview-hud-btn"
+                  aria-label={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
+                  data-tip={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
+                  onClick={toggleFullscreen}
+                >
+                  <Icon name={isFullscreen ? "fullscreenExit" : "fullscreen"} cls="sm" />
+                </button>
                 <div className="preview-video-group preview-video-extra">
+                  <button
+                    type="button"
+                    className="preview-hud-pill num"
+                    aria-label={`${t("preview.playbackSpeed")}: ${rate}×`}
+                    aria-expanded={videoPanel === "speed"}
+                    data-tip={t("preview.playbackSpeed")}
+                    onClick={() => setVideoPanel(videoPanel === "speed" ? null : "speed")}
+                  >
+                    {rate}×
+                  </button>
+
                   <button
                     type="button"
                     className="preview-hud-btn preview-hud-step"
@@ -1862,34 +1875,6 @@ export default function MediaPreview({
                     </button>
                   ) : null}
                 </div>
-                <button
-                  type="button"
-                  className="preview-hud-pill num"
-                  aria-label={`${t("preview.playbackSpeed")}: ${rate}×`}
-                  aria-expanded={videoPanel === "speed"}
-                  data-tip={t("preview.playbackSpeed")}
-                  onClick={() => setVideoPanel(videoPanel === "speed" ? null : "speed")}
-                >
-                  {rate}×
-                </button>
-                <button
-                  type="button"
-                  className="preview-hud-btn preview-video-more"
-                  aria-label={t("common.more")}
-                  aria-expanded={videoPanel === "more"}
-                  onClick={() => setVideoPanel(videoPanel === "more" ? null : "more")}
-                >
-                  <Icon name="more" cls="sm" />
-                </button>
-                <button
-                  type="button"
-                  className="preview-hud-btn"
-                  aria-label={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
-                  data-tip={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
-                  onClick={toggleFullscreen}
-                >
-                  <Icon name={isFullscreen ? "fullscreenExit" : "fullscreen"} cls="sm" />
-                </button>
                 {videoPanel === "speed" ? (
                   <fieldset className="preview-video-rates" aria-label={t("preview.playbackSpeed")}>
                     {PLAYBACK_RATES.map((r) => (

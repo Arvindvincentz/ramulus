@@ -57,6 +57,7 @@ export const ICON_PATHS = {
   volume: "M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18 6a9 9 0 0 1 0 12",
   mute: "M11 5 6 9H3v6h3l5 4V5zM16 9l5 5M21 9l-5 5",
   fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+  expandPreview: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   fullscreenExit: "M4 14h5v5M15 20v-5h5M20 10h-5V5M9 4v5H4",
   pip: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM13 9h5v5h-5z",
   read: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",

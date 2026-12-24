@@ -1113,6 +1113,53 @@ describe("performance & virtualization regressions", () => {
     }
   });
 
+  it("starts local Desktop attachment reads at open and cancels a superseded read before the modal mounts", () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const host = createHostStore(client);
+    const calls: { id: string; signal: AbortSignal }[] = [];
+    function Trigger() {
+      const media = useMediaPreview()!;
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            for (const id of ["local-video", "remote-pdf", "local-audio"]) {
+              media.open({
+                id,
+                resourceId: id,
+                kind: id === "local-video" ? "video" : id === "local-audio" ? "audio" : "pdf",
+                title: id,
+                async load(signal) {
+                  calls.push({ id, signal });
+                  return { kind: "blob", blob: new Blob() };
+                },
+              });
+            }
+            media.close();
+          }}
+        >
+          Open and close
+        </button>
+      );
+    }
+    try {
+      render(
+        <HostProvider store={{ ...host, isLocalResource: (id) => !!id?.startsWith("local-") }}>
+          <MediaPreviewProvider platform={{ kind: "desktop" }}>
+            <Trigger />
+          </MediaPreviewProvider>
+        </HostProvider>,
+      );
+      expect(calls).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Open and close" }));
+      expect(calls.map(({ id }) => id)).toEqual(["local-video", "local-audio"]);
+      expect(calls.every(({ signal }) => signal.aborted)).toBe(true);
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
   it("hides unused mute/volume controls on silent videos, honors playback handoff props, and opens the global MediaPreviewProvider modal", async () => {
     const i18n = createI18n("en");
     const shell = createMinimalShellApi();

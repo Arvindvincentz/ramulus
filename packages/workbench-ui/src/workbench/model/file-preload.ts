@@ -29,6 +29,7 @@ import {
   PdfPreview,
   SourcePreview,
 } from "../preview/lazy-previews.ts";
+import { cachedLocalPreview } from "../preview/local-media.ts";
 import { warmPreviewImageBlob } from "../rich/image-decode-cache.ts";
 import { prepareSvgTextBlob } from "../rich/svg-utils.ts";
 import { type FileViewMode, getFileViewMode, hydrateFileSession } from "./file-sessions.ts";
@@ -313,7 +314,7 @@ export function prefetchWorkspaceFile(
 
   if (isStreamableBinary) {
     // Only mint Host stream tickets on explicit press/open intent (never on casual hover).
-    if (priority !== "commit") return;
+    if (priority !== "commit" || cachedLocalPreview(host, ws, path)) return;
     const streamClient = host.client as unknown as StreamCapableClient;
     if (typeof streamClient.createFileStreamTicket !== "function") return;
     const sKey = streamCacheKey(ws, path);

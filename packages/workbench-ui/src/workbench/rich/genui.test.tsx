@@ -97,6 +97,7 @@ function renderInWorkbench(
   return {
     ...utils,
     client,
+    store,
     dispose: () => {
       store.stop();
       client.dispose();
@@ -2650,6 +2651,90 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
+  it("uses small local originals on Desktop, reuses the cache and requests conversion only after a decoder failure", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const clip = new Blob(["movie"], { type: "video/mp4" });
+    const image = new Blob(["image"], { type: "image/png" });
+    const thumb = vi.fn(async () => image);
+    const read = vi.fn(async () => image);
+    const asset = vi.fn(async () => clip);
+    const playback = {
+      duration: 6,
+      partSeconds: 3.2,
+      hasAudio: false,
+      etag: "rev",
+      size: clip.size,
+      readPart: vi.fn(),
+    };
+    const open = vi.fn(async (_id: string, _key: string, opts: { largeOnly: boolean }) =>
+      opts.largeOnly ? null : playback,
+    );
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+    Object.defineProperties(client, {
+      baseUrl: { value: "http://127.0.0.1:4321" },
+      openGenuiAssetPlayback: { value: open },
+      getGenuiAsset: { value: asset },
+      readFileThumbnail: { value: thumb },
+      readFilePreview: { value: read },
+    });
+    const path = `genui-asset:${"b".repeat(64)}.mp4`;
+    const doc: GenuiSurfaceDocument = {
+      id: "gen_desktop",
+      ownerKind: "agent",
+      ownerId: "a-1",
+      workspaceId: "w-main",
+      turnId: null,
+      title: "Desktop media",
+      summary: null,
+      kind: "report",
+      libs: [],
+      heightHint: null,
+      sha256: "desktop",
+      sizeBytes: 120,
+      createdAt: Date.now(),
+      ref: '::genui{id="gen_desktop"}',
+      html: `<div data-rm-video="${path}"></div>`,
+    };
+    const view = renderInWorkbench(
+      <InlineGenui directive={{ id: doc.id }} workspaceId="w-main" workspacePath="/demo" documentOverride={doc} />,
+      client,
+      { ...webPlatform(), kind: "desktop" },
+    );
+    try {
+      const iframe = view.container.querySelector<HTMLIFrameElement>("iframe.genui-frame")!;
+      const nonce = /"nonce":"([^"]+)"/.exec(iframe.srcdoc)![1];
+      const source = iframe.contentWindow!;
+      const post = vi.spyOn(source, "postMessage");
+      const rpc = async (callId: string, method: string, payload: Record<string, unknown>) => {
+        window.dispatchEvent(
+          new MessageEvent("message", { source, data: { __ramulusGenuiRpc: true, nonce, callId, method, payload } }),
+        );
+        const result = () => post.mock.calls.find(([msg]) => msg.callId === callId)?.[0];
+        await waitFor(() => expect(result()?.ok).toBe(true));
+        return result();
+      };
+      expect((await rpc("cold", "loadMedia", { path, segmented: true })).canConvert).toBe(true);
+      expect(open.mock.calls[0]?.[2].largeOnly).toBe(true);
+      expect((await rpc("warm", "loadMedia", { path, segmented: true })).blob).toBe(clip);
+      expect(asset).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledOnce();
+      expect((await rpc("codec", "loadMedia", { path, segmented: true, convert: true })).parts).toMatchObject({
+        duration: 6,
+      });
+      expect(open.mock.calls[1]?.[2].largeOnly).toBe(false);
+      view.store.resources!.prime("dir:w-main:shots", [{ path: "shots/small.png", size: image.size }]);
+      await rpc("strip", "loadImage", { path: "shots/small.png", maxEdge: 400 });
+      await rpc("larger", "loadImage", { path: "shots/small.png", maxEdge: 1300 });
+      expect(read).toHaveBeenCalledOnce();
+      expect(thumb).not.toHaveBeenCalled();
+      await rpc("unknown", "loadImage", { path: "shots/other.png", maxEdge: 400 });
+      expect(thumb).toHaveBeenCalledOnce();
+    } finally {
+      view.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("streams large inline video through a frame-scoped reader and falls back to a Blob without a second full copy", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const path = "demos/long.mp4";
@@ -3040,18 +3125,142 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
-  it("gives centered video cards a width within their grid column and respects the author's cap", async () => {
-    const html =
-      '<div class="rm-grid"><div data-rm-video="data:video/mp4;base64,AAAA" style="max-width:225px;margin:auto"></div></div>';
+  it("gives centered video players intrinsic width without forcing their grid columns wider", async () => {
+    const html = [
+      '<div class="rm-grid">',
+      '  <div data-rm-video="data:video/mp4;base64,AAAA" style="max-width:225px;margin:auto"></div>',
+      '  <div style="width:fit-content;margin:auto"><div data-rm-video="data:video/mp4;base64,AAAA" data-title="Clip"></div></div>',
+      '  <div style="justify-self:center"><video data-rm-video="data:video/mp4;base64,AAAA"></video></div>',
+      "</div>",
+    ].join("");
     const doc = buildGenuiSrcDoc(html, { nonce: "video-grid", snapshot: readRamulusVisualSnapshot() });
     const prevHtml = document.body.innerHTML;
     try {
       document.body.innerHTML = doc.match(/<style>[\s\S]*?<\/style>/i)![0] + html;
       new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
-      await waitFor(() => expect(document.querySelector(".rm-media-stage")).toBeTruthy());
+      await waitFor(() => expect(document.querySelectorAll(".rm-media-stage")).toHaveLength(3));
       const card = document.querySelector<HTMLElement>(".rm-media-card")!;
       expect(getComputedStyle(card).width).toBe("100%");
       expect(getComputedStyle(card).maxWidth).toBe("225px");
+      // happy-dom has no layout engine. Check the sizing inputs for both
+      // types of player and the flex/grid items that wrap them.
+      const players = document.querySelectorAll(".rm-grid > div > :is(.rm-media-card,.is-direct)");
+      expect(players).toHaveLength(2);
+      for (const player of players) {
+        expect(getComputedStyle(player).getPropertyValue("contain-intrinsic-inline-size")).toBe("90vw");
+        const wrapper = getComputedStyle(player.parentElement!);
+        expect(wrapper.minWidth).toBe("0");
+        expect(wrapper.maxWidth).toBe("100%");
+      }
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
+  it("recovers a collapsed video without reloading it or bypassing a Relay prompt", async () => {
+    const nonce = "video-collapse";
+    const html = '<div style="overflow:hidden"><div data-rm-video="clip.mp4" data-title="Clip"></div></div>';
+    const doc = buildGenuiSrcDoc(html, { nonce, inline: true, snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    const send = vi.spyOn(window.parent, "postMessage");
+    const loads = () => send.mock.calls.filter(([m]) => m.nonce === nonce && m.method === "loadMedia");
+    const observers = new Map<Element, () => void>();
+    class Observer {
+      target!: Element;
+      notify: () => void;
+      constructor(notify: () => void) {
+        this.notify = notify;
+      }
+      observe(target: Element) {
+        this.target = target;
+        observers.set(target, this.notify);
+      }
+      disconnect() {
+        observers.delete(this.target);
+      }
+    }
+    try {
+      document.body.innerHTML = html;
+      new Function("ResizeObserver", doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)(Observer);
+      await waitFor(() => expect(loads()).toHaveLength(1));
+      const stage = document.querySelector<HTMLElement>(".rm-media-stage")!;
+      const video = stage.querySelector("video")!;
+      stage.style.visibility = "visible";
+      const resize = async (width: number, height = 100) => {
+        Object.defineProperties(stage, {
+          clientWidth: { configurable: true, value: width },
+          offsetHeight: { configurable: true, value: height },
+        });
+        observers.get(stage)!();
+        await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      };
+      const fallback = () => document.querySelector<HTMLButtonElement>("body > .rm-video-fallback");
+      await resize(0, 0);
+      expect(fallback()).toBeNull();
+      await resize(88);
+      expect(fallback()).toBeNull();
+      await resize(0);
+      await resize(14);
+      expect(document.querySelectorAll(".rm-video-fallback")).toHaveLength(1);
+      expect(fallback()?.textContent).toBe("Clip");
+      const fullscreen = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(stage, "requestFullscreen", { value: fullscreen });
+      fallback()!.click();
+      const opens = () => send.mock.calls.filter(([m]) => m.nonce === nonce && m.action === "openMedia");
+      expect(fullscreen).not.toHaveBeenCalled();
+      expect(opens()).toHaveLength(0);
+      await resize(320);
+      expect(fallback()).toBeNull();
+      expect(stage.querySelector("video")).toBe(video);
+      await resize(0);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: {
+            __ramulusGenuiRpcResult: true,
+            nonce,
+            callId: loads()[0]![0].callId,
+            ok: false,
+            code: "relay_large_media",
+          },
+        }),
+      );
+      await waitFor(() => expect(document.querySelector("body > .rm-media-status.is-error")).toBeTruthy());
+      expect(fallback()).toBeNull();
+      const consent = document.querySelector<HTMLButtonElement>("body > .is-error button.is-primary")!;
+      expect(consent.textContent).toBe("Load over Relay");
+      expect(opens()).toHaveLength(0);
+      await resize(320);
+      expect(stage.contains(consent)).toBe(true);
+      await resize(0);
+      expect(loads()).toHaveLength(1);
+      consent.click();
+      await waitFor(() => expect(loads()).toHaveLength(2));
+      expect(document.querySelector("body > .is-error")).toBeNull();
+      await resize(0);
+      expect(fallback()).toBeTruthy();
+      fallback()!.click();
+      expect(opens()).toHaveLength(0);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: {
+            __ramulusGenuiRpcResult: true,
+            nonce,
+            callId: loads()[1]![0].callId,
+            ok: true,
+            blob: new Blob(["clip"]),
+            kind: "video",
+            mime: "video/webm",
+          },
+        }),
+      );
+      await waitFor(() => expect(opens()).toHaveLength(1));
+      expect(fullscreen).not.toHaveBeenCalled();
+      stage.remove();
+      await resize(0, 0);
+      expect(fallback()).toBeNull();
+      expect(observers.has(stage)).toBe(false);
     } finally {
       document.body.innerHTML = prevHtml;
     }
@@ -3118,6 +3327,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     const html = '<div class="rm-card"><div data-rm-video="data:video/mp4;base64,AAAA" data-title="Clip"></div></div>';
     const srcDoc = buildGenuiSrcDoc(html, {
       nonce: "compact-video",
+      inline: true,
       snapshot: readRamulusVisualSnapshot(),
       labels: { more: "更多", playbackSpeed: "倍速" },
     });
@@ -3176,12 +3386,13 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       fast.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       expect(more.getAttribute("aria-expanded")).toBe("false");
       const send = vi.spyOn(window.parent, "postMessage");
-      Object.defineProperty(stage, "requestFullscreen", {
-        value: () => {
-          throw new Error("Fullscreen unavailable");
-        },
-      });
-      document.querySelector<HTMLButtonElement>(".is-expand")!.click();
+      const fullscreen = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(stage, "requestFullscreen", { value: fullscreen });
+      const expand = document.querySelector<HTMLButtonElement>(".is-expand")!;
+      expect(expand.title).toBe("Expand preview");
+      expand.click();
+      expect(fullscreen).not.toHaveBeenCalled();
+      expect(send.mock.calls.at(-1)![0].action).toBe("openMedia");
       const payload = send.mock.calls.at(-1)![0].payload;
       expect(payload).toMatchObject({ playbackRate: 1.5, loop: true });
       const download = stage.querySelector<HTMLButtonElement>(".rm-media-hud > .is-download")!;
@@ -3224,7 +3435,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
-  it("hands a focused Desktop video to the trusted player and restores the inline position on fullscreen exit", async () => {
+  it("expands a focused chat video in the window and returns its position only when the preview closes", async () => {
     await preloadMediaPreviewModal();
     const path = `data:video/mp4;base64,${"AAAA".repeat(400)}`;
     const view = renderInWorkbench(
@@ -3272,15 +3483,25 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
       frame.focus();
       expand();
-      await waitFor(() => expect(request).toHaveBeenCalledOnce());
-      expect(fullscreen).toBe(document.querySelector(".preview-video-shell.is-fullscreen"));
-      const video = document.querySelector<HTMLVideoElement>("video.preview-video-el")!;
+      const video = await waitFor(() => {
+        const player = document.querySelector<HTMLVideoElement>("[data-expanded-video] video.preview-video-el");
+        expect(player).toBeTruthy();
+        return player!;
+      });
+      expect(request).not.toHaveBeenCalled();
       Object.defineProperty(video, "readyState", { value: 4, configurable: true });
       fireEvent.loadedMetadata(video);
       expect(video.currentTime).toBe(5);
+      fireEvent.click(screen.getByRole("button", { name: translate(createI18n("zh-CN"), "preview.fullscreen") }));
+      await waitFor(() => expect(request).toHaveBeenCalledOnce());
+      expect(fullscreen).toBe(document.querySelector(".preview-video-shell.is-fullscreen"));
       video.currentTime = 8;
       fullscreen = null;
       fireEvent(document, new Event("fullscreenchange"));
+      expect(document.querySelector(".preview-video-shell.is-fullscreen")).toBeNull();
+      expect(document.querySelector("video.preview-video-el")).toBe(video);
+      expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ __ramulusGenuiPlayback: true }), "*");
+      fireEvent.keyDown(window, { key: "Escape" });
       expect(post).toHaveBeenCalledWith(
         expect.objectContaining({
           __ramulusGenuiPlayback: true,
@@ -3358,8 +3579,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(srcDoc).toContain("mountRamulusVideoPlayer");
       expect(srcDoc).toContain("mountRamulusAudioPlayer");
       expect(srcDoc).toContain("detectMp4HasAudio");
-      // Paused frames and the bottom edge must stay visible while seeking.
-      expect(srcDoc).toContain(".rm-media-hud{");
+      // The inline overlay shares the picture's cell. At rest it must
+      // let the next tap reach the picture, including on a paused frame.
+      expect(srcDoc).toContain(".rm-media-stage > .rm-media-hud{grid-area:1/1;");
+      expect(srcDoc).toMatch(
+        /\.rm-media-stage:not\(\.is-fullscreen\)\[data-resting\] > \.rm-media-hud[^{]*\{[^}]*pointer-events:none/,
+      );
       expect(srcDoc).not.toMatch(/\.rm-media-hud\s*\{[^}]*position:\s*(absolute|fixed)/);
       // A single play button moves out of the picture after the first interaction.
       expect(srcDoc).not.toContain("rm-media-center-play");
