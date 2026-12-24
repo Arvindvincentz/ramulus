@@ -212,6 +212,11 @@ async function buildLauncher(stage, version, assets) {
     entryPoints: ["packages/host-service/src/supervisor.ts"],
     outfile: join(dir, "cli/chunks/supervisor.mjs"),
   });
+  await esbuild.build({
+    ...shared,
+    entryPoints: ["packages/host-service/src/rollout.ts"],
+    outfile: join(dir, "launcher/release-policy.mjs"),
+  });
   npmNotices(dir, ["cli"]);
   writeJson(join(dir, "assets.json"), assets);
   writeJson(join(dir, "package.json"), {

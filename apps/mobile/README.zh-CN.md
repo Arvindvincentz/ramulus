@@ -101,6 +101,10 @@ iOS 系统启动屏、Capacitor Storyboard 与 Android 启动 Drawable 均与 HT
 
 ## 移动端更新检测
 
+使用 `-PramulusDirectApk=true` 构建的 Android 直装 APK 和 Android Nightly 可在非计费网络接收[签名界面修复](../../docs/zh-CN/engineering/releases.md#直装版前端补丁)。安装包须内置对应公钥。原生加载器校验私有目录中的文件，沿用原有 Capacitor 来源，保留 APK 内置资源用于恢复。在「设置 → 关于与更新」关闭「自动更新界面」，下次冷启动会使用原始界面。该设置与完整 APK 下载相互独立。单独构建 Play 应用包时不传直装参数。Play 安装和 iOS 不使用此加载器。
+
+内置公钥的客户端会在提示和交接前，针对实际 iOS 或 Android 版本核对[签名灰度策略](../../docs/zh-CN/engineering/releases.md#跨端发布修复)。仅直接分发的 Android Nightly 支持在非计费且非漫游的网络下自动预下载 APK。签名规则须开启 `prefetch`。在「设置 → 关于与更新」选择「有更新时提醒」可关闭自动下载。用户手动检查不会启动下载，后台下载不会打开安装器。已跳过、已取消或已预下载的版本不会再次自动下载。
+
 原生应用启动后会检查更新，回到前台或恢复联网时按五分钟冷却时间补检，在前台且联网时每六小时检查一次。也可在「设置 → 关于与更新」手动检查或重试。正式版和测试版使用 `channels.json` 中对应移动平台的版本。Android Nightly 根据全局构建序号检查 `nightly/manifest.json` 中标记为已签名的 Android 安装包。
 
 「稍后」会在本次使用期间隐藏提醒。「跳过此版本」会让这台设备在重启应用后也不再提醒该版本。这两种情况下仍可在设置中更新。发布下一版时会再次提醒。

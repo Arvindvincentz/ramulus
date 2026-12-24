@@ -140,6 +140,7 @@ const LazyCompanionAvatar = deferredSurface(
 );
 
 import { watchSingleTouch } from "../ui/single-touch.ts";
+import { useReleaseSettings } from "./release-settings.ts";
 import {
   animateMobileDetailEnter,
   animateRailReveal,
@@ -305,6 +306,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightKbd = useShortcutChord("toggle-right");
   const inputModality = useInputModality();
   const os = detectClientOS();
+  const readReleaseSettings = useReleaseSettings(api.platform, os);
   const initialKeyboardAware =
     api.platform.kind === "mobile" ||
     inputModality.primaryPointer === "coarse" ||
@@ -717,6 +719,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     startX: number;
     startY: number;
     viewportWidth: number;
+    backThreshold: number;
     lastX: number;
     lastTime: number;
     vx: number;
@@ -1187,6 +1190,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     // Resize cancels the contact. Keep layout reads out of the drag and release.
     const viewportWidth = window.innerWidth > 0 ? window.innerWidth : 390;
     const fromRight = x >= viewportWidth - edge;
+    const settings = readReleaseSettings();
     const resolve = (rightward: boolean) => {
       const railEnd =
         rightward && railVisible && !seats.compact && start !== "reading"
@@ -1195,6 +1199,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       return resolveSwipe(
         {
           tier: seats.tier,
+          mobileSwipeBack: settings.mobileSwipeBack,
           settings: settingsOpen,
           immersive: isComputerImmersive,
           hub: mobileView === "hub" ? mobileTab : null,
@@ -1220,6 +1225,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       startX: x,
       startY: y,
       viewportWidth,
+      backThreshold: settings.swipeBackPercent / 100,
       lastX: x,
       lastTime: time,
       vx: 0,
@@ -1327,7 +1333,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           if (swipeRef.current === d) backMotion.current?.paint(d.lastX - d.startX, vw, cssZoom);
         });
       }
-      const crossedNow = clampedDx >= vw * 0.36 || (d.vx > 0.45 && clampedDx > 48);
+      const crossedNow = clampedDx >= vw * d.backThreshold || (d.vx > 0.45 && clampedDx > 48);
       if (crossedNow && !d.crossed) {
         d.crossed = true;
         triggerHaptic(api.platform, api.ui, "light");
@@ -1428,7 +1434,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
 
     if (d.kind === "mobile-back") {
-      const shouldCommit = dx >= vw * 0.36 || (d.vx > 0.45 && dx > 48);
+      const shouldCommit = dx >= vw * d.backThreshold || (d.vx > 0.45 && dx > 48);
       if (shouldCommit && !d.crossed) triggerHaptic(api.platform, api.ui, "light");
       const app = root.current;
       const stage = stageRef.current;

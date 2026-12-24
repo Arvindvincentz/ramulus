@@ -17,6 +17,7 @@ import {
   resolveBuildSha,
   resolveProfile,
   runtimeEnv,
+  servicePatches,
   target,
 } from "./start.mjs";
 
@@ -25,6 +26,24 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test("standalone service patches are local, opt-out persists and existing installations are untouched", (t) => {
+  const dir = fixture(t);
+  assert.equal(servicePatches(dir, "status"), false);
+  servicePatches(dir, "seed");
+  assert.equal(servicePatches(dir, "status"), true);
+  servicePatches(dir, "off");
+  servicePatches(dir, "seed");
+  assert.equal(servicePatches(dir, "status"), false);
+  const old = fixture(t);
+  mkdirSync(join(old, "host"));
+  writeFileSync(join(old, "host/host.db"), "");
+  servicePatches(old, "seed");
+  assert.equal(servicePatches(old, "status"), false);
+  assert.equal(servicePatches(old, "on"), true);
+  assert.equal(parseCommand(["patches", "off"], {}).mode, "patches");
+  assert.equal(parseCommand(["patches", "seed"], {}), null);
+});
 
 test("Host targets include only matching native platforms, with Linux libc metadata", () => {
   const linux = (glibcVersionRuntime) =>

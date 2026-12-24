@@ -5,6 +5,7 @@
 
 // The production build supplies exactly the files it can serve. Development never registers this worker.
 const build = /* BUILD_MANIFEST */ null;
+const rollout = /* SIGNED_ROLLOUT */ null;
 const CACHE_PREFIX = build?.release?.channel === "nightly" ? "ramulus-nightly-shell-" : "ramulus-shell-";
 const CACHE_NAME = CACHE_PREFIX + (build?.id ?? "dev");
 const assets = new Set(build?.assets ?? []);
@@ -83,6 +84,7 @@ async function installAssets(cache) {
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
+      if (rollout) await rollout.authorize(build.release, self.registration.active);
       // Activate only after the offline document and its actual first-paint dependencies are present.
       const page = await fetch("/", { cache: "no-cache" });
       if (!page.ok || !page.headers.get("content-type")?.includes("text/html")) throw new Error("Missing Web shell");
@@ -219,7 +221,12 @@ self.addEventListener("message", (event) => {
     return;
   }
   if (data.type === "ramulus:activate-update") {
-    if (event.source?.type === "window") event.waitUntil(self.skipWaiting());
+    if (event.source?.type === "window")
+      event.waitUntil(
+        rollout
+          ? rollout.authorize(build.release, self.registration.active).then(() => self.skipWaiting())
+          : self.skipWaiting(),
+      );
     return;
   }
   if (data.type !== "ramulus:prewarm") return;

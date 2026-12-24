@@ -90,6 +90,8 @@ export interface DesktopShellPreferences {
   keepAwakeMode?: DesktopKeepAwakeMode;
   /** Automatically restart the local Host when idle after a newer build is installed (default: true). */
   autoUpgradeLocalHost?: boolean;
+  /** Device-local choice for signed Host patches. Absent on shells without support. */
+  silentHostPatches?: boolean;
 }
 
 export interface DesktopTrayItem {
@@ -534,6 +536,8 @@ export type MobileUpdateStatus = {
 );
 
 export interface MobileUpdates {
+  autoDownload?(): boolean;
+  setAutoDownload?(enabled: boolean): void;
   getState(): MobileUpdateStatus;
   subscribe(onChange: () => void): () => void;
   check(): Promise<MobileUpdateStatus>;
@@ -1083,6 +1087,11 @@ export interface WorkbenchPlatform {
   webUpdates?: WebUpdates;
   /** Native Mobile release check with store/download/website fallback. */
   mobileUpdates?: MobileUpdates;
+  /** Only available on native shells built for direct frontend delivery. */
+  frontendPatches?: {
+    status(): Promise<{ enabled: boolean }>;
+    setEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  };
   /** Optional interactive browser preview mode (used on `ramulus.app` so visitors without a local Host can explore first). */
   demoMode?: {
     active: boolean;

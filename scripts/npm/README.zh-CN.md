@@ -47,6 +47,8 @@ npx --yes --ignore-scripts ramulus-ai pwa --pair
 
 要[通过 Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，请使用托管的独立服务。如果 Host 正在终端前台运行，请先停止它。保留原端口和配置目录，运行 `ramulus-ai service install`，核对目标后用 `ramulus-ai service apply ID` 确认，再在这台电脑上给已配对设备开启维护权限。Web 端更新会切换该配置目录使用的原生服务和随附工作台。全局 npm 启动器和 ramulus.app 各自独立更新。
 
+受管服务可通过 `ramulus-ai service patches status`、`ramulus-ai service patches on` 或 `ramulus-ai service patches off` 查询、开启和关闭补丁。新安装的服务默认启用空闲更新，已有配置保持原选择。`update --install` 替换原有全局安装前，启动器会再次核对 CLI 的签名策略。项目依赖和临时运行仍由包管理器控制。
+
 当 `channels.json` 声明了匹配的 `desktopHostProtocol` 时，原生 Host 包也可供兼容的桌面端直接热更新安装（见[发布范围](../../docs/zh-CN/engineering/releases.md#发布范围scope)）。未匹配桌面协议的版本仍可供独立服务更新器使用。
 
 ## 命令与运行环境

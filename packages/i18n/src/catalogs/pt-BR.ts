@@ -4260,7 +4260,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Nenhuma reinicialização agendada — o Host local já está atualizado ou pausado para este build.",
   "host.autoUpgrade": "Atualizar o Host local automaticamente quando ocioso",
   "host.autoUpgradeDesc":
-    "Usar a versão mais recente instalada quando os agentes e as tarefas em segundo plano terminarem. Os downloads exigem confirmação.",
+    "Usar a versão mais recente instalada quando os agentes e as tarefas em segundo plano terminarem.",
+  "host.silentPatches": "Baixar correções do Host automaticamente",
+  "host.silentPatchesDesc":
+    "Instala correções verificadas durante a inatividade. O modo manual e a pausa nas atualizações impedem downloads automáticos.",
   "host.autoUpgradeFailed":
     "A atualização automática não foi concluída: {reason}. Você pode tentar novamente manualmente abaixo.",
   "host.autoUpgradeDismissed":
@@ -7792,7 +7795,11 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "A instalação ocorrerá ao sair do Ramulus.",
   "updater.remindersOff": "Avisos desativados para esta versão",
   "updater.collapse": "Recolher aviso de atualização",
-  "updater.autoHint": "Baixar em segundo plano e instalar ao sair.",
+  "updater.autoHint": "Baixar em segundo plano e instalar ao sair. Atualizações importantes exigem confirmação.",
+  "updater.frontend": "Correções automáticas da interface",
+  "updater.frontendHint":
+    "Aplicar correções assinadas na próxima inicialização. Desative para usar a interface integrada.",
+  "updater.prefetchHint": "Baixar atualizações Nightly em redes não limitadas. Você confirma a instalação.",
   "updater.notifyHint": "Verifica em segundo plano. Você escolhe quando baixar e instalar.",
   "updater.manualHint": "Verificar apenas quando você solicitar.",
   "updater.stableHint": "Versões oficiais para uso diário.",

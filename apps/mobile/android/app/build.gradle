@@ -36,12 +36,23 @@ if (nightlyBuild) {
   }
 }
 
+// Direct releases have their own build invocation. A Play bundle never receives an OTA key.
+def directApk = nightlyBuild || providers.gradleProperty("ramulusDirectApk").orNull == "true"
+def frontendChannel = nightlyBuild ? "nightly" : ((envOrProp("ANDROID_VERSION_NAME") ?: "").contains("-beta.") ? "beta" : "stable")
+def frontendKeys = new groovy.json.JsonSlurper().parse(file("../../../../infra/releases-worker/frontend-keys.json"))
+def frontendKey = directApk ? frontendKeys[frontendChannel] : ""
+if (directApk && gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }) {
+  throw new GradleException("Use a separate store build without direct APK support.")
+}
+
 android {
   namespace "dev.ramulus.mobile"
+  buildFeatures { buildConfig = true }
   compileSdk = rootProject.ext.compileSdkVersion
 
   defaultConfig {
     applicationId "dev.ramulus.mobile"
+    buildConfigField "String", "FRONTEND_KEY", groovy.json.JsonOutput.toJson(frontendKey)
     minSdk = rootProject.ext.minSdkVersion
     versionCode (envOrProp('ANDROID_VERSION_CODE')?.toInteger() ?: 1)
     versionName (envOrProp('ANDROID_VERSION_NAME') ?: "0.1.0")

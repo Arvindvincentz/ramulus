@@ -57,6 +57,73 @@ An explicit unused tag such as `v0.2.0` or `v0.2.0-beta.1` selects a specific ve
 
 For macOS Stable, Beta, Nightly and signed rehearsals, the packaging workflow selects ThinLTO and eight code generation units before restoring the Rust dependency cache. Cargo builds the Computer driver from the pinned commit on each architecture so the embedded revision stays accurate. The native license audit overlaps the driver build, and pinned uv and ripgrep staging overlap their independent download or source-build work. Check the Desktop job summary for the build time, size before signing and exact cache match. Host archives and the final release bundle skip recompression during Actions upload. ZIP and DMG archive inspection runs concurrently with independent temporary extraction and mount points, while preserving signature, notarization, Gatekeeper and Finder-layout checks. Installer compression and signing checks are unchanged.
 
+### Direct frontend patches
+
+Use [Direct frontend patch](../../../.github/workflows/frontend-patch.yml) for changes confined to the Workbench renderer on directly distributed Desktop installations and Android APKs. Each target has its own entry point and bundle. The same source commit can supply both. A UI fix can change HTML, JS modules, CSS, fonts, images and WebAssembly. Native plugins, Electron main and preload, Host logic, new OS permissions, native resources and data migrations require the corresponding product release. Keep all storage writes backward compatible with the embedded frontend.
+
+**Provision before shipping the shell.** Pin separate ECDSA P-256 public keys as base64 DER SPKI for Stable, Beta and Nightly in [frontend-keys.json](../../../infra/releases-worker/frontend-keys.json). Blank entries disable this feature. Deploy the [Worker](../../../infra/releases-worker/README.md) and configure protected GitHub environments `frontend-stable`, `frontend-beta` and `frontend-nightly` with required human reviewers, only upstream `main`, a distinct PEM `FRONTEND_SIGNING_KEY` per channel and the three Cloudflare KV secrets. Treat these keys like code-signing credentials. Never reuse the settings-policy key. The signed renderer can use the shipping shell's privileged bridge. Review its source, dependencies and compatibility with the exact installed version. Key rotation needs a trusted shell update.
+
+**Rehearse first.** Select a source revision on upstream `main` with a passing CI gate. Dispatch with publication off. Select `desktop` or `android`, the channel and the installed version including the prerelease suffix, without a leading `v`. Sequence starts at 1 independently for each target, channel and installed version. Increase it for every promotion, correction or withdrawal. Start with a small percentage. Check the workflow summary and test the candidate against the installed shell. Use the environment approval step only for an explicitly requested publication.
+
+For a local preview with an existing production build, use the exact original renderer directory as an optional base. Omit `--base` for a complete snapshot. The command never signs or uploads.
+
+```sh
+node scripts/frontend-patch.mjs plan --target desktop --channel stable --shell 1.2.3 \
+  --sequence 1 --percent 5 --commit "$(git rev-parse HEAD)" \
+  --dir apps/desktop/out/renderer --base /path/to/original/renderer
+```
+
+The optional workflow `base` is the full commit of the original native release. The build job reconstructs that client and reuses files with identical paths and SHA-256 hashes. A different compiler, platform or packaging option can change the output. Prefer a full snapshot if parity is uncertain. Every patch is cumulative against the embedded files, so users may skip any number of earlier updates. Each gzip archive contains a four-byte big-endian index length, a UTF-8 JSON array of file rows (path, byte count, SHA-256, reuse flag) and the changed files in order. Limits are 2,048 entries, 1 MiB of index, 24 MiB per file or compressed package and 96 MiB expanded. The release signer checks the reviewed proposal and reads back the immutable archive before switching the signed pointer.
+
+**Recovery.** Clients stage in the background and check the signed pointer again after download. A cold launch verifies the cached files and starts a trial. If the Workbench fails to mount within 30 seconds or the process exits before confirming the trial, the client returns to its embedded interface and skips that revision. A confirmed patch works offline. The seven-day signature window limits new staging and first activation. Keep the current offer fresh with a higher sequence for later installations. To withdraw, request `restore` with a higher sequence and no base. It takes effect after a successful poll and the next cold launch. A policy pause or an offline device cannot recall code already running. If publication status is unknown, inspect the current pointer before retrying.
+
+### Signed release policy
+
+Participating app updates, managed Host patches and selected Workbench gestures use an independent, optional [policy](../../../infra/releases-worker/policy-v1.json). Existing clients ignore it. The [schema and evaluator](../../../packages/core/src/release-policy.ts) accept only known settings. A policy cannot provide code, URLs, permissions or command arguments.
+
+**Provision once.** The checkout ships without a signing identity. Before building participating clients and supervisors, pin the release team's ECDSA P-256 public key as base64 DER SPKI in `RELEASE_POLICY_PUBLIC_KEY` through a reviewed change. Keep the PEM private key exclusively in the protected `release-policy` GitHub environment as `RELEASE_POLICY_PRIVATE_KEY`. Restrict that environment to reviewed `main` revisions, require maintainer approval and configure the three Cloudflare KV secrets used by post-release distribution. Deploy the [Worker route](../../../infra/releases-worker/README.md) through the existing infrastructure review. Without a pin, clients skip polling and Desktop hides the download switch. A new signing identity needs a new trusted client build. Use a new versioned endpoint and cache key for an incompatible schema or key rotation.
+
+**Promote independently.** Edit the policy in a PR. Use revision 1 for the first publication and increment it for every change, renewal or rollback. Validate with `node scripts/release-policy.mjs` and `node --test scripts/release-policy.test.mjs`. After merge, a maintainer can dispatch [Release policy](../../../.github/workflows/release-policy.yml) from `main`. The job verifies the signature against the embedded public key, checks the previous KV revision and writes only `policy-v1.json`. Verify the served revision after propagation. A failed write can have an unknown outcome. Read back before retrying.
+
+Rules run in order. Each matching rule changes only the fields it sets. Optional `platforms`, `channels`, exact installed `versions` and integer `percent` filters must all match. A local percentile remains stable as rollout increases. The final `disabled` list overrides every rule. For example, these rules suspend the detail back gesture on iOS Stable, then restore it for 5% with a threshold of 40% of the screen width.
+
+```json
+{
+  "schema": 1,
+  "revision": 2,
+  "ttlHours": 24,
+  "rules": [
+    { "platforms": ["ios"], "channels": ["stable"], "mobileSwipeBack": false },
+    { "platforms": ["ios"], "channels": ["stable"], "percent": 5, "mobileSwipeBack": true, "swipeBackPercent": 40 }
+  ],
+  "disabled": []
+}
+```
+
+- Workbench uses `ios` (including iPadOS), `android` or `web` (official hosted origins). Visible clients check every five minutes and on resume or reconnect after a one-minute cooldown. The latest verified policy survives offline until expiry. The next gesture samples the settings. The built-in defaults enable back navigation at 36% and allow thresholds from 25% to 60%.
+- For a released Stable or Beta Host fix, use a rule with `hostPatch.version` and `hostPatch.sha256`, an array of the approved platform archive digests from the current `channels.json`. Target `darwin`, `win32` or `linux` and the running Host version and channel. Only higher patches within the same major, minor and Stable or Beta line qualify. Keep the existing release and signing checks. Start with a small cohort before increasing the percentage. New installations default to automatic downloads. Older profiles retain their preferences. Releases marked `[important]` require user action.
+- For Nightly, use the upstream `main` commit that passed full [Nightly regression](nightly-builds.md#which-commits-qualify). The normal Nightly packaging job must publish standalone archives with `NIGHTLY_STANDALONE=enabled`. In the [current manifest](https://releases.ramulus.dev/nightly/manifest.json), check `standalone`, `sha` and `desktopHostProtocol`. Set the rule's `channels` to exactly `["nightly"]`, copy the full target version including `-nightly.N` to `hostPatch.version` and copy only the approved native Host `.tgz` digests to `hostPatch.sha256`. Optional `versions` limits the installed source versions. The target must be newer within the same major and minor line, with a higher build sequence. The supervisor matches the packaged commit to the manifest and rechecks publication before activation. Publishing a newer Nightly retires the old offer. This path never reads Stable or Beta archives.
+- To stop automatic distribution, publish a higher revision with `"disabled": ["hostPatch"]`. Use `mobileSwipeBack` for a global gesture stop. Allow for polling and KV propagation. Policies expire after 1–720 hours. Expiry restores built-in gesture behavior and stops new automatic patch authorization. Manual updates remain available. A stop does not revert completed installations. Use the [Host recovery procedure](../architecture/host-continuity.md#independent-host-updates) or publish a newer fix.
+
+### Roll out a fix across clients
+
+Choose the normal build for the code that changed. Use a full release for Desktop (including its Workbench), a Host archive for a managed service or same-origin Web, a hosted Web deployment for the remote PWA, and the mobile build and distribution jobs for native apps. A shared Workbench change needs every affected client build. Jobs can share the same source commit but their version numbers may differ. Keep the approved files immutable.
+
+Generate a proposed policy from a reviewed release snapshot. The following commands write JSON to standard output. Use a separate output file, review the diff against the checked-in policy and keep existing stops and audience restrictions where appropriate. Use the next policy revision. For the first publication use 1.
+
+```sh
+node scripts/release-policy.mjs plan --channel stable --manifest channels.json --web-worker sw.js --percent 10 --revision 1
+node scripts/release-policy.mjs plan --channel nightly --manifest manifest.json --percent 10 --revision 2 --prefetch
+```
+
+The planner reads the repo policy each time. Apply one proposal before preparing another. It targets all available components in the selected feed, including any carried-forward releases. Review the component versions and remove unintended changes before signing. For Stable or Beta, pass the deployed hosted worker for that origin to include its independent CalVer and commit. Nightly gets its Web commit and native archive list from its manifest. Only enable `--prefetch` for a direct Nightly APK.
+
+- Each `rollouts` row pins one component and channel to an exact destination. `percent` is an integer from 0 to 100. Optional `versions` and `platforms` filter the current installation. Percentiles are local to each installation or Web origin. Cohorts on different devices are independent. Missing rows leave normal offers eligible under a valid policy. To stop a rollout set its percentage to zero or add the component to `paused`. Removing a row lifts its restrictions.
+- Use `"paused": ["desktop", "web", "android", "ios", "cli", "host"]` to suspend all participating update paths. Host rules accept `scope` values `desktop` (default), `standalone` and `all`. A pause stops new offers or handoffs. It cannot remove installed code, cancel a store rollout or recall a worker already waiting to activate when old tabs close.
+- Keyed clients need a fresh signed policy for update checks and handoffs. Publish the Worker and first policy before shipping the key. Renew before expiry. An unavailable, expired or invalid policy can delay updates. Unkeyed clients retain their existing updaters. Manual installers, a browser's first visit and direct registry access are separate distribution paths.
+- Desktop keeps the platform updater and verifies the exact archive before installation. The PWA checks before caching a replacement shell and again on an explicit refresh. Store controls determine native installation. Android Nightly can prefetch without opening the installer. The global CLI still requires `ramulus-ai update --install`.
+- The SDK, Relay, plugin SDK and plugin generator keep their npm publishing workflow. Consumers upgrade pinned dependencies and deploy their services through their own package manager and deployment controls. A client policy cannot edit a project's lockfile, replace a running server or distribute executable scripts.
+
 ## Publish and verify (single human gate)
 
 1. Open the Draft Release URL reported in the `assemble-draft` step summary.

@@ -279,7 +279,8 @@ jobs:
             exit 1
           fi
           if [ "${ANDROID_SIGNING_READY}" = "true" ]; then
-            "${GRADLE_CMD}" assembleRelease bundleRelease --no-daemon
+            "${GRADLE_CMD}" bundleRelease --no-daemon
+            "${GRADLE_CMD}" assembleRelease -PramulusDirectApk=true --no-daemon
           else
             echo "::notice::Building debug and unsigned release APKs (unsigned fallback mode)."
             "${GRADLE_CMD}" assembleDebug assembleRelease --no-daemon

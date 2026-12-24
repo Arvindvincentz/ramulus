@@ -1,0 +1,151 @@
+name: Direct frontend patch
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [desktop, android]
+        required: true
+      channel:
+        type: choice
+        options: [nightly, beta, stable]
+        required: true
+      shell:
+        description: Exact installed native version without v
+        type: string
+        required: true
+      sequence:
+        description: Increasing sequence within this target, channel and shell
+        type: string
+        required: true
+      percent:
+        description: Percentage of installations
+        type: string
+        default: "5"
+        required: true
+      base:
+        description: Optional exact native release commit for delta packaging
+        type: string
+      restore:
+        description: Return to the built-in interface at next launch
+        type: boolean
+        default: false
+      publish:
+        description: Request protected signing and publication
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: frontend-${{ inputs.target }}-${{ inputs.channel }}-${{ inputs.shell }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.target }}
+  CHANNEL: ${{ inputs.channel }}
+  SHELL_VERSION: ${{ inputs.shell }}
+  SEQUENCE: ${{ inputs.sequence }}
+  PERCENT: ${{ inputs.percent }}
+  BASE_COMMIT: ${{ inputs.base }}
+  RESTORE: ${{ inputs.restore }}
+
+jobs:
+  build:
+    if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Verify source and requested base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/release.mjs
+          if [[ -n "$BASE_COMMIT" ]]; then
+            [[ "$BASE_COMMIT" =~ ^[a-f0-9]{40}$ && "$RESTORE" == false ]]
+            git merge-base --is-ancestor "$BASE_COMMIT" "$GITHUB_SHA"
+            mkdir "$RUNNER_TEMP/base"
+            git archive "$BASE_COMMIT" | tar -x -C "$RUNNER_TEMP/base"
+          fi
+      - name: Build only client assets and preview sizes
+        run: |
+          set -euo pipefail
+          export VITE_RAMULUS_RELEASE_VERSION="$SHELL_VERSION" RAMULUS_RELEASE_VERSION="$SHELL_VERSION"
+          export VITE_RAMULUS_DISTRIBUTION="$CHANNEL" RAMULUS_DISTRIBUTION="$CHANNEL"
+          export VITE_RAMULUS_BUILD_DATE="$(git show -s --format=%cI "$GITHUB_SHA")"
+          build_ui() (
+            cd "$1"
+            export VITE_RAMULUS_BUILD_SHA="$2" RAMULUS_BUILD_SHA="$2"
+            pnpm install --frozen-lockfile
+            if [[ "$TARGET" == desktop ]]; then
+              pnpm --filter @ramulus/desktop exec electron-vite build
+            else
+              pnpm --filter @ramulus/mobile build
+            fi
+            cp -R "$output" "$RUNNER_TEMP/ui/$3"
+          )
+          mkdir "$RUNNER_TEMP/ui"
+          output=apps/mobile/dist
+          if [[ "$TARGET" == desktop ]]; then output=apps/desktop/out/renderer; fi
+          args=(--restore)
+          if [[ "$RESTORE" == false ]]; then
+            args=(--dir "$RUNNER_TEMP/ui/current")
+            if [[ -n "$BASE_COMMIT" ]]; then
+              build_ui "$RUNNER_TEMP/base" "$BASE_COMMIT" original
+              args+=(--base "$RUNNER_TEMP/ui/original")
+            fi
+            build_ui "$GITHUB_WORKSPACE" "$GITHUB_SHA" current
+          fi
+          node scripts/frontend-patch.mjs plan --target "$TARGET" --channel "$CHANNEL" --shell "$SHELL_VERSION" \
+            --commit "$GITHUB_SHA" --sequence "$SEQUENCE" --percent "$PERCENT" "${args[@]}" | tee "$RUNNER_TEMP/ui/plan.json"
+          cat "$RUNNER_TEMP/ui/plan.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ui/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: frontend-${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ui/
+      - name: Verify proposal and publish through the protected channel
+        env:
+          FRONTEND_SIGNING_KEY: ${{ secrets.FRONTEND_SIGNING_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_RELEASES_KV_NAMESPACE_ID: ${{ secrets.CLOUDFLARE_RELEASES_KV_NAMESPACE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          args=(--restore)
+          if [[ "$RESTORE" == false ]]; then
+            args=(--dir "$RUNNER_TEMP/ui/current")
+            if [[ -n "$BASE_COMMIT" ]]; then args+=(--base "$RUNNER_TEMP/ui/original"); fi
+          fi
+          node scripts/frontend-patch.mjs publish --target "$TARGET" --channel "$CHANNEL" --shell "$SHELL_VERSION" \
+            --commit "$GITHUB_SHA" --sequence "$SEQUENCE" --percent "$PERCENT" --proposal "$RUNNER_TEMP/ui/plan.json" "${args[@]}"

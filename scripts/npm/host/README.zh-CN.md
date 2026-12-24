@@ -107,6 +107,8 @@ systemctl --user status ramulus-host.service
 
 ## 排查与升级
 
+受监督进程管理的安装可在服务使用的配置目录和端口下运行 `ramulus-host patches status`、`ramulus-host patches on` 或 `ramulus-host patches off`。Nightly 使用 `ramulus-host-nightly`。仅签名策略为独立服务指定的版本可在空闲时切换。前台会话仍需手动升级。
+
 - 在服务器运行 `./ramulus-host status` 或 `./ramulus-host doctor`。项目命令见 `./ramulus-host cli --help`。
 - 如端口占用，请在每条命令前添加 `--port 15321`，并同步修改隧道两端的端口。默认情况下每个端口使用独立的持久化目录 `~/.ramulus-host-preview/<port>`，与桌面版数据分开。可选范围为 1024–65535，桌面版的 4317 和 Nightly 桌面版的 24784 除外。
 - 如需固定路径，请始终把 `RAMULUS_HOME` 设置为私有绝对目录，不得与两个桌面版的数据目录或 `~/Ramulus` 工作区重叠。已配置过的 Host 会沿用局域网和中继设置。

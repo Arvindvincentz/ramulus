@@ -5,7 +5,9 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./release-policy": "./src/release-policy.ts",
+    "./official-urls": "./src/official-urls.ts"
   },
   "scripts": {
     "typecheck": "tsrs -p tsconfig.json --noEmit",

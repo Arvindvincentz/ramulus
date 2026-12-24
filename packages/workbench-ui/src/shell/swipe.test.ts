@@ -25,6 +25,12 @@ function directions(overrides: Partial<Context> = {}) {
 }
 
 describe("Workbench horizontal navigation", () => {
+  it("can suspend only the detail back gesture without trapping other navigation", () => {
+    const target = { tier: "mobile", mobileSwipeBack: false } as const;
+    expect(directions(target)).toEqual([null, "open-right"]);
+    expect(directions({ ...target, hub: "create" })[0]).toBe("create-back");
+    expect(directions({ ...target, settings: true, fromLeft: true })[0]).toBe("settings-back");
+  });
   it.each(["medium-sheet", "medium-dock", "wide"] as const)(
     "resolves both directions from reading surfaces in %s",
     (tier) => {

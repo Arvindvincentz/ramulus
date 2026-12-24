@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HostMaintenanceCommand } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
+import { isForwardPatch, managedHostPatch, patchConsent, samePatch } from "./host-patches.ts";
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
 import {
@@ -404,16 +405,15 @@ it("stages a verified native tree, persists only a confirmed switch and rechecks
   expect(selectedHostEntry(upgraded)).toBe(cfg.entry);
 });
 
-function desktopFixture() {
+function desktopFixture(version = "1.1.0", releaseVersion = "1.0.0") {
   const cfg = config();
-  const releaseVersion = "1.0.0";
+  if (releaseVersion.includes("-nightly.")) cfg.distribution = "nightly";
   const metadata = { distribution: "desktop", releaseVersion, desktopHostProtocol: DESKTOP_HOST_PROTOCOL };
   fixture(cfg.home, releaseVersion, metadata);
   cfg.desktopEntry = cfg.entry;
   cfg.electronAsNode = true;
   const previous = snapshotBuild(cfg, cfg.entry, releaseVersion);
   const native = join(cfg.home, "new");
-  const version = "1.1.0";
   const archive = (patch: Record<string, unknown> = {}) => {
     fixture(native, version, { ...metadata, distribution: "npm", releaseVersion: version, ...patch });
     execFileSync("tar", ["-czf", "target.tgz", "package"], { cwd: native });
@@ -428,8 +428,8 @@ function desktopFixture() {
   return { cfg, metadata, previous, stage, archive, version };
 }
 
-it("reviews the public version via channels.json, then stages the exact native archive once for the Desktop supervisor", async () => {
-  const { cfg, previous, archive, version } = desktopFixture();
+function desktopMaintenance(versionToOffer = "1.1.0") {
+  const { cfg, previous, archive, version } = desktopFixture(versionToOffer);
   const bytes = archive();
   const targetKey = standaloneName().replace("@ramulus-ai/host-", "");
   const file = `${standaloneName().replace("@ramulus-ai/", "ramulus-ai-")}-${version}.tgz`;
@@ -495,6 +495,26 @@ it("reviews the public version via channels.json, then stages the exact native a
     dispatch,
     cancel: vi.fn(),
   });
+  return {
+    cfg,
+    previous,
+    archive,
+    version,
+    bytes,
+    channels,
+    fetcher,
+    instance,
+    observation,
+    journal,
+    dispatch,
+    preflight,
+    manager,
+    downloadUrl,
+  };
+}
+
+it("reviews the public version via channels.json, then stages the exact native archive once for the Desktop supervisor", async () => {
+  const { cfg, previous, version, fetcher, instance, journal, dispatch, preflight, manager } = desktopMaintenance();
   const run = (command: HostMaintenanceCommand) =>
     manager.request(
       { type: "maintenance.request", requestId: randomUUID(), instanceId: instance.id, actor: "operator", command },
@@ -659,6 +679,8 @@ function nightlyManifest(version: string, bytes = Buffer.from("test")) {
     sha: "a".repeat(40),
     version,
     standalone: true,
+    summary: "Updates",
+    desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
     assets: [asset, { ...asset, name: "portable.tar.gz" }],
   };
 }
@@ -717,6 +739,101 @@ it("binds Nightly updates to the current application and target, keeping the bun
   );
 });
 
+it("isolates Nightly Desktop patches from manual checks and the official feeds", async () => {
+  const old = "1.0.0-nightly.99";
+  const version = "1.0.1-nightly.100";
+  expect(isForwardPatch(old, version)).toBe(true);
+  for (const other of [old, "1.0.1-nightly.98", "1.1.0-nightly.101", "1.0.1", "1.0.1-beta.1"]) {
+    expect(isForwardPatch(old, other)).toBe(false);
+    expect(isForwardPatch(other, old)).toBe(false);
+  }
+  const { cfg, previous, archive } = desktopFixture(version, old);
+  const bytes = archive({ buildSha: "a".repeat(40) });
+  const manifest = nightlyManifest(version, bytes);
+  for (const change of [
+    { desktopHostProtocol: undefined },
+    { desktopHostProtocol: DESKTOP_HOST_PROTOCOL + 1 },
+    { standalone: false },
+    { summary: "[important] Review before switching" },
+  ])
+    expect(selectNightlyRelease({ ...manifest, ...change }, old, "desktop-patch")).toBeNull();
+
+  const instance = {
+    id: randomUUID(),
+    hostId: randomUUID(),
+    version: old,
+    managed: true,
+    pid: 123,
+    startedAt: Date.now(),
+    entryRevision: previous.build.revision,
+  };
+  mkdirSync(join(cfg.home, "desktop"));
+  writeFileSync(
+    join(cfg.home, "desktop/shell-prefs.json"),
+    JSON.stringify({
+      autoUpgradeLocalHost: true,
+      silentHostPatches: true,
+      updateMode: "auto",
+      updateChannel: "stable",
+      updatePausedUntil: 0,
+    }),
+  );
+  expect(patchConsent(cfg, old)).toBe(true);
+  expect(patchConsent({ ...cfg, distribution: "stable" }, old)).toBe(false);
+  expect(patchConsent(cfg, "1.0.0")).toBe(false);
+  const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const key = keys.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const payload = JSON.stringify({
+    schema: 1,
+    revision: 1,
+    ttlHours: 1,
+    issuedAt: Date.now() - 1000,
+    disabled: [],
+    rules: [{ channels: ["nightly"], hostPatch: { version, sha256: [sha(bytes)] } }],
+  });
+  const signature = sign("sha256", Buffer.from(payload), { key: keys.privateKey, dsaEncoding: "ieee-p1363" }).toString(
+    "base64",
+  );
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === "https://releases.ramulus.dev/policy-v1.json") return Response.json({ payload, signature });
+    if (url === "https://releases.ramulus.dev/nightly/manifest.json") return Response.json(manifest);
+    if (url === nightlyArchiveUrl(version)) return new Response(bytes);
+    throw new Error("Unexpected feed");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const offer = await managedHostPatch(cfg, instance, key);
+  if (!offer) throw Error("No Nightly patch");
+  expect(offer.asset.nightlyDesktopSha).toBe(manifest.sha);
+  const standalone = selectNightlyRelease(manifest, old, "npm");
+  if (standalone?.kind !== "download") throw Error("Missing standalone archive");
+  await expect(stageHost(cfg, standalone.asset, vi.fn(), vi.fn())).rejects.toThrow("integrity");
+  await expect(stageHost(cfg, { ...offer.asset, nightlyDesktopSha: "b".repeat(40) }, vi.fn(), vi.fn())).rejects.toThrow(
+    "integrity",
+  );
+  const active = await stageHost(cfg, offer.asset, vi.fn(), vi.fn());
+  expect(active.nightlyDigest).toBe(sha(bytes));
+  expect(() => verifyBuild(cfg, { ...active, nightlyDesktopSha: "c".repeat(40) })).toThrow("integrity");
+  manifest.desktopHostProtocol++;
+  await expect(
+    preflightReplacement({
+      config: cfg,
+      build: active.build,
+      selected: active,
+      env: {},
+      runtime: { node: process.execPath, electronAsNode: false },
+      runningVersion: old,
+      expectedHostId: undefined,
+    }),
+  ).rejects.toThrow("integrity");
+  expect(selectedHostEntry(cfg)).toBeNull();
+  expect(await managedHostPatch(cfg, instance, key)).toBeNull();
+  fetcher
+    .mockImplementationOnce(async () => Response.json({ payload, signature }))
+    .mockRejectedValueOnce(new Error("offline"));
+  await expect(managedHostPatch(cfg, instance, key)).rejects.toThrow("offline");
+  expect(fetcher.mock.calls.some(([url]) => url.includes("channels.json") || url.includes("github.com"))).toBe(false);
+});
+
 it("checks a staged Nightly against the current feed before idle activation and fences incompatible rollback", async () => {
   const cfg: ServiceConfig = { ...config(), distribution: "nightly" };
   const old = "1.0.0-nightly.9";
@@ -761,4 +878,147 @@ it("checks a staged Nightly against the current feed before idle activation and 
   expect(previousBuild(upgraded)).toBeNull();
   expect(olderBuild(cfg.entry, version)).toBe(true);
   expect(olderBuild(cfg.entry, "1.0.0")).toBe(true);
+});
+
+it("restricts background updates to the current release line and explicit local consent", () => {
+  expect(isForwardPatch("1.9.9", "1.9.10")).toBe(true);
+  expect(isForwardPatch("1.0.0-beta.9", "1.0.0-beta.10")).toBe(true);
+  for (const other of ["1.9.8", "1.9.9", "2.0.0", "1.10.0", "1.9.10-beta.1", "1.9.10-nightly.1"])
+    expect(isForwardPatch("1.9.9", other)).toBe(false);
+  const { cfg, instance, fetcher } = desktopMaintenance("1.0.1");
+  mkdirSync(join(cfg.home, "desktop"));
+  const prefs = {
+    autoUpgradeLocalHost: true,
+    silentHostPatches: true,
+    updateMode: "notify",
+    updateChannel: "stable",
+    updatePausedUntil: 0,
+  };
+  for (const patch of [
+    { silentHostPatches: false },
+    { autoUpgradeLocalHost: false },
+    { updateMode: "manual" },
+    { updatePausedUntil: Date.now() + 30000 },
+    { updateMode: null },
+  ]) {
+    writeFileSync(join(cfg.home, "desktop/shell-prefs.json"), JSON.stringify({ ...prefs, ...patch }));
+    expect(patchConsent(cfg, instance.version)).toBe(false);
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("standalone patching needs both a service preference and a matching signed scope", async () => {
+  const { cfg, instance, fetcher, bytes, version } = desktopMaintenance("1.0.1");
+  const standalone = config();
+  fixture(standalone.home, instance.version, { distribution: "npm", releaseVersion: instance.version });
+  mkdirSync(serviceDir(standalone.home), { recursive: true });
+  const file = join(serviceDir(standalone.home), "patches.json");
+  expect(patchConsent(standalone, instance.version)).toBe(false);
+  writeFileSync(file, JSON.stringify({ enabled: true }));
+  expect(patchConsent(standalone, instance.version)).toBe(true);
+  expect(patchConsent(cfg, instance.version)).toBe(false);
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const pin = pair.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const feed = fetcher.getMockImplementation()!;
+  let revision = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (!url.endsWith("/policy-v1.json")) return feed(url);
+    revision++;
+    const scope = revision === 1 ? "desktop" : "all";
+    const payload = JSON.stringify({
+      schema: 1,
+      ttlHours: 1,
+      revision,
+      issuedAt: Date.now(),
+      disabled: [],
+      rules: [{ hostPatch: { scope, version, sha256: [sha(bytes)] } }],
+    });
+    return Response.json({
+      payload,
+      signature: sign("sha256", Buffer.from(payload), { key: pair.privateKey, dsaEncoding: "ieee-p1363" }).toString(
+        "base64",
+      ),
+    });
+  });
+  expect(await managedHostPatch(standalone, instance, pin)).toBeNull();
+  expect((await managedHostPatch(standalone, instance, pin))?.asset.version).toBe(version);
+  writeFileSync(file, JSON.stringify({ enabled: false }));
+  expect(await managedHostPatch(standalone, instance, pin)).toBeNull();
+  expect(revision).toBe(2);
+});
+
+it("stages only a signed and published patch, waits for idle and rejects withdrawal and replay", async () => {
+  const { cfg, instance, fetcher, manager, observation, bytes, version, dispatch, journal, previous, channels } =
+    desktopMaintenance("1.0.1");
+  const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const key = keys.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const signed = (revision: number, disabled: string[] = [], digest = sha(bytes)) => {
+    const payload = JSON.stringify({
+      schema: 1,
+      revision,
+      issuedAt: Date.now() - 100,
+      ttlHours: 1,
+      rules: [{ hostPatch: { version, sha256: [digest] } }],
+      disabled,
+    });
+    const signature = sign("sha256", Buffer.from(payload), {
+      key: keys.privateKey,
+      dsaEncoding: "ieee-p1363",
+    }).toString("base64");
+    return { payload, signature };
+  };
+  const poll = () => managedHostPatch(cfg, instance, key);
+  expect(await poll()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  mkdirSync(join(cfg.home, "desktop"));
+  writeFileSync(
+    join(cfg.home, "desktop/shell-prefs.json"),
+    JSON.stringify({
+      autoUpgradeLocalHost: true,
+      silentHostPatches: true,
+      updateMode: "notify",
+      updateChannel: "stable",
+      updatePausedUntil: 0,
+    }),
+  );
+  const feed = fetcher.getMockImplementation()!;
+  let envelope = signed(1, [], "f".repeat(64));
+  fetcher.mockImplementation(async (url: string) =>
+    url.endsWith("/policy-v1.json") ? Response.json(envelope) : feed(url),
+  );
+  expect(await poll()).toBeNull();
+  envelope = signed(2);
+  fetcher
+    .mockImplementationOnce(async () => Response.json(envelope))
+    .mockImplementationOnce(async () =>
+      Response.json({
+        ...channels,
+        channels: { stable: { ...channels.channels.stable, important: true } },
+      }),
+    );
+  expect(await poll()).toBeNull();
+  const offer = await poll();
+  if (!offer) throw Error("Missing signed offer");
+  const verify = vi.fn(async () => "approved" as const);
+  observation.activeAgents = 1;
+  await manager.schedulePatch(instance.id, offer.asset, verify);
+  await manager.schedulePatch(instance.id, offer.asset, verify);
+  await expect.poll(() => dispatch.mock.calls.length).toBe(1);
+  const [op, target] = dispatch.mock.calls[0]!;
+  expect(op).toMatchObject({ action: "update", mode: "idle", phase: "waiting" });
+  expect(target.automatic).toBe(true);
+  expect(target.selection?.previous).toEqual(previous);
+  expect(selectedHostEntry(cfg)).toBeNull();
+  expect(samePatch(offer.asset, { ...offer.asset, digest: "b".repeat(64) })).toBe(false);
+  const original = envelope;
+  envelope = signed(3, ["hostPatch"]);
+  expect(await poll()).toBeNull();
+  envelope = original;
+  await expect(poll()).rejects.toThrow(/Stale/);
+  const id = journal.maintenance?.[0]?.id;
+  if (!id) throw Error("Missing operation");
+  manager.drop(id, "cancelled");
+  await manager.schedulePatch(instance.id, offer.asset, verify);
+  expect(journal.maintenance).toHaveLength(1);
+  expect(manager.pending).toBe(false);
 });

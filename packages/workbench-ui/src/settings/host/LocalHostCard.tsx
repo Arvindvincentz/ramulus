@@ -341,6 +341,7 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
   const [diagPanelOpen, setDiagPanelOpen] = useState(false);
   const [actionError, setActionError] = useState("");
   const [autoUpgradeEnabled, setAutoUpgradeEnabled] = useState<boolean>(true);
+  const [silentPatches, setSilentPatches] = useState<boolean>();
   const [autoUpgradeLoaded, setAutoUpgradeLoaded] = useState(false);
   const [savingAutoUpgrade, setSavingAutoUpgrade] = useState(false);
   const mountedRef = useRef(true);
@@ -362,6 +363,7 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
       .then((prefs) => {
         if (!alive) return;
         setAutoUpgradeEnabled(prefs.autoUpgradeLocalHost !== false);
+        setSilentPatches(prefs.silentHostPatches);
         setAutoUpgradeLoaded(true);
       })
       .catch(() => {
@@ -372,17 +374,20 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
     };
   }, [desktop]);
 
-  const toggleAutoUpgrade = async (checked: boolean) => {
+  const toggleAutoUpgrade = async (checked: boolean, patches = false) => {
     if (!desktop || savingAutoUpgrade) return;
     setSavingAutoUpgrade(true);
-    setAutoUpgradeEnabled(checked);
     try {
-      const res = await desktop.setPreferences({ autoUpgradeLocalHost: checked });
-      if (mountedRef.current) setAutoUpgradeEnabled(res.prefs.autoUpgradeLocalHost !== false);
-      if (checked) ctrl.refreshStatus(true);
+      const res = await desktop.setPreferences(
+        patches ? { silentHostPatches: checked } : { autoUpgradeLocalHost: checked },
+      );
+      if (mountedRef.current) {
+        setAutoUpgradeEnabled(res.prefs.autoUpgradeLocalHost !== false);
+        if (silentPatches !== undefined) setSilentPatches(res.prefs.silentHostPatches === true);
+      }
+      if (checked && !patches) ctrl.refreshStatus(true);
     } catch (err) {
       if (mountedRef.current) {
-        setAutoUpgradeEnabled(!checked);
         api.overlays.toast(formatUserError(err, t), { kind: "err" });
       }
     } finally {
@@ -1136,6 +1141,16 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
               disabled={!autoUpgradeLoaded || savingAutoUpgrade}
               onChange={(checked) => void toggleAutoUpgrade(checked)}
             />
+            {silentPatches !== undefined && (
+              <WizardToggleRow
+                icon="download"
+                title={t("host.silentPatches")}
+                description={t("host.silentPatchesDesc")}
+                checked={silentPatches}
+                disabled={!autoUpgradeEnabled || savingAutoUpgrade}
+                onChange={(checked) => void toggleAutoUpgrade(checked, true)}
+              />
+            )}
           </WizardToggleList>
         </div>
       )}

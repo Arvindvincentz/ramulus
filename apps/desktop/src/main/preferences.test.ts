@@ -20,6 +20,18 @@ describe("Desktop update attempt persistence", () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
+  it("keeps legacy profiles out of automatic downloads and remembers a deliberate opt-out", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-patches-"));
+    tempDirs.push(dir);
+    const merge = (patch: unknown) => mergeDesktopShellPreferences(loadDesktopShellPreferences(dir), patch).prefs;
+    expect(merge({ autoUpgradeLocalHost: true, silentHostPatches: "yes" }).silentHostPatches).toBeUndefined();
+    await saveDesktopShellPreferences(dir, merge({ silentHostPatches: true }));
+    expect(loadDesktopShellPreferences(dir).silentHostPatches).toBe(true);
+    expect(merge({ silentHostPatches: false }).silentHostPatches).toBe(false);
+    await saveDesktopShellPreferences(dir, merge({ autoUpgradeLocalHost: false }));
+    expect(merge({ autoUpgradeLocalHost: true }).silentHostPatches).toBe(false);
+  });
+
   it("keeps the validated Nightly install record local, private, and readable after restart", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramulus-update-history-"));
     tempDirs.push(dir);
@@ -127,26 +139,52 @@ describe("Desktop shell preferences and shortcut validation", () => {
     expect(loadDesktopShellPreferences(dir, "win32").quickEntryShortcut).toBe("Alt+Space");
   });
 
-  it("seeds Beta notifications only on fresh installs and keeps an existing Stable preference", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "ramulus-beta-prefs-"));
+  it.each(["stable", "beta"] as const)("seeds automatic Desktop and Host updates once on %s", async (channel) => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-fresh-prefs-"));
     tempDirs.push(dir);
-    expect(loadDesktopShellPreferences(dir, "darwin", "beta")).toMatchObject({
-      updateChannel: "beta",
-      updateMode: "notify",
+    const first = loadDesktopShellPreferences(dir, "darwin", channel);
+    expect(first).toMatchObject({
+      updateChannel: channel,
+      updateMode: "auto",
+      updatePausedUntil: 0,
+      autoUpgradeLocalHost: true,
+      silentHostPatches: true,
     });
-    expect(loadDesktopShellPreferences(dir, "darwin").updateChannel).toBe("beta");
-    await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ updateChannel: "stable", updateMode: "manual" }));
-    expect(loadDesktopShellPreferences(dir, "darwin", "beta")).toMatchObject({
-      updateChannel: "stable",
-      updateMode: "manual",
-    });
+    expect(JSON.parse(await readFile(join(dir, SHELL_PREFS_FILENAME), "utf8"))).toEqual(first);
+    expect(loadDesktopShellPreferences(dir, "darwin")).toEqual(first);
+    const off = mergeDesktopShellPreferences(first, { silentHostPatches: false }).prefs;
+    await saveDesktopShellPreferences(dir, off);
+    expect(loadDesktopShellPreferences(dir, "darwin", channel)).toEqual(off);
+    expect(mergeDesktopShellPreferences(off, { closeToTray: false }).prefs.silentHostPatches).toBe(false);
   });
+
+  it.each(["notify", "manual", "auto"] as const)(
+    "keeps existing %s profiles and their pause on a channel change",
+    async (updateMode) => {
+      const dir = await mkdtemp(join(tmpdir(), "ramulus-legacy-prefs-"));
+      tempDirs.push(dir);
+      const saved = {
+        updateMode,
+        updateChannel: "stable",
+        autoUpgradeLocalHost: false,
+        updatePausedUntil: Date.now() + 60_000,
+      };
+      await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify(saved));
+      const prefs = loadDesktopShellPreferences(dir, "darwin", "beta");
+      expect(prefs).toMatchObject(saved);
+      expect(prefs.silentHostPatches).toBeUndefined();
+      expect(JSON.parse(await readFile(join(dir, SHELL_PREFS_FILENAME), "utf8"))).toEqual(saved);
+    },
+  );
 
   it("seeds automatic updates only for new Nightly profiles without overwriting saved choices", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramulus-nightly-prefs-"));
     tempDirs.push(dir);
-    expect(loadDesktopShellPreferences(dir, "darwin", "nightly").updateMode).toBe("auto");
-    expect(loadDesktopShellPreferences(dir, "darwin").updateMode).toBe("auto");
+    expect(loadDesktopShellPreferences(dir, "darwin", "nightly")).toMatchObject({
+      updateMode: "auto",
+      silentHostPatches: true,
+    });
+    expect(loadDesktopShellPreferences(dir, "darwin")).toMatchObject({ updateMode: "auto", silentHostPatches: true });
     await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ updateMode: "manual" }));
     expect(loadDesktopShellPreferences(dir, "darwin", "nightly").updateMode).toBe("manual");
   });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { RAMULUS_URLS } from "@ramulus/core";
+import { RAMULUS_URLS } from "@ramulus/core/official-urls";
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 
 const channelsFeed = RAMULUS_URLS.channelsManifest;
@@ -26,6 +26,8 @@ export interface ReleaseAsset {
   fallbackUrl?: string;
   size: number;
   digest: string;
+  /** Set only when the Nightly manifest authorizes the Desktop protocol. */
+  nightlyDesktopSha?: string;
 }
 
 export class ReleaseError extends Error {
@@ -81,6 +83,7 @@ type ChannelAssetEntry = {
 };
 
 type ChannelEntry = {
+  important?: unknown;
   version?: unknown;
   tag?: unknown;
   desktop?: {
@@ -310,7 +313,7 @@ async function fetchBytesBounded(
   throw new ReleaseError("integrity");
 }
 
-async function fetchJsonBounded(url: string, timeoutMs: number, maxBytes: number): Promise<unknown> {
+export async function fetchJsonBounded(url: string, timeoutMs: number, maxBytes: number): Promise<unknown> {
   const bytes = await fetchBytesBounded(url, timeoutMs, maxBytes, false);
   try {
     return JSON.parse(bytes.toString("utf8"));
@@ -364,8 +367,9 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Nightly Desktop owns its bundled Host. Only standalone installations can take a native archive. */
-export function selectNightlyRelease(value: unknown, current: string, source: ReleaseSource): Update | null {
+type NightlySource = ReleaseSource | "desktop-patch" | "standalone-patch";
+// Interactive Desktop checks still offer the application. The signed patch path is independent.
+export function selectNightlyRelease(value: unknown, current: string, source: NightlySource): Update | null {
   if (
     !isNightlyHost(current) ||
     !record(value) ||
@@ -386,7 +390,16 @@ export function selectNightlyRelease(value: unknown, current: string, source: Re
   if (compareReleases(version, current) <= 0) return null;
   if (Number(version.split("-nightly.")[1]) <= Number(current.split("-nightly.")[1]))
     throw new ReleaseError("integrity");
-  if (source !== "npm") return { kind: "desktop", version };
+  if (source === "desktop" || source === "desktop-host") return { kind: "desktop", version };
+  if (source === "standalone-patch" && (typeof value.summary !== "string" || value.summary.startsWith("[important] ")))
+    return null;
+  if (
+    source === "desktop-patch" &&
+    (value.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL ||
+      typeof value.summary !== "string" ||
+      value.summary.startsWith("[important] "))
+  )
+    return null;
   if (!value.standalone) return null;
   const target = targetKey();
   if (!["linux-x64-gnu", "linux-arm64-gnu", "win32-x64", "darwin-x64", "darwin-arm64"].includes(target)) return null;
@@ -407,14 +420,26 @@ export function selectNightlyRelease(value: unknown, current: string, source: Re
     !/^[a-f0-9]{64}$/.test(file.sha256)
   )
     throw new ReleaseError("integrity");
-  return { kind: "download", version, asset: { version, size: file.size, digest: file.sha256, url: file.url } };
+  return {
+    kind: "download",
+    version,
+    asset: {
+      version,
+      size: file.size,
+      digest: file.sha256,
+      url: file.url,
+      ...(source === "desktop-patch" ? { nightlyDesktopSha: value.sha } : {}),
+    },
+  };
+}
+
+export async function checkNightlyRelease(current: string, source: NightlySource) {
+  const manifest = await fetchJsonBounded(`${nightlyBase}manifest.json`, 8_000, 512 * 1024);
+  return selectNightlyRelease(manifest, current, source);
 }
 
 export async function checkRelease(current: string, source: ReleaseSource) {
-  if (isNightlyHost(current)) {
-    const manifest = await fetchJsonBounded(`${nightlyBase}manifest.json`, 8_000, 512 * 1024);
-    return selectNightlyRelease(manifest, current, source);
-  }
+  if (isNightlyHost(current)) return checkNightlyRelease(current, source);
   try {
     const manifest = (await fetchJsonBounded(channelsFeed, 8_000, 2 * 1024 ** 2)) as ChannelsManifest;
     return selectChannelRelease(manifest, current, source);

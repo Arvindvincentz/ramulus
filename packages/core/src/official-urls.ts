@@ -32,6 +32,7 @@ export const RAMULUS_URLS = {
   webInvite: `${origins.webApp}/invite`,
 
   /** Canonical release channel metadata and stable download redirects. */
+  releasePolicy: `${origins.releases}/policy-v1.json`,
   channelsManifest: `${origins.releases}/channels.json`,
   downloadStable: `${origins.releases}/download/stable`,
   downloadBeta: `${origins.releases}/download/beta`,

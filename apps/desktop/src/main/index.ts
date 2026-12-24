@@ -6,11 +6,12 @@ import { homedir, release } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createDesktopHostClient } from "@ramulus/client/desktop-main";
-import { parseRamulusUri, RAMULUS_URLS } from "@ramulus/core";
+import { parseRamulusUri, RAMULUS_URLS, RELEASE_POLICY_PUBLIC_KEY } from "@ramulus/core";
 import type { LocalHostOperation, LocalHostStatus } from "@ramulus/host-service";
 import { createLocalHostControl } from "@ramulus/host-service/client";
 import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
 import { claimRamulusProfile, resolveRamulusPaths } from "@ramulus/host-service/paths";
+import { nodeRollout } from "@ramulus/host-service/rollout";
 import { isLocale, type Locale, negotiateLocale } from "@ramulus/i18n/locales";
 import type {
   DesktopDeepLinkPayload,
@@ -38,6 +39,7 @@ import {
   Menu,
   Notification,
   nativeTheme,
+  net,
   powerMonitor,
   powerSaveBlocker,
   protocol,
@@ -63,6 +65,7 @@ import {
   resolveDesktopRuntimeEnvironment,
 } from "./distribution.ts";
 import { createDesktopFileIoController, type LocalHostFileContext } from "./file-io.ts";
+import { frontendPatches } from "./frontend-patch.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
 import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostEntry } from "./host-entry.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
@@ -307,6 +310,53 @@ let shellPrefs = loadDesktopShellPreferences(
   createdDesktopData && app.isPackaged && !localPreview ? DESKTOP_DISTRIBUTION : undefined,
 );
 if (DESKTOP_DISTRIBUTION === "nightly") shellPrefs = { ...shellPrefs, updateChannel: "stable" };
+// The store builds and dev servers never run downloaded renderer code.
+declare const __RAMULUS_FRONTEND_KEYS__: Record<string, string>;
+const rendererKey =
+  typeof __RAMULUS_FRONTEND_KEYS__ === "undefined" ? "" : __RAMULUS_FRONTEND_KEYS__[DESKTOP_DISTRIBUTION];
+let rendererPatches: ReturnType<typeof frontendPatches> | undefined;
+let rendererDeadline: ReturnType<typeof setTimeout> | undefined;
+function startRendererPatches() {
+  if (!app.isPackaged || process.mas || process.windowsStore || localPreview || !rendererKey) return;
+  try {
+    const patches = frontendPatches({
+      target: "desktop",
+      channel: DESKTOP_DISTRIBUTION,
+      shell: APP_VERSION,
+      home: desktopData,
+      entry: RENDERER_FILE,
+      key: rendererKey,
+      enabled: () => !quitting && shellPrefs.updateMode === "auto" && (shellPrefs.updatePausedUntil ?? 0) <= Date.now(),
+    });
+    rendererPatches = patches;
+    const serve = patches.boot();
+    if (!serve) return;
+    protocol.handle("file", (req) => serve(req) ?? net.fetch(req, { bypassCustomProtocolHandlers: true }));
+    if (patches.testing()) {
+      rendererDeadline = setTimeout(() => {
+        if (!patches.testing() || quitting) return;
+        protocol.unhandle("file");
+        try {
+          patches.finish(false);
+        } catch {
+          /* The trial marker still prevents a second attempt. */
+        }
+        for (const { win } of content.ordered()) if (!win.isDestroyed()) win.webContents.reloadIgnoringCache();
+      }, 30000);
+      rendererDeadline.unref();
+    }
+  } catch (error) {
+    console.warn("[desktop:frontend] Using bundled renderer", error);
+  }
+}
+function pollRendererPatches() {
+  if (!rendererPatches || quitting) return;
+  void rendererPatches.check().catch(() => {
+    /* An unavailable feed leaves the running renderer intact. */
+  });
+  setTimeout(pollRendererPatches, 15 * 60_000).unref();
+}
+
 const autoUpgradeEligible = () =>
   (app.isPackaged || process.env.RAMULUS_HOST_AUTO_UPGRADE === "1") && shellPrefs.autoUpgradeLocalHost !== false;
 const localHostEntry = resolveLocalHostEntry({
@@ -764,6 +814,7 @@ function sendWorkbenchEvent(win: BrowserWindow | null, ...event: WorkbenchEvent)
 let updateQuitValidationPending = false;
 let updateQuitResolved = false;
 const updaterController = createDesktopUpdaterController({
+  checkRollout: nodeRollout(desktopData),
   isPackaged: Boolean(app.isPackaged),
   distribution: DESKTOP_DISTRIBUTION,
   platform: process.platform,
@@ -1126,6 +1177,16 @@ handle("studio:leave", (win, reveal) => studioWindows.leave(win, reveal === true
 handle("studio:highlight", () => {
   if (!studioWindows.highlight()) focusMainWindow();
 });
+ipcMain.on("ramulus:frontend-mounted", (e) => {
+  if (!rendererPatches?.testing() || !trustedRendererWindow(e)) return;
+  clearTimeout(rendererDeadline);
+  try {
+    rendererPatches.finish(true);
+  } catch {
+    /* Recover to the embedded renderer next launch. */
+  }
+});
+
 ipcMain.on("studio:meter", (e, value: unknown) => {
   const win = trustedRendererWindow(e);
   if (win) studioWindows.meter(win, value);
@@ -1802,12 +1863,20 @@ handle("ramulus:notify-dismiss", (_win, tag: unknown) => {
 });
 
 // Desktop OS built-ins IPC handlers
-handle("ramulus:desktop-get-prefs", () => ({ ...shellPrefs }));
+const supportsSilentPatches = Boolean(
+  RELEASE_POLICY_PUBLIC_KEY && !localPreview && !process.env.RAMULUS_HOST_ENTRY && (app.isPackaged || DEV_URL),
+);
+function visibleShellPreferences() {
+  const { silentHostPatches, ...prefs } = shellPrefs;
+  return supportsSilentPatches ? { ...prefs, silentHostPatches: silentHostPatches === true } : prefs;
+}
+handle("ramulus:desktop-get-prefs", visibleShellPreferences);
 
 handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
   const prev = shellPrefs;
   const merged = mergeDesktopShellPreferences(prev, patch);
   const next = merged.prefs;
+  if (!supportsSilentPatches && prev.silentHostPatches !== true) delete next.silentHostPatches;
   let shortcutRegistered: boolean | undefined;
   let shortcutError: string | null | undefined = merged.shortcutError;
 
@@ -1861,7 +1930,7 @@ handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
   if (next.closeToTray !== prev.closeToTray) rebuildAppMenu();
   await saveDesktopShellPreferences(desktopData, shellPrefs);
   return {
-    prefs: { ...shellPrefs },
+    prefs: visibleShellPreferences(),
     ...(shortcutRegistered !== undefined ? { shortcutRegistered } : {}),
     ...(shortcutError !== undefined ? { shortcutError } : {}),
   };
@@ -2856,6 +2925,7 @@ if (gotSingleInstanceLock) {
         // Ignore duplicate handler registration in test harnesses.
       }
     }
+    startRendererPatches();
     // Create the main window first so Chromium starts loading the renderer immediately; defer heavy
     // OS/disk/subprocess startup onto the next tick so boot IPCs (`ramulus:host`, chrome) stay uncontended.
     const restored = getMainWindow() ? [] : sessionStore().launch();
@@ -2868,6 +2938,7 @@ if (gotSingleInstanceLock) {
     }
     const initialWin = restored.length ? createWindow(restored[0]) : (getMainWindow() ?? createWindow());
     if (!localPreview) updaterController.start();
+    if (rendererPatches) setTimeout(pollRendererPatches, 35_000).unref();
     powerMonitor?.on("suspend", () => {
       desktopHangWatchdog?.suspend();
       notifyPowerSuspend();

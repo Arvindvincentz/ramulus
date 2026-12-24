@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { workbenchBuildLimit } from "@ramulus/workbench-ui/vite-build-limit";
 import { ramulusAssetPerfPlugin, ramulusManualChunks } from "@ramulus/workbench-ui/vite-perf";
@@ -44,6 +45,10 @@ function ignoreZodPureWarning<T extends { code?: string | undefined; id?: string
 export default defineConfig({
   main: {
     define: {
+      __RAMULUS_FRONTEND_KEYS__: readFileSync(
+        resolve(import.meta.dirname, "../../infra/releases-worker/frontend-keys.json"),
+        "utf8",
+      ),
       "import.meta.env.VITE_RAMULUS_BUILD_SHA": JSON.stringify(
         buildValue("VITE_RAMULUS_BUILD_SHA", "RAMULUS_BUILD_SHA"),
       ),

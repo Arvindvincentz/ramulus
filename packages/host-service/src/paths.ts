@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+export const DESKTOP_PREFS_FILE = "shell-prefs.json";
 export const DEFAULT_RAMULUS_HOME_DIR_NAME = ".ramulus";
 export const NIGHTLY_RAMULUS_HOME_DIR_NAME = ".ramulus-nightly";
 export const DEFAULT_RAMULUS_SPACES_DIR_NAME = "Ramulus";

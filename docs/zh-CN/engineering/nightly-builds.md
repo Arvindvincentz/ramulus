@@ -150,7 +150,7 @@ Nightly 的 [Host 偏好同步](../../../packages/workbench-ui/src/model/use-pre
 
 - **Ramulus** 保留 Stable / Beta 选择器，在“关于与更新”提供单独安装 Nightly 的入口。现有安装、更新偏好和待安装文件保持原样。
 - **Ramulus Nightly** 固定显示 Nightly 渠道、版本、构建日期、短 SHA 和变更记录，并提供正式版下载入口。安装版桌面端的新配置默认自动下载、退出时安装。已有配置保持不变。桌面端启动 10 秒后首次检查，随后每 15 分钟检查一次。用户主动检查时只展示结果。稍后提醒、暂停和重启前保护未保存编辑的行为保持不变。
-- **内置 Host** 首期随 Nightly Desktop 一起交付。空闲时按现有服务流程切换，尊重用户主动停止。切换前检查协议兼容性和数据库，保留迁移备份。启动失败时仅在旧程序能只读验证当前数据库的情况下恢复旧程序。数据库已升级且不兼容时保留数据，提示安装修复版。详见 [Host 恢复规则](../architecture/host-continuity.md#数据库迁移与故障恢复)。
+- **内置 Host** 随 Nightly Desktop 交付。[签名发布策略](releases.md#签名发布策略)可以单独批准从当前 Nightly 清单获取同一主次版本的补丁。未配置这类规则时，内置 Host 继续跟随桌面端更新。空闲时按现有服务流程切换，尊重用户主动停止。切换前检查协议兼容性和数据库，保留迁移备份。启动失败时仅在旧程序能只读验证当前数据库的情况下恢复旧程序。数据库已升级且不兼容时保留数据，提示安装修复版。详见 [Host 恢复规则](../architecture/host-continuity.md#数据库迁移与故障恢复)。
 
 ### 更新源和文件
 
@@ -187,7 +187,7 @@ Nightly 的 [Host 偏好同步](../../../packages/workbench-ui/src/model/use-pre
 | 1 · 共用打包 | 提取可复用工作流，先做无签名排演。对照现有 Stable / Beta 文件名、版本、平台清单和校验和格式，确认 `host-npm` 仍跳过 Desktop，排演不会创建草稿 |
 | 2 · 内部试装 | 用通过完整回归的 SHA 生成隔离安装包。验证仅审计、裁剪矩阵、重复事件和过期证据不会触发分发。在 macOS、Windows、Linux 上双开、重启、升级、卸载，检查深链接、CLI、端口和数据库互不干扰 |
 | 3 · 更新演练 | 在隔离更新源连续安装两个版本。覆盖已有 Stable / Beta 客户端、暂停后恢复、断网重试、摘要错误、旧任务晚到、撤回、Host 忙碌和迁移后旧版无法打开数据库。确认正式发布、npm 和商店均无副作用 |
-| 4 · 扩展分发 | 维护者批准目标范围和分发权限后启用对应入口。独立 Host 仅从 Nightly 清单选择匹配平台和架构的归档。将来若允许桌面端托管的 Host 独立更新，还要匹配 `desktopHostProtocol`。Android 使用独立应用 ID、持久签名密钥和递增的 `versionCode`，验证覆盖升级。验证 `nightly.ramulus.app` 在发布和撤回时均跟随 Nightly 清单。生产和 Beta 站点保留原部署流程，iOS 沿用 TestFlight，npm 与 SDK 维持原发布节奏 |
+| 4 · 扩展分发 | 维护者批准目标范围和分发权限后启用对应入口。独立 Host 仅从 Nightly 清单选择匹配平台和架构的归档。桌面端托管的 Nightly Host 独立更新还要匹配 `desktopHostProtocol`、归档摘要和源码提交。Android 使用独立应用 ID、持久签名密钥和递增的 `versionCode`，验证覆盖升级。验证 `nightly.ramulus.app` 在发布和撤回时均跟随 Nightly 清单。生产和 Beta 站点保留原部署流程，iOS 沿用 TestFlight，npm 与 SDK 维持原发布节奏 |
 
 ## 操作与恢复
 

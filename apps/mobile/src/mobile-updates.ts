@@ -1,6 +1,6 @@
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
-import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
+import { type CheckRollout, RAMULUS_URLS, ramulusSiteUrl, type UpdateCandidate } from "@ramulus/core";
 import type { MobileUpdateChannel, MobileUpdateStatus, MobileUpdates } from "@ramulus/workbench-ui";
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -8,6 +8,8 @@ const RESUME_COOLDOWN_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEFERRED_KEY = "ramulus.mobile.deferredUpdate";
 const STALL_MS = 60_000;
+const AUTO_APK = "ramulus.mobile.nightlyPrefetch";
+const PREFETCHED_APK = "ramulus.mobile.prefetchedVersion";
 
 type Apk = { version: string; size: number; sha256: string; github: boolean };
 type ApkResult =
@@ -17,7 +19,7 @@ type ApkResult =
   | { phase: "ready"; name: string };
 
 export interface AndroidApkUpdate {
-  start(apk: Apk): Promise<ApkResult>;
+  start(apk: Apk & { background?: true }): Promise<ApkResult>;
   status(apk: Apk & { open: boolean }): Promise<ApkResult>;
   cancel(apk: Apk): Promise<void>;
   showDownloads(): Promise<void>;
@@ -39,6 +41,7 @@ async function bounded<T>(work: Promise<T>) {
 }
 
 interface MobileUpdateOptions {
+  checkRollout?: CheckRollout | undefined;
   apk?: AndroidApkUpdate | null;
   platform: "android" | "ios";
   buildVersion: string | undefined;
@@ -209,6 +212,16 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     channel: options.nightly ? "nightly" : (build?.channel ?? "stable"),
   };
   let targets: Destination[] = [];
+  let candidate: UpdateCandidate | undefined;
+  let manual = false;
+  let prefetched: string | undefined;
+  let automatic = false;
+  try {
+    prefetched = localStorage.getItem(PREFETCHED_APK) ?? undefined;
+    automatic = localStorage.getItem(AUTO_APK) !== "off";
+  } catch {
+    /* Without a durable choice, use manual downloads. */
+  }
   let inFlight: Promise<MobileUpdateStatus> | undefined;
   let request: AbortController | undefined;
   let initialTimer: ReturnType<typeof setTimeout> | undefined;
@@ -238,6 +251,15 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     return state;
   }
 
+  function rememberDownload(version: string) {
+    prefetched = version;
+    try {
+      localStorage.setItem(PREFETCHED_APK, version);
+    } catch {
+      /* Keep this session's cancellation. */
+    }
+  }
+
   function track(apk: Apk, result: ApkResult, open: boolean) {
     if (disposed || state.state !== "available" || state.availableVersion !== apk.version) return;
     clearTimeout(progressTimer);
@@ -262,8 +284,44 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
         stalled ? 5000 : 1000,
       );
     } else {
-      publish({ ...state, download: result.phase === "idle" ? undefined : result });
+      publish({
+        ...state,
+        deferred: deferred === apk.version || skipped === apk.version,
+        download: result.phase === "idle" ? undefined : result,
+      });
     }
+  }
+
+  // A handoff may follow a long download. Revalidate both the publication and the rollout.
+  async function allowed(id: number) {
+    if (!options.checkRollout) return true;
+    const offer = candidate;
+    if (!offer || state.state !== "available" || offer.version !== state.availableVersion) return false;
+    try {
+      const response = await fetch(
+        options.nightly ? `${RAMULUS_URLS.downloadNightly}manifest.json` : RAMULUS_URLS.channelsManifest,
+        { cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      );
+      if (!response.ok) throw Error("No feed");
+      const next = selectRelease(await response.json(), options.platform, offer.channel);
+      if (
+        next?.version === offer.version &&
+        JSON.stringify(next.targets) === JSON.stringify(targets) &&
+        (await options.checkRollout(offer)) !== "hold"
+      )
+        return !disposed && generation === id;
+      if (generation === id) clearOffer("current");
+    } catch {
+      if (generation === id) clearOffer("error");
+    }
+    return false;
+  }
+  function clearOffer(result: "current" | "error") {
+    candidate = undefined;
+    targets = [];
+    download = undefined;
+    clearTimeout(progressTimer);
+    publish({ state: result, currentVersion: state.currentVersion, channel: state.channel, checkedAt: Date.now() });
   }
 
   async function inspect(apk: Apk, open: boolean) {
@@ -271,7 +329,16 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     clearTimeout(progressTimer);
     const id = ++generation;
     inspecting = id;
-    const result = await bounded(bridge.status({ ...apk, open })).catch(() => ({ phase: "failed" as const }));
+    let result = await bounded(bridge.status({ ...apk, open: open && !options.checkRollout })).catch(() => ({
+      phase: "failed" as const,
+    }));
+    if (id === generation && !disposed && options.checkRollout && open && result.phase === "ready") {
+      if (!(await allowed(id))) {
+        if (inspecting === id) inspecting = undefined;
+        return;
+      }
+      result = await bounded(bridge.status({ ...apk, open: true })).catch(() => ({ phase: "failed" as const }));
+    }
     if (inspecting === id) inspecting = undefined;
     if (id === generation) track(apk, result, open);
   }
@@ -284,6 +351,7 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     request = controller;
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     targets = [];
+    candidate = undefined;
     download = undefined;
     generation++;
     try {
@@ -307,10 +375,43 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
       if (difference === undefined || difference < 0n) {
         return publish({ ...identity, state: "current", checkedAt });
       }
+      const apk = release.targets.find((target) => target.source === "download")?.apk;
+      const offer: UpdateCandidate = {
+        component: options.platform,
+        platform: options.platform,
+        channel: current.channel,
+        installed: current.version,
+        version: release.version,
+        sha256: apk?.sha256,
+      };
+      const disposition = options.checkRollout ? await options.checkRollout(offer) : "offer";
+      if (disposed) return state;
+      if (disposition === "hold") return publish({ ...identity, state: "current", checkedAt });
+      candidate = offer;
       targets = release.targets;
-      const apk = targets.find((target) => target.source === "download")?.apk;
-      // A check may restore a system download, but may never start one or open the installer.
-      const existing = bridge && apk ? await bounded(bridge.status({ ...apk, open: false })).catch(() => null) : null;
+      let existing = bridge && apk ? await bounded(bridge.status({ ...apk, open: false })).catch(() => null) : null;
+      // Only Nightly is a direct distribution. Never background-open an installer or store.
+      if (
+        bridge &&
+        apk &&
+        existing?.phase === "idle" &&
+        disposition === "prefetch" &&
+        options.nightly &&
+        automatic &&
+        !manual &&
+        !disposed &&
+        !document.hidden &&
+        skipped !== release.version &&
+        deferred !== release.version &&
+        !release.summary?.startsWith("[important] ") &&
+        release.version !== prefetched &&
+        current.version.split(".").slice(0, 2).join(".") === release.version.split(".").slice(0, 2).join(".")
+      ) {
+        rememberDownload(release.version);
+        existing = await bounded(bridge.start({ ...apk, background: true })).catch(() => ({
+          phase: "failed" as const,
+        }));
+      }
       publish({
         ...identity,
         state: "available",
@@ -318,7 +419,10 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
         availableVersion: release.version,
         source: release.source,
         releaseSummary: release.summary,
-        deferred: deferred === release.version || skipped === release.version,
+        deferred:
+          deferred === release.version ||
+          skipped === release.version ||
+          (prefetched === release.version && existing?.phase === "downloading"),
         skipped: skipped === release.version,
       });
       if (apk && existing && existing.phase !== "idle") track(apk, existing, false);
@@ -331,10 +435,11 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     }
   }
 
-  function check() {
+  function check(userInitiated = true) {
     if (disposed || opening || (state.state === "available" && state.download?.phase === "downloading")) {
       return Promise.resolve(state);
     }
+    manual = inFlight ? manual || userInitiated : userInitiated;
     inFlight ??= runCheck().finally(() => {
       inFlight = undefined;
     });
@@ -349,11 +454,11 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
     }
     if (navigator.onLine === false) return;
     if (state.checkedAt && Date.now() - state.checkedAt < RESUME_COOLDOWN_MS) return;
-    void check();
+    void check(false);
   }
 
   function reconnect() {
-    if (state.state === "error" && !document.hidden) void check();
+    if (state.state === "error" && !document.hidden) void check(false);
     else maybeCheck();
   }
 
@@ -369,6 +474,16 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
 
   return {
     getState: () => state,
+    ...(bridge && options.nightly && options.checkRollout
+      ? {
+          autoDownload: () => automatic,
+          setAutoDownload(enabled: boolean) {
+            localStorage.setItem(AUTO_APK, enabled ? "on" : "off");
+            automatic = enabled;
+            publish({ ...state });
+          },
+        }
+      : {}),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -396,6 +511,7 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
       opening = true;
       clearTimeout(progressTimer);
       const id = ++generation;
+      rememberDownload(download.version);
       const result = await bounded(bridge.cancel(download)).then(
         () => "idle" as const,
         () => "failed" as const,
@@ -412,6 +528,7 @@ export function createMobileUpdates(options: MobileUpdateOptions) {
           await inspect(download, true);
           return;
         }
+        if (options.checkRollout && !(await allowed(generation))) return;
         const retry = download && state.state === "available" && state.download;
         const attempts = retry ? targets.filter((target) => target.source === "download") : targets;
         // On retry, prefer the other pinned URL when the release provides a mirror.

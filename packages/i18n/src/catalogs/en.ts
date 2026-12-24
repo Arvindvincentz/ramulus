@@ -4200,8 +4200,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.deferredCancelled": "Cancelled scheduled idle restart",
   "host.deferredSkipped": "No restart scheduled — local Host is already up to date or paused for this build.",
   "host.autoUpgrade": "Auto-upgrade local Host when idle",
-  "host.autoUpgradeDesc":
-    "Switch to newer installed builds when Agents and background tasks finish. Downloads require confirmation.",
+  "host.autoUpgradeDesc": "Switch to newer installed builds when Agents and background tasks finish.",
+  "host.silentPatches": "Download Host patches automatically",
+  "host.silentPatchesDesc":
+    "Install verified fixes when idle. Manual mode and paused updates prevent automatic downloads.",
   "host.autoUpgradeFailed": "Automatic upgrade did not complete: {reason}. You can retry manually below.",
   "host.autoUpgradeDismissed":
     "Auto-upgrade is paused for this build after cancelling wait. Restart manually whenever ready.",
@@ -7699,7 +7701,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "Installs when you quit Ramulus.",
   "updater.remindersOff": "Reminders off for this release",
   "updater.collapse": "Collapse update",
-  "updater.autoHint": "Download in the background and install when you quit.",
+  "updater.autoHint": "Download in the background and install on quit. Important updates require confirmation.",
+  "updater.frontend": "Automatic interface fixes",
+  "updater.frontendHint": "Apply signed fixes on the next launch. Turn off to use the built-in interface.",
+  "updater.prefetchHint": "Download Nightly updates on unmetered networks. You confirm installation.",
   "updater.notifyHint": "Check in the background. You choose when to download and install.",
   "updater.manualHint": "Check only when you ask.",
   "updater.stableHint": "Regular releases for everyday use.",

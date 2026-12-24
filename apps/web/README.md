@@ -4,6 +4,8 @@
 
 The shared HTML shell opts out of indexing on every origin, including pairing, invitations, shares and previews. Serve `/robots.txt` as plain text and allow navigation requests so crawlers can read the directive. Keep canonical URLs, social previews and public documentation on ramulus.dev. Authorization remains the Host’s responsibility.
 
+The remote production build can embed a [signed update check](src/worker-policy.ts). Official hosted origins check a replacement worker against the release version, source commit and a local cohort before writing a shell cache and on explicit activation. First visits and self-hosted origins follow the deployed content. Do not rely on this check to retract an already waiting worker. [Release policy](../../docs/en/engineering/releases.md#roll-out-a-fix-across-clients)
+
 The [hosted Web procedure](../../docs/en/engineering/releases.md#hosted-web) uses a neutral remote CI build. Add bilingual notes in [changes](changes) for visible changes. The installed page reads `ramulus-web-release` from its document. The waiting worker supplies its own metadata, so an older tab keeps its installed version while a newer release is available. Quiet updates remain actionable in Settings. Tagged and self-hosted builds keep their existing version and release links.
 
 The production build writes project licenses, brand terms, third-party notices and dependency and font grants to `dist/legal/`. Preserve this directory when deploying and check that `/legal/dependencies.txt` returns the original text.

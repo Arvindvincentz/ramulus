@@ -319,3 +319,121 @@ describe("Android system downloads", () => {
     expect(bridge.status).toHaveBeenCalledTimes(2);
   });
 });
+
+it("rechecks a TestFlight offer at handoff and honors a stop without opening the store", async () => {
+  const version = "1.2.4-beta.1";
+  const checkRollout = vi.fn().mockResolvedValueOnce("offer").mockResolvedValue("hold");
+  vi.mocked(App.getInfo).mockRejectedValue(Error("no version"));
+  reply({
+    schema: 1,
+    channels: {
+      beta: {
+        version,
+        tag: `v${version}`,
+        mobile: { ios: { version, testflightUrl: "https://testflight.apple.com/join/Ramu123" } },
+      },
+    },
+  });
+  const updates = createMobileUpdates({ ...options, platform: "ios", buildVersion: "1.2.3-beta.1", checkRollout });
+  expect((await updates.check()).state).toBe("available");
+  await updates.openUpdate();
+  expect(checkRollout).toHaveBeenCalledTimes(2);
+  expect(checkRollout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ component: "ios", channel: "beta", version }),
+  );
+  expect(updates.getState().state).toBe("current");
+  expect(Browser.open).not.toHaveBeenCalled();
+  expect(openExternal).not.toHaveBeenCalled();
+});
+
+it("holds an Android update outside the signed rollout and never opens the APK", async () => {
+  stable(android);
+  const checkRollout = vi.fn().mockResolvedValue("hold");
+  const updates = createMobileUpdates({ ...options, checkRollout });
+  expect((await updates.check()).state).toBe("current");
+  await updates.openUpdate();
+  expect(checkRollout).toHaveBeenCalledWith(expect.objectContaining({ component: "android", sha256: apk.sha256 }));
+  expect(Browser.open).not.toHaveBeenCalled();
+  expect(openExternal).not.toHaveBeenCalled();
+});
+
+it.each(["auto", "manual", "skip", "withdraw", "notify", "cancel"] as const)(
+  "stages Nightly safely (%s)",
+  async (mode) => {
+    vi.useFakeTimers();
+    vi.mocked(App.getInfo).mockRejectedValue(Error("no version"));
+    const version = "1.2.4-nightly.8";
+    const name = `Ramulus-Nightly-${version}-android.apk`;
+    const url = `${RAMULUS_URLS.downloadNightly}builds/${version}/${name}`;
+    reply({
+      schema: 1,
+      channel: "nightly",
+      version,
+      android: true,
+      signing: { android: true },
+      assets: [{ ...apk, name, url, kind: "android", target: "android", signing: "signed" }],
+    });
+    const bridge = {
+      start: vi.fn().mockResolvedValue({ phase: "downloading", bytes: 0 }),
+      status: vi.fn().mockResolvedValueOnce({ phase: "idle" }).mockResolvedValue({ phase: "ready", name }),
+      cancel: vi.fn(),
+      showDownloads: vi.fn(),
+    };
+    const checkRollout = vi.fn().mockResolvedValue("prefetch");
+    if (mode === "skip") localStorage.setItem("ramulus.mobile.deferredUpdate", version);
+    const updates = createMobileUpdates({
+      ...options,
+      buildVersion: "1.2.3-nightly.7",
+      nightly: true,
+      apk: bridge,
+      checkRollout,
+    });
+    updates.start();
+    try {
+      if (mode === "manual") await updates.check();
+      if (mode === "notify") {
+        updates.setAutoDownload?.(false);
+        expect(updates.autoDownload?.()).toBe(false);
+      }
+      if (mode === "cancel") {
+        bridge.cancel.mockResolvedValue(undefined);
+        await vi.advanceTimersByTimeAsync(1700);
+        expect(updates.getState()).toMatchObject({ download: { phase: "downloading" }, deferred: true });
+        await updates.cancelDownload();
+        updates.dispose();
+        bridge.status.mockResolvedValue({ phase: "idle" });
+        const next = createMobileUpdates({
+          ...options,
+          buildVersion: "1.2.3-nightly.7",
+          nightly: true,
+          apk: bridge,
+          checkRollout,
+        });
+        next.start();
+        try {
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(bridge.start).toHaveBeenCalledOnce();
+        } finally {
+          next.dispose();
+        }
+        return;
+      }
+      await vi.advanceTimersByTimeAsync(3000);
+      if (mode === "auto" || mode === "withdraw") {
+        expect(bridge.start).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ version, background: true, sha256: apk.sha256 }),
+        );
+        expect(updates.getState()).toMatchObject({ download: { phase: "ready" } });
+        if (mode === "withdraw") {
+          checkRollout.mockResolvedValue("hold");
+          await updates.openUpdate();
+          expect(updates.getState().state).toBe("current");
+        }
+      } else expect(bridge.start).not.toHaveBeenCalled();
+      expect(bridge.status).not.toHaveBeenCalledWith(expect.objectContaining({ open: true }));
+      expect(Browser.open).not.toHaveBeenCalled();
+    } finally {
+      updates.dispose();
+    }
+  },
+);

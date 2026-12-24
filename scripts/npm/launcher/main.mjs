@@ -13,6 +13,7 @@ import {
   parseCommand,
   resolveProfile,
   runtimeEnv,
+  servicePatches,
   target,
 } from "../host/start.mjs";
 import { channelsManifestUrl, fetchAsset, installHost, t, validateAsset, zh } from "./assets.mjs";
@@ -29,7 +30,7 @@ const invocation = process.env.npm_command === "exec" ? `npx --yes --ignore-scri
 const pinned = Boolean(process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID);
 const usage = [
   `Ramulus ${version}`,
-  `${bin} [--port 14317] [web [--pair] | pwa [--pair] | onboard | connect | serve [--virtual-desktop] | setup [--browser] [--wlroots] [--install | --json] | pair | service <install|start|status|restart|stop|apply> | doctor]`,
+  `${bin} [--port 14317] [web [--pair] | pwa [--pair] | onboard | connect | serve [--virtual-desktop] | setup [--browser] [--wlroots] [--install | --json] | pair | service <install|start|status|restart|stop|apply|patches on|off|status> | doctor]`,
   t(
     "Use pwa --pair to start a standalone Host and install Ramulus or connect to ramulus.app.",
     "使用 pwa --pair 启动独立 Host 并安装 Ramulus 或连接 ramulus.app。",
@@ -303,10 +304,16 @@ async function foreground(selected, port, web, option) {
 
 async function service(port, args) {
   const [action, ...rest] = args;
+  if (action === "patches") {
+    if (rest.length !== 1 || !["on", "off", "status"].includes(rest[0])) throw new Error(usage);
+    const { home } = profile(port, rest[0] !== "status");
+    return console.log(servicePatches(home, rest[0]) ? "on" : "off");
+  }
   if (!["install", "start", "status", "restart", "stop", "apply", "original"].includes(action)) throw new Error(usage);
   const { home, env } = profile(port, true);
   if (action === "status") return runCli(["host", "status", ...rest], env);
   const dir = await runtime();
+  if (action === "install") servicePatches(home, "seed");
   const serviceEnv = runtimeEnv(dir, home, port, env);
   const next = action === "install" ? "start" : action;
   const command = ["start", "stop", "restart"].includes(next) ? ["review", next] : [next];

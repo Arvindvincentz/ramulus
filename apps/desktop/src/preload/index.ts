@@ -683,6 +683,21 @@ if (isMainFrame) {
   } else {
     if (typeof window !== "undefined") {
       attachStudioWorkbench();
+      // A successful document fetch alone says nothing about the lazy Workbench bootstrap.
+      window.addEventListener(
+        "DOMContentLoaded",
+        () => {
+          const mounted = () => {
+            if (!document.querySelector("#root .app[data-tier]")) return;
+            observer.disconnect();
+            ipcRenderer.send("ramulus:frontend-mounted");
+          };
+          const observer = new MutationObserver(mounted);
+          observer.observe(document, { childList: true, subtree: true });
+          mounted();
+        },
+        { once: true },
+      );
       window.addEventListener("online", () => {
         void ipcRenderer.invoke("ramulus:desktop-updater-online").catch(() => {});
       });

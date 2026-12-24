@@ -10,6 +10,10 @@ PTY 和 Agent Holder 协议支持可选的 `idle` 通知，默认在最后一个
 
 在 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 时，受管子进程通过已有的私有进程间通信通道转发类型化请求。监督进程将预览保存在内存中，有效期 90 秒。它在执行前核对当前子进程的授权，等待空闲时持续复核，并在日志中保留最多 50 条维护回执。新监督进程不会续跑中断的等待。确认后的交接沿用原操作 ID。
 
+[桌面端自动补丁](src/host-patches.ts)要求桌面端本地偏好中已开启补丁下载。新安装的桌面端首次启动时写入此设置。偏好缺失或无效时不会自动下载。监督进程校验[签名策略](../../docs/zh-CN/engineering/releases.md#签名发布策略)，在服务私有目录保存最近通过验签的策略以拒绝旧修订，预留空闲窗口前再次核对官方通道。复用现有维护日志、预检、交接和兼容版本回退流程。远程维护授权不能启用该选项。
+
+受管的独立归档可通过本机 `host-service/patches.json` 和范围为 `standalone` 或 `all` 的 Host 签名规则复用空闲切换流程。仅限桌面端的规则无法启用服务更新。前台进程、自定义入口和开发检出不参与此流程。`@ramulus/host-service/rollout` 入口为桌面端和 npm 启动器提供签名更新检查。
+
 监督进程优先从 `https://releases.ramulus.dev/channels.json` 选择兼容的原生包（不可达时回退到官方不可变的 `v*` 或历史 `npm-v*` GitHub Releases），核对地址、大小和 SHA-256，再计算解压目录的完整指纹。新进程认证就绪后，将当前和上一个构建写入 npm 的 `host-service/standalone.json` 或受管桌面端的 `host-service/desktop.json`。主动回退和新版本启动失败后的一次自动恢复，均需确认文件完好，且旧程序自行通过数据库只读预检。两者都会保留当前数据库。
 
 `DESKTOP_HOST_PROTOCOL` 涵盖旧版工作台、桌面桥接和服务控制。发布声明、内置和下载构建的清单必须声明兼容的版本。停止当前服务前，桌面端的 Electron 运行时会分别用 `--preflight-host-db` 加载候选 Host，用 `--preflight-desktop-host` 加载配套的监督进程。两者都必须报告预期的发行版本和协议版本。监督进程预检不会获取租约或打开产品数据目录。
@@ -42,7 +46,7 @@ Node 守护监督进程（supervisor）按产品主目录独占管理一个受�
 
 未设置 `RAMULUS_HOME` 时，登录 Shell 缓存与桌面浏览器桥接标记文件也使用对应渠道的产品主目录。`ramulusComputerCliName` 选择该渠道的全局 Computer 命令。两种安装包中的驱动文件同名。
 
-Desktop 和 Host 在启动时写入 `.ramulus-distribution`，重启后正式版与 Nightly 仍无法复用同一自定义目录。受管的独立 Nightly Host 检查 `https://releases.ramulus.dev/nightly/manifest.json`，校验对应平台的归档，并在激活前再次检查是否撤回。内置 Nightly Host 跟随 Desktop 更新。离线回退要求上一版文件完整，数据库兼容且未升级架构。
+Desktop 和 Host 在启动时写入 `.ramulus-distribution`，重启后正式版与 Nightly 仍无法复用同一自定义目录。受管的独立 Nightly Host 检查 `https://releases.ramulus.dev/nightly/manifest.json`，校验对应平台的归档，并在激活前再次检查是否撤回。内置 Nightly Host 通常跟随 Desktop 更新。仅针对 Nightly 的签名补丁规则可批准独立更新，要求归档与专用清单的构建提交、递增序号和 `desktopHostProtocol` 一致。桌面端手动检查仍提供应用更新。离线回退要求上一版文件完整，数据库兼容且未升级架构。
 
 当环境变量中未固定 `RAMULUS_HOST_URL` 或 `RAMULUS_HOST_PORT` 时，位于 `<RAMULUS_HOME>/host-service/listen.json` 的按主目录监听覆盖文件可保持 Desktop 与 CLI 同步在同一个活跃回环端口上。Nightly 会报告端口冲突并提供手动切换选项。Stable 或 Beta 自动引导时，若默认端口已被另一个 Ramulus 产品主目录或其他本地服务占用且当前主目录没有活跃受管实例，引导流程会在不打扰占用者的前提下挑选空闲回环端口，并在默认端口重新空闲后自动恢复。`diagnose()` 负责检查端口占用者（只读）、陈旧锁、过期构建（综合 `main.mjs`、可选同级 `build-manifest.json` 及监督进程修订号）以及脱敏日志尾部；`recover()` 支持切换端口（`switch_port`）、停止同一应用、同一系统用户且身份已核实的竞争监督进程（`takeover_port`）以及重置同主目录陈旧锁（`reset_and_start`）。`deferRestart()`、`cancelDeferredRestart()`、`reconcileBuild()` 与 `setAutoUpgradeWatch()` 共同协调基于空闲门控的自动构建升级：观测统计活跃/待定 Agent、阻塞审批/提问（排除已落定的失败与审查）以及活跃的 Host 后台任务（`busyJobs`）；延迟重启会等待连续空闲采样（默认 3 秒静默期）后再执行重启；`journal.json` 中的持久化 `autoUpgrade` 记录强制执行按修订号的熔断保护与取消记忆；当监督进程脚本或 Host 入口路径本身发生变化时，退出中的监督进程会在确认 Host 干净关闭后跨租约边界平稳交接，由替代监督进程继续执行同一重启操作的第 2 步。受管 Host 启动期间，`openDb()` 发出的 `{ type: "migrating", ... }` IPC 心跳会自动将就绪超时从默认 20 秒（`RAMULUS_HOST_START_TIMEOUT_MS`）延长至 5 分钟迁移上限（`RAMULUS_HOST_MIGRATION_TIMEOUT_MS`），并在当前操作步骤上实时发布备份/迁移状态。
 

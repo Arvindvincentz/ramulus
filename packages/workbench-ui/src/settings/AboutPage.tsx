@@ -38,6 +38,9 @@ export function AboutPage({
   const web = useWebUpdate();
   const mobile = useMobileUpdate();
   const mobileUpdater = api.platform.mobileUpdates;
+  const patches = api.platform.frontendPatches;
+  const [frontend, setFrontend] = useState<boolean>();
+  const [savingFrontend, setSavingFrontend] = useState(false);
   const isNightly = api.platform.distribution === "nightly";
   const webAppUrl = isNightly ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const onOfficialWebApp = api.platform.kind === "web" && isAlreadyOnOfficialWebApp();
@@ -121,6 +124,35 @@ export function AboutPage({
       if (mountedRef.current) setSavingPrefs(false);
     }
   };
+
+  useEffect(() => {
+    if (!patches) return;
+    let alive = true;
+    void patches
+      .status()
+      .then((value) => {
+        if (alive) setFrontend(value.enabled);
+      })
+      .catch(() => {
+        if (alive) api.overlays.toast(t("updater.errorGeneric"), { kind: "err" });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [patches, api, t]);
+
+  async function toggleFrontend() {
+    if (!patches || frontend === undefined || savingFrontend) return;
+    setSavingFrontend(true);
+    try {
+      const value = await patches.setEnabled({ enabled: !frontend });
+      if (mountedRef.current) setFrontend(value.enabled);
+    } catch (error) {
+      if (mountedRef.current) api.overlays.toast(formatUserError(error, t), { kind: "err" });
+    } finally {
+      if (mountedRef.current) setSavingFrontend(false);
+    }
+  }
 
   const handleCheckUpdates = async () => {
     if (
@@ -457,6 +489,45 @@ export function AboutPage({
         </SetSection>
       ) : null}
 
+      {(patches || (mobileUpdater?.autoDownload && mobileUpdater.setAutoDownload)) && (
+        <SetSection setting="about.mobileDownloads" title={t("set.desktop.updates")}>
+          {patches && (
+            <Row title={t("updater.frontend")} sub={t("updater.frontendHint")}>
+              <button
+                type="button"
+                className="switch"
+                role="switch"
+                aria-label={t("updater.frontend")}
+                aria-checked={frontend === true}
+                disabled={frontend === undefined || savingFrontend}
+                onClick={() => void toggleFrontend()}
+              />
+            </Row>
+          )}
+          {mobileUpdater?.autoDownload && mobileUpdater.setAutoDownload && (
+            <Row
+              title={t("set.desktop.updateMode")}
+              sub={t(mobileUpdater.autoDownload() ? "updater.prefetchHint" : "updater.notifyHint")}
+            >
+              <Seg<"auto" | "notify">
+                label={t("set.desktop.updateMode")}
+                value={mobileUpdater.autoDownload() ? "auto" : "notify"}
+                options={[
+                  ["auto", t("set.desktop.updateAuto")],
+                  ["notify", t("set.desktop.updateNotify")],
+                ]}
+                onChange={(value) => {
+                  try {
+                    mobileUpdater.setAutoDownload?.(value === "auto");
+                  } catch (error) {
+                    api.overlays.toast(formatUserError(error, t), { kind: "err" });
+                  }
+                }}
+              />
+            </Row>
+          )}
+        </SetSection>
+      )}
       {desktop && updState !== "unsupported" ? (
         <SetSection setting="about.updatePreferences" title={t("set.desktop.updates")}>
           <Row

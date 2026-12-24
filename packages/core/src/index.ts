@@ -50,6 +50,7 @@ export * from "./performance-flags.ts";
 export * from "./permission-settings.ts";
 export * from "./portable-mcp.ts";
 export * from "./providers.ts";
+export * from "./release-policy.ts";
 export * from "./resilience.ts";
 export * from "./rules.ts";
 export * from "./runtime.ts";

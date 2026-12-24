@@ -31,6 +31,7 @@ import {
   scheduleBackgroundSuspend,
   withLocalNetworkAccess,
 } from "@ramulus/client";
+import { browserRollout } from "@ramulus/client/release-policy";
 import {
   type CachedHostTree,
   HostBindingsDocument,
@@ -352,6 +353,7 @@ type CapacitorPreferencesPlugin = Partial<PreferencesPlugin> & {
 
 interface CapacitorPluginsMap {
   RamulusApkUpdate?: AndroidApkUpdate;
+  RamulusFrontend?: WorkbenchPlatform["frontendPatches"];
   RamulusNativeChrome?: RamulusNativeChromePlugin;
   RamulusLocalNetwork?: {
     ensureAccess(options: { interactive: boolean }): Promise<{ granted: boolean }>;
@@ -1472,7 +1474,9 @@ function openExternalMobile(url: string): void {
 }
 
 export function createMobilePlatform(options: CreateMobilePlatformOptions = {}): WorkbenchPlatform {
+  const patches = Capacitor.getPlatform() === "android" ? getBridgePlugin("RamulusFrontend") : null;
   return {
+    ...(patches ? { frontendPatches: patches } : {}),
     ...readMobileNightlyBuildMetadata(MOBILE_BUILD_ENV),
     kind: "mobile",
     openExternal: openExternalMobile,
@@ -2472,6 +2476,7 @@ export async function startMobileWorkbench(
     nativePlatform === "android" || nativePlatform === "ios"
       ? createMobileUpdates({
           apk: nativePlatform === "android" ? getBridgePlugin("RamulusApkUpdate") : null,
+          checkRollout: browserRollout(),
           nightly: MOBILE_DISTRIBUTION === "nightly",
           buildVersion: MOBILE_BUILD_ENV.VITE_RAMULUS_RELEASE_VERSION,
           openExternal: openExternalMobile,

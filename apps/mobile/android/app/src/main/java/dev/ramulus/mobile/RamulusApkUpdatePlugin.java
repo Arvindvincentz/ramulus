@@ -141,6 +141,13 @@ public class RamulusApkUpdatePlugin extends Plugin {
       DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url))
           .setMimeType(APK)
           .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+      if (call.getBoolean("background", false)) {
+        if (!nightly) {
+          call.reject("Background staging requires Nightly");
+          return;
+        }
+        request.setAllowedOverMetered(false).setAllowedOverRoaming(false);
+      }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         // Never overwrite a previous download, including a copy saved by the browser.
         File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);

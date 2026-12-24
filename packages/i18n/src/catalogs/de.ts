@@ -4290,7 +4290,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped": "Kein Neustart geplant – der lokale Host ist bereits aktuell oder für diesen Build pausiert.",
   "host.autoUpgrade": "Lokalen Host bei Leerlauf automatisch aktualisieren",
   "host.autoUpgradeDesc":
-    "Nach Abschluss aller Agenten und Hintergrundaufgaben zu neueren installierten Versionen wechseln. Downloads erfordern eine Bestätigung.",
+    "Nach Abschluss aller Agenten und Hintergrundaufgaben zu neueren installierten Versionen wechseln.",
+  "host.silentPatches": "Host-Patches automatisch herunterladen",
+  "host.silentPatchesDesc":
+    "Geprüfte Korrekturen im Leerlauf installieren. Im manuellen Modus oder bei pausierten Updates erfolgt kein automatischer Download.",
   "host.autoUpgradeFailed":
     "Automatisches Upgrade nicht abgeschlossen: {reason}. Du kannst es unten manuell erneut versuchen.",
   "host.autoUpgradeDismissed":
@@ -7877,7 +7880,12 @@ export const de: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "Installation beim Beenden von Ramulus.",
   "updater.remindersOff": "Erinnerungen für diese Version deaktiviert",
   "updater.collapse": "Update-Hinweis einklappen",
-  "updater.autoHint": "Im Hintergrund laden und beim Beenden installieren.",
+  "updater.autoHint":
+    "Im Hintergrund laden und beim Beenden installieren. Wichtige Updates erfordern eine Bestätigung.",
+  "updater.frontend": "Automatische Oberflächenkorrekturen",
+  "updater.frontendHint":
+    "Signierte Korrekturen beim nächsten Start anwenden. Deaktivieren, um die integrierte Oberfläche zu verwenden.",
+  "updater.prefetchHint": "Nightly-Updates in ungetakteten Netzwerken laden. Du bestätigst die Installation.",
   "updater.notifyHint": "Prüft im Hintergrund. Du entscheidest, wann du das Update herunterlädst und installierst.",
   "updater.manualHint": "Nur auf Anfrage nach Updates suchen.",
   "updater.stableHint": "Offizielle Versionen für den Alltag.",

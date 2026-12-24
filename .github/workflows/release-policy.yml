@@ -1,0 +1,57 @@
+name: Release policy
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-policy.yml
+      - packages/core/src/release-policy.ts
+      - scripts/release-channels.mjs
+      - infra/releases-worker/nightly.mjs
+      - scripts/release-policy*.mjs
+      - infra/releases-worker/policy-v1.json
+      - infra/releases-worker/worker.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --filter @ramulus/core --frozen-lockfile --ignore-scripts
+      - run: node scripts/release-policy.mjs
+      - run: node --test scripts/release-policy.test.mjs
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
+    needs: validate
+    environment: release-policy
+    concurrency:
+      group: release-policy
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --filter @ramulus/core --frozen-lockfile --ignore-scripts
+      - run: node scripts/release-policy.mjs publish
+        env:
+          RELEASE_POLICY_PRIVATE_KEY: ${{ secrets.RELEASE_POLICY_PRIVATE_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_RELEASES_KV_NAMESPACE_ID: ${{ secrets.CLOUDFLARE_RELEASES_KV_NAMESPACE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

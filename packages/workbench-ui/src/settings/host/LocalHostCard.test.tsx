@@ -510,6 +510,7 @@ describe("LocalHostCard deferred idle restart", () => {
         updateChannel: "stable" as const,
         keepAwakeMode: "off" as const,
         autoUpgradeLocalHost: patch.autoUpgradeLocalHost !== false,
+        silentHostPatches: patch.silentHostPatches === true,
       },
     }));
     const desktop = {
@@ -520,6 +521,7 @@ describe("LocalHostCard deferred idle restart", () => {
         updateChannel: "stable" as const,
         keepAwakeMode: "off" as const,
         autoUpgradeLocalHost: true,
+        silentHostPatches: false,
       })),
       setPreferences,
       captureScreen: vi.fn(async () => null),
@@ -543,11 +545,17 @@ describe("LocalHostCard deferred idle restart", () => {
     expect(screen.getByText(/2 background tasks/i)).toBeTruthy();
     expect(screen.getByText(/Automatic upgrade did not complete/i)).toBeTruthy();
 
+    const patches = await screen.findByRole("switch", { name: /Download Host patches automatically/i });
+    expect(patches.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(patches);
+    await waitFor(() => expect(patches.getAttribute("aria-checked")).toBe("true"));
+    expect(setPreferences).toHaveBeenCalledWith({ silentHostPatches: true });
     const toggle = await screen.findByRole("switch", { name: /Auto-upgrade local Host when idle/i });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
 
     await waitFor(() => expect(setPreferences).toHaveBeenCalledWith({ autoUpgradeLocalHost: false }));
+    await waitFor(() => expect(patches.getAttribute("aria-checked")).toBe("false"));
   });
 
   it("keeps live migration details behind View progress and hides technical step text", async () => {

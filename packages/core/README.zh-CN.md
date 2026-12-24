@@ -58,6 +58,8 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 
 带有 `routes=1` 的已认证身份响应可包含 `HostProof.tailscale`。独立签名覆盖 Host 身份、实例、随机挑战、授权 ID，以及当前 HTTPS 地址或 `null`。原身份凭证保持不变，旧客户端忽略扩展，旧 Host 不返回扩展。设备列表提供 `canAddTailscale` 时，只有操作者可请求 `UpdateDeviceGrant.addTailscale`。
 
+[发布策略](src/release-policy.ts)定义发布工具、监督进程和工作台共享的签名策略白名单及版本。调用者提供已安装的版本、通道、平台和本地灰度分组。通过验签的策略也没有更改权限的能力。
+
 `HostMaintenanceCommand` 将 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 限定为状态查询、检查更新、预览、确认和取消。`HostMaintenanceStatus` v1 不含路径、进程号、凭据和原始诊断信息。设备配对后才可通过授权记录开启 `hostMaintenance`。字段缺失或为假均表示关闭，并且始终需要完整范围和 `admin` 权限。
 
 `HostBindingsDocument` 的可选字段 `aiSharing` 记录本设备的共享选择。待完成的注册可暂存首次选择，直到配对成功。该偏好不授予 Host 操作权限。

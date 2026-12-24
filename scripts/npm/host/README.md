@@ -107,6 +107,8 @@ Use `systemctl --user disable --now ramulus-host.service` to turn it off. Runnin
 
 ## Inspect and upgrade
 
+For a supervised installation use `ramulus-host patches status`, `ramulus-host patches on` or `ramulus-host patches off` with the service profile and port. The Nightly command is `ramulus-host-nightly`. Only signed releases selected for standalone services can switch when idle. Foreground sessions still need an explicit upgrade.
+
 - Run `./ramulus-host status` or `./ramulus-host doctor` on the server. Use `./ramulus-host cli --help` for project commands.
 - If a port is busy, pass `--port 15321` before each command and change both ports in the tunnel. By default each port has its own persistent profile at `~/.ramulus-host-preview/<port>`, separate from Desktop's data. Ports must be 1024–65535 excluding Desktop's 4317 and Nightly Desktop's 24784.
 - Set `RAMULUS_HOME` consistently to a private absolute directory that does not overlap either Desktop installation or your `~/Ramulus` workspaces. A previously configured Host retains its LAN and Relay settings.

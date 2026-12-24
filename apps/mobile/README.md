@@ -101,6 +101,10 @@ Native & PWA icons and splash assets are deterministically generated via `pnpm -
 
 ## Mobile update checks
 
+Direct Android APKs built with `-PramulusDirectApk=true` and Android Nightly can receive [signed frontend fixes](../../docs/en/engineering/releases.md#direct-frontend-patches) on unmetered networks. The installed shell must contain the matching public key. The native loader verifies the files in private storage, uses the same Capacitor origin and keeps the original APK assets for recovery. Under Settings → About & updates, turn off Automatic interface fixes to return to the original interface at the next cold launch. This is independent of full APK downloads. Build Play bundles separately without the direct flag. Play installations and iOS do not use the loader.
+
+Builds with a policy key check the [signed rollout](../../docs/en/engineering/releases.md#roll-out-a-fix-across-clients) for the actual iOS or Android release before offering it and before handoff. Only direct Android Nightly builds support automatic APK staging on unmetered, non-roaming networks. Enable it in the signed rule with `prefetch`. Under Settings → About & updates, select Notify me to disable it. A check initiated by the user never starts a download. A background transfer never opens the installer. A skipped, cancelled or previously prefetched version does not start another background transfer.
+
 The native app checks for updates after launch, on resume or reconnect with a five-minute cooldown, and every six hours while visible and online. **Settings → About** also offers a manual check and retry. Stable and Beta compare the platform’s own version in `channels.json`. Android Nightly checks the signed Android entry in `nightly/manifest.json` using the global build sequence.
 
 **Later** hides the reminder for this session. **Skip this version** silences this release on this device across restarts. Both leave the update available in Settings. A new version has its own reminder.

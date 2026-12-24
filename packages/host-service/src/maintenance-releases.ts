@@ -27,6 +27,8 @@ export interface VerifiedBuild {
   treeRevision: string;
   /** Recheck the exact authorized archive after an idle wait, before stopping a working Host. */
   nightlyDigest?: string;
+  /** Commit pinned by the Nightly Desktop feed and the staged Host build manifest. */
+  nightlyDesktopSha?: string;
   /** Only hashed, public Web chunks. A tab may lazy-load them long after the service switches. */
   webAssets?: Record<string, string>;
 }
@@ -77,6 +79,7 @@ interface BuildManifest {
   ptyHolder?: string | null;
   agentHolder?: string | null;
   releaseVersion?: string;
+  buildSha?: string;
   distribution?: "desktop" | "npm";
   desktopHostProtocol?: number;
 }
@@ -153,7 +156,10 @@ function inspectBuild(config: ServiceConfig, entry: string, version: string) {
   const bundled = entry === config.desktopEntry;
   if (
     isNightlyHost(version) !== (config.distribution === "nightly") ||
-    (config.distribution === "nightly" && config.desktopEntry && !bundled)
+    (config.distribution === "nightly" &&
+      config.desktopEntry &&
+      !bundled &&
+      !isNightlyHost(desktopVersion(config.desktopEntry)))
   )
     throw new ReleaseError("integrity");
   if ((bundled ? desktopVersion(entry) : packageVersion(entry)) !== version) throw new ReleaseError("integrity");
@@ -220,6 +226,13 @@ export function verifyBuild(config: ServiceConfig, expected: VerifiedBuild, full
       const name = basename(root);
       if (
         dirname(root) !== dir ||
+        (config.distribution === "nightly" &&
+          (!expected.nightlyDesktopSha ||
+            !/^[a-f0-9]{40}$/.test(expected.nightlyDesktopSha) ||
+            manifestOf(actual.build.entry)?.buildSha !== expected.nightlyDesktopSha ||
+            !expected.nightlyDigest ||
+            !/^[a-f0-9]{64}$/.test(expected.nightlyDigest) ||
+            !name.startsWith(`${actual.version}-${expected.nightlyDigest}`))) ||
         !name.startsWith(`${actual.version}-`) ||
         !/^[a-f0-9]{64}(?:-[a-f0-9-]{36})?$/.test(name.slice(actual.version.length + 1))
       )
@@ -419,8 +432,9 @@ export async function stageHost(
   if (
     nightly !== isNightlyHost(asset.version) ||
     (nightly &&
-      (config.desktopEntry ||
-        config.electronAsNode ||
+      ((config.desktopEntry
+        ? !asset.nightlyDesktopSha
+        : config.electronAsNode || asset.nightlyDesktopSha !== undefined) ||
         asset.fallbackUrl !== undefined ||
         asset.url !== nightlyArchiveUrl(asset.version)))
   ) {
@@ -468,10 +482,13 @@ export async function stageHost(
     await run(tar, ["-xzf", archive], opts);
     const root = join(scratch, "package");
     const staged = snapshotBuild(config, join(root, "host/main.mjs"), asset.version);
+    if (asset.nightlyDesktopSha && manifestOf(staged.build.entry)?.buildSha !== asset.nightlyDesktopSha)
+      throw new ReleaseError("integrity");
     let dest = join(realpathSync(dir), `${asset.version}-${asset.digest}`);
     const target = () => ({
       ...staged,
       ...(nightly ? { nightlyDigest: asset.digest } : {}),
+      ...(asset.nightlyDesktopSha ? { nightlyDesktopSha: asset.nightlyDesktopSha } : {}),
       build: { ...staged.build, entry: join(dest, "host/main.mjs") },
     });
     if (existsSync(dest)) {

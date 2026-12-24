@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { channelsManifestUrl, fetchAsset, t, validateAsset } from "./assets.mjs";
+import { cacheRoot, channelsManifestUrl, fetchAsset, privateDir, t, validateAsset } from "./assets.mjs";
 
 const versionPattern = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/;
 const tagPattern = /^(?:npm-)?v(\d+\.\d+\.\d+(?:-beta\.\d+)?)$/;
@@ -113,6 +113,30 @@ export async function update(name, version, args) {
     if (!asset) return console.log(t("No newer verified release found.", "未发现更新的已验证版本。"));
   }
 
+  const { nodeRollout } = await import("./release-policy.mjs");
+  const check = nodeRollout(cacheRoot);
+  const eligible = async () => {
+    if (!check) return true;
+    if (!asset) return false;
+    const offered = nextVersion ?? tagPattern.exec(asset.url.split("/").at(-2))?.[1];
+    if (!offered) return false;
+    await privateDir(cacheRoot);
+    return (
+      (await check({
+        component: "cli",
+        channel: offered.includes("-beta.") ? "beta" : "stable",
+        version: offered,
+        installed: version,
+        platform: process.platform,
+        sha256: asset.sha256,
+      })) !== "hold"
+    );
+  };
+  const paused = t("This CLI update is paused for this installation.", "本机的 CLI 更新已暂停。");
+  if (!(await eligible())) {
+    if (args.length) throw Error(paused);
+    return console.log(paused);
+  }
   const targetDisplay = asset ? asset.url : `${name}@${nextVersion}`;
   console.log(targetDisplay);
   if (!args.length) return;
@@ -146,6 +170,7 @@ export async function update(name, version, args) {
             "--no-fund",
             `${name}@${nextVersion ?? distTag}`,
           ];
+      if (!(await eligible())) throw Error(paused);
       const installed = spawnSync(process.execPath, installArgs, { stdio: "inherit" });
       if (installed.status !== 0) throw new Error(t("Update failed.", "更新失败。"));
       return;

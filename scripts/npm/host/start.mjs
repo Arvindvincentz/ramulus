@@ -1,7 +1,20 @@
 #!/usr/bin/env node
-// This file ships beside the already-bundled Host and CLI, with no repository dependencies.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+// This file ships beside the already-bundled Host and CLI, with no repository dependencies.
+import { randomUUID } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -68,6 +81,7 @@ export function parseCommand(argv, env, version) {
   const mode = rest.shift() ?? "serve";
   if (argv[0] === "serve" && rest[0] === "--port") port = rest.splice(0, 2)[1];
   if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || ["4317", "24784"].includes(port)) return null;
+  if (mode === "patches" && rest.length === 1 && ["on", "off", "status"].includes(rest[0])) return { mode, port, rest };
   if (mode === "serve" && rest.length === 1 && rest[0] === "--virtual-desktop") return { mode, port, rest };
   if ((mode === "onboard" || mode === "connect") && !rest.length) return { mode, port, rest };
   if (mode === "setup") {
@@ -100,6 +114,28 @@ function privateDirectory(dir, create) {
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077))) {
     throw invalidProfile();
+  }
+}
+
+/** Only the local operator can change this choice. Older installations stay off. */
+export function servicePatches(home, action) {
+  const dir = join(home, "host-service");
+  const path = join(dir, "patches.json");
+  if (action === "seed" && (existsSync(join(home, "host", "host.db")) || existsSync(dir))) return;
+  if (!["on", "off", "status", "seed"].includes(action)) throw new Error("patches on|off|status");
+  if (action === "status" && !existsSync(dir)) return false;
+  privateDirectory(dir, action !== "status");
+  if (action === "status") return existsSync(path) && JSON.parse(readFileSync(path, "utf8")).enabled === true;
+  const enabled = action !== "off";
+  const file = action === "seed" ? path : join(dir, `.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(file, JSON.stringify({ enabled }), { mode: 0o600, flag: "wx" });
+    if (file !== path) renameSync(file, path);
+    return enabled;
+  } catch (error) {
+    if (file === path && error.code === "EEXIST") return;
+    if (file !== path) rmSync(file, { force: true });
+    throw error;
   }
 }
 
@@ -251,7 +287,7 @@ async function main() {
   const root = import.meta.dirname;
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const identity = standaloneIdentity(manifest.version);
-  const usage = `${identity.bin} [--port ${identity.port}] [onboard | connect | serve [--virtual-desktop] | setup [--browser] [--wlroots] [--install | --json] | pair | status | doctor | cli <args...>]`;
+  const usage = `${identity.bin} [--port ${identity.port}] [onboard | connect | serve [--virtual-desktop] | setup [--browser] [--wlroots] [--install | --json] | pair | status | doctor | patches on|off|status | cli <args...>]`;
   if (args[0] === "--help" || args[0] === "-h") {
     console.log(usage);
     if (process.platform === "linux") {
@@ -329,6 +365,7 @@ async function main() {
     if (error.code === "ENOENT") return fail(t("Start this Host first.", "请先启动对应的 Host。"), 1);
     return fail(invalidProfile().message);
   }
+  if (mode === "patches") return console.log(servicePatches(home, rest[0]) ? "on" : "off");
   const portable = existsSync(join(root, identity.bin));
   const bin = portable ? `./${identity.bin}` : identity.bin;
   let env = runtimeEnv(root, home, port, process.env, manifest.version, buildSha);

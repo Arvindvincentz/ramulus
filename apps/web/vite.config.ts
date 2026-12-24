@@ -5,10 +5,12 @@ import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { RELEASE_POLICY_PUBLIC_KEY } from "@ramulus/core/release-policy";
 import { ramulusWorkbenchBootPlugin } from "@ramulus/workbench-ui/vite-boot";
 import { workbenchBuildLimit } from "@ramulus/workbench-ui/vite-build-limit";
 import { ramulusAssetPerfPlugin, ramulusManualChunks } from "@ramulus/workbench-ui/vite-perf";
 import react from "@vitejs/plugin-react";
+import { build as bundleWorker } from "esbuild";
 import { defineConfig, type Plugin, transformWithEsbuild } from "vite";
 
 const nightlyDev = process.env.VITE_RAMULUS_DISTRIBUTION === "nightly";
@@ -177,7 +179,22 @@ function shellServiceWorker(): Plugin {
         const nextSource = identifiedSource.includes("</head>")
           ? identifiedSource.replace("</head>", () => `${earlyPreloadScript}\n  </head>`)
           : identifiedSource;
-        const template = readFileSync(resolve(import.meta.dirname, "public/sw.js"), "utf8");
+        let template = readFileSync(resolve(import.meta.dirname, "public/sw.js"), "utf8");
+        if (remoteMode && RELEASE_POLICY_PUBLIC_KEY) {
+          const bundle = await bundleWorker({
+            entryPoints: [resolve(import.meta.dirname, "src/worker-policy.ts")],
+            bundle: true,
+            write: false,
+            minify: true,
+            platform: "browser",
+            format: "iife",
+            globalName: "RamulusPolicy",
+            target: "es2022",
+          });
+          const compiled = bundle.outputFiles[0]?.text;
+          if (!compiled) throw Error("Missing signed Web rollout verifier");
+          template = `${compiled}\n${template.replace("/* SIGNED_ROLLOUT */ null", "RamulusPolicy")}`;
+        }
         const release = {
           version: process.env.VITE_RAMULUS_RELEASE_VERSION ?? "",
           summary: process.env.VITE_RAMULUS_BUILD_SUMMARY ?? process.env.RAMULUS_RELEASE_SUMMARY ?? "",

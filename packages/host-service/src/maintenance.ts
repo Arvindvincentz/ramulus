@@ -37,6 +37,7 @@ export interface MaintenanceTarget {
   supervisor: string;
   supervisorRevision: string;
   selection?: BuildSwitch;
+  automatic?: true;
 }
 
 interface Service {
@@ -68,16 +69,21 @@ export function compatibleTarget(config: ServiceConfig, check: Preflight | undef
   );
 }
 
-interface Approval {
-  visible: Review;
+interface ApprovedTarget {
+  visible: Omit<Review, "expiresAt">;
   limit: ActivityLimit;
-  checkedAt?: number;
-  actor: string;
   instanceId: string;
   build: LocalHostBuild;
   supervisorRevision: string;
+  automatic?: true;
   previous?: VerifiedBuild;
   asset?: ReleaseAsset;
+}
+
+interface Approval extends ApprovedTarget {
+  visible: Review;
+  checkedAt?: number;
+  actor: string;
 }
 
 function activity(observation: Observation): Status["activity"] {
@@ -414,42 +420,98 @@ export class Maintenance {
         (approval.visible.mode === "now" && !withinLimit(approval.limit, observation))
       )
         return { error: "changed" };
-      this.reviews.clear();
-      const { id, version, mode, action } = approval.visible;
-      const op: Operation = {
-        id,
-        version,
-        mode,
-        action,
-        phase: approval.asset ? "downloading" : "preflight",
-        updatedAt: now,
-      };
-      const journal = this.service.journal;
-      journal.maintenance = [op, ...(journal.maintenance ?? [])].slice(0, 50);
-      try {
-        this.service.persist();
-      } catch (error) {
-        op.phase = "failed";
-        op.failure = failureFor(error, "preflight");
-        return { status: this.describe(status, observation, id) };
-      }
-      this.active = { op, verify, release };
-      retained = true;
-      void this.prepare(approval, op, instance.version).catch((error) => {
-        this.finish(id);
-        try {
-          this.sync(op, "failed", failureFor(error, op.phase));
-        } catch {
-          // Preserve the in-memory failure if the private journal also ran out of space.
-        }
-      });
-      return { status: this.describe(status, observation, id) };
+      retained = this.begin(approval, instance.version, verify, release);
+      return { status: this.describe(status, observation, approval.visible.id) };
     } finally {
       if (!retained && command.type === "apply") release();
     }
   }
 
-  private async prepare(approval: Approval, op: Operation, running: string) {
+  /** Local supervisor only. Network requests cannot provide this authorization. */
+  async schedulePatch(instanceId: string, asset: ReleaseAsset, verify: Verify) {
+    const { status, observation } = await this.service.observe();
+    const { instance, candidate } = status;
+    const impact = activity(observation);
+    const revision = fileRevision(this.service.supervisor);
+    if (
+      (!this.service.config.desktopEntry && this.source !== "npm") ||
+      !this.service.available() ||
+      !this.service.current(instanceId) ||
+      this.checking ||
+      this.pending ||
+      [...this.reviews.values()].some((r) => r.visible.expiresAt > Date.now()) ||
+      instance?.id !== instanceId ||
+      !instance.managed ||
+      !candidate ||
+      candidate.revision !== instance.entryRevision ||
+      !revision ||
+      revision !== this.service.supervisorRevision ||
+      !impact ||
+      observation.kind !== "connected" ||
+      status.operation?.outcome === "unknown" ||
+      !status.actions.includes("restart") ||
+      this.service.journal.maintenance?.some(
+        (op) =>
+          op.version === asset.version &&
+          (op.phase === "cancelled" ||
+            op.phase === "unknown" ||
+            op.phase === "complete" ||
+            (op.phase === "failed" && op.failure !== "authorization" && op.failure !== "download")),
+      )
+    )
+      return;
+    const approval: ApprovedTarget = {
+      visible: {
+        id: randomUUID(),
+        action: "update",
+        mode: "idle",
+        version: asset.version,
+        impact,
+      },
+      instanceId,
+      build: candidate,
+      supervisorRevision: revision,
+      asset,
+      limit: limitFor(observation),
+      automatic: true,
+    };
+    this.begin(approval, instance.version, verify, () => {});
+  }
+
+  private begin(approval: ApprovedTarget, running: string, verify: Verify, release: () => void) {
+    this.reviews.clear();
+    const { id, version, mode, action } = approval.visible;
+    const op: Operation = {
+      id,
+      version,
+      mode,
+      action,
+      phase: approval.asset ? "downloading" : "preflight",
+      updatedAt: Date.now(),
+    };
+    const journal = this.service.journal;
+    journal.maintenance = [op, ...(journal.maintenance ?? [])].slice(0, 50);
+    try {
+      this.service.persist();
+    } catch (error) {
+      op.phase = "failed";
+      op.failure = failureFor(error, "preflight");
+      return false;
+    }
+    this.active = { op, verify, release };
+
+    void this.prepare(approval, op, running).catch((error) => {
+      this.finish(id);
+      try {
+        this.sync(op, "failed", failureFor(error, op.phase));
+      } catch {
+        // Preserve the in-memory failure if the private journal also ran out of space.
+      }
+    });
+    return true;
+  }
+
+  private async prepare(approval: ApprovedTarget, op: Operation, running: string) {
     const { config } = this.service;
     let target: MaintenanceTarget = {
       build: approval.build,
@@ -460,6 +522,7 @@ export class Maintenance {
       // Return the durable operation ID over IPC before hashing either runtime tree.
       await nextTurn();
       if (!this.service.current(approval.instanceId) || !this.service.available()) return this.drop(op.id);
+      if (approval.automatic && (await this.confirm(op.id)) !== "approved") return this.drop(op.id, "authorization");
       const previous =
         verifiedHostTarget(config, approval.build) ?? snapshotBuild(config, approval.build.entry, running);
       if (previous.version !== running || previous.build.revision !== approval.build.revision) return this.drop(op.id);
@@ -478,6 +541,7 @@ export class Maintenance {
         supervisor: join(dirname(active.build.entry), "supervisor.mjs"),
         supervisorRevision: active.supervisorRevision,
         selection: { active, previous },
+        ...(approval.automatic ? { automatic: true } : {}),
       };
     }
     if (!this.service.current(approval.instanceId) || !this.service.available()) return this.drop(op.id);

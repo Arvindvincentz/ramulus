@@ -627,7 +627,9 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
     launchAtLogin: false,
     quickEntryShortcut: "Alt+Space",
     updateChannel: "stable",
+    updateMode: "auto",
     autoUpgradeLocalHost: true,
+    silentHostPatches: true,
   };
   const requestedState = params.get("updateState");
   let updateStatus: DesktopUpdateStatus =
@@ -679,6 +681,7 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
     },
     async setPreferences(patch) {
       prefs = { ...prefs, ...patch };
+      if (!prefs.autoUpgradeLocalHost) prefs.silentHostPatches = false;
       if (patch.updateChannel) emit({ ...updateStatus, channel: prefs.updateChannel });
       return { prefs, shortcutRegistered: true, shortcutError: null };
     },
@@ -932,6 +935,29 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
   };
 };
 
+function nightlyDownloadFixture(): NonNullable<WorkbenchPlatform["mobileUpdates"]> {
+  let state = { currentVersion: "0.1.0-nightly.1", channel: "nightly" as const, state: "current" as const };
+  let enabled = true;
+  const listeners = new Set<() => void>();
+  return {
+    getState: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    autoDownload: () => enabled,
+    setAutoDownload(next) {
+      enabled = next;
+      state = { ...state };
+      for (const notify of listeners) notify();
+    },
+    check: async () => state,
+    defer() {},
+    openWebsite() {},
+    async openUpdate() {},
+  };
+}
+
 const platformParam = params.get("platform");
 const fixtureLocalHostCtl = localHostParam ? createFixtureLocalHost(localHostParam) : undefined;
 const fixtureLocalHost = fixtureLocalHostCtl?.manager;
@@ -995,6 +1021,16 @@ const fixturePlatform =
       ? {
           ...webPlatform(),
           kind: "mobile" as const,
+          ...(params.get("mobileUpdate") === "nightly"
+            ? {
+                mobileUpdates: nightlyDownloadFixture(),
+                distribution: "nightly" as const,
+                frontendPatches: {
+                  status: async () => ({ enabled: true }),
+                  setEnabled: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
+                },
+              }
+            : {}),
           browser: fixtureBrowser,
           ...(fixtureLocalHost ? { localHost: fixtureLocalHost } : {}),
         }

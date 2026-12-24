@@ -47,14 +47,21 @@ async function readCurrent(accountId, namespaceId, token) {
   return validateChannelsManifest(await res.json());
 }
 
-async function putKvValue({ accountId, namespaceId, token, key, value }) {
+export async function putKvValue({
+  accountId,
+  namespaceId,
+  token,
+  key,
+  value,
+  contentType = "application/json; charset=utf-8",
+}) {
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/storage/kv/namespaces/${encodeURIComponent(namespaceId)}/values/${encodeURIComponent(key)}`;
   const res = await fetch(url, {
     method: "PUT",
     redirect: "error",
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json; charset=utf-8",
+      "Content-Type": contentType,
     },
     body: value,
     signal: AbortSignal.timeout(30_000),

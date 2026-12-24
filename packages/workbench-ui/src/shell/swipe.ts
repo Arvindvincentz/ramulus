@@ -13,6 +13,7 @@ export type SwipeKind =
 
 interface SwipeContext {
   tier: FormTier;
+  mobileSwipeBack?: boolean;
   hub: MobileTabId | null;
   singleWorkspace: boolean;
   settings: boolean;
@@ -44,7 +45,10 @@ export function resolveSwipe(c: SwipeContext, rightward: boolean): SwipeKind | n
       return c.singleWorkspace && c.fromRight && !rightward && c.canOpenRight ? "open-right" : null;
     if (c.hub && c.hub !== "create") return null;
     if (!rightward && c.canOpenRight && (reading || c.fromRight)) return "open-right";
-    if (rightward && !c.reserved && (reading || c.fromLeft)) return c.hub ? "create-back" : "mobile-back";
+    if (rightward && !c.reserved && (reading || c.fromLeft)) {
+      if (c.hub) return "create-back";
+      return c.mobileSwipeBack === false ? null : "mobile-back";
+    }
     return c.planOverview && c.start === "stage" && !c.fromLeft && !c.fromRight ? "plan-section" : null;
   }
   if (sheets && (c.leftShown || c.rightShown)) return null;

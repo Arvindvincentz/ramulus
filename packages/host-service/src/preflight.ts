@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild, type LocalHostStep } from "./index.ts";
 import { compatibleTarget } from "./maintenance.ts";
-import { checkRelease, compareReleases, isNightlyHost, ReleaseError } from "./maintenance-feed.ts";
+import { checkNightlyRelease, compareReleases, isNightlyHost, ReleaseError } from "./maintenance-feed.ts";
 import {
   buildEnv,
   desktopVersion,
@@ -53,11 +53,12 @@ export async function preflightReplacement({
     runningVersion &&
     compareReleases(selected.version, runningVersion) > 0
   ) {
-    const currentRelease = await checkRelease(runningVersion, "npm");
+    const currentRelease = await checkNightlyRelease(runningVersion, config.desktopEntry ? "desktop-patch" : "npm");
     if (
       currentRelease?.kind !== "download" ||
       currentRelease.version !== selected.version ||
-      currentRelease.asset.digest !== selected.nightlyDigest
+      currentRelease.asset.digest !== selected.nightlyDigest ||
+      currentRelease.asset.nightlyDesktopSha !== selected.nightlyDesktopSha
     ) {
       throw new ReleaseError("integrity");
     }
@@ -110,6 +111,7 @@ export async function preflightReplacement({
   )
     throw new Error("The reviewed replacement or database changed during preflight");
   const metadata = {
+    requiresMigration: check.version !== check.target,
     releaseVersion: check.releaseVersion as string | undefined,
     maintenanceProtocol: check.maintenanceProtocol as number | undefined,
     desktopHostProtocol: check.desktopHostProtocol as number | undefined,

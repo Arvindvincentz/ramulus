@@ -1279,7 +1279,7 @@ describe("Desktop renderer bridge", () => {
       launchAtLogin: true,
       quickEntryShortcut: "CmdOrCtrl+Shift+Space",
       updateChannel: "beta",
-      updateMode: "notify",
+      updateMode: "auto",
       updatePausedUntil: 0,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,

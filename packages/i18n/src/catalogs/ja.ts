@@ -4200,8 +4200,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped":
     "再起動は予約されませんでした — ローカル Host はすでに最新か、このビルドでは一時停止されています。",
   "host.autoUpgrade": "待機時にローカル Host を自動アップグレード",
-  "host.autoUpgradeDesc":
-    "Agent とバックグラウンドタスクが終了したら、インストール済みの新しい Host に切り替えます。ダウンロードには確認が必要です。",
+  "host.autoUpgradeDesc": "Agent とバックグラウンドタスクが終了したら、インストール済みの新しい Host に切り替えます。",
+  "host.silentPatches": "Host パッチを自動ダウンロード",
+  "host.silentPatchesDesc":
+    "待機中に検証済みの修正を適用します。手動モードや更新の一時停止中は自動ダウンロードしません。",
   "host.autoUpgradeFailed": "自動アップグレードを完了できませんでした：{reason}。下から手動で再試行できます。",
   "host.autoUpgradeDismissed":
     "待機をキャンセルしたため、このビルドの自動アップグレードは一時停止されています。準備ができたらいつでも手動で再起動してください。",
@@ -7702,7 +7704,11 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "Ramulus の終了時にインストールします。",
   "updater.remindersOff": "このバージョンの通知をオフにしました",
   "updater.collapse": "更新通知を折りたたむ",
-  "updater.autoHint": "バックグラウンドでダウンロードし、終了時にインストールします。",
+  "updater.autoHint": "バックグラウンドでダウンロードし、終了時にインストールします。重要な更新には確認が必要です。",
+  "updater.frontend": "画面の修正を自動適用",
+  "updater.frontendHint": "次回起動時に署名済みの修正を適用します。オフにすると次回から内蔵の画面を使用します。",
+  "updater.prefetchHint":
+    "従量制でないネットワークで Nightly 更新をダウンロードします。インストールには確認が必要です。",
   "updater.notifyHint": "バックグラウンドで確認し、ダウンロードとインストールは手動で行います。",
   "updater.manualHint": "手動で確認したときのみ更新を探します。",
   "updater.stableHint": "日常利用に適した正式版を受け取ります。",

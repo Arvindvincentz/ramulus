@@ -17,6 +17,9 @@ Lightweight edge router serving Ramulus's canonical release manifest and stable 
 - `GET /install.sh[?channel=stable|beta]` on the releases domain or the exact `ramulus.dev/install.sh` route serves the [Linux installer](linux-install.mjs). It binds both glibc architectures to one manifest revision. A missing or inconsistent release returns 503. Enable the route alongside a release containing the Linux onboarding helper. [Client instructions](../../scripts/npm/host/README.md#guided-installation-and-pairing)
 - `GET /install.ps1[?channel=stable|beta]` — Serves an auditable PowerShell installer script that downloads the Windows installer from `channels.json`, enforces exact size and SHA-256 verification via `Get-FileHash`, and launches the per-user NSIS installer without browser Mark-of-the-Web prompts.
 - `GET /v{version}/{filename}` — Streams from optional `RELEASES_R2` bucket when bound, otherwise `302`-redirects to GitHub Releases.
+- `GET /policy-v1.json` and `HEAD /policy-v1.json` serve the signed [release policy](../../docs/en/engineering/releases.md#signed-release-policy) from its own KV key with a 60-second cache. Missing configuration returns 404. The Worker holds no signing key and never synthesizes a policy from release metadata.
+
+[Direct frontend patches](../../docs/en/engineering/releases.md#direct-frontend-patches) use `GET` or `HEAD` on `/frontend/v1/{desktop|android}/{stable|beta|nightly}/{shell}/index.json` and `/frontend/v1/assets/{sha256}.gz`. Serve the signed pointer uncached and the content-addressed gzip bytes as immutable binary without a content encoding. The Worker only reads KV. Keep each channel's private signing key in the corresponding protected environment.
 
 ## Nightly
 

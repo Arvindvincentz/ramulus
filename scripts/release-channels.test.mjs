@@ -16,6 +16,7 @@ import {
 } from "./release-channels.mjs";
 import { mergePublication } from "./release-cloudflare.mjs";
 import { compatibilityFiles } from "./release-desktop-compat.mjs";
+import { planRollout } from "./release-policy.mjs";
 import { probeRelease, verifyFeed } from "./release-probe.mjs";
 import { checkRegistryPackage, isAlreadyPublishedConflict, waitForPublishedPackages } from "./release-publish-npm.mjs";
 
@@ -117,6 +118,35 @@ test("buildChannelsManifest assembles full releases, preserves Desktop on host-n
   );
   assert.equal(withMobile.channels.stable.mobile.ios.testflightUrl, "https://testflight.apple.com/join/example");
   assert.equal(withMobile.channels.stable.host.version, "0.2.1");
+  const policy = {
+    schema: 1,
+    revision: 3,
+    ttlHours: 12,
+    rules: [{ mobileSwipeBack: false }],
+    disabled: [],
+    paused: ["ios"],
+  };
+  const hosted = { version: "2026.12.23.1", revision: "c".repeat(40) };
+  const plan = planRollout(policy, {
+    manifest: withMobile,
+    channel: "stable",
+    percent: 5,
+    revision: 4,
+    webWorker: `const build = ${JSON.stringify({ remote: true, release: { version: hosted.version, hosted } })};`,
+  });
+  assert.deepEqual(plan.paused, ["ios"]);
+  assert.deepEqual(plan.rules[0], policy.rules[0]);
+  assert.equal(plan.rules.at(-1).hostPatch.scope, "all");
+  assert.equal(plan.rules.at(-1).hostPatch.version, "0.2.1");
+  assert.deepEqual(
+    plan.rollouts.map((r) => [r.component, r.version]),
+    [
+      ["android", "0.2.0"],
+      ["ios", "0.2.0"],
+      ["cli", "0.2.1"],
+      ["web", "2026.12.23.1"],
+    ],
+  );
 
   // Channel/version mismatches fail closed.
   assert.throws(() =>

@@ -4309,7 +4309,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped": "Aucun redémarrage planifié — le Host local est déjà à jour ou en pause pour cette version.",
   "host.autoUpgrade": "Mettre à niveau automatiquement le Host local lorsqu’il est inactif",
   "host.autoUpgradeDesc":
-    "Passer à la version plus récente déjà installée une fois les agents et les tâches de fond terminés. Les téléchargements demandent confirmation.",
+    "Passer à la version plus récente déjà installée une fois les agents et les tâches de fond terminés.",
+  "host.silentPatches": "Télécharger automatiquement les correctifs de Host",
+  "host.silentPatchesDesc":
+    "Installe les correctifs vérifiés au repos. Le mode manuel ou la mise en pause des mises à jour bloque le téléchargement automatique.",
   "host.autoUpgradeFailed":
     "La mise à niveau automatique ne s’est pas terminée : {reason}. Vous pouvez réessayer manuellement ci-dessous.",
   "host.autoUpgradeDismissed":
@@ -7913,7 +7916,13 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "Installation à la fermeture de Ramulus.",
   "updater.remindersOff": "Rappels désactivés pour cette version",
   "updater.collapse": "Réduire la notification",
-  "updater.autoHint": "Téléchargement en arrière-plan et installation à la fermeture.",
+  "updater.autoHint":
+    "Télécharger en arrière-plan et installer à la fermeture. Les mises à jour importantes nécessitent une confirmation.",
+  "updater.frontend": "Correctifs automatiques de l’interface",
+  "updater.frontendHint":
+    "Appliquer les correctifs signés au prochain lancement. Désactivez cette option pour utiliser l’interface intégrée.",
+  "updater.prefetchHint":
+    "Télécharger les mises à jour Nightly sur les réseaux non limités. Vous confirmez l’installation.",
   "updater.notifyHint": "Vérification en arrière-plan. Vous choisissez quand télécharger et installer.",
   "updater.manualHint": "Recherche uniquement à votre demande.",
   "updater.stableHint": "Versions officielles pour un usage quotidien.",

@@ -276,7 +276,7 @@ test("post-release waits for both independent checks and reports skipped or fail
 test("every bash run step in release workflows passes bash -n syntax check", {
   skip: process.platform === "win32",
 }, () => {
-  for (const wfName of ["package.yml", "release.yml", "post-release.yml", "release-mobile.yml"]) {
+  for (const wfName of ["package.yml", "release.yml", "post-release.yml", "release-mobile.yml", "frontend-patch.yml"]) {
     const raw = readFileSync(new URL(`../../.github/workflows/${wfName}`, import.meta.url), "utf8");
     const lines = raw.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {

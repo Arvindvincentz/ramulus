@@ -4158,8 +4158,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped":
     "재시작이 예약되지 않았습니다. 로컬 Host가 이미 최신 상태이거나 이 빌드의 자동 업그레이드가 일시 중지되었습니다.",
   "host.autoUpgrade": "대기 상태일 때 로컬 Host 자동 업그레이드",
-  "host.autoUpgradeDesc":
-    "Agent와 백그라운드 작업이 끝나면 설치된 새 Host 버전으로 전환합니다. 다운로드하려면 확인이 필요합니다.",
+  "host.autoUpgradeDesc": "Agent와 백그라운드 작업이 끝나면 설치된 새 Host 버전으로 전환합니다.",
+  "host.silentPatches": "Host 패치 자동 다운로드",
+  "host.silentPatchesDesc":
+    "유휴 상태에서 검증된 수정 사항을 설치합니다. 수동 모드이거나 업데이트가 일시 중지되면 자동으로 다운로드하지 않습니다.",
   "host.autoUpgradeFailed":
     "자동 업그레이드를 완료하지 못했습니다: {reason}. 아래에서 수동으로 다시 시도할 수 있습니다.",
   "host.autoUpgradeDismissed":
@@ -7592,7 +7594,11 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "updater.onQuit": "Ramulus를 종료할 때 자동으로 설치됩니다.",
   "updater.remindersOff": "이 버전의 알림을 껐습니다",
   "updater.collapse": "업데이트 알림 접기",
-  "updater.autoHint": "백그라운드에서 다운로드하고 종료 시 설치합니다.",
+  "updater.autoHint": "백그라운드에서 다운로드하고 종료할 때 설치합니다. 중요 업데이트는 확인이 필요합니다.",
+  "updater.frontend": "화면 자동 업데이트",
+  "updater.frontendHint": "다음 실행 시 서명된 수정 사항을 적용합니다. 끄면 내장 화면을 사용합니다.",
+  "updater.prefetchHint":
+    "데이터 요금 제한이 없는 네트워크에서 Nightly 업데이트를 다운로드합니다. 설치 전 확인이 필요합니다.",
   "updater.notifyHint": "백그라운드에서 확인하고 다운로드와 설치 시점은 직접 선택합니다.",
   "updater.manualHint": "직접 요청할 때만 업데이트를 확인합니다.",
   "updater.stableHint": "일상적인 사용을 위한 정식 버전입니다.",
