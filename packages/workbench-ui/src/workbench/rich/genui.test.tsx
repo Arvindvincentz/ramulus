@@ -2839,6 +2839,32 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     },
   );
 
+  it("keeps the default video name out of card details without hiding authored metadata", async () => {
+    const html = [
+      '<div data-rm-video="genui-asset:clip"></div>',
+      '<div data-rm-video="data:video/mp4;base64,AAAA" data-title=" " data-caption="Screen capture"></div>',
+      '<div data-rm-video="data:video/mp4;base64,AAAA" data-title="Video"></div>',
+      '<div data-rm-video="demos/run.mp4"></div>',
+    ].join("");
+    const doc = buildGenuiSrcDoc(html, { nonce: "video-details", snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(document.querySelectorAll(".rm-media-hud")).toHaveLength(4));
+      const cards = document.querySelectorAll(".rm-media-card");
+      expect(cards[0]!.querySelector(".rm-media-bar")).toBeNull();
+      expect(cards[0]!.querySelector(".rm-video-heading span")?.textContent).toBe("Video");
+      expect(cards[1]!.querySelector(".rm-media-title")).toBeNull();
+      expect(cards[1]!.querySelector(".rm-media-cap")?.textContent).toBe("Screen capture");
+      expect(cards[2]!.querySelector(".rm-media-title")?.textContent).toBe("Video");
+      expect(cards[3]!.querySelector(".rm-media-title")?.textContent).toBe("run.mp4");
+      expect(cards[3]!.querySelector(".rm-media-ctrls button")).toBeTruthy();
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("gives centered video cards a width within their grid column and respects the author's cap", async () => {
     const html =
       '<div class="rm-grid"><div data-rm-video="data:video/mp4;base64,AAAA" style="max-width:225px;margin:auto"></div></div>';
