@@ -299,6 +299,26 @@ describe("QuestionDock", () => {
     expect(onAnswer).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a rejected message dismissal folded, with the error and draft available for retry", async () => {
+    const item = makeQuestionItem([choice]);
+    item.mode = "message";
+    item.skipPolicy = "individual";
+    const onAnswer = vi.fn().mockResolvedValueOnce("Please try again").mockResolvedValueOnce(null);
+    renderDock({ item, onAnswer }, "en");
+    fireEvent.change(screen.getByPlaceholderText(/Other/), { target: { value: "Keep my draft" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    expect(screen.getByRole("alert").textContent).toContain("Please try again");
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show question" }));
+    expect(screen.getByDisplayValue("Keep my draft")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    expect(document.querySelector(".qdock")).toBeNull();
+    expect(onAnswer.mock.calls).toEqual([
+      [item, null],
+      [item, null],
+    ]);
+  });
+
   it("immediately clears a slow submission and restores the last draft after a rejection", async () => {
     const item = makeQuestionItem([choice, input]);
     item.mode = "message";

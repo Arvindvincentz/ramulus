@@ -31,6 +31,7 @@ import {
   unscopeIdentifier,
 } from "@ramulus/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
@@ -156,6 +157,7 @@ interface AcceptedHandoff extends OptimisticSend {
 const EMPTY_ITEMS: Item[] = [];
 const EMPTY_TURNS: Turn[] = [];
 const EMPTY_QUESTIONS: ItemOf<"question">[] = [];
+const quietQuestionsKey = (item: ItemOf<"question">) => `thread:${item.agentId}:quiet-questions:${item.turnId}`;
 const FIND_SCOPES: readonly ConversationSearchScope[] = ["all", "messages", "tools", "errors", "reasoning"];
 const CSS_HIGHLIGHT_ALL = "ramulus-find";
 const CSS_HIGHLIGHT_ACTIVE = "ramulus-find-active";
@@ -1167,11 +1169,34 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     previousControls.current = selected;
     return selected;
   }, [conversationHint, items]);
-  const questions = useMemo(() => pendingQuestions(controls), [controls]);
-  const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
-  // The dock owns the whole queue. Preserve inline anchors for search, direct links and read-only views.
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
+  const composerQuestions = useMemo(
+    () => (canQueueAnswer ? pendingQuestions(controls, selectedMessageId) : EMPTY_QUESTIONS),
+    [canQueueAnswer, controls, selectedMessageId],
+  );
+  // A whole message skip also applies when it arrived from another device. Local disclosure
+  // state covers slow receipts and cached reads before the Host's update reaches this window.
+  const quietTurns = useMemo(() => {
+    const turns = new Set<string>();
+    for (const item of controls) {
+      if (item.kind === "question" && item.mode === "message" && item.skipped) turns.add(item.turnId);
+    }
+    return turns;
+  }, [controls]);
+  const queuedQuestions = useUi(
+    useShallow((s) => {
+      if (!composerQuestions.length) return EMPTY_QUESTIONS;
+      return composerQuestions.filter(
+        (q) =>
+          q.mode !== "message" ||
+          q.id === selectedMessageId ||
+          (!quietTurns.has(q.turnId) && !s.open[quietQuestionsKey(q)]),
+      );
+    }),
+  );
+  // Preserve inline anchors for search, direct links and read-only views.
   const dockedQuestions =
-    isNativeSubagentEarly || findOpen || pendingJump || transientJumpEntryId ? EMPTY_QUESTIONS : composerQuestions;
+    isNativeSubagentEarly || findOpen || pendingJump || transientJumpEntryId ? EMPTY_QUESTIONS : queuedQuestions;
 
   const entryBuildCacheRef = useRef<{
     entries: Entry[];
@@ -3228,14 +3253,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             },
             upgradeApprovalTarget,
             upgradeAndApprovePermission,
-            focusQuestion: () => {
-              // The head of the Host queue may already have yielded the dock to the next question.
-              const dock = document.querySelector<HTMLElement>(`.dock[data-target="${CSS.escape(target)}"] .qdock`);
-              const requestId = dock?.dataset.requestId;
-              if (!requestId) return;
-              api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}:${requestId}`]: false } }));
+            focusQuestion: (item) => {
+              if (!canQueueAnswer || item.replyPending) return;
+              if (item.mode === "message") setSelectedMessageId(item.id);
+              api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}:${item.requestId}`]: false } }));
               requestAnimationFrame(() => {
-                if (!dock?.isConnected) return;
+                const dock = scrollRef.current?.closest(".conv")?.querySelector<HTMLElement>(".dock .qdock");
+                if (dock?.dataset.requestId !== item.requestId) return;
                 const el =
                   dock.querySelector<HTMLElement>('[data-qdock-focus="true"]') ??
                   dock.querySelector<HTMLElement>("button, input");
@@ -4626,6 +4650,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
   const onAnswer = useCallback(
     async (item: ItemOf<"question">, answers: Record<string, string[]> | null) => {
+      if (item.mode === "message" && answers === null) {
+        // Keep only this message eligible for rollback while the skip is in flight.
+        setSelectedMessageId(item.id);
+        api.ui.getState().set((s) => ({ open: { ...s.open, [quietQuestionsKey(item)]: true } }));
+      }
       const result = await answerRequest(
         api,
         {
@@ -4636,7 +4665,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         api.t("question.title"),
       );
       // The request may have been answered elsewhere. Leave history to the Host.
-      if (result.receipt?.error?.code === "request_closed") return null;
+      const closed = result.receipt?.error?.code === "request_closed";
+      if (item.mode === "message" && (closed || !result.error)) {
+        setSelectedMessageId((id) => (id === item.id ? null : id));
+      }
+      if (closed) return null;
       // An unconfirmed delivery closes its dock, so the error must survive unmount.
       if (result.error && (result.transportUnknown || result.receipt?.error?.code === "outcome_unknown")) {
         api.overlays.toast(result.error, { kind: "err" });
@@ -4818,7 +4851,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       />
     );
 
-  const needsAttentionJump = hasPendingApproval || questions.some((question) => !question.replyPending);
+  const needsAttentionJump = hasPendingApproval || queuedQuestions.some((question) => !question.replyPending);
   // The composer also treats pending input and optimistic sends as busy.
   // Only show continuous execution cues for confirmed, connected work.
   const executing = !hidden && live && agent.state === "running" && !needsAttentionJump;
@@ -5543,6 +5576,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           usage={agent.usage ?? null}
           historyPrompts={historyPrompts}
           questions={composerQuestions}
+          queuedQuestions={queuedQuestions}
           pendingApprovals={eligibleApprovalCount}
           followUps={followUpsNode}
           plan={activePlan}

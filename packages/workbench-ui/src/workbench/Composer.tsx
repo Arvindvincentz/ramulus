@@ -251,6 +251,7 @@ export interface ComposerProps {
   /** Prior user messages for empty-input ↑ recall. */
   historyPrompts?: string[];
   questions?: ItemOf<"question">[];
+  queuedQuestions?: ItemOf<"question">[];
   /** Number of pending permission approval cards currently waiting in this conversation. */
   pendingApprovals?: number;
   followUps?: ReactNode;
@@ -2481,6 +2482,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           <QuestionQueue
             target={p.target}
             items={p.questions}
+            queued={p.queuedQuestions}
             canAnswer={submission.live && !p.blocked}
             onAnswer={p.onAnswer}
           />

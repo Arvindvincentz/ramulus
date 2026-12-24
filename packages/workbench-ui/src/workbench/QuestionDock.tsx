@@ -33,16 +33,21 @@ export interface QuestionDockProps {
 
 export function QuestionQueue({
   items,
+  queued = items,
   onAnswer,
   active = true,
   queueCount,
   ...props
-}: Omit<QuestionDockProps, "item"> & { items: ItemOf<"question">[] }) {
+}: Omit<QuestionDockProps, "item"> & {
+  items: ItemOf<"question">[];
+  /** A question left in the thread keeps its draft but cannot take the dock automatically. */
+  queued?: ItemOf<"question">[] | undefined;
+}) {
   const t = useT();
   // Keep the keyed forms mounted for rollback, but give the next request the dock immediately.
   // Native request IDs can be reused, so only suppress the submitted conversation item.
   const [submitted, setSubmitted] = useState<string[]>([]);
-  const ready = items.filter((item) => !item.replyPending && !submitted.includes(item.id));
+  const ready = queued.filter((item) => !item.replyPending && !submitted.includes(item.id));
   const submit: QuestionDockProps["onAnswer"] = async (item, answers) => {
     setSubmitted((ids) => [...ids.filter((id) => items.some((entry) => entry.id === id)), item.id]);
     let error: string | null;
@@ -58,7 +63,7 @@ export function QuestionQueue({
     <QuestionRequest
       key={item.id}
       item={item}
-      active={active && item === ready[0]}
+      active={active && item.id === ready[0]?.id}
       queueCount={queueCount ?? ready.length}
       onAnswer={submit}
       {...props}
@@ -225,7 +230,12 @@ function QuestionRequest({
     cancelAdvance();
     setSecretRevealed(false);
     setErr(null);
-    setErr(await onAnswer(item, answers));
+    const error = await onAnswer(item, answers);
+    if (error && isMessage && answers === null && collapseKey) {
+      // A failed dismissal still needs a visible retry path without reopening the full form.
+      api.ui.getState().set((s) => ({ open: { ...s.open, [collapseKey]: true } }));
+    }
+    setErr(error);
   }
 
   function proceed(byKeyboard: boolean) {

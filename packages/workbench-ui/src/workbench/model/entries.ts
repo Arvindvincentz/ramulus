@@ -1251,8 +1251,15 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
 }
 
 /** Blocking prompts first, then live native requests, then messages that also accept a later reply. */
-export function pendingQuestions(items: readonly Item[]): ItemOf<"question">[] {
-  const priority = (q: ItemOf<"question">) => (isBlockingQuestion(q) ? 0 : q.mode === "message" ? 2 : 1);
+export function pendingQuestions(
+  items: readonly Item[],
+  selectedMessageId: string | null = null,
+): ItemOf<"question">[] {
+  const priority = (q: ItemOf<"question">) => {
+    if (isBlockingQuestion(q)) return 0;
+    if (q.mode !== "message") return 1;
+    return q.id === selectedMessageId ? 2 : 3;
+  };
   return items
     .filter((i): i is ItemOf<"question"> => i.kind === "question" && i.status === "pending")
     .sort((a, b) => priority(a) - priority(b));

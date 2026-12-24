@@ -408,6 +408,88 @@ describe("<Workbench> with the fixture client", () => {
     }
   });
 
+  it.each(["local", "remote", "restored"])("leaves sibling messages in the thread after a %s skip", async (source) => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const receipt = deferred<Receipt>();
+    const answer = vi.fn((_input: unknown) => receipt.promise);
+    const skip = {
+      agentId: "a-wiki",
+      requestId: "req-wiki-legacy",
+      answer: { kind: "question" as const, answers: null },
+    };
+    const store = createHostStore({
+      ...fixture,
+      async *observe(...args) {
+        for await (const event of fixture.observe(...args)) {
+          if (
+            event.type === "item.upserted" &&
+            event.item.kind === "question" &&
+            event.item.requestId === skip.requestId
+          ) {
+            yield { ...event, item: { ...event.item, mode: "message" as const } };
+          } else yield event;
+        }
+      },
+      async conversation(agentId, options) {
+        const conv = await fixture.conversation(agentId, options);
+        const first = conv.items.find((it) => it.kind === "question" && it.status === "pending");
+        if (first?.kind !== "question") return conv;
+        first.mode = "message";
+        for (const prompt of ["Second?", "Third?"]) {
+          conv.items.push({
+            ...first,
+            id: prompt,
+            requestId: prompt,
+            order: conv.items.length + 1,
+            questions: [{ ...first.questions[0]!, prompt }],
+          });
+        }
+        if (source === "restored") {
+          first.status = "cancelled";
+          first.skipped = true;
+        }
+        return conv;
+      },
+      command(type, input, id) {
+        return type === "agent.answer" ? answer(input) : fixture.command(type, input, id);
+      },
+    });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+      if (source !== "restored") {
+        await screen.findByRole("button", { name: "收起问题卡" });
+        if (source === "remote") {
+          // Only the Host event reaches this window. It has no local disclosure or pending submission.
+          await act(async () => {
+            await fixture.command("agent.answer", skip, "skip-on-another-device");
+          });
+        } else {
+          fireEvent.click(document.querySelector(".qdock-close")!);
+          expect(answer).toHaveBeenCalledExactlyOnceWith(skip);
+        }
+      }
+      const third = await screen.findByRole("button", { name: "Third?" });
+      expect(document.querySelector(".qdock")).toBeNull();
+      expect(document.querySelectorAll(".q-placeholder")).toHaveLength(2);
+      fireEvent.click(third);
+      // A late receipt for the first request must not take focus from the selected one.
+      await act(async () => {
+        receipt.resolve({ commandId: "skip-first", status: "accepted", at: Date.now(), error: null, result: null });
+      });
+      expect(document.querySelector(".qdock-prompt")?.textContent).toBe("Third?");
+      fireEvent.change(document.querySelector(".qdock-other-input")!, { target: { value: "Keep my draft" } });
+      fireEvent.click(screen.getByRole("button", { name: "Second?" }));
+      expect(document.querySelector(".qdock-prompt")?.textContent).toBe("Second?");
+      fireEvent.click(screen.getByRole("button", { name: "Third?" }));
+      expect(screen.getByDisplayValue("Keep my draft")).toBeTruthy();
+      expect(answer).toHaveBeenCalledTimes(source === "local" ? 1 : 0);
+    } finally {
+      store.stop();
+      fixture.dispose();
+    }
+  });
+
   it("quietly dismisses a collapsed question when another client already handled it", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const reply = deferred<Receipt>();

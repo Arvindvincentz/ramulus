@@ -208,7 +208,7 @@ export interface ThreadActions {
   upgradeApprovalTarget?: "full" | "auto" | null | undefined;
   upgradeAndApprovePermission?: ((item: ItemOf<"permission_request">, mode: "full" | "auto") => void) | undefined;
   canAnswer?: boolean;
-  focusQuestion: () => void;
+  focusQuestion: (item: ItemOf<"question">) => void;
   stop: () => void;
   canStop: boolean;
   inspectTurn: (turnId: string, output: boolean) => void;
@@ -2587,7 +2587,7 @@ function QuestionEntry({
         <button
           type="button"
           className="q-placeholder"
-          onClick={actions.focusQuestion}
+          onClick={() => actions.focusQuestion(item)}
           aria-description={t("question.answerBelow")}
           data-tip={t("question.answerBelow")}
         >

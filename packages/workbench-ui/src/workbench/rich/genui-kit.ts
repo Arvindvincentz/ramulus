@@ -2102,8 +2102,33 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   .rm-media-card .rm-media-ctrls .rm-btn.is-ghost span{display:none;}
   .rm-media-card .rm-media-ctrls .rm-btn.is-ghost .rm-ic{width:18px;height:18px;}
 }
+/* Clip the button fill to a smaller circle without shrinking its touch target.
+   Only direct buttons belong to the transport. The menu also contains labels. */
+:root[data-tier="mobile"] .rm-media-stage{--rm-transport-height:44px;}
+:root[data-tier="mobile"] .rm-media-hud > .rm-media-hud-btn{
+  padding:7px;background-clip:content-box;
+}
+:root[data-tier="mobile"] .rm-media-hud > .rm-media-hud-btn .rm-ic{width:16px;height:16px;}
+:root[data-tier="mobile"] .rm-media-hud .rm-media-time{font-size:var(--text-caption);}
+:root[data-tier="mobile"] .rm-media-hud .rm-media-clock{margin-inline-start:0;}
+:root[data-tier="mobile"] .rm-media-hud .rm-media-scrub-rail{height:3px;}
+:root[data-tier="mobile"] .rm-media-hud .rm-media-scrub-thumb{width:12px;height:12px;border-width:1.5px;}
+:root[data-tier="mobile"] .rm-media-hud .rm-media-scrub.is-scrubbing .rm-media-scrub-rail{height:6px;}
+:root[data-tier="mobile"] .rm-media-stage:not(.is-fullscreen) .rm-media-cover{width:44px;}
+:root[data-tier="mobile"] .rm-media-card .rm-media-title{font-size:var(--text-control);}
+:root[data-tier="mobile"] .rm-media-card .rm-media-ctrls .rm-btn.is-ghost .rm-ic{width:16px;height:16px;}
+/* Fullscreen controls need more contrast against moving pictures. */
+:root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .rm-media-hud-btn{padding:5px;}
+:root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .rm-media-hud-btn .rm-ic{width:18px;height:18px;}
+:root[data-tier="mobile"] .is-fullscreen .rm-media-hud > .is-primary .rm-ic{width:21px;height:21px;}
+:root[data-tier="mobile"] .is-fullscreen .rm-media-time{font-size:var(--text-meta);}
+:root[data-tier="mobile"] .is-fullscreen .rm-media-scrub-rail{height:4px;}
+:root[data-tier="mobile"] .is-fullscreen .rm-media-scrub-thumb{width:14px;height:14px;}
 @container (max-width:310px){
   .rm-media-tools .rm-media-hud-btn{flex-direction:column;gap:2px;}
+  /* Six full touch targets no longer fit in one row. Keep both rows balanced. */
+  :root[data-tier="mobile"] .rm-media-hud .rm-media-tools .rm-seg{border-radius:var(--radius-card);}
+  :root[data-tier="mobile"] .rm-media-hud .rm-media-tools .rm-seg > button{flex-basis:30%;}
 }
 @container (max-width:304px) {
   .rm-media-timeline .rm-media-clock{margin-inline-end:auto;}
@@ -2112,6 +2137,11 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 @container (max-width:270px) {
   .rm-media-timeline .rm-media-clock{display:none;}
   .rm-media-hud .is-primary{margin-inline-end:auto;}
+}
+/* A silent clip frees the mute slot for elapsed time on small phones. */
+@container (240px <= width <= 270px){
+  :root[data-tier="mobile"] .rm-media-hud:has(.is-mute[hidden]) .rm-media-clock:not(.has-hours){display:grid;}
+  :root[data-tier="mobile"] .rm-media-hud:has(.is-mute[hidden]):not(:has(.has-hours)) .is-primary{margin-inline-end:0;}
 }
 /* Let five 44px controls use the card padding before wrapping. */
 @container (width < 220px) {

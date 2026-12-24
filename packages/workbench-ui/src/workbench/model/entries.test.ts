@@ -358,6 +358,13 @@ describe("item → entry mapping", () => {
     expect(activityOf([message, rpc, prose("t1", true)]).kind).toBe("replying");
     expect(activityOf([approval("t1", "pending"), message, rpc]).kind).toBe("approval");
     expect(pendingQuestions([message, rpc, blocking])).toEqual([blocking, rpc, message]);
+    const selected = { ...question("t2"), mode: "message" as const };
+    expect(pendingQuestions([message, rpc, selected, blocking], selected.id)).toEqual([
+      blocking,
+      rpc,
+      selected,
+      message,
+    ]);
   });
 
   it("omits resolved permission requests from thread entries and folds without splitting process runs", () => {

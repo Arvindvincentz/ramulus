@@ -4731,6 +4731,10 @@ button.mob-title-btn:active {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  /* Message suggestions need a separate Send button even for one choice. */
+  .app[data-tier="mobile"]:not([data-kb-open="true"]) .conv .qdock[data-mode="message"]:not([data-collapsed]) {
+    max-height: clamp(116px, 44dvh, 180px);
+  }
   .app[data-tier="mobile"] .conv .qdock[data-variant="dock"] .qdock-stage {
     flex: none;
     overflow: visible;
