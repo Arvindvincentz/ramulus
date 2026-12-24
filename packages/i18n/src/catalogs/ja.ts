@@ -4854,7 +4854,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "共有するウィンドウや画面と、操作する人を選びます。",
   "computer.settings.launchWizard": "画面またはウィンドウを開く…",
-  "computer.settings.saved": "Host に保存しました",
   "computer.settings.isolation": "エージェントの入力",
   "computer.settings.isolation.mode": "実行分離モード",
   "computer.settings.isolation.background_only": "バックグラウンドのみ",
@@ -10400,7 +10399,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "再開したターンが 30 秒以内に再び切断された場合、クラッシュループを防ぐためサーキットブレーカーが作動します。",
   "set.host.autoResume.times": "{n} 回",
-  "set.host.autoResume.saved": "保存しました",
   "autoResume.menu": "切断時の自動再開",
   "autoResume.override.inherit": "Host のデフォルトに従う",
   "autoResume.override.enabled": "常にオン",

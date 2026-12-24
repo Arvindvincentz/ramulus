@@ -466,22 +466,25 @@ describe("Settings, Destinations, Companion & repo-wide visual stability guards"
     expect(Number.parseFloat(wShort)).toBeGreaterThanOrEqual(6.5);
   });
 
-  it("keeps Settings .set-save out of flow, stabilizes .sec-h, fixes .seg active tabs, and prevents cascade races", () => {
+  it("keeps Settings controls and section headers stable without transient save badges", () => {
     const base = read("styles/base.css");
     expect(base).toMatch(/\.seg\s+button\s*\{[\s\S]*?font-weight:\s*500;/);
     expect(base).toContain('.seg button:is([aria-pressed="true"], [aria-selected="true"], .on)');
     expect(base).toMatch(/\.dlg-b\s*\{[\s\S]*?overflow-x:\s*hidden;/);
 
     const settings = read("styles/settings.css");
-    expect(settings).toMatch(/\.set-row\s+\.ctl\s*>\s*\.set-save\s*\{[\s\S]*?position:\s*absolute;/);
+    expect(read("settings/controls.tsx")).not.toContain('t("set.saved")');
+    expect(settings).toMatch(/\.auth-relay-note\s*\{[^}]*color:\s*var\(--status-accepted\)/);
+    expect(read("settings/agents/AuthPtyView.tsx")).toContain('className="auth-relay-note" role="status"');
     expect(settings).toMatch(/\.set-section\s+\.sec-h\s*\{[\s\S]*?min-height:\s*26px;/);
-    expect(settings).not.toContain(".set-row:has(.ctl > :nth-child(2))");
-    expect(settings).toContain(".set-row:has(.ctl > :not(.set-save) ~ :not(.set-save))");
     expect(settings).toMatch(/\.set-veil\s+\.seg\s+button\s*\{[\s\S]*?font-weight:\s*500;/);
     expect(settings).toMatch(/\.kb-cap\.rec\s*\{[\s\S]*?min-height:\s*30px;/);
     expect(settings).toContain(".set-quiet-range");
 
     const settingsPages = read("styles/settings-pages.css");
+    for (const css of [settings, settingsPages, read("settings/typography.css")]) {
+      expect(css).not.toContain(".set-save");
+    }
     expect(settingsPages).not.toMatch(/^\.ag-toolbar\s*\{/m);
     expect(settingsPages).toMatch(/\.usage-chart-meta\s*\{[\s\S]*?min-height:\s*36px;/);
 

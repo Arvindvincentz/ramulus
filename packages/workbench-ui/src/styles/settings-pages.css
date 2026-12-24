@@ -539,14 +539,6 @@
     flex: 0 0 auto;
     width: 100%;
   }
-  .set-row:has(.accent-swatches) > .ctl {
-    position: static;
-  }
-  .set-row:has(.accent-swatches) > .ctl > .set-save {
-    top: 12px;
-    inset-inline-end: 14px;
-    transform: none;
-  }
 }
 .accent-swatch {
   position: relative;
@@ -1117,11 +1109,6 @@
   justify-content: center;
 }
 /* Account for stage type scaling as well as the compact Settings layout. */
-@container settings (width > 520px) and (width > 43em) {
-  [data-setting="set.appearance.display"] .set-row:has(.ctl > .sl) > .rt {
-    padding-inline-end: 6em;
-  }
-}
 @container settings (width <= 520px) or (width <= 43em) {
   [data-setting="set.appearance.display"] .set-row:has(.ctl > .sl) {
     flex-direction: column;
@@ -1131,20 +1118,14 @@
       flex: none;
     }
     & > .rt b {
-      padding-inline-end: 6em;
       overflow-wrap: anywhere;
     }
     & > .ctl {
-      position: static;
       justify-content: space-between;
       flex-wrap: wrap;
     }
     & > .ctl > .sl {
       flex: 1 1 auto;
-    }
-    & > .ctl > .set-save {
-      inset: 12px 14px auto auto;
-      transform: none;
     }
   }
 }
@@ -1162,22 +1143,12 @@
     padding: 0 12px;
   }
 }
-/* The full-width picker keeps its save indicator above the swatches, outside the grid flow. */
 .set-row.set-row-backdrop {
   align-items: flex-start;
   flex-wrap: wrap;
 }
 .set-row.set-row-backdrop > .rt {
   flex: 1 1 100%;
-}
-.set-row.set-row-backdrop > .ctl {
-  position: absolute;
-  inset-inline-end: var(--space-4);
-  top: var(--space-3);
-}
-.set-row.set-row-backdrop > .ctl > .set-save {
-  position: static;
-  transform: none;
 }
 .backdrop-grid {
   border: 0;
@@ -3352,17 +3323,6 @@
   justify-content: space-between;
   gap: 12px;
 }
-.voice-stack-head > .set-save {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--status-accepted) 12%, var(--raised));
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--status-accepted) 22%, transparent);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  color: var(--status-accepted);
-  white-space: nowrap;
-}
 
 /* Recognition language: balanced 4×2 capsule grid (2×4 on narrow/phone) */
 .voice-lang-grid {
@@ -4056,12 +4016,6 @@
   }
   .voice-page .set-row:has(.voice-rate-ctl) > .ctl {
     width: 100%;
-    position: static;
-  }
-  .voice-page .set-row:has(.voice-rate-ctl) > .ctl > .set-save {
-    top: 12px;
-    inset-inline-end: 14px;
-    transform: none;
   }
   .voice-models-list {
     padding: 10px 12px 12px;

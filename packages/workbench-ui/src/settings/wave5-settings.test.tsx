@@ -2,14 +2,15 @@
 import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
 import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
-import type { T } from "../i18n.tsx";
+import { I18nProvider, type T } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { defaultShortcutPrefs } from "../state/shortcuts.ts";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
 import { searchSettings } from "./registry.ts";
+import { VoiceVocabulary } from "./VoiceVocabulary.tsx";
 
 // Load the same lazy surfaces before timed interaction assertions, even on a cold disk.
 beforeAll(async () => {
@@ -51,6 +52,15 @@ async function openSettingsPage(navLabel: string, headingLabel = navLabel) {
   return dlg;
 }
 
+async function editVocabulary() {
+  const dlg = await openSettingsPage("语音与朗读");
+  const edit = await within(dlg).findByText("编辑词表");
+  const group = edit.closest<HTMLElement>('[data-setting="voice.terms"]')!;
+  fireEvent.click(group.querySelector("summary")!);
+  fireEvent.click(edit);
+  return within(group);
+}
+
 describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () => {
   it("indexes Voice, Usage, Data Portability and About in Settings search", () => {
     const i18n = createI18n("zh-CN");
@@ -69,6 +79,86 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     for (const platform of ["desktop", "web", "mobile"] as const) {
       const hits = searchSettings("软件更新", { ...ctx, platform, isTouch: platform === "web" });
       expect(hits.some((h) => h.page === "about" && h.target === "set.desktop.updates")).toBe(true);
+    }
+  });
+
+  it("keeps a failed vocabulary draft editable and returns to the updated table on retry", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const update = vi.fn(fixture.updateVoiceConfig!.bind(fixture)).mockRejectedValueOnce(new Error("Save failed"));
+    const app = mountWithClient({ ...fixture, updateVoiceConfig: update });
+    try {
+      const vocab = await editVocabulary();
+      const draft = "拉姆";
+      fireEvent.change(vocab.getByRole("textbox", { name: "读音 1" }), { target: { value: draft } });
+      const save = vocab.getByRole("button", { name: "保存" });
+      fireEvent.click(save);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+      expect((vocab.getByRole("textbox", { name: "读音 1" }) as HTMLInputElement).value).toBe(draft);
+      expect(vocab.queryByRole("table")).toBeNull();
+      fireEvent.click(save);
+      const table = await vocab.findByRole("table");
+      expect(within(table).getByRole("cell", { name: "Ramulus" })).toBeTruthy();
+      expect(table.textContent).toContain("拉姆");
+      expect(vocab.queryByRole("textbox")).toBeNull();
+      expect(vocab.queryByText("已保存")).toBeNull();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("preserves edits made while an earlier vocabulary save is in flight", async () => {
+    let finishSave!: (success: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      finishSave = resolve;
+    });
+    const save = vi.fn(() => pending);
+    const i18n = createI18n("zh-CN");
+    const view = (term: string) => (
+      <I18nProvider i18n={i18n}>
+        <VoiceVocabulary terms={[{ term }]} disabled={false} extended browserOnly={false} save={save} />
+      </I18nProvider>
+    );
+    const { container, rerender } = render(view("Original"));
+    fireEvent.click(container.querySelector("summary")!);
+    fireEvent.click(screen.getByRole("button", { name: "编辑词表" }));
+    const input = screen.getByRole("textbox", { name: "词条 1" });
+    fireEvent.change(input, { target: { value: "Submitted" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(save).toHaveBeenCalledWith([{ term: "Submitted" }]);
+    fireEvent.change(input, { target: { value: "New draft" } });
+    rerender(view("Submitted"));
+    await act(async () => finishSave(true));
+    expect((screen.getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).value).toBe("New draft");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("keeps the vocabulary input available after saving an empty list", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus!();
+    const update = vi.fn(fixture.updateVoiceConfig!.bind(fixture));
+    const app = mountWithClient({
+      ...fixture,
+      getVoiceStatus: async () => ({ ...status, config: { ...status.config, terms: [{ term: "Only" }] } }),
+      updateVoiceConfig: update,
+    });
+    try {
+      const vocab = await editVocabulary();
+      fireEvent.click(vocab.getByRole("button", { name: "移除词条 1" }));
+      fireEvent.click(vocab.getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(update).toHaveBeenCalledWith({ terms: [] }));
+      await vocab.findByText("0");
+      fireEvent.click(vocab.getByRole("button", { name: "添加词条" }));
+      const input = vocab.getByRole("textbox", { name: "词条 1" }) as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(input.disabled).toBe(false);
+      expect(vocab.queryByRole("table")).toBeNull();
+      fireEvent.change(input, { target: { value: "New term" } });
+      expect(vocab.getByRole("button", { name: "保存" }).hasAttribute("disabled")).toBe(false);
+    } finally {
+      app.dispose();
+      fixture.dispose();
     }
   });
 
@@ -154,6 +244,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
           }),
         ),
       );
+      expect((await within(group).findByRole("table")).textContent).toContain("OMP");
+      expect(within(group).queryByRole("textbox")).toBeNull();
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
       expect(localProvider.getAttribute("aria-pressed")).toBe("true");
       await waitFor(() => {

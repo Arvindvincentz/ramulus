@@ -40,7 +40,7 @@ import {
 } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { RangeSlider } from "../ui/RangeSlider.tsx";
-import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import { FontPickerSheet, type FontRoleId, fontLabelKeyForPreset } from "./FontPickerSheet.tsx";
 
 type StudioTab = "prose" | "code" | "terminal";
@@ -299,7 +299,6 @@ export function TypographyPage() {
   const t = useT();
   const env = useDeviceEnvironment();
   const presetGroup = useId();
-  const [saved, markSaved] = useSavedFlash();
   const [pickerRole, setPickerRole] = useState<FontRoleId | null>(null);
 
   const typography = useUi((s) => s.prefs.typography);
@@ -314,12 +313,11 @@ export function TypographyPage() {
     void preloadAllBundledFonts();
   }, []);
 
-  const patchTypography = (patch: Partial<TypographyPrefs>, flashKey: string) => {
+  const patchTypography = (patch: Partial<TypographyPrefs>) => {
     api.ui.getState().set((s) => ({
       prefs: { ...s.prefs, typography: { ...s.prefs.typography, ...patch } },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved(flashKey);
   };
 
   const patchUnifiedCodeSize = (nextSize: number) => {
@@ -335,7 +333,6 @@ export function TypographyPage() {
       },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved("sizes.unified");
   };
 
   const applyPreset = (id: TypographyPresetId) => {
@@ -343,7 +340,6 @@ export function TypographyPage() {
       prefs: applyTypographyPresetToPrefs(s.prefs, id),
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved("presets");
   };
 
   const resetAll = () => {
@@ -362,7 +358,6 @@ export function TypographyPage() {
       },
     }));
     triggerHaptic(api.platform, api.ui, "medium");
-    api.overlays.toast(t("set.saved"), { kind: "ok" });
   };
 
   const activePreset = detectTypographyPreset(typography, textScale, editor.fontSize, terminal.fontSize);
@@ -545,16 +540,9 @@ export function TypographyPage() {
         setting="set.typo.presetsSection"
         title={t("set.typo.presetsSection")}
         actions={
-          <>
-            {activePreset === "custom" ? (
-              <span className="typo-pill is-accent">{t("set.typo.presetCustom")}</span>
-            ) : null}
-            {saved === "presets" ? (
-              <span className="set-save" role="status" aria-live="polite">
-                {t("set.saved")}
-              </span>
-            ) : null}
-          </>
+          activePreset === "custom" ? (
+            <span className="typo-pill is-accent">{t("set.typo.presetCustom")}</span>
+          ) : undefined
         }
       >
         <div className="typo-style-presets" role="radiogroup" aria-label={t("set.typo.presetsSection")}>
@@ -591,12 +579,7 @@ export function TypographyPage() {
         {renderRoleRow("ui")}
         {renderRoleRow("code")}
 
-        <Row
-          setting="set.textScale"
-          title={t("set.textScale")}
-          sub={t("set.textScale.sub")}
-          saved={saved === "sizes.textScale"}
-        >
+        <Row setting="set.textScale" title={t("set.textScale")} sub={t("set.textScale.sub")}>
           <Seg<TextScale>
             label={t("set.textScale")}
             value={textScale}
@@ -604,7 +587,6 @@ export function TypographyPage() {
             onChange={(next) => {
               api.ui.getState().set((s) => ({ prefs: { ...s.prefs, textScale: next } }));
               triggerHaptic(api.platform, api.ui, "selection");
-              markSaved("sizes.textScale");
             }}
           />
         </Row>
@@ -613,7 +595,6 @@ export function TypographyPage() {
           setting="set.appearance.proseSize"
           title={t("set.appearance.proseSize")}
           sub={t("set.appearance.proseSizeSub")}
-          saved={saved === "sizes.prose"}
         >
           <RangeSlider
             label={t("set.appearance.proseSize")}
@@ -623,7 +604,7 @@ export function TypographyPage() {
             value={typography.proseSize}
             defaultValue={15}
             unit="px"
-            onChange={(next) => patchTypography({ proseSize: next }, "sizes.prose")}
+            onChange={(next) => patchTypography({ proseSize: next })}
           />
         </Row>
 
@@ -631,7 +612,6 @@ export function TypographyPage() {
           setting="set.appearance.monoSize"
           title={typography.syncCodeSizes ? t("set.typo.unifiedCodeSize") : t("set.appearance.monoSize")}
           sub={typography.syncCodeSizes ? t("set.typo.unifiedCodeSizeSub") : t("set.appearance.monoSizeSub")}
-          saved={saved === "sizes.unified" || saved === "sizes.mono"}
         >
           <RangeSlider
             label={typography.syncCodeSizes ? t("set.typo.unifiedCodeSize") : t("set.appearance.monoSize")}
@@ -642,7 +622,7 @@ export function TypographyPage() {
             defaultValue={13}
             unit="px"
             onChange={(next) =>
-              typography.syncCodeSizes ? patchUnifiedCodeSize(next) : patchTypography({ monoSize: next }, "sizes.mono")
+              typography.syncCodeSizes ? patchUnifiedCodeSize(next) : patchTypography({ monoSize: next })
             }
           />
         </Row>
@@ -650,12 +630,7 @@ export function TypographyPage() {
 
       {/* 4. Interface Density & Reading Measure */}
       <SetSection setting="set.typo.layoutSection" title={t("set.typo.layoutSection")}>
-        <Row
-          setting="set.appearance.density"
-          title={t("set.appearance.density")}
-          sub={t("set.appearance.densitySub")}
-          saved={saved === "layout.density"}
-        >
+        <Row setting="set.appearance.density" title={t("set.appearance.density")} sub={t("set.appearance.densitySub")}>
           <Seg<UiDensity>
             label={t("set.appearance.density")}
             value={typography.density}
@@ -664,7 +639,7 @@ export function TypographyPage() {
               ["standard", t("set.appearance.densityStandard")],
               ["comfortable", t("set.appearance.densityComfortable")],
             ]}
-            onChange={(next) => patchTypography({ density: next }, "layout.density")}
+            onChange={(next) => patchTypography({ density: next })}
           />
         </Row>
 
@@ -673,7 +648,6 @@ export function TypographyPage() {
             setting="set.appearance.readingWidth"
             title={t("set.appearance.readingWidth")}
             sub={t("set.appearance.readingWidthSub")}
-            saved={saved === "layout.width"}
           >
             <Seg<ReadingWidth>
               label={t("set.appearance.readingWidth")}
@@ -684,7 +658,7 @@ export function TypographyPage() {
                 ["wide", t("set.appearance.readingWide")],
                 ["full", t("set.appearance.readingFull")],
               ]}
-              onChange={(next) => patchTypography({ readingWidth: next }, "layout.width")}
+              onChange={(next) => patchTypography({ readingWidth: next })}
             />
           </Row>
         ) : null}
@@ -695,19 +669,14 @@ export function TypographyPage() {
         {renderRoleRow("prose")}
         {renderRoleRow("terminal")}
 
-        <Row
-          setting="set.typo.ligatures"
-          title={t("set.typo.ligatures")}
-          sub={t("set.typo.ligaturesSub")}
-          saved={saved === "font.ligatures"}
-        >
+        <Row setting="set.typo.ligatures" title={t("set.typo.ligatures")} sub={t("set.typo.ligaturesSub")}>
           <button
             type="button"
             className="switch"
             role="switch"
             aria-checked={typography.codeLigatures}
             aria-label={t("set.typo.ligatures")}
-            onClick={() => patchTypography({ codeLigatures: !typography.codeLigatures }, "font.ligatures")}
+            onClick={() => patchTypography({ codeLigatures: !typography.codeLigatures })}
           />
         </Row>
 
@@ -716,21 +685,14 @@ export function TypographyPage() {
             <button
               type="button"
               className="btn sm"
-              onClick={() =>
-                patchTypography({ terminalNerdFallback: defaultTypographyPrefs().terminalNerdFallback }, "font.nerd")
-              }
+              onClick={() => patchTypography({ terminalNerdFallback: defaultTypographyPrefs().terminalNerdFallback })}
             >
               {t("set.appearance.reset")}
             </button>
           </Row>
         ) : null}
 
-        <Row
-          setting="set.typo.smoothing"
-          title={t("set.typo.smoothing")}
-          sub={t("set.typo.smoothingSub")}
-          saved={saved === "font.smoothing"}
-        >
+        <Row setting="set.typo.smoothing" title={t("set.typo.smoothing")} sub={t("set.typo.smoothingSub")}>
           <Seg<FontSmoothing>
             label={t("set.typo.smoothing")}
             value={fontSmoothing}
@@ -741,7 +703,6 @@ export function TypographyPage() {
             onChange={(next) => {
               api.ui.getState().set((s) => ({ prefs: { ...s.prefs, fontSmoothing: next } }));
               triggerHaptic(api.platform, api.ui, "selection");
-              markSaved("font.smoothing");
             }}
           />
         </Row>
@@ -750,7 +711,6 @@ export function TypographyPage() {
           setting="set.typo.proseLineHeight"
           title={t("set.typo.proseLineHeight")}
           sub={t("set.typo.proseLineHeightSub")}
-          saved={saved === "sizes.proseLH"}
         >
           <div className="typo-slider-with-chips">
             <div className="typo-quick-chips">
@@ -765,7 +725,7 @@ export function TypographyPage() {
                   key={val}
                   type="button"
                   className={`typo-chip${Math.abs(typography.proseLineHeight - val) < 0.02 ? " is-active" : ""}`}
-                  onClick={() => patchTypography({ proseLineHeight: val }, "sizes.proseLH")}
+                  onClick={() => patchTypography({ proseLineHeight: val })}
                 >
                   {t(key)}
                 </button>
@@ -779,17 +739,12 @@ export function TypographyPage() {
               value={typography.proseLineHeight}
               defaultValue={1.65}
               formatValue={(v) => `${v.toFixed(2)}×`}
-              onChange={(next) => patchTypography({ proseLineHeight: Math.round(next * 100) / 100 }, "sizes.proseLH")}
+              onChange={(next) => patchTypography({ proseLineHeight: Math.round(next * 100) / 100 })}
             />
           </div>
         </Row>
 
-        <Row
-          setting="set.typo.syncCodeSizes"
-          title={t("set.typo.syncCodeSizes")}
-          sub={t("set.typo.syncCodeSizesSub")}
-          saved={saved === "sizes.sync"}
-        >
+        <Row setting="set.typo.syncCodeSizes" title={t("set.typo.syncCodeSizes")} sub={t("set.typo.syncCodeSizesSub")}>
           <button
             type="button"
             className="switch"
@@ -811,19 +766,13 @@ export function TypographyPage() {
                 },
               }));
               triggerHaptic(api.platform, api.ui, "selection");
-              markSaved("sizes.sync");
             }}
           />
         </Row>
 
         {!typography.syncCodeSizes ? (
           <>
-            <Row
-              setting="set.editor.fontSize"
-              title={t("set.editor.fontSize")}
-              sub={t("set.editor.fontSizeSub")}
-              saved={saved === "sizes.ed"}
-            >
+            <Row setting="set.editor.fontSize" title={t("set.editor.fontSize")} sub={t("set.editor.fontSizeSub")}>
               <RangeSlider
                 label={t("set.editor.fontSize")}
                 min={11}
@@ -837,16 +786,10 @@ export function TypographyPage() {
                     .getState()
                     .set((s) => ({ prefs: { ...s.prefs, editor: { ...s.prefs.editor, fontSize: next } } }));
                   triggerHaptic(api.platform, api.ui, "selection");
-                  markSaved("sizes.ed");
                 }}
               />
             </Row>
-            <Row
-              setting="set.term.fontSize"
-              title={t("set.term.fontSize")}
-              sub={t("set.term.fontSizeSub")}
-              saved={saved === "sizes.term"}
-            >
+            <Row setting="set.term.fontSize" title={t("set.term.fontSize")} sub={t("set.term.fontSizeSub")}>
               <RangeSlider
                 label={t("set.term.fontSize")}
                 min={10}
@@ -860,7 +803,6 @@ export function TypographyPage() {
                     .getState()
                     .set((s) => ({ prefs: { ...s.prefs, terminal: { ...s.prefs.terminal, fontSize: next } } }));
                   triggerHaptic(api.platform, api.ui, "selection");
-                  markSaved("sizes.term");
                 }}
               />
             </Row>
@@ -871,7 +813,6 @@ export function TypographyPage() {
           setting="set.typo.editorLineHeight"
           title={t("set.typo.editorLineHeight")}
           sub={t("set.typo.editorLineHeightSub")}
-          saved={saved === "sizes.edLH"}
         >
           <RangeSlider
             label={t("set.typo.editorLineHeight")}
@@ -885,17 +826,11 @@ export function TypographyPage() {
               const v = Math.round(next * 100) / 100;
               api.ui.getState().set((s) => ({ prefs: { ...s.prefs, editor: { ...s.prefs.editor, lineHeight: v } } }));
               triggerHaptic(api.platform, api.ui, "selection");
-              markSaved("sizes.edLH");
             }}
           />
         </Row>
 
-        <Row
-          setting="set.term.lineHeight"
-          title={t("set.term.lineHeight")}
-          sub={t("set.term.lineHeightSub")}
-          saved={saved === "sizes.termLH"}
-        >
+        <Row setting="set.term.lineHeight" title={t("set.term.lineHeight")} sub={t("set.term.lineHeightSub")}>
           <RangeSlider
             label={t("set.term.lineHeight")}
             min={1.0}
@@ -910,7 +845,6 @@ export function TypographyPage() {
                 .getState()
                 .set((s) => ({ prefs: { ...s.prefs, terminal: { ...s.prefs.terminal, lineHeight: v } } }));
               triggerHaptic(api.platform, api.ui, "selection");
-              markSaved("sizes.termLH");
             }}
           />
         </Row>
@@ -923,20 +857,16 @@ export function TypographyPage() {
           customFamily={pickerProps.customFamily}
           effectiveStack={pickerProps.effectiveStack}
           onSelectPreset={(nextPreset) => {
-            if (pickerProps.role === "ui") patchTypography({ uiFont: nextPreset as UiFontPreset }, "font.ui");
-            else if (pickerProps.role === "prose")
-              patchTypography({ proseFont: nextPreset as ProseFontPreset }, "font.prose");
-            else if (pickerProps.role === "code")
-              patchTypography({ codeFont: nextPreset as CodeFontPreset }, "font.code");
-            else patchTypography({ terminalFont: nextPreset as TerminalFontPreset }, "font.terminal");
+            if (pickerProps.role === "ui") patchTypography({ uiFont: nextPreset as UiFontPreset });
+            else if (pickerProps.role === "prose") patchTypography({ proseFont: nextPreset as ProseFontPreset });
+            else if (pickerProps.role === "code") patchTypography({ codeFont: nextPreset as CodeFontPreset });
+            else patchTypography({ terminalFont: nextPreset as TerminalFontPreset });
           }}
           onSelectCustom={(family) => {
-            if (pickerProps.role === "ui") patchTypography({ uiFont: "custom", uiFontCustom: family }, "font.ui");
-            else if (pickerProps.role === "prose")
-              patchTypography({ proseFont: "custom", proseFontCustom: family }, "font.prose");
-            else if (pickerProps.role === "code")
-              patchTypography({ codeFont: "custom", codeFontCustom: family }, "font.code");
-            else patchTypography({ terminalFont: "custom", terminalFontCustom: family }, "font.terminal");
+            if (pickerProps.role === "ui") patchTypography({ uiFont: "custom", uiFontCustom: family });
+            else if (pickerProps.role === "prose") patchTypography({ proseFont: "custom", proseFontCustom: family });
+            else if (pickerProps.role === "code") patchTypography({ codeFont: "custom", codeFontCustom: family });
+            else patchTypography({ terminalFont: "custom", terminalFontCustom: family });
           }}
           onClose={() => setPickerRole(null)}
         />

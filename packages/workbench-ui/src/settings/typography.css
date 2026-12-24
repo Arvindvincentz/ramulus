@@ -753,14 +753,7 @@
   }
   .typo-role-row > .ctl,
   .set-row:has(.ctl > .typo-slider-with-chips) > .ctl {
-    position: static;
     width: 100%;
-  }
-  .typo-role-row > .ctl > .set-save,
-  .set-row:has(.ctl > .typo-slider-with-chips) > .ctl > .set-save {
-    top: 12px;
-    inset-inline-end: 14px;
-    transform: none;
   }
   .typo-role-trigger {
     width: 100%;

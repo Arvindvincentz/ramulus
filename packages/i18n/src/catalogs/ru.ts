@@ -4752,7 +4752,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "Выберите окно или экран для показа и укажите, кто им управляет.",
   "computer.settings.launchWizard": "Открыть экран или окно…",
-  "computer.settings.saved": "Сохранено на Host",
   "computer.settings.isolation": "Ввод агента",
   "computer.settings.isolation.mode": "Изоляция выполнения",
   "computer.settings.isolation.background_only": "Только в фоне",
@@ -10354,7 +10353,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Активирует предохранитель, если возобновлённый ход снова обрывается в течение 30 с, предотвращая циклы сбоев.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Сохранено",
   "autoResume.menu": "Автовозобновление при разрыве",
   "autoResume.override.inherit": "По настройкам Host",
   "autoResume.override.enabled": "Всегда включено",

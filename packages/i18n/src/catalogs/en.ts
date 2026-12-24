@@ -4841,7 +4841,6 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "Choose a window or screen to share and who controls it.",
   "computer.settings.launchWizard": "Open screen or window…",
-  "computer.settings.saved": "Saved to Host",
   "computer.settings.isolation": "Agent input",
   "computer.settings.isolation.mode": "Choose an input mode",
   "computer.settings.isolation.background_only": "Background Only",
@@ -10479,7 +10478,6 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Trips the circuit breaker if a resumed turn drops again within 30s to prevent crash loops.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Saved",
   "autoResume.menu": "Auto-resume on disconnect",
   "autoResume.override.inherit": "Follow Host default",
   "autoResume.override.enabled": "Always on",

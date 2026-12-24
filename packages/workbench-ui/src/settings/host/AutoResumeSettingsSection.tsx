@@ -41,8 +41,6 @@ export function AutoResumeSettingsSection({
   );
   const resolved = hostAutoResume ? sanitizeAutoResumeSettings(hostAutoResume) : { ...DEFAULT_AUTO_RESUME_SETTINGS };
   const [settings, setSettings] = useState<AutoResumeSettings>(resolved);
-  const [savedFlash, setSavedFlash] = useState(false);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -50,7 +48,6 @@ export function AutoResumeSettingsSection({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
   }, []);
 
@@ -95,22 +92,11 @@ export function AutoResumeSettingsSection({
     setSettings(next);
     if (!connected || !api.host.client.updateAutoResumeSettings) return;
     const seq = ++saveSeqRef.current;
-    void api.host.client
-      .updateAutoResumeSettings(next, undefined, hostKey ? { hostKey } : undefined)
-      .then(() => {
-        if (!mountedRef.current || seq !== saveSeqRef.current) return;
-        setSavedFlash(true);
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          saveTimerRef.current = null;
-          if (mountedRef.current) setSavedFlash(false);
-        }, 1600);
-      })
-      .catch((err) => {
-        if (!mountedRef.current || seq !== saveSeqRef.current) return;
-        setSettings(resolved);
-        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-      });
+    void api.host.client.updateAutoResumeSettings(next, undefined, hostKey ? { hostKey } : undefined).catch((err) => {
+      if (!mountedRef.current || seq !== saveSeqRef.current) return;
+      setSettings(resolved);
+      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+    });
   };
 
   const setMode = (mode: AutoResumeMode) => commit({ mode });
@@ -123,11 +109,7 @@ export function AutoResumeSettingsSection({
         : t("set.host.autoResume.modeOffDesc");
 
   return (
-    <SetSection
-      setting="set.host.autoResume"
-      title={t("set.host.autoResume")}
-      actions={savedFlash ? <span className="set-status ok">{t("set.host.autoResume.saved")}</span> : undefined}
-    >
+    <SetSection setting="set.host.autoResume" title={t("set.host.autoResume")}>
       <Row title={t("set.host.autoResume.mode")} sub={modeDesc}>
         <Seg<AutoResumeMode>
           label={t("set.host.autoResume.mode")}

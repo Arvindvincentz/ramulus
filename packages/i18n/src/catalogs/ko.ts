@@ -4804,7 +4804,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "공유할 창이나 화면과 제어할 사람을 선택하세요.",
   "computer.settings.launchWizard": "화면 또는 창 열기…",
-  "computer.settings.saved": "Host에 저장됨",
   "computer.settings.isolation": "에이전트 입력",
   "computer.settings.isolation.mode": "실행 격리",
   "computer.settings.isolation.background_only": "백그라운드 전용",
@@ -10241,7 +10240,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "재개된 턴이 30초 이내에 다시 끊기면 무한 루프를 막기 위해 서킷 브레이커를 작동합니다.",
   "set.host.autoResume.times": "{n}회",
-  "set.host.autoResume.saved": "저장됨",
   "autoResume.menu": "연결 끊김 시 자동 재개",
   "autoResume.override.inherit": "Host 기본값 따르기",
   "autoResume.override.enabled": "항상 켜기",

@@ -19,7 +19,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { deviceCapabilityReason } from "../workbench/actions.tsx";
 import { useWorktreeDiscovery } from "../workbench/model/worktree-telemetry.ts";
-import { HostPicker, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { HostPicker, Row, Seg, SetSection } from "./controls.tsx";
 
 export function WorktreeDiscoverySection() {
   const api = useShell();
@@ -28,7 +28,6 @@ export function WorktreeDiscoverySection() {
   const connection = useHostTree((s) => s.connection);
   const singleSettings = useHostTree((s) => s.worktreeDiscoverySettings);
   const byHost = useHostTree((s) => s.worktreeDiscoverySettingsByHost);
-  const [saved, markSaved] = useSavedFlash();
   const [busy, setBusy] = useState(false);
   const [pendingAutoConfirm, setPendingAutoConfirm] = useState(false);
 
@@ -69,7 +68,7 @@ export function WorktreeDiscoverySection() {
 
   if (!api.host.client.updateWorktreeDiscoverySettings) return null;
 
-  const persist = async (patch: Partial<HostWorktreeDiscoverySettingsUpdate>, flashKey: string) => {
+  const persist = async (patch: Partial<HostWorktreeDiscoverySettingsUpdate>) => {
     const updateFn = api.host.client.updateWorktreeDiscoverySettings;
     if (!updateFn || !canEdit || busy) return;
     const { adoptExisting, ...rest } = patch;
@@ -82,7 +81,6 @@ export function WorktreeDiscoverySection() {
         activeHostKey ? { hostKey: activeHostKey } : undefined,
       );
       setPendingAutoConfirm(false);
-      markSaved(flashKey);
       void discovery.refresh(true);
     } catch (err) {
       api.overlays.toast(formatUserError(err, t), { kind: "err" });
@@ -99,7 +97,7 @@ export function WorktreeDiscoverySection() {
       return;
     }
     setPendingAutoConfirm(false);
-    void persist({ mode }, "mode");
+    void persist({ mode });
   };
 
   return (
@@ -120,12 +118,7 @@ export function WorktreeDiscoverySection() {
         ) : undefined
       }
     >
-      <Row
-        setting="set.wtDisc.mode"
-        title={t("wt.disc.modeLabel")}
-        sub={capReason || t("set.wtDisc.modeSub")}
-        saved={saved === "mode"}
-      >
+      <Row setting="set.wtDisc.mode" title={t("wt.disc.modeLabel")} sub={capReason || t("set.wtDisc.modeSub")}>
         <Seg
           label={t("wt.disc.modeLabel")}
           value={pendingAutoConfirm ? "auto" : currentSettings.mode}
@@ -151,7 +144,7 @@ export function WorktreeDiscoverySection() {
                 type="button"
                 className="btn xs primary"
                 disabled={busy}
-                onClick={() => void persist({ mode: "auto", adoptExisting: true }, "mode")}
+                onClick={() => void persist({ mode: "auto", adoptExisting: true })}
               >
                 <span>{t("wt.disc.autoConfirmAdd", { n: pendingCandidateCount })}</span>
               </button>
@@ -159,7 +152,7 @@ export function WorktreeDiscoverySection() {
                 type="button"
                 className="btn xs"
                 disabled={busy}
-                onClick={() => void persist({ mode: "auto", adoptExisting: false }, "mode")}
+                onClick={() => void persist({ mode: "auto", adoptExisting: false })}
               >
                 <span>{t("wt.disc.autoConfirmNewOnly")}</span>
               </button>
@@ -184,9 +177,7 @@ export function WorktreeDiscoverySection() {
                 type="button"
                 className="btn sm"
                 disabled={!canEdit || busy}
-                onClick={() =>
-                  void persist({ watchLive: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS.watchLive }, "watchLive")
-                }
+                onClick={() => void persist({ watchLive: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS.watchLive })}
               >
                 {t("set.appearance.reset")}
               </button>
@@ -196,7 +187,6 @@ export function WorktreeDiscoverySection() {
             setting="set.wtDisc.includeDetached"
             title={t("wt.disc.includeDetached")}
             sub={t("wt.disc.includeDetachedDesc")}
-            saved={saved === "includeDetached"}
           >
             <button
               type="button"
@@ -207,7 +197,7 @@ export function WorktreeDiscoverySection() {
               disabled={!canEdit || busy}
               onClick={() => {
                 triggerHaptic(api.platform, api.ui, "selection");
-                void persist({ includeDetached: !currentSettings.includeDetached }, "includeDetached");
+                void persist({ includeDetached: !currentSettings.includeDetached });
               }}
             />
           </Row>
@@ -217,7 +207,6 @@ export function WorktreeDiscoverySection() {
       {currentSettings.ignoredPaths.length > 0 ? (
         <Row
           setting="set.wtDisc.ignoredPaths"
-          saved={saved === "ignoredPaths"}
           extra={
             <div className="wt-disc-set-pats">
               <Disclosure
@@ -240,10 +229,7 @@ export function WorktreeDiscoverySection() {
                           className="btn xs ghost"
                           disabled={!canEdit || busy}
                           onClick={() =>
-                            void persist(
-                              { ignoredPaths: currentSettings.ignoredPaths.filter((item) => item !== p) },
-                              "ignoredPaths",
-                            )
+                            void persist({ ignoredPaths: currentSettings.ignoredPaths.filter((item) => item !== p) })
                           }
                         >
                           <Icon name="reset" cls="xs" />

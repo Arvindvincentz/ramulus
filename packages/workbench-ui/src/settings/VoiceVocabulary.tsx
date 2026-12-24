@@ -182,14 +182,12 @@ export function VoiceVocabulary({
   terms,
   extended,
   disabled,
-  saved,
   save,
   browserOnly,
 }: {
   terms: VoiceTermType[];
   extended: boolean;
   disabled: boolean;
-  saved: boolean;
   save: (terms: VoiceTermType[]) => Promise<boolean>;
   browserOnly: boolean;
 }) {
@@ -243,15 +241,7 @@ export function VoiceVocabulary({
             <span className="voice-vocab-summary-sub">{t("voice.termsSummarySub")}</span>
           </span>
         }
-        trailing={
-          saved ? (
-            <span className="set-save" role="status">
-              {t("set.saved")}
-            </span>
-          ) : (
-            <span className="tag num">{terms.length}</span>
-          )
-        }
+        trailing={<span className="tag num">{terms.length}</span>}
       >
         <div className="set-row voice-stack-row">
           {browserOnly ? (

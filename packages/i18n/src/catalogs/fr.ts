@@ -4978,7 +4978,6 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "Choisissez la fenêtre ou l’écran à partager et qui en a le contrôle.",
   "computer.settings.launchWizard": "Ouvrir un écran ou une fenêtre…",
-  "computer.settings.saved": "Enregistré sur le Host",
   "computer.settings.isolation": "Saisie de l’agent",
   "computer.settings.isolation.mode": "Isolation d’exécution",
   "computer.settings.isolation.background_only": "Arrière-plan uniquement",
@@ -10687,7 +10686,6 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Déclenche le coupe-circuit si un tour repris retombe dans les 30 s afin d’éviter les boucles de plantage.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Enregistré",
   "autoResume.menu": "Reprise auto après déconnexion",
   "autoResume.override.inherit": "Suivre le réglage du Host",
   "autoResume.override.enabled": "Toujours activée",

@@ -55,18 +55,15 @@ export function AboutPage({
 
   const [updatePrefs, setUpdatePrefs] = useState(cachedPrefs);
   const [savingPrefs, setSavingPrefs] = useState(false);
-  const [savedSetting, setSavedSetting] = useState<string>();
   const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus | null>(cachedStatus);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const mountedRef = useRef(true);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     };
   }, []);
 
@@ -104,7 +101,7 @@ export function AboutPage({
     };
   }, [desktop]);
 
-  const saveUpdatePreference = async (key: string, patch: Partial<DesktopShellPreferences>) => {
+  const saveUpdatePreference = async (patch: Partial<DesktopShellPreferences>) => {
     if (!desktop || savingPrefs) return;
     setSavingPrefs(true);
     try {
@@ -113,9 +110,6 @@ export function AboutPage({
       ABOUT_PREFS_CACHE.set(desktop, res.prefs);
       setUpdatePrefs(res.prefs);
       triggerHaptic(api.platform, api.ui, "selection");
-      setSavedSetting(key);
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = setTimeout(() => setSavedSetting(undefined), 1600);
     } catch (err) {
       if (mountedRef.current) {
         api.overlays.toast(formatUserError(err, t), { kind: "err" });
@@ -536,7 +530,6 @@ export function AboutPage({
             sub={t(
               mode === "manual" ? "updater.manualHint" : mode === "notify" ? "updater.notifyHint" : "updater.autoHint",
             )}
-            saved={savedSetting === "mode"}
           >
             <Seg<DesktopUpdateMode>
               label={t("set.desktop.updateMode")}
@@ -547,7 +540,7 @@ export function AboutPage({
                 ["notify", t("set.desktop.updateNotify")],
                 ["manual", t("set.desktop.updateManual")],
               ]}
-              onChange={(updateMode) => void saveUpdatePreference("mode", { updateMode })}
+              onChange={(updateMode) => void saveUpdatePreference({ updateMode })}
             />
           </Row>
           {isNightly ? (
@@ -559,7 +552,6 @@ export function AboutPage({
               setting="set.desktop.updateChannel"
               title={t("set.desktop.updateChannel")}
               sub={t(updatePrefs?.updateChannel === "beta" ? "updater.betaHint" : "updater.stableHint")}
-              saved={savedSetting === "channel"}
             >
               <Seg<DesktopShellPreferences["updateChannel"]>
                 label={t("set.desktop.updateChannel")}
@@ -569,7 +561,7 @@ export function AboutPage({
                   ["stable", t("set.desktop.channelStable")],
                   ["beta", t("set.desktop.channelBeta")],
                 ]}
-                onChange={(updateChannel) => void saveUpdatePreference("channel", { updateChannel })}
+                onChange={(updateChannel) => void saveUpdatePreference({ updateChannel })}
               />
             </Row>
           )}
@@ -585,14 +577,13 @@ export function AboutPage({
                     })
                   : null
               }
-              saved={savedSetting === "pause"}
             >
               <button
                 type="button"
                 className="btn sm"
                 disabled={prefsDisabled}
                 onClick={() =>
-                  void saveUpdatePreference("pause", {
+                  void saveUpdatePreference({
                     updatePausedUntil: paused ? 0 : Date.now() + PAUSE_DURATION_MS,
                   })
                 }
