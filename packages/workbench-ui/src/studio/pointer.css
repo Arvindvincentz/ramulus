@@ -36,3 +36,34 @@
     transform: translateY(-1px) scale(1.07);
   }
 }
+
+.vse-pointer-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.vse-pointer-track [data-cursor]:not([data-cursor="classic"], [data-native]) {
+  filter: drop-shadow(0 1px 3px rgb(21 21 37 / 38%));
+}
+
+.vse-section .vse-pointer-scope {
+  align-self: stretch;
+  flex: none;
+}
+.vse-section .vse-pointer-scope button {
+  flex: 1;
+  min-width: 0;
+}
+.vse-section:has(> .vse-pointer-scope) .vse-options .seg button {
+  flex: 1 0 auto;
+  padding-inline: var(--space-1);
+}
+@media (pointer: coarse) {
+  .vse-section:has(> .vse-pointer-scope) .vse-options .seg button,
+  .vse-section .vse-pointer-scope button,
+  .vse-pointer-styles button {
+    min-height: 44px;
+  }
+}

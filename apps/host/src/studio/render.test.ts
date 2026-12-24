@@ -330,6 +330,114 @@ describe.skipIf(!mediaReady)("local Studio media tools", () => {
     expect(Math.abs(onset - 0.3)).toBeLessThan(0.01);
   }, 30000);
 
+  it("animates a ripple press around the hotspot on the same output frame as the draft", async () => {
+    const screen = join(dir, "press.mp4"),
+      events = join(dir, "press.jsonl");
+    fixture(screen, 1, false);
+    await writeFile(
+      events,
+      [
+        { kind: "move", ms: 0 },
+        { kind: "down", ms: 400 },
+        { kind: "up", ms: 450 },
+      ]
+        .map((e) => JSON.stringify({ ...e, x: 0.5, y: 0.5 }))
+        .join("\n"),
+    );
+    const take = { id: "take", screen, events, cursorEmbedded: false, markers: [], ...(await inspectStudio(screen)) };
+    const { outputs } = await renderStudio({
+      takes: [take],
+      outputDir: join(dir, "press-export"),
+      timeline: {
+        fps: 30,
+        aspect: "source",
+        padding: 0,
+        radius: 0,
+        cursorStyle: "rounded",
+        cursorScale: 3.2,
+        clickEffect: "ripple",
+        clips: [{ id: "press", take: "take", startMs: 0, endMs: 1000, rate: 1 }],
+      },
+    });
+    // The fixture is red. Count the dark arrow interior independently of
+    // the expanding gold ring and white outline of the generated texture.
+    const rgb = execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        outputs.master,
+        "-vf",
+        "crop=48:48:116:78,format=rgb24",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      { timeout: 15000 },
+    );
+    const area = (n: number) => {
+      const start = n * 48 * 48 * 3;
+      let count = 0;
+      for (let i = start; i < start + 48 * 48 * 3; i += 3) {
+        if (rgb[i]! < 70 && rgb[i + 1]! < 70 && rgb[i + 2]! < 70) count++;
+      }
+      return count;
+    };
+    // Maximum contraction is 100ms after the press, on frame 15.
+    expect(area(15)).toBeGreaterThan(40);
+    expect(area(15)).toBeLessThan(Math.min(area(14), area(16)));
+    expect(area(18)).toBeGreaterThan(area(15) * 1.2);
+  }, 30000);
+
+  it("renders dynamic shapes, a loop to the first hotspot and no glyph or ripple on a hidden clip", async () => {
+    const screen = join(dir, "source.mp4"),
+      events = join(dir, "events.jsonl");
+    fixture(screen, 3, false);
+    await writeFile(
+      events,
+      [
+        { ms: 0, x: 0.25, y: 0.5, kind: "move", shape: "text" },
+        { ms: 500, x: 0.5, y: 0.5, kind: "move", shape: "hand" },
+        { ms: 850, x: 0.8, y: 0.5, kind: "move", shape: "arrow" },
+        { ms: 884, x: 0.84, y: 0.49, kind: "move", shape: "arrow" },
+        { ms: 918, x: 0.88, y: 0.48, kind: "move", shape: "arrow" },
+        { ms: 1020, x: 0.5, y: 0.5, kind: "down", shape: "hand" },
+        { ms: 2000, x: 0.75, y: 0.5, kind: "move", shape: "arrow" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    );
+    const take = { id: "take", screen, events, cursorEmbedded: false, markers: [], ...(await inspectStudio(screen)) };
+    const { outputs } = await renderStudio({
+      takes: [take],
+      outputDir: join(dir, "out"),
+      timeline: {
+        fps: 30,
+        aspect: "source",
+        padding: 0,
+        radius: 0,
+        cursorScale: 4,
+        cursorStyle: "rounded",
+        cursorHideIdle: false,
+        cursorEffects: { rotate: true, blur: 0.6, ending: "loop" },
+        clickEffect: "ripple",
+        clips: [
+          { id: "a", take: "take", startMs: 0, endMs: 1000, rate: 1 },
+          { id: "b", take: "take", startMs: 1000, endMs: 2000, rate: 1, cursorHidden: true },
+          { id: "c", take: "take", startMs: 2000, endMs: 3000, rate: 1 },
+        ],
+      },
+    });
+    expect(pixel(outputs.master, 0.2, 64, 82)[0]).toBeLessThan(160);
+    // The pointing hand has a light palm and dark rim over the red fixture.
+    expect(pixel(outputs.master, 0.6, 132, 106)[1]).toBeGreaterThan(100);
+    expect(pixel(outputs.master, 1.1, 128, 90)[1]).toBeLessThan(20);
+    expect(pixel(outputs.master, 1.1, 132, 106)[0]).toBeGreaterThan(205);
+    expect(pixel(outputs.master, 2.96, 64, 82)[0]).toBeLessThan(160);
+  }, 30000);
+
   it("centers a separate cursor dot through zoom, then hides it after a second of still samples", async () => {
     const screen = join(dir, "silent.mp4"),
       events = join(dir, "dot.jsonl");

@@ -414,6 +414,12 @@ Phone and tablet open the same full-canvas direct-touch viewer. The touch dock k
 
 ## Video Studio
 
+When following cursor shapes, hand events use the macOS Host’s standard pointing hand when available. Other Hosts use a built-in hand with a light palm and dark contour. Turn off shape following to keep the selected arrow.
+
+In Pointer, switch between Whole video and the selected clip. For a separate cursor, choose a smoothing level, follow recorded hand and text shapes, tilt the arrow or adjust directional blur. The dot keeps its shape. Clip overrides survive splitting and trimming. Freeze holds the final half second and Loop eases back to the opening cursor position over up to 650 ms. Both are limited to the final third of the last clip. Loop requires the same visible take at both ends. Clicks, exits or a covering mask can prevent an ending.
+
+The Add menu opens the project shelf in the current workspace. Choose Record or Import video. When capture is unavailable, import remains available. Select the backdrop or press Escape to minimize Studio and continue working in the same pane. The status capsule reopens the same editor. The asset library loads when you enter Import.
+
 The macOS Desktop background inspector shows local Raycast and macOS wallpapers, other named albums under `Ramulus/Wallpapers` in Pictures, and built-in presets. Only the open album loads previews. Switch albums without changing the canvas. Applying an image stores a project copy for preview and export even if the original is later removed. Favorites store local identifiers only.
 
 Open the project shelf from the film icon beside Search in a local workspace. Cards show the rendered cover or a thumbnail of the saved wallpaper when available. Minimizing keeps an open editor mounted. Analysis and rendering continue in the background. When a render finishes in the background, opening its status card loads the preview. Closing the card leaves the Host job running. Use Cancel in the project to stop processing.
@@ -426,7 +432,7 @@ Workspace audio and video use direct streaming when available. Without a direct 
 
 Select several local wallpapers at once to preview a collection. The editor generates thumbnails locally and uploads only the images you choose to apply. A collection belongs to one project while the Studio dialog stays open. Clearing the list or closing Studio releases those previews. Applied images stay in Host-private Studio storage so older revisions can still render without adding media to the workspace.
 
-Open Video Studio from the Add menu or command palette. Import materials from the device into the Host-level Studio library, reuse them across projects, or enter a workspace-relative path for an existing file. Choose local processing or a writable Codex conversation. Fine-tune trims, transcript cuts, camera placement, zoom and masks. Use undo, timeline JSON or an older version to revise the draft. Check the rendered output before sharing because the draft preview approximates the composition.
+Open Video Studio from the Add menu or command palette. Import materials from the device into the Host-level Studio library, reuse them across projects, or enter a workspace-relative path for an existing file. Choose local processing or a writable Codex conversation. Fine-tune trims, transcript cuts, camera placement, zoom and masks. Use undo, timeline JSON or an older version to revise the draft. For a separate cursor track, preview pointer styles, size, smoothing, idle hiding and click effects on the timeline. Embedded pointers remain part of the source. With Ripple selected, the pointer contracts briefly on a click and returns to size over 200 ms. Instant motion skips the contraction. Near a screen edge, the magnifier stays in frame while keeping the same focus point under the cursor. Check the final render before sharing.
 
 Camera settings show the negotiated frame rate when available. A device limited to 30 fps can still record alongside a 60 fps screen. Hiding the floating preview keeps the camera track recording.
 

@@ -1172,7 +1172,7 @@ handle("studio:notes-id", (win, canExclude) => studioWindows.notesId(win, canExc
 handle("studio:cancel-controls", (win) => studioWindows.cancelControls(win));
 handle("studio:controls-id", (win) => studioWindows.controlsId(win));
 handle("studio:preview-id", (win) => studioWindows.previewId(win));
-handle("studio:conceal", (win) => studioWindows.conceal(win));
+handle("studio:conceal", (win, reveal) => studioWindows.conceal(win, reveal === true));
 handle("studio:leave", (win, reveal) => studioWindows.leave(win, reveal === true));
 handle("studio:highlight", () => {
   if (!studioWindows.highlight()) focusMainWindow();

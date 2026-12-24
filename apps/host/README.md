@@ -72,6 +72,12 @@ Explicit Magpie bindings for Kilo, Factory Droid and MiniMax Code use loopback m
 
 ## Video Studio
 
+On macOS the Host requests only the standard AppKit pointing hand and its hotspot once per process. When an independent cursor track is available, local operators using the current SDK can preview the same image used for export. The image stays out of project data and Agent responses. If the system image is unavailable, Studio uses its built-in hand.
+
+Clients that send `?cursorEffects=1` receive the advanced pointer fields. Legacy clients receive compatible views. A legacy save or render that could erase existing pointer edits returns a conflict. Reopen in an updated client to edit. Automatic zoom chooses the busiest visible click group in each unlocked clip without a manual zoom. Time outside the cut and covered clicks do not influence focus.
+
+New takes with an independent cursor track keep the cursor visible during pauses in movement until the operator enables idle hiding. A recorded exit still hides it immediately. Existing timelines without an idle setting keep their original gap behavior. Ripple feedback and zoom compensation use the output presentation timestamp so the hotspot remains fixed while the texture changes size.
+
 For display and region recording, the Host validates distinct preview, notes and control window IDs before passing them to the native exclusion filter. On macOS, an opted-in camera take starts with person cutout in the rough cut. The camera source remains available for layout changes. The Host advertises `cameraMp4` and remuxes fragmented MP4 and WebM camera recordings into seekable tracks without re-encoding. New recordings use the selected frame rate throughout the timeline, MP4 master and lightweight preview. Resuming retains the highest recording rate across takes. The preview shares the master review decode and stays under 22 MiB. If encoding the preview fails, the Host still checks the entire master.
 
 When an operator reopens an interrupted recording, Studio checks the screen file first. If the video is readable, Studio checks each available audio track independently, keeps readable tracks and warns about unreadable audio. It leaves the originals in place and keeps the interrupted status for review before processing.

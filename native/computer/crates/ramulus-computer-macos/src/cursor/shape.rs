@@ -172,6 +172,19 @@ fn standard_table() -> &'static HashMap<Fingerprint, SystemCursorShape> {
     })
 }
 
+/// Studio only stores a semantic shape. Never encode custom cursor artwork
+/// or persist data from the display server in the recording sidecar.
+pub(crate) fn standard_shape() -> Option<SystemCursorShape> {
+    objc2::rc::autoreleasepool(|_| {
+        if !appkit_cursors_available() {
+            return None;
+        }
+        #[allow(deprecated)]
+        let cursor = NSCursor::currentSystemCursor()?;
+        standard_table().get(&fingerprint(&cursor)?).cloned()
+    })
+}
+
 /// Read the shape the Window Server is currently drawing.
 pub fn current_shape() -> SystemCursorShape {
     // ScreenCaptureKit can composite a cursor but cannot report its shape for remote clients.

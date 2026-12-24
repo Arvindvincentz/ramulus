@@ -6,14 +6,17 @@ import type { ShellApi } from "../shell/api.ts";
 const outlets = new WeakMap<ShellApi, ReturnType<typeof createOutlet>>();
 function createOutlet() {
   let view: ReactNode = null;
+  let workspace: string | undefined;
   const listeners = new Set<() => void>();
   return {
     get: () => view,
+    workspace: () => workspace,
     subscribe: (fn: () => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    set(next: ReactNode) {
+    set(next: ReactNode, owner?: string) {
+      workspace = owner;
       view = next;
       for (const fn of listeners) fn();
     },
@@ -47,7 +50,7 @@ export interface StudioBridge {
   claimCapture?: () => Promise<boolean>;
   meter?: (n: number) => void;
   prepare: (state: unknown) => Promise<boolean>;
-  conceal: () => Promise<void>;
+  conceal: (reveal?: boolean) => Promise<void>;
   notesId?: (canExclude: boolean) => Promise<number | null>;
   portrait?: (enabled: boolean, editable: boolean) => void;
   cancelControls?: () => Promise<void>;

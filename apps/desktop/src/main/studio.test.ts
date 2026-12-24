@@ -151,6 +151,9 @@ it("keeps the recorder hit area flush and gives only the confirmation window per
   const send = vi.fn();
   const owner = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
+    isMinimized: () => false,
+    show: vi.fn(),
+    focus: vi.fn(),
     webContents: Object.assign(new EventEmitter(), { send }),
   }) as unknown as BrowserWindow;
   const target = { id: "window:123", kind: "window", label: "Demo", bounds: { x: 25, y: 60, width: 880, height: 610 } };
@@ -187,6 +190,10 @@ it("keeps the recorder hit area flush and gives only the confirmation window per
     action({ sender: from.webContents, senderFrame: from.webContents.mainFrame }, { action: name });
   dispatch(bar, "record");
   expect(send).not.toHaveBeenCalled();
+  dispatch(bar, "details");
+  expect(send).toHaveBeenCalledWith("studio:pick", { action: "details" });
+  dispatch(bar, "cursor");
+  expect(send).toHaveBeenCalledWith("studio:pick", { action: "cursor" });
   dispatch(summary, "record");
   expect(send).toHaveBeenCalledWith("studio:pick", { action: "record" });
   send.mockClear();
@@ -195,7 +202,11 @@ it("keeps the recorder hit area flush and gives only the confirmation window per
   expect(send).not.toHaveBeenCalled();
   dispatch(summary, "cancel");
   expect(send).toHaveBeenCalledWith("studio:pick", { action: "cancel" });
-  ui.conceal(owner);
+  ui.conceal({} as BrowserWindow, true);
+  expect(bar.isDestroyed()).toBe(false);
+  ui.conceal(owner, true);
+  expect(owner.show).toHaveBeenCalledOnce();
+  expect(owner.focus).toHaveBeenCalledOnce();
   expect(bar.isDestroyed()).toBe(true);
   expect(summary.isDestroyed()).toBe(true);
   ui.dispose();

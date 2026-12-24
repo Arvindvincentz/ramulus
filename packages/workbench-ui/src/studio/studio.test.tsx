@@ -652,8 +652,9 @@ it("keeps a rendering project accessible without blocking other work or cancelli
   fireEvent.click(await screen.findByRole("button", { name: /Recording/ }));
   await screen.findByRole("button", { name: "Cancel" });
   const dialog = screen.getByRole("dialog");
-  expect(dialog.getAttribute("aria-modal")).toBeNull();
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
   fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(document.querySelector(".vs-layer.veil")).toBeNull();
   fireEvent.click(screen.getByText("Other work"));
   expect(outside).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -768,7 +769,7 @@ it("honors a stop pressed during a slow marker exactly once", async () => {
 it("cancels the countdown when setup is minimized and preserves the source", async () => {
   const studio = vi.fn(async () => ({ projects: [], capabilities: { recording: true } }));
   const { listTargets } = mountRecorder(studio);
-  fireEvent.click(await screen.findByRole("radio", { name: "Record" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Record" }));
   fireEvent.click(await screen.findByRole("radio", { name: /Notes/ }));
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
@@ -820,7 +821,7 @@ it.each(["attached", "discard", "empty"])(
       capabilities: { camera: true, recording: true, cameraMp4: mode === "discard" },
     }));
     const { confirm } = mountRecorder(studio, studioCamera);
-    fireEvent.click(await screen.findByRole("radio", { name: "Record" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Record" }));
     fireEvent.click(await screen.findByRole("radio", { name: /Notes/ }));
     fireEvent.click(screen.getByRole("switch", { name: "Camera" }));
     await waitFor(() =>
@@ -858,3 +859,63 @@ it.each(["attached", "discard", "empty"])(
     await waitFor(() => expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: false }));
   },
 );
+
+it("keeps one capture owner across the Studio panel, native toolbar and Add menu", async () => {
+  const prepare = vi.fn(async (_state: unknown) => true);
+  const conceal = vi.fn(async () => {});
+  const leave = vi.fn(async () => {});
+  vi.stubGlobal("ramulusStudio", { local: true, prepare, conceal, leave });
+  const studio = vi.fn(async () => ({
+    projects: [],
+    capabilities: { recording: true, cursorEvents: true, applicationAudio: true },
+  }));
+  const { api, listTargets } = mountRecorder(studio);
+  const pick = (action: string, data: Record<string, unknown> = {}) =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent("ramulus:studio-pick", { detail: { action, ...data } }));
+    });
+  fireEvent.click(await screen.findByRole("button", { name: "Record" }));
+  await waitFor(() => expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ targets: [target] })));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  pick("select", { id: target.id });
+  pick("cursor");
+  pick("appAudio", { id: target.id });
+  pick("delay", { value: 5 });
+  pick("fps", { value: 60 });
+  pick("details");
+  expect(conceal).toHaveBeenCalledWith(true);
+  expect(leave).not.toHaveBeenCalled();
+  expect(screen.getByRole("switch", { name: "Separate cursor" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Recording toolbar" }));
+  expect(prepare).toHaveBeenLastCalledWith(
+    expect.objectContaining({ selected: target.id, separateCursor: true, system: true, delay: 5, fps: 60 }),
+  );
+  pick("cursor");
+  act(() => openStudioDialog(api, "w", null));
+  expect(screen.getByRole("switch", { name: "Separate cursor" }).getAttribute("aria-checked")).toBe("false");
+  expect(listTargets).toHaveBeenCalledOnce();
+  expect(studio).toHaveBeenCalledOnce();
+  expect(api.host.client.studioAssets).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Recording toolbar" }));
+  pick("import");
+  expect(leave).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("textbox", { name: "Screen video" })).toBeTruthy();
+  expect(api.host.client.studioAssets).toHaveBeenCalledOnce();
+});
+
+it("falls back to in-page setup when the picker cannot show and minimizes in place", async () => {
+  vi.stubGlobal("ramulusStudio", {
+    local: true,
+    prepare: async () => false,
+    conceal: vi.fn(async () => {}),
+    leave: vi.fn(async () => {}),
+  });
+  const { api } = mountRecorder(vi.fn(async () => ({ projects: [], capabilities: { recording: true } })));
+  fireEvent.click(await screen.findByRole("button", { name: "Record" }));
+  await screen.findByRole("radio", { name: /Notes/ });
+  fireEvent.pointerDown(screen.getByRole("dialog").parentElement!);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.go).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /Demo · Record/ }));
+  expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
+});

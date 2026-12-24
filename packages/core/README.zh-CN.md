@@ -193,6 +193,12 @@ GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可�
 
 ## 视频工作室
 
+可选字段 `capabilities.pointingHand` 提供当前会话的 Host 标准手形 PNG 和归一化热点。`studioHandFrame` 计算透明留白，使预览和导出的指尖对齐。
+
+时间线可选字段 `cursorEffects` 控制系统形态、平滑强度、旋转、模糊和片尾行为。片段可用 `cursorHidden` 隐藏独立指针和可视点击效果，用 `cursorRaw` 保留原始轨迹。这些效果均按输出时间计算。旧采样没有 `shape` 时沿用选定样式。
+
+Host 和草稿预览共用 `src/studio-pointer.ts` 的事件解析、片段遮罩、输出帧采样和指针尺寸计算。向后拖动时按目标帧重新定位指针。离开窗口或进入遮挡区域时会断开轨迹。自由移动时结合前后相邻采样平滑轨迹，拖动时保留原始位置。按下和松开事件齐全时，即使触发闲置计时，按住期间也会保留指针。
+
 Host 声明 `controlsExclusion` 后，工作室客户端才会发送 `controlsWindowId`。可选能力 `cameraCutout` 允许录制时为人像轨指定同名标记，未指定时保留画中画布局。Host 声明 `cameraMp4` 时，客户端可发送 MP4 封装的 H.264 人像轨。旧版 Host 仍接收 WebM。
 
 视频工作室在 `src/studio.ts` 验证源片段、布局和请求。源时间使用毫秒和左闭右开区间。缩放按片段相对输出时间计算。使用 `studioSourceAt` 反查素材时间，用 `studioTimelineValid` 检查工程引用。

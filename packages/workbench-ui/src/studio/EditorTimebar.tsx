@@ -306,7 +306,13 @@ export function EditorTimebar({
               const lenLabel = seconds.format(width / 1000);
               const name =
                 lane === "clip"
-                  ? [lenLabel, `${clip.rate.toLocaleString(locale)}×`].filter(Boolean).join(" · ")
+                  ? [
+                      lenLabel,
+                      `${clip.rate.toLocaleString(locale)}×`,
+                      clip.cursorHidden ? t("studio.pointer.hidden") : clip.cursorRaw ? t("studio.pointer.raw") : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
                   : lane === "camera"
                     ? take.camera
                       ? t(`studio.${clip.camera?.layout ?? "overlay"}`)

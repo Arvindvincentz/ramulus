@@ -24,6 +24,7 @@ export function CaptureSetup({
   setFps,
   onWindow,
   onStart,
+  onFloat,
   quick,
 }: {
   caps: StudioResult["capabilities"];
@@ -43,7 +44,7 @@ export function CaptureSetup({
         agents: { id: string; title: string }[];
         setAgent: (id: string) => void;
         error: string;
-        finish: (step?: StudioStep, id?: string, previous?: StudioCapture) => Promise<void>;
+        finish: (step?: StudioStep) => void;
         cameras: { id: string; label: string }[];
         cameraId: string;
         cameraActual: string;
@@ -55,6 +56,7 @@ export function CaptureSetup({
         togglePreview: () => void;
       }
     | undefined;
+  onFloat?: (() => void) | undefined;
   onStart: (capture: StudioCapture) => void;
 }) {
   const api = useShell();
@@ -74,9 +76,8 @@ export function CaptureSetup({
   const [region, setRegion] = useState<Region | undefined>(previous?.region);
   const [delay, setDelay] = useState(3);
   const [spoken, setSpoken] = useState(previous?.spokenMarkers ?? false);
-  const [separateCursor, setSeparateCursor] = useState(false);
+  const [separateCursor, setSeparateCursor] = useState(previous?.separateCursor ?? false);
   const [remaining, setRemaining] = useState<number | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh explicitly invalidates the target list.
   useEffect(() => {
     if (!caps.recording) return;
     const ac = new AbortController();
@@ -85,7 +86,7 @@ export function CaptureSetup({
       .then((list) => {
         if (ac.signal.aborted) return;
         setTargets(list);
-        setSelected(list.find((x) => x.id === previous?.targetId) ?? null);
+        setSelected(refresh === 0 ? (list.find((x) => x.id === previous?.targetId) ?? null) : null);
       })
       .catch((err) => {
         if (!ac.signal.aborted) setError(formatUserError(err, t));
@@ -94,7 +95,8 @@ export function CaptureSetup({
   }, [caps.recording, computer, previous, t, refresh]);
   const allowApp = !!caps.applicationAudio && selected?.kind === "window";
   const allowSystem = caps.systemAudio && selected?.kind === "display" && !region;
-  const cameraAvailable = isStudioDesktop() && caps.camera && (cameraAllowed(selected) || (!!quick && !selected));
+  const cameraAvailable =
+    isStudioDesktop() && caps.camera && (cameraAllowed(selected) || (!selected && (!!quick || hasCamera)));
   const starting = useRef(false);
   const begin = async (signal: AbortSignal) => {
     if (!selected || busy) return;
@@ -181,6 +183,17 @@ export function CaptureSetup({
       window.removeEventListener("keydown", cancel, true);
     };
   }, [remaining, suspended]);
+  const refreshTargets = () => {
+    setError("");
+    setSeparateCursor(false);
+    setAppAudio(false);
+    setSystem(false);
+    onCamera(false);
+    setTargets(undefined);
+    setSelected(null);
+    setRegion(undefined);
+    setRefresh((v) => v + 1);
+  };
   const pickRef = useRef<(m: PickAction) => void>(() => {});
   pickRef.current = (m) => {
     if (!quick || checking || starting.current || (busy && m.action !== "close")) return;
@@ -189,7 +202,7 @@ export function CaptureSetup({
       return;
     }
     if (m.action === "close") {
-      void quick.finish();
+      quick.finish();
       return;
     }
     if (remaining !== null) return;
@@ -252,27 +265,16 @@ export function CaptureSetup({
         if (!m.id || quick.agents.some((a) => a.id === m.id)) quick.setAgent(m.id ?? "");
         return;
       case "refresh":
-        setTargets(undefined);
-        setRefresh((v) => v + 1);
-        setSelected(null);
-        onCamera(false);
-        setRegion(undefined);
-        setSystem(false);
+        refreshTargets();
         return;
       case "details":
-        void quick.finish(
-          "record",
-          undefined,
-          selected
-            ? { targetId: selected.id, microphone: false, camera: false, systemAudio: false, region, fps }
-            : undefined,
-        );
+        quick.finish("record");
         return;
       case "projects":
-        void quick.finish("recent");
+        quick.finish("recent");
         return;
       case "import":
-        void quick.finish("import");
+        quick.finish("import");
         return;
       case "record":
         if (selected && !audio.pending) setRemaining(delay);
@@ -327,7 +329,7 @@ export function CaptureSetup({
         })
         .catch(() => false)
         .then((shown) => {
-          if (valid && !shown) void quick.finish("record");
+          if (valid && !shown) quick.finish("record");
         });
     return () => {
       valid = false;
@@ -363,18 +365,22 @@ export function CaptureSetup({
     <div className="vs-stack">
       <div className="vs-row">
         <strong>{t("studio.choose")}</strong>
+        {onFloat ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || checking || remaining !== null || audio.pending}
+            onClick={onFloat}
+          >
+            <Icon name="panels" />
+            {t("studio.toolbar")}
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn ghost"
           disabled={busy || checking || remaining !== null}
-          onClick={() => {
-            setError("");
-            onCamera(false);
-            setTargets(undefined);
-            setSelected(null);
-            setRegion(undefined);
-            setRefresh((v) => v + 1);
-          }}
+          onClick={refreshTargets}
         >
           <Icon name="reload" />
           {t("studio.refresh")}

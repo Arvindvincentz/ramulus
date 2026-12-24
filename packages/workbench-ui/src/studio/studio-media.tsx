@@ -60,7 +60,7 @@ export function MediaRetry({
   label,
 }: {
   label?: string;
-  media: NonNullable<ReturnType<typeof useStudioMedia>>;
+  media: { error?: string | undefined; retry?: (() => void) | undefined };
 }) {
   const t = useT();
   return (

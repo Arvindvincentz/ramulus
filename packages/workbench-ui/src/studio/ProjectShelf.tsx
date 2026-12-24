@@ -89,7 +89,15 @@ export function ProjectShelf({
         </div>
       ) : (
         <div className="vs-empty" role="status">
-          <Icon name={query.trim() ? "search" : "film"} />
+          {query.trim() ? (
+            <Icon name="search" />
+          ) : (
+            <span className="vs-reel" aria-hidden="true">
+              <span style={{ background: studioBackdrop({ backdrop: "lagoon" }) }}>
+                <Icon name="play" />
+              </span>
+            </span>
+          )}
           <span>{query.trim() ? t("sidebar.noMatch", { q: query.trim() }) : t("studio.empty")}</span>
         </div>
       )}
@@ -279,6 +287,7 @@ export function StudioAssetShelf({
   assets,
   busy,
   target,
+  state,
   onTargetChange,
   onImport,
   onSelect,
@@ -286,6 +295,7 @@ export function StudioAssetShelf({
 }: {
   workspace: string;
   assets: StudioAsset[];
+  state: "loading" | "ready" | "error";
   busy: boolean;
   target: "screen" | "camera" | "mic" | "system" | "subtitles";
   onTargetChange: (target: "screen" | "camera" | "mic" | "system" | "subtitles") => void;
@@ -304,7 +314,7 @@ export function StudioAssetShelf({
         </div>
         <input
           ref={input}
-          className="visually-hidden"
+          hidden
           type="file"
           multiple
           accept="video/*,audio/*,image/*,.srt,.vtt,text/vtt"
@@ -318,20 +328,22 @@ export function StudioAssetShelf({
           {t("studio.assets.import")}
         </button>
       </div>
-      <fieldset className="vs-inline vs-asset-targets">
-        <legend className="visually-hidden">{t("studio.assets.useAs")}</legend>
-        {(["screen", "camera", "mic", "system", "subtitles"] as const).map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            className={`btn sm${target === kind ? " primary" : ""}`}
-            aria-pressed={target === kind}
-            onClick={() => onTargetChange(kind)}
-          >
-            {t(`studio.${kind}`)}
-          </button>
-        ))}
-      </fieldset>
+      {assets.length ? (
+        <fieldset className="vs-inline vs-asset-targets">
+          <legend className="sr-only">{t("studio.assets.useAs")}</legend>
+          {(["screen", "camera", "mic", "system", "subtitles"] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className={`btn sm${target === kind ? " primary" : ""}`}
+              aria-pressed={target === kind}
+              onClick={() => onTargetChange(kind)}
+            >
+              {t(`studio.${kind}`)}
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
       {assets.length ? (
         <div className="vs-asset-grid">
           {assets.map((asset) => (
@@ -346,7 +358,9 @@ export function StudioAssetShelf({
           ))}
         </div>
       ) : (
-        <p className="vs-assets-empty">{t("studio.assets.empty")}</p>
+        <p className="vs-assets-empty" role="status">
+          {t(state === "loading" ? "common.loading" : state === "error" ? "studio.shelf.error" : "studio.assets.empty")}
+        </p>
       )}
     </section>
   );

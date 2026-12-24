@@ -1,5 +1,5 @@
 import { type StudioClip, StudioCursorStyle, type StudioTake, studioBackdrop, studioCursorShapes } from "@ramulus/core";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Seg } from "../settings/controls.tsx";
@@ -42,6 +42,8 @@ export function usePanelNames() {
 }
 type Props = BackdropProps & {
   panel: Panel;
+  pointerEditing: boolean;
+  hasShapes: boolean;
   index: number;
   take: StudioTake;
   clip: StudioClip;
@@ -404,89 +406,7 @@ export function EditorInspector(props: Props) {
             />
           </WizardToggleList>
         ) : null}
-        {panel === "cursor" ? (
-          take.events ? (
-            <>
-              {take.cursorEmbedded === false ? (
-                <>
-                  <Slider
-                    title={t("studio.cursor")}
-                    min={0.5}
-                    max={4}
-                    value={timeline.cursorScale ?? 1}
-                    unit="rate"
-                    change={(cursorScale) => change({ cursorScale })}
-                  />
-                  <div className="vse-options">
-                    <span>{t("studio.pointer.style")}</span>
-                    <div className="vse-pointer-styles">
-                      {StudioCursorStyle.options.map((style) => {
-                        const { fill, outline, path } = studioCursorShapes[style];
-                        const name = t(`studio.pointer.${style}`);
-                        return (
-                          <button
-                            type="button"
-                            key={style}
-                            aria-label={name}
-                            title={name}
-                            aria-pressed={style === (timeline.cursorStyle ?? "classic")}
-                            onClick={() => change({ cursorStyle: style })}
-                          >
-                            <svg
-                              viewBox="-7 -6 114 114"
-                              width="30"
-                              height="30"
-                              aria-hidden="true"
-                              stroke={outline}
-                              strokeWidth="7"
-                              strokeLinejoin="round"
-                              fill={fill}
-                            >
-                              {style === "dot" ? (
-                                <circle cx="50" cy="50" r="37" fillOpacity=".72" />
-                              ) : (
-                                <polygon points={path.map((pair) => pair.join(",")).join(" ")} />
-                              )}
-                            </svg>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <WizardToggleList>
-                    <WizardToggleRow
-                      title={t("studio.pointer.smooth")}
-                      checked={timeline.cursorSmooth !== false}
-                      onChange={(cursorSmooth) => change({ cursorSmooth })}
-                    />
-                    <WizardToggleRow
-                      title={t("studio.pointer.idle")}
-                      checked={!!timeline.cursorHideIdle}
-                      onChange={(cursorHideIdle) => change({ cursorHideIdle })}
-                    />
-                  </WizardToggleList>
-                </>
-              ) : (
-                <small>{t("studio.pointer.embedded")}</small>
-              )}
-              <Options
-                label={t("studio.click")}
-                value={timeline.clickEffect ?? "none"}
-                choices={(["none", "circle", "ripple"] as const).map((mode) => [mode, t(`studio.${mode}`)] as const)}
-                update={(clickEffect) => change({ clickEffect })}
-              />
-              <WizardToggleList>
-                <WizardToggleRow
-                  title={t("studio.clickSound")}
-                  checked={!!timeline.clickSound}
-                  onChange={(clickSound) => change({ clickSound })}
-                />
-              </WizardToggleList>
-            </>
-          ) : (
-            <small>{t("studio.clicks_unavailable")}</small>
-          )
-        ) : null}
+        {panel === "cursor" ? <PointerControls {...props} /> : null}
         {panel === "mask" ? (
           <>
             {(clip.masks ?? []).map((m, index) => (
@@ -602,4 +522,203 @@ export function EditorInspector(props: Props) {
 function trimWithZoom(c: StudioClip, start: number, end: number, rate = c.rate) {
   const next = trim(c, start, end, rate);
   return { ...next, zoom: next.zoom };
+}
+
+function PointerControls({ pointerEditing, hasShapes, take, clip, project, timeline, index, change, replace }: Props) {
+  const t = useT();
+  const [scope, setScope] = useState<"all" | "clip">("all");
+  if (!take.events) return <small>{t("studio.clicks_unavailable")}</small>;
+  const separate = take.cursorEmbedded === false;
+  const effects = timeline.cursorEffects ?? {};
+  const update = (patch: Partial<typeof effects>) => change({ cursorEffects: { ...effects, ...patch } });
+  const dot = timeline.cursorStyle === "dot",
+    instant = timeline.motion === "instant";
+  const first = timeline.clips[0],
+    last = timeline.clips.at(-1);
+  const tail = project.takes.find((t) => t.id === last?.take);
+  const canEnd = tail?.cursorEmbedded === false && !!tail.events && !last?.cursorHidden;
+  const canLoop = canEnd && first?.take === last?.take && !first?.cursorHidden;
+  return (
+    <>
+      {pointerEditing && separate ? (
+        <Seg
+          label={t("studio.edit.pointer")}
+          className="vse-pointer-scope"
+          value={scope}
+          options={[
+            ["all", t("studio.pointer.all")],
+            ["clip", t("studio.edit.segment", { n: index + 1 })],
+          ]}
+          onChange={setScope}
+        />
+      ) : null}
+      {pointerEditing && separate && scope === "clip" ? (
+        <>
+          {clip.locked ? (
+            <button type="button" className="btn" onClick={() => replace({ locked: false })}>
+              <Icon name="lock" cls="sm" />
+              {t("studio.edit.unlock")}
+            </button>
+          ) : null}
+          <WizardToggleList>
+            <WizardToggleRow
+              title={t("studio.pointer.hidden")}
+              checked={!!clip.cursorHidden}
+              disabled={!!clip.locked}
+              onChange={(hidden) => replace({ cursorHidden: hidden || undefined })}
+            />
+            <WizardToggleRow
+              title={t("studio.pointer.raw")}
+              checked={!!clip.cursorRaw}
+              disabled={!!clip.locked || !!clip.cursorHidden}
+              onChange={(raw) => replace({ cursorRaw: raw || undefined })}
+            />
+          </WizardToggleList>
+        </>
+      ) : (
+        <>
+          {take.cursorEmbedded === false ? (
+            <>
+              <Slider
+                title={t("studio.cursor")}
+                min={0.5}
+                max={4}
+                value={timeline.cursorScale ?? 1}
+                unit="rate"
+                change={(cursorScale) => change({ cursorScale })}
+              />
+              <div className="vse-options">
+                <span>{t("studio.pointer.style")}</span>
+                <div className="vse-pointer-styles">
+                  {StudioCursorStyle.options.map((style) => {
+                    const { fill, outline, path } = studioCursorShapes[style];
+                    const name = t(`studio.pointer.${style}`);
+                    return (
+                      <button
+                        type="button"
+                        key={style}
+                        aria-label={name}
+                        title={name}
+                        aria-pressed={style === (timeline.cursorStyle ?? "classic")}
+                        onClick={() => change({ cursorStyle: style })}
+                      >
+                        <svg
+                          viewBox="-7 -6 114 114"
+                          width="30"
+                          height="30"
+                          aria-hidden="true"
+                          stroke={outline}
+                          strokeWidth="7"
+                          strokeLinejoin="round"
+                          fill={fill}
+                        >
+                          {style === "dot" ? (
+                            <circle cx="50" cy="50" r="37" fillOpacity=".72" />
+                          ) : (
+                            <polygon points={path.map((pair) => pair.join(",")).join(" ")} />
+                          )}
+                        </svg>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {pointerEditing ? (
+                <Options
+                  label={t("studio.pointer.smooth")}
+                  value={timeline.cursorSmooth === false ? "off" : (effects.smoothing ?? "balanced")}
+                  choices={[
+                    ["off", t("studio.none")],
+                    ["light", t("studio.pointer.light")],
+                    ["balanced", t("studio.pointer.balanced")],
+                    ["strong", t("studio.pointer.strong")],
+                  ]}
+                  update={(mode) =>
+                    change(
+                      mode === "off"
+                        ? { cursorSmooth: false }
+                        : { cursorSmooth: true, cursorEffects: { ...effects, smoothing: mode } },
+                    )
+                  }
+                />
+              ) : null}
+              <WizardToggleList>
+                {pointerEditing ? (
+                  <>
+                    {hasShapes ? (
+                      <WizardToggleRow
+                        title={t("studio.pointer.follow")}
+                        checked={!dot && effects.followShape !== false}
+                        disabled={dot}
+                        onChange={(followShape) => update({ followShape })}
+                      />
+                    ) : null}
+                    <WizardToggleRow
+                      title={t("studio.pointer.rotate")}
+                      checked={!dot && !instant && !!effects.rotate}
+                      disabled={dot || instant}
+                      onChange={(rotate) => update({ rotate })}
+                    />
+                  </>
+                ) : (
+                  <WizardToggleRow
+                    title={t("studio.pointer.smooth")}
+                    checked={timeline.cursorSmooth !== false}
+                    onChange={(cursorSmooth) => change({ cursorSmooth })}
+                  />
+                )}
+                <WizardToggleRow
+                  title={t("studio.pointer.idle")}
+                  checked={!!timeline.cursorHideIdle}
+                  onChange={(cursorHideIdle) => change({ cursorHideIdle })}
+                />
+              </WizardToggleList>
+              {pointerEditing && !instant ? (
+                <Slider
+                  title={t("studio.pointer.blur")}
+                  value={effects.blur ?? 0}
+                  unit="percent"
+                  step={0.05}
+                  change={(blur) => update({ blur })}
+                />
+              ) : null}
+              {pointerEditing && instant ? <small>{t("studio.pointer.instant")}</small> : null}
+            </>
+          ) : (
+            <small>{t("studio.pointer.embedded")}</small>
+          )}
+          <Options
+            label={t("studio.click")}
+            value={timeline.clickEffect ?? "none"}
+            choices={(["none", "circle", "ripple"] as const).map((mode) => [mode, t(`studio.${mode}`)] as const)}
+            update={(clickEffect) => change({ clickEffect })}
+          />
+          <WizardToggleList>
+            <WizardToggleRow
+              title={t("studio.clickSound")}
+              checked={!!timeline.clickSound}
+              onChange={(clickSound) => change({ clickSound })}
+            />
+          </WizardToggleList>
+
+          {pointerEditing && separate ? (
+            <div className="vse-options">
+              <span>{t("studio.pointer.ending")}</span>
+              <Seg
+                label={t("studio.pointer.ending")}
+                value={effects.ending ?? "normal"}
+                options={[
+                  ["normal", t("studio.pointer.normal")],
+                  ["freeze", t("studio.pointer.freeze"), !canEnd],
+                  ["loop", t("studio.pointer.loop"), !canLoop],
+                ]}
+                onChange={(ending) => update({ ending: ending === "normal" ? undefined : ending })}
+              />
+              {!canLoop ? <small>{t("studio.pointer.loopHint")}</small> : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
 }

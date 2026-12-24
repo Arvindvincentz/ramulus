@@ -23,6 +23,7 @@ import { scanStudioInbox } from "./inbox.ts";
 import { applyStudioMarkers } from "./markers.ts";
 import { encode, fileInput, probe, waveform } from "./media.ts";
 import { type Point, readPointer } from "./pointer.ts";
+import { pointingHand } from "./pointing-hand.ts";
 import { inspectStudio, renderStudio } from "./render.ts";
 import { studioRuntime } from "./runtime.ts";
 import { issue, StudioStore } from "./store.ts";
@@ -56,6 +57,41 @@ function fresh(workspaceId: string, title?: string): StudioProject {
   };
 }
 const all = new WeakMap<HostInstance, StudioService>();
+function hasPointerEdits(p: StudioProject) {
+  return (
+    !!p.timeline.cursorEffects ||
+    p.timeline.clips.some((c) => c.cursorRaw !== undefined || c.cursorHidden !== undefined)
+  );
+}
+
+// Older SDKs validate the timeline and its clips strictly. Project reads
+// remain compatible, while the stored revision is never rewritten here.
+export async function studioResponse(
+  result: StudioResult,
+  cursorEffects: boolean,
+  operator = false,
+): Promise<StudioResult> {
+  if (cursorEffects) {
+    if (!operator || !result.projects.some((p) => p.takes.some((t) => t.events && t.cursorEmbedded === false)))
+      return result;
+    const hand = await pointingHand();
+    return hand ? { ...result, capabilities: { ...result.capabilities, pointingHand: hand } } : result;
+  }
+  const { cursorEffects: _supported, ...capabilities } = result.capabilities;
+  return {
+    ...result,
+    capabilities,
+    projects: result.projects.map((p) => {
+      if (!hasPointerEdits(p)) return p;
+      const { cursorEffects: _effects, clips, ...timeline } = p.timeline;
+      return {
+        ...p,
+        timeline: { ...timeline, clips: clips.map(({ cursorHidden: _hidden, cursorRaw: _raw, ...clip }) => clip) },
+      };
+    }),
+  };
+}
+
 export function studioFor(host: HostInstance) {
   let service = all.get(host);
   if (!service) {
@@ -151,6 +187,7 @@ export class StudioService {
     const support = caps?.studioRecording === true;
     return {
       cursorEvents: !!caps?.studioCursorEvents,
+      cursorEffects: true,
       recording: !!caps?.targetedRecording,
       microphone: support,
       camera: !!caps?.targetedRecording,
@@ -162,7 +199,13 @@ export class StudioService {
       cameraCutout: !!caps?.targetedRecording && process.platform === "darwin",
     };
   }
-  async request(workspace: string, root: string, input: StudioRequest, actor: ComputerActor): Promise<StudioResult> {
+  async request(
+    workspace: string,
+    root: string,
+    input: StudioRequest,
+    actor: ComputerActor,
+    cursorEffects = true,
+  ): Promise<StudioResult> {
     const store = new StudioStore(this.host.config.dataDir, workspace, root);
     const agent = actor.agentPrincipal;
     const human = actor.kind === "local-operator" || actor.kind === "browser";
@@ -286,6 +329,9 @@ export class StudioService {
           if (input.action === "analyze")
             return this.enqueue(store, p, actor, "analyze", input.agentId, input.instructions);
           if (p.version !== input.version) issue("studio_version_conflict");
+          // A legacy client saw a reduced timeline. Refuse a replacement
+          // that would silently reset the effects it could not display.
+          if (!cursorEffects && hasPointerEdits(p)) issue("studio_version_conflict");
           if (!studioTimelineValid(input.timeline, p.takes)) issue("studio_invalid_timeline", 400);
           if (input.timeline.wallpaper) await store.asset(input.timeline.wallpaper);
           if (
@@ -511,6 +557,9 @@ export class StudioService {
     p.pendingRecording = undefined;
     p.captureStartedAt = undefined;
     p.spokenMarkers = !!p.spokenMarkers || r.capture.spokenMarkers === true;
+    // The native sampler omits stationary moves. New takes must honor the
+    // unchecked idle switch rather than inheriting the legacy gap cutoff.
+    if (take.cursorEmbedded === false && take.events) p.timeline.cursorHideIdle ??= false;
     p.takes.push(take);
     p.timeline.clips = roughCut(p.takes, []);
   }

@@ -265,6 +265,8 @@ When the verified Host instance reports that its Computer daemon is unavailable,
 
 ## Video Studio
 
+The SDK requests the optional `cursorEffects` response format for Studio and camera uploads. Check `result.capabilities.cursorEffects` before offering advanced cursor edits. Older Hosts can still handle requests that omit the new fields.
+
 Use `client.studio(workspaceId, request, signal)` for local projects and `client.studioCamera` to attach a separate WebM camera take. The directory resolves the workspace, target and optional Agent on one Host. After a lost response, read the project before retrying. `studioAssets`, `studioImportAsset` and `studioDeleteAsset` manage the Host-level Studio material library. File preview tickets serve both workspace-relative source media and scoped `.ramulus-studio/...` generated media.
 
 Use `client.studioWallpaper(workspaceId, projectId, file, signal)` to upload a selected raster file. The result contains its scoped Studio media path.

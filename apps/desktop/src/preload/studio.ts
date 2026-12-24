@@ -190,7 +190,7 @@ export function attachStudioWorkbench() {
     cancelControls: () => ipcRenderer.invoke("studio:cancel-controls"),
     controlsId: () => ipcRenderer.invoke("studio:controls-id"),
     previewId: () => ipcRenderer.invoke("studio:preview-id"),
-    conceal: () => ipcRenderer.invoke("studio:conceal"),
+    conceal: (reveal?: boolean) => ipcRenderer.invoke("studio:conceal", reveal === true),
     leave: (reveal: boolean) => ipcRenderer.invoke("studio:leave", reveal === true),
     highlight: () => ipcRenderer.invoke("studio:highlight"),
     meter: (v: number) => ipcRenderer.send("studio:meter", v),

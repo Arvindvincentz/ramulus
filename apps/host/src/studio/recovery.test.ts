@@ -4,10 +4,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StudioProject } from "@ramulus/core";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HostInstance } from "../host.ts";
 import { focusClicks } from "./analysis.ts";
-import { StudioService } from "./service.ts";
+import * as handSource from "./pointing-hand.ts";
+import { StudioService, studioResponse } from "./service.ts";
 import { StudioStore } from "./store.ts";
 
 const human = { kind: "local-operator" as const, actorId: "test" };
@@ -178,4 +179,94 @@ it("stores user-selected raster backgrounds in private Studio storage and reject
   expect(path.endsWith(`/wallpaper-${p.id}.png`)).toBe(true);
   expect(new Uint8Array(await readFile(await store.asset(path)))).toEqual(image);
   await expect(service.wallpaper("w", root, "no-such-project", image.buffer)).rejects.toMatchObject({ status: 404 });
+});
+
+it("protects saved pointer edits from older clients that cannot round-trip them", async () => {
+  const clip = { id: "a", take: "t", startMs: 0, endMs: 3000, rate: 1, cursorRaw: true };
+  const timeline = { ...p.timeline, clips: [clip], cursorEffects: { rotate: true, blur: 0.5 } };
+  const saved = await store.save(
+    {
+      ...p,
+      takes: [
+        {
+          id: "t",
+          durationMs: 3000,
+          width: 160,
+          height: 90,
+          screen: "demo.mp4",
+          events: "events",
+          cursorEmbedded: false,
+          markers: [],
+          hasAudio: false,
+        },
+      ],
+      timeline,
+    },
+    true,
+  );
+  const current = await service.request("w", root, { action: "get", id: p.id }, human);
+  expect(current.capabilities.cursorEffects).toBe(true);
+  const old = await studioResponse(current, false);
+  expect(old.capabilities.cursorEffects).toBeUndefined();
+  const reduced = old.projects[0]!.timeline;
+  expect(reduced.cursorEffects).toBeUndefined();
+  expect(reduced.clips[0]).not.toHaveProperty("cursorRaw");
+  const input = { action: "save" as const, id: p.id, version: saved.version, timeline: reduced };
+  await expect(service.request("w", root, input, human, false)).rejects.toMatchObject({ status: 409 });
+  expect((await store.get(p.id)).timeline).toEqual(timeline);
+  expect((await service.request("w", root, input, human, true)).projects[0]?.timeline).toEqual(reduced);
+});
+it("uses the busiest visible click group in this clip and maps timing to output seconds", () => {
+  const clips: StudioProject["timeline"]["clips"] = [
+    {
+      id: "a",
+      take: "t",
+      startMs: 1000,
+      endMs: 11000,
+      rate: 2,
+      masks: [{ kind: "cover", x: 0.45, y: 0.45, width: 0.1, height: 0.1 }],
+    },
+  ];
+  focusClicks(clips, "t", [
+    { ms: 980, x: 0.15, y: 0.5 },
+    { ms: 1500, x: 0.2, y: 0.5 },
+    ...[2000, 2300, 2500].map((ms) => ({ ms, x: 0.5, y: 0.5 })),
+    { ms: 5200, x: 0.8, y: 0.5 },
+    { ms: 5500, x: 0.81, y: 0.48 },
+  ]);
+  expect(clips[0]?.zoom).toEqual({ x: 0.8, y: 0.5, scale: 1.45, startMs: 1650, endMs: 3550 });
+});
+
+it("only supplies the standard hand to a local operator with an independent pointer track", async () => {
+  const hand = { png: "iVBORw0KGgo=", width: 32, height: 32, x: 0.375, y: 0.25 };
+  const read = vi.spyOn(handSource, "pointingHand").mockResolvedValue(hand);
+  try {
+    const base = await service.request("w", root, { action: "list" }, human);
+    const take = {
+      id: "t",
+      durationMs: 3000,
+      width: 160,
+      height: 90,
+      screen: "demo.mp4",
+      events: "events",
+      cursorEmbedded: false,
+      markers: [],
+      hasAudio: false,
+    };
+    const result = { ...base, projects: [{ ...p, takes: [take] }] };
+    expect((await studioResponse(base, true, true)).capabilities.pointingHand).toBeUndefined();
+    expect((await studioResponse(result, true, false)).capabilities.pointingHand).toBeUndefined();
+    expect((await studioResponse(result, false, true)).capabilities.pointingHand).toBeUndefined();
+    expect(
+      (await studioResponse({ ...base, projects: [{ ...p, takes: [{ ...take, cursorEmbedded: true }] }] }, true, true))
+        .capabilities.pointingHand,
+    ).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    const response = await studioResponse(result, true, true);
+    expect(response.capabilities.pointingHand).toEqual(hand);
+    expect(response.projects).toBe(result.projects);
+    expect(result.capabilities.pointingHand).toBeUndefined();
+  } finally {
+    read.mockRestore();
+  }
 });

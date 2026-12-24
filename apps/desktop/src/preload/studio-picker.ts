@@ -57,6 +57,8 @@ export function pickerListeners(main: HTMLElement) {
       const agent = s.agents.find((a) => a.id === s.agentId);
       required(target.querySelector("small")).textContent = [
         selection ? `${width} × ${height}` : "",
+        `${s.fps} fps`,
+        s.canCursor && s.separateCursor ? (cn ? "独立指针" : "Cursor") : "",
         s.workspace,
         agent ? "Codex" : "",
       ]
@@ -146,6 +148,16 @@ export function pickerListeners(main: HTMLElement) {
               ? "System audio unavailable with screen privacy protection. You can use the microphone."
               : "Select an entire display for system audio";
     }
+    const cursor = button("cursor");
+    cursor.disabled ||= !s.canCursor;
+    cursor.setAttribute("aria-pressed", String(!!s.canCursor && s.separateCursor));
+    cursor.title = s.canCursor
+      ? cn
+        ? "单独录制指针与点击"
+        : "Editable cursor and clicks"
+      : cn
+        ? "单独录制指针需要受支持的窗口"
+        : "Editable cursor requires a supported window";
     const sound = button("system");
     sound.disabled = s.pending || counting;
     const mode = s.applicationAudio

@@ -3,7 +3,7 @@
 
 import type { Locale } from "@ramulus/i18n/locales";
 import { handles, ratios } from "@ramulus/workbench-ui/studio-region";
-import { BRAND_EMBLEM_VIEWBOX, BRAND_MARK_BRANCH_PATH, ICON_PATHS } from "@ramulus/workbench-ui/tray-icons";
+import { ICON_PATHS } from "@ramulus/workbench-ui/tray-icons";
 import { BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions, type Rectangle, screen } from "electron";
 import {
   confirmedBounds,
@@ -29,7 +29,8 @@ const names = {
     allWindows: "Includes audio from every window of the selected app.",
     noAudio: "Screen privacy protection prevents device-wide audio.",
     pickApp: "Choose a window for app audio",
-    projects: "Workbench",
+    projects: "Projects",
+    studio: "Studio",
     choose: "Choose on screen",
     list: "Targets",
     settings: "Settings",
@@ -71,7 +72,8 @@ const names = {
     allWindows: "包含所选应用所有窗口的声音。",
     noAudio: "屏幕保护开启时无法录制整机声音。",
     pickApp: "选择窗口以录制应用声音",
-    projects: "工作台",
+    projects: "工程",
+    studio: "工作室",
     choose: "在桌面选择",
     list: "目标列表",
     settings: "设置",
@@ -129,17 +131,20 @@ button:focus-visible{outline:2px solid var(--p-accent);outline-offset:-2px}
 const barCss = `
 #tray,#summary{position:absolute;inset:0}
 #tray{border-radius:var(--radius-composer);padding:0 10px;gap:2px}
-.brand{width:32px;display:grid;place-items:center;flex:none;color:var(--p-accent)}
-.brand svg{width:21px;height:21px}
+#tray .home{background:var(--p-selection);color:var(--p-accent);font-weight:600;height:36px;padding-inline:11px}
+#tray .home svg{width:18px;height:18px}
+#tray .home:hover:not(:disabled){background:var(--hover)}
+#tray .square[aria-pressed=true]{background:var(--p-selection);color:var(--p-accent)}
+#tray .square[data-action=cursor][aria-pressed=true]{background:var(--p-button);color:var(--p-button-text)}
+#tray .device:has([aria-pressed=true]){background:var(--p-selection)}
 #tray .square{width:34px;height:34px;flex:none;color:var(--ink);padding:0;border-radius:var(--radius-round)}
 #tray .square:hover{color:var(--p-accent)}
 #tray .square[data-action=close]{color:var(--p-secondary)}
 #tray .square[data-action=close] svg{width:18px;height:18px}
-#tray .sources{display:flex;gap:2px;align-items:center;flex:none}
+#tray .sources{display:flex;gap:2px;align-items:center;flex:none;background:color-mix(in srgb,var(--p-text) 6%, transparent);border-radius:var(--radius-pill);padding:3px}
 #tray .source{font-size:13px;font-weight:500;gap:5px;height:36px;border-radius:var(--radius-pill);padding:0 10px;color:var(--ink)}
 #tray .source svg{width:18px;height:18px}
-#tray [data-action=projects]{background:var(--p-selection);color:var(--p-accent)}
-@media(max-width:939px){#tray [data-action=projects]{font-size:0;gap:0;width:32px;flex:none;padding:0}#tray [data-action=projects] svg{display:block}}
+@media(max-width:939px){#tray .home{font-size:0;gap:0;width:32px;flex:none;padding:0}#tray .home svg{display:block}}
 #tray .source[data-action=area] svg{stroke-dasharray:3 3}
 #tray .source[aria-pressed=true]{color:var(--p-button-text);background:var(--p-button);box-shadow:0 1px 3px var(--edge)}
 #tray .source[aria-pressed=true] svg{stroke-width:2}
@@ -173,11 +178,11 @@ const barCss = `
 #target.error b{color:var(--status-err);font-size:12px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 :lang(en) #tray .source{padding-inline:8px}
 :lang(en) .device button{font-size:12px}
-@media(max-width:939px){#tray .source{font-size:12px;padding:0 8px}#tray .sep{margin:0 2px}#tray .square{width:30px;height:30px;min-height:30px}#tray .square svg{width:18px;height:18px}.device button{font-size:12px;gap:3px}.device button:first-child:not(:only-child){width:27px;height:27px;min-height:27px}.device svg{width:18px;height:18px}.device button+button svg{display:none}.brand{display:none}}
-@media(max-width:730px){#tray{flex-wrap:wrap;align-content:center;gap:2px}#tray .device{order:2;flex:1 1 30%;max-width:34%;height:38px}#tray .sep{display:none}#tray .sources{justify-content:center;flex:1 1 calc(100% - 130px);max-width:390px;height:42px}#tray .source{flex:auto}}
-@media(max-width:450px){#tray .sources{gap:2px}#tray .source{padding:0 8px}#tray .source svg{display:none}}
-@media(max-width:390px){#tray .source{padding:0 5px}#tray .square{width:28px;height:28px}#tray .sources{flex-basis:calc(100% - 122px)}}
-@media(max-width:345px){#tray .source{font-size:11px;padding:0 4px}#tray{padding:0 5px}}
+@media(max-width:939px){#tray .source{font-size:12px;padding:0 8px}#tray .sep{margin:0 2px}#tray .square{width:30px;height:30px;min-height:30px}#tray .square svg{width:18px;height:18px}.device button{font-size:12px;gap:3px}.device button:first-child:not(:only-child){width:27px;height:27px;min-height:27px}.device svg{width:18px;height:18px}.device button+button svg{display:none}}
+@media(max-width:730px){#tray{flex-wrap:wrap;align-content:center;gap:2px}#tray .device{order:2;flex:1 1 30%;max-width:34%;height:38px}#tray .sep{display:none}#tray .sources{justify-content:center;flex:1 1 calc(100% - 190px);max-width:390px;height:42px}#tray .source{flex:auto}}
+@media(max-width:510px){#tray .sources{gap:2px}#tray .source{padding:0 8px}#tray .source svg{display:none}}
+@media(max-width:390px){#tray .source{padding:0 5px}#tray .square{width:28px;height:28px}#tray .sources{flex-basis:calc(100% - 170px)}#tray .source{font-size:11px;padding:0 4px}#tray{padding:0 5px}}
+@media(max-width:368px){#tray .source{font-size:0;gap:0}#tray .source svg{display:block}}
 `;
 const selectCss = `
 body{cursor:crosshair;background:#10182029;width:100vw;height:100vh}
@@ -225,10 +230,10 @@ export function pickerHTML(locale: Locale, overlay?: SourceKind | "summary") {
     `<button class="${source ? "source" : "square"}" data-action="${action}" aria-label="${l[action]}" title="${l[action]}">${symbol(icon)}${source ? l[action] : ""}</button>`;
   const device = (name: "mic" | "camera" | "system", icon: keyof typeof ICON_PATHS) =>
     `<div class="device"><button data-action="${name}" aria-label="${l[name]}" title="${l[name]}">${symbol(icon).replace("</svg>", '<line x1="3" y1="3" x2="21" y2="21"/></svg>')}${name === "system" ? "" : `</button><button aria-haspopup="menu" data-action="${name}Menu" aria-label="${l[name]} · ${l.settings}" title="${l[name]} · ${l.settings}">`}<span>${l[name]}</span>${name === "system" ? "" : symbol("down")}</button>${name === "mic" ? '<span hidden id="mic-level"><i></i></span>' : ""}</div>`;
-  const bar = `<main id="tray" class="surface"><span class="brand" aria-hidden="true"><svg viewBox="${BRAND_EMBLEM_VIEWBOX}" fill="currentColor"><path d="${BRAND_MARK_BRANCH_PATH}"/></svg></span><div class="sources">
- ${key("display", "monitor", true)}${key("window", "frame", true)}${key("area", "square", true)}${key("list", "list", true)}</div>
+  const bar = `<main id="tray" class="surface"><button class="home" data-action="details" aria-label="${l.details}" title="${l.details}">${symbol("film")}${l.studio}</button><div class="sources">
+ ${key("display", "monitor", true)}${key("window", "frame", true)}${key("area", "square", true)}${key("list", "list")}</div>
  <span class="sep"></span>${device("camera", "camera")}${device("mic", "mic")}${device("system", "volume")}
- <span class="sep"></span>${key("notes", "article")}${key("projects", "film", true)}${key("settings", "gear")}${key("close", "x")}</main>`;
+ <span class="sep"></span>${key("cursor", "cursor")}${key("notes", "article")}${key("settings", "gear")}${key("close", "x")}</main>`;
   const summary = `<main id="summary" class="surface"><div id="target" role="status"><b></b><small></small></div><button data-action="record" class="record" disabled title="${l.start}"><i></i><span>${l.record}</span></button></main>`;
   const hint = overlay === "area" ? l.drag : overlay === "display" ? l.display : l.pick;
   const grips = handles
@@ -417,7 +422,7 @@ export function makePicker(
     }
     const panel = bar.getBounds();
     const area = screen.getDisplayMatching(panel).workArea;
-    const width = Math.min(320, area.width),
+    const width = Math.min(380, area.width),
       height = summaryHeight;
     const anchor = panel;
     const x = Math.max(
@@ -660,8 +665,8 @@ export function makePicker(
         click: () => send({ action: "preview" }),
       },
       { type: "separator" },
+      { label: l.projects, click: () => send({ action: "projects" }) },
       { label: l.import, click: () => send({ action: "import" }) },
-      { label: l.details, click: () => send({ action: "details" }) },
     ]);
   }
   const action = (e: Electron.IpcMainEvent, msg: PickMessage) => {
@@ -733,7 +738,7 @@ export function makePicker(
     } else if (k === "settings") options();
     else if (k === "list") targetMenu();
     else if (k === "cameraMenu" || k === "micMenu") deviceMenu(k === "cameraMenu");
-    else if (["close", "projects", "cancel", "mic", "camera", "system"].includes(k)) send({ action: k });
+    else if (["close", "details", "cancel", "mic", "camera", "system", "cursor"].includes(k)) send({ action: k });
   };
   ipcMain.on("studio:pick-action", action);
   return {

@@ -1,5 +1,6 @@
 import {
   type StudioClip,
+  type StudioPointingHand,
   type StudioProject,
   type StudioRequest,
   StudioTimeline,
@@ -17,11 +18,14 @@ import { EditorTimebar, type TrimPreview } from "./EditorTimebar.tsx";
 import { SplitIcon, StepIcon, Tool } from "./EditorTools.tsx";
 import "./editor.css";
 
+import { useStudioEvents } from "./PointerPreview.tsx";
 import { StudioPreview } from "./StudioPreview.tsx";
 import { Download, MediaRetry, useStudioMedia } from "./studio-media.tsx";
 import { defaultCamera, duration, edit, historyOf, locate, segments, splitClip, timecode } from "./timeline.ts";
 
 type EditorProps = {
+  pointerEditing?: boolean;
+  pointingHand?: StudioPointingHand | undefined;
   heading?: ReactNode;
   notices?: ReactNode;
   localWallpapers?: Map<string, File[]>;
@@ -86,6 +90,8 @@ const Inspector = memo(EditorInspector);
 const drafts = new WeakMap<object, Map<string, StudioTimeline>>();
 function EditorBody({
   project: p,
+  pointerEditing = false,
+  pointingHand,
   heading,
   notices,
   suspended = false,
@@ -125,6 +131,7 @@ function EditorBody({
   const clip = clips[i];
   const trimming = clip && preview?.original === clip ? preview : undefined;
   const take = useMemo(() => p.takes.find((a) => a.id === clip?.take), [p.takes, clip?.take]);
+  const events = useStudioEvents(workspace, showEditor ? take?.events : undefined);
   const cam: NonNullable<StudioClip["camera"]> = clip?.camera ?? defaultCamera;
   const time = clip ? Math.max(clip.startMs, Math.min(sourceTime, clip.endMs)) : 0;
 
@@ -408,15 +415,17 @@ function EditorBody({
               ) : null}
               {p.outputs ? (
                 <button
-                  className="btn sm"
+                  className="btn sm vse-switch-view"
                   type="button"
+                  title={t(showEditor ? "studio.preview" : "studio.fine")}
+                  aria-label={t(showEditor ? "studio.preview" : "studio.fine")}
                   onClick={() => {
                     setPlaying(false);
                     setShowEditor(!showEditor);
                   }}
                 >
                   <Icon name={showEditor ? "read" : "sliders"} cls="sm" />
-                  {t(showEditor ? "studio.preview" : "studio.fine")}
+                  <span>{t(showEditor ? "studio.preview" : "studio.fine")}</span>
                 </button>
               ) : null}
               {showEditor ? (
@@ -512,6 +521,8 @@ function EditorBody({
               </div>
               <div className="vse-player">
                 <StudioPreview
+                  pointingHand={pointingHand}
+                  events={events}
                   workspace={workspace}
                   take={take}
                   clip={trimming?.clip ?? clip}
@@ -609,6 +620,8 @@ function EditorBody({
                   }}
                 >
                   <Inspector
+                    pointerEditing={pointerEditing}
+                    hasShapes={!!events?.hasShapes}
                     panel={panel}
                     project={p}
                     timeline={timeline}

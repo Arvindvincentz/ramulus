@@ -238,7 +238,7 @@ import { registerSpecRoutes } from "./spec-routes.ts";
 import { AttachmentError, SAFE_INLINE_IMAGE_MIMES } from "./storage/attachments.ts";
 import { createWorkspaceLocalAssetResolver, GenuiConflictError, GenuiValidationError } from "./storage/genui.ts";
 import { queryReadOnlySqlite } from "./storage/readonly-sqlite.ts";
-import { studioFor } from "./studio/service.ts";
+import { studioFor, studioResponse } from "./studio/service.ts";
 import { StudioStore } from "./studio/store.ts";
 import { createStreamingVoiceWsHandler, StreamingVoiceCoordinator } from "./voice/streaming-stt.ts";
 import { VoiceError } from "./voice/stt-manager.ts";
@@ -6280,12 +6280,23 @@ export function createApp(
     const root = read ? workspaceRoot(c) : writableWorkspaceRoot(c);
     if (!access.agentPrincipal && parsed.data.action === "list" && !host.computerIpc.helloInfo())
       await host.computer.status(c.req.raw.signal).catch(() => null);
+    const cursorEffects = c.req.query("cursorEffects") === "1";
     return c.json(
-      await studioFor(host).request(c.req.param("id"), root, parsed.data, {
-        kind: access.actorKind,
-        actorId: access.authorityId,
-        agentPrincipal: access.agentPrincipal ?? null,
-      }),
+      await studioResponse(
+        await studioFor(host).request(
+          c.req.param("id"),
+          root,
+          parsed.data,
+          {
+            kind: access.actorKind,
+            actorId: access.authorityId,
+            agentPrincipal: access.agentPrincipal ?? null,
+          },
+          cursorEffects,
+        ),
+        cursorEffects,
+        !access.agentPrincipal && ["browser", "local-operator"].includes(access.actorKind),
+      ),
     );
   });
   app.get("/api/workspaces/:id/studio/assets", async (c) => {
@@ -6340,13 +6351,17 @@ export function createApp(
       return fail(c, 403, "studio_forbidden", "Camera upload requires a local operator");
     const root = writableWorkspaceRoot(c);
     return c.json(
-      await studioFor(host).camera(
-        c.req.param("id"),
-        root,
-        c.req.query("id") ?? "",
-        c.req.query("takeId") ?? "",
-        await c.req.arrayBuffer(),
-        Number(c.req.query("offsetMs")),
+      await studioResponse(
+        await studioFor(host).camera(
+          c.req.param("id"),
+          root,
+          c.req.query("id") ?? "",
+          c.req.query("takeId") ?? "",
+          await c.req.arrayBuffer(),
+          Number(c.req.query("offsetMs")),
+        ),
+        c.req.query("cursorEffects") === "1",
+        true,
       ),
     );
   });

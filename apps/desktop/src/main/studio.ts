@@ -65,7 +65,7 @@ export function studioDocument(kind: Panel, locale: Locale) {
         resume: "继续",
         stop: "停录并剪辑",
         save: "保存并关闭",
-        workbench: "工作台",
+        workbench: "工作室",
         end: "停止",
         portrait: "人物抠像",
         togglePreview: "人像",
@@ -82,7 +82,7 @@ export function studioDocument(kind: Panel, locale: Locale) {
         resume: "Resume",
         stop: "Stop & edit",
         save: "Save & close",
-        workbench: "Workbench",
+        workbench: "Studio",
         end: "Stop",
         portrait: "Person cutout",
         togglePreview: "Camera",
@@ -102,8 +102,8 @@ export function studioDocument(kind: Panel, locale: Locale) {
     size: "fullscreen",
     hide: "x",
     mirror: "frame",
-    save: "x",
-    workbench: "panels",
+    save: "download",
+    workbench: "film",
     portrait: "user",
   } as const;
   const button = (action: keyof typeof icons) => {
@@ -563,8 +563,14 @@ export function createStudioWindows(opts: {
       controls?.destroy();
       return picker.prepare(win, state);
     },
-    conceal(win: BrowserWindow) {
-      if (win === owner) picker.close();
+    conceal(win: BrowserWindow, reveal = false) {
+      if (win !== owner) return;
+      picker.close();
+      if (reveal && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+      }
     },
     leave(win: BrowserWindow, reveal: boolean) {
       if (win === owner && !active) clear();

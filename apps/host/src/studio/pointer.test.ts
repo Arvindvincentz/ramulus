@@ -1,6 +1,28 @@
-import { type StudioClip, StudioCursorStyle } from "@ramulus/core";
+import { type StudioClip, StudioCursorStyle, type StudioTimeline } from "@ramulus/core";
 import { expect, it } from "vitest";
-import { clipPointer, cursorImage, type Point, pointerCommands } from "./pointer.ts";
+import { clipPointer, cursorAtlas, cursorImage, type Point, pointerLayers } from "./pointer.ts";
+
+const pointerCommands = (
+  track: ReturnType<typeof clipPointer>,
+  clip: StudioClip,
+  fps: 30 | 60,
+  frames: number,
+  w: number,
+  h: number,
+  settings: Partial<StudioTimeline> = {},
+) =>
+  pointerLayers(
+    track,
+    clip,
+    fps,
+    frames,
+    w,
+    h,
+    { clips: [clip], aspect: "source", fps, ...settings },
+    track.events,
+    0,
+    48,
+  ).positions;
 
 const clip: StudioClip = { id: "clip", take: "take", startMs: 1000, endMs: 3000, rate: 1 };
 const move = (ms: number, x: number, kind: Point["kind"] = "move"): Point => ({ ms, x, y: 0.25, kind });
@@ -99,4 +121,20 @@ it("can bypass smoothing and hides stationary samples after one output second un
     "1.100000 overlay@cursor x -4096,overlay@cursor y -4096;",
   ]);
   expect(pointerCommands(still, fast, 30, 45, 1001, 1001, { cursorHideIdle: false }).split("\n")).toHaveLength(2);
+});
+
+it("uses the pointing hand's own hotspot, preserving transparent margins and adjacent atlas tiles", () => {
+  const pixels = Buffer.alloc(20 * 18 * 4);
+  pixels.writeUInt32BE(0x123456ff, (5 * 20 + 7) * 4);
+  const art = { width: 20, height: 18, x: 7, y: 5, pixels };
+  const tile = 48;
+  const atlas = cursorAtlas(20, tile, ["arrow", "hand", "text"], "classic", art).subarray(-4 * tile * tile * 3);
+  expect(atlas.readUInt32BE(4 * (72 * tile + 24))).toBe(0x123456ff);
+  expect(atlas.subarray(tile * tile * 4, 2 * tile * tile * 4).filter((x) => x !== 0)).toHaveLength(4);
+  const portable = cursorImage(100, "rounded", "hand").subarray(-4 * 100 * 100);
+  const red = (x: number, y: number) => portable[4 * (100 * y + x)]!;
+  expect(red(54, 64)).toBeGreaterThan(245);
+  expect(red(49, 64)).toBeLessThan(220);
+  expect(red(38, 10)).toBeLessThan(60);
+  expect(portable[3]).toBe(0);
 });

@@ -193,6 +193,12 @@ Resilient read-model decoding (`text-bounds.ts`, `resilience.ts`) provides UTF-1
 
 ## Video Studio
 
+The optional `capabilities.pointingHand` carries the Host’s standard PNG and normalized hotspot for the current session. `studioHandFrame` accounts for transparent margins and aligns the same fingertip in the preview and export.
+
+Optional timeline `cursorEffects` controls system shapes, smoothing strength, rotation, blur and ending. A clip can set `cursorHidden` to remove the independent glyph and visual click effects or `cursorRaw` for unfiltered movement. All times for these effects are resolved on the output clock. Legacy samples without a `shape` keep the chosen style.
+
+The Host and draft preview use the same event parser, clip masks, output-frame sampler and cursor sizing rules in `src/studio-pointer.ts`. Seeking backward recomputes the pointer from the requested frame. A leave event or a covered area breaks the path. Free movement uses nearby samples on both sides of the output time. Verified presses keep the original movement during a drag. A completed hold stays visible even when the idle timer would otherwise hide the pointer.
+
 Studio clients send `controlsWindowId` only when the Host advertises `controlsExclusion`. The optional `cameraCutout` capability allows camera capture to request the same flag on a take. Missing flags preserve the overlay layout. Clients may send H.264 camera tracks in MP4 when the Host advertises `cameraMp4`. Older Hosts receive WebM.
 
 Studio validates source intervals, layout and requests in `src/studio.ts`. Source times are milliseconds and half-open. Zoom times are relative to the clip in output time. Use `studioSourceAt` for reverse mapping and `studioTimelineValid` to check references against a project.

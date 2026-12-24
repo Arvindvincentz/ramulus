@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::stream_source::{blackout_generation, global_blackout_masker};
 use crate::windows::{topmost_window_at_point, DisplayHitWindow};
 use anyhow::{anyhow, Result};
+use ramulus_computer_core::cursor_shape::SystemCursorShape;
 use serde_json::json;
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -63,6 +64,15 @@ struct Position {
     x: f64,
     y: f64,
     down: bool,
+    shape: &'static str,
+}
+
+fn glyph(shape: Option<SystemCursorShape>) -> &'static str {
+    match shape {
+        Some(SystemCursorShape::Pointer | SystemCursorShape::Grab | SystemCursorShape::Grabbing) => "hand",
+        Some(SystemCursorShape::Text | SystemCursorShape::VerticalText) => "text",
+        _ => "arrow",
+    }
 }
 
 fn read(window: Window) -> Option<Position> {
@@ -71,7 +81,10 @@ fn read(window: Window) -> Option<Position> {
     let (x, y) = window.local(&hit, x, y)?;
     // SAFETY: CGEventSourceButtonState takes scalar state/button enums only.
     let down = unsafe { CGEventSourceButtonState(1, 0) };
-    Some(Position { x, y, down })
+    // Ask for the system glyph only after verifying the foreground
+    // window at this position. The outer generation check fences both.
+    let shape = glyph(crate::cursor::shape::standard_shape());
+    Some(Position { x, y, down, shape })
 }
 
 fn edge(previous: Option<Position>, current: Position) -> Option<&'static str> {
@@ -101,7 +114,7 @@ impl Sampler {
                 if let Some(p) = position {
                     if let Some(kind) = edge(previous, p) {
                         let ms = when.saturating_duration_since(start).as_millis() as u64;
-                        writeln!(out, "{}", json!({"ms":ms,"kind":kind,"x":p.x,"y":p.y}))?;
+                        writeln!(out, "{}", json!({"ms":ms,"kind":kind,"x":p.x,"y":p.y,"shape":p.shape}))?;
                         count += 1;
                     }
                 } else if previous.is_some() {
@@ -187,11 +200,21 @@ mod tests {
             x: 0.2,
             y: 0.4,
             down: false,
+            shape: "arrow",
         };
         let down = Position { down: true, ..up };
         assert_eq!(edge(None, down), Some("move"));
         assert_eq!(edge(Some(up), down), Some("down"));
         assert_eq!(edge(Some(down), up), Some("up"));
         assert_eq!(edge(Some(up), up), None);
+        let hand = Position {
+            shape: glyph(Some(SystemCursorShape::Pointer)),
+            ..up
+        };
+        assert_eq!(hand.shape, "hand");
+        assert_eq!(edge(Some(up), hand), Some("move"));
+        assert_eq!(glyph(Some(SystemCursorShape::Text)), "text");
+        assert_eq!(glyph(None), "arrow");
+        assert_eq!(glyph(Some(SystemCursorShape::Unknown)), "arrow");
     }
 }

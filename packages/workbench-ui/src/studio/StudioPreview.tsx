@@ -1,20 +1,25 @@
 import {
   type StudioClip,
+  type StudioPointingHand,
   type StudioTake,
   type StudioTimeline,
   studioBackdrop,
+  studioLoupeFrame,
   studioShadow,
   studioZoomAt,
 } from "@ramulus/core";
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { PointerPreview, usePointerTrack, type useStudioEvents } from "./PointerPreview.tsx";
 import { MediaRetry, useStudioMedia } from "./studio-media.tsx";
 import { defaultCamera, position } from "./timeline.ts";
 
 type Point = { x: number; y: number };
 export function StudioPreview({
   workspace,
+  events,
+  pointingHand,
   take,
   clip,
   timeline,
@@ -30,6 +35,8 @@ export function StudioPreview({
   toggle,
 }: {
   workspace: string;
+  events: ReturnType<typeof useStudioEvents>;
+  pointingHand: StudioPointingHand | undefined;
   take: StudioTake;
   clip: StudioClip;
   timeline: StudioTimeline;
@@ -45,6 +52,7 @@ export function StudioPreview({
   toggle: () => void;
 }) {
   const t = useT();
+  const pointer = usePointerTrack(clip.cursorHidden ? undefined : events?.events, take, clip, timeline, index);
   const screen = useStudioMedia(workspace, take.screen);
   const camera = useStudioMedia(workspace, clip.camera?.layout === "hidden" ? undefined : take.camera);
   const mic = useStudioMedia(workspace, take.mic);
@@ -60,9 +68,10 @@ export function StudioPreview({
   const cam: NonNullable<StudioClip["camera"]> = clip.camera ?? defaultCamera;
   // Edits use an exclusive out point. Show the last kept frame when the playhead sits on that edge.
   const frame = Math.max(clip.startMs, Math.min(time, clip.endMs - 1));
+  const outputFrame = Math.floor(((frame - clip.startMs) * timeline.fps) / (1000 * clip.rate));
   const zoom = studioZoomAt(
     clip,
-    (frame - clip.startMs) / clip.rate,
+    (outputFrame * 1000) / timeline.fps,
     timeline.motion,
     timeline.clips[index - 1],
     timeline.clips[index + 1],
@@ -112,32 +121,31 @@ export function StudioPreview({
       y: snap((p.y - margin * aspect) / dy, dy * rect.height),
     };
   };
-  const lensOn = clip.zoom?.style === "loupe";
+  const loupe =
+    clip.zoom?.style === "loupe" && clip.zoom.scale > 1 && zoom.progress > 0
+      ? studioLoupeFrame(take.width, take.height, zoom, clip.zoom.scale)
+      : undefined;
   const paint = useCallback(
     (source: HTMLVideoElement) => {
       const canvas = lens.current;
       if (!canvas || source.readyState < 2) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      const f = studioZoomAt(
-        clip,
-        (source.currentTime * 1000 - clip.startMs) / clip.rate,
-        timeline.motion,
-        timeline.clips[index - 1],
-        timeline.clips[index + 1],
-      );
-      const size = (0.33 * Math.min(source.videoWidth, source.videoHeight)) / f.scale;
+      if (!loupe) return;
+      const { x: sx, y: sy, size } = loupe.crop;
       if (size < 1) return;
-      const sx = source.videoWidth * f.x - size / 2,
-        sy = source.videoHeight * f.y - size / 2;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(source, sx, sy, size, size, 0, 0, canvas.width, canvas.height);
+      // Preview media can be a lower resolution than the take. Use the
+      // same original-pixel view box for the lens, masks and pointer.
+      const dx = source.videoWidth / take.width,
+        dy = source.videoHeight / take.height;
+      ctx.drawImage(source, sx * dx, sy * dy, size * dx, size * dy, 0, 0, canvas.width, canvas.height);
       // The magnifier uses original video pixels. Redact covered pixels in the lens as well.
       for (const mask of clip.masks ?? []) {
-        const x = ((mask.x * source.videoWidth - sx) / size) * canvas.width;
-        const y = ((mask.y * source.videoHeight - sy) / size) * canvas.height;
-        const width = ((mask.width * source.videoWidth) / size) * canvas.width;
-        const height = ((mask.height * source.videoHeight) / size) * canvas.height;
+        const x = ((mask.x * take.width - sx) / size) * canvas.width;
+        const y = ((mask.y * take.height - sy) / size) * canvas.height;
+        const width = ((mask.width * take.width) / size) * canvas.width;
+        const height = ((mask.height * take.height) / size) * canvas.height;
         if (mask.kind === "cover") {
           ctx.fillStyle = "black";
           ctx.fillRect(Math.floor(x), Math.floor(y), Math.ceil(width) + 1, Math.ceil(height) + 1);
@@ -148,8 +156,11 @@ export function StudioPreview({
         }
       }
     },
-    [clip, index, timeline],
+    [clip.masks, loupe, take.width, take.height],
   );
+  useLayoutEffect(() => {
+    if (video.current && loupe) paint(video.current);
+  }, [paint, loupe]);
   const face = useRef<HTMLVideoElement>(null);
   const microphone = useRef<HTMLAudioElement>(null);
   const systemAudio = useRef<HTMLAudioElement>(null);
@@ -194,9 +205,8 @@ export function StudioPreview({
       el.pause();
       if (Math.abs(el.currentTime * 1000 - frame) > 0.5) el.currentTime = frame / 1000;
       sync(el);
-      paint(el);
     }
-  }, [frame, playing, screen?.url, sync, paint]);
+  }, [frame, playing, screen?.url, sync]);
   const syncAuxiliary = () => {
     if (video.current && screen?.url) sync(video.current);
   };
@@ -242,7 +252,6 @@ export function StudioPreview({
       if (!el.seeking && outputFrame >= 0 && outputFrame !== lastFrame) {
         lastFrame = outputFrame;
         seek(ms);
-        if (lensOn) paint(el);
       }
       if (now - lastSync >= 80 || (beforeCamera && ms >= offset)) {
         beforeCamera = ms < offset;
@@ -278,8 +287,24 @@ export function StudioPreview({
         sync(el);
       }
     };
-  }, [clip, screen?.url, screen?.fail, playing, setPlaying, sync, seek, paint, timeline, index, lensOn, offset]);
-  const failed = [screen, camera, mic, system, wallpaper].find((media) => media?.error);
+  }, [clip, screen?.url, screen?.fail, playing, setPlaying, sync, seek, timeline, index, offset]);
+  const pointerProps =
+    pointer?.track && pointer.sample && screen?.url
+      ? {
+          track: pointer.track,
+          pointingHand,
+          sample: pointer.sample,
+          take,
+          clip,
+          timeline,
+          time: frame,
+          screenWidth: outputWidth * sw,
+          zoom: loupe ? 1 : zoom.scale,
+        }
+      : undefined;
+  const failed = [screen, camera, mic, system, wallpaper, clip.cursorHidden ? undefined : events].find(
+    (media) => media?.error,
+  );
   const f = focus && clip.zoom && !playing && !clip.locked;
   return (
     <div className="vse-viewport" data-unavailable={!screen?.url}>
@@ -312,7 +337,7 @@ export function StudioPreview({
           <div
             className="vse-source"
             style={{
-              transform: lensOn ? "none" : `scale(${zoom.scale})`,
+              transform: loupe ? "none" : `scale(${zoom.scale})`,
               transformOrigin: `${zoom.x * 100}% ${zoom.y * 100}%`,
             }}
           >
@@ -340,6 +365,7 @@ export function StudioPreview({
             >
               <track kind="captions" />
             </video>
+            {pointerProps ? <PointerPreview {...pointerProps} /> : null}
             {clip.masks?.map((mask) => (
               <span
                 key={JSON.stringify(mask)}
@@ -353,20 +379,19 @@ export function StudioPreview({
               />
             ))}
           </div>
-          {lensOn ? (
-            <canvas
-              ref={lens}
+          {loupe ? (
+            <div
               className="vse-lens"
-              width={420}
-              height={420}
               style={{
-                left: `${zoom.x * 100}%`,
-                top: `${zoom.y * 100}%`,
-                width: `${Math.min(33, 33 / contentAspect)}%`,
-                opacity: zoom.progress,
-                transform: `translate(-50%,-50%) scale(${0.84 + 0.16 * zoom.progress})`,
+                left: `${loupe.x * 100}%`,
+                top: `${loupe.y * 100}%`,
+                width: `${loupe.width * 100}%`,
+                transform: `translate(-50%,-50%) scale(${0.6 + 0.4 * zoom.progress})`,
               }}
-            />
+            >
+              <canvas ref={lens} width={420} height={420} />
+              {pointerProps ? <PointerPreview {...pointerProps} lens={loupe.crop} /> : null}
+            </div>
           ) : null}
           <button
             type="button"
@@ -489,7 +514,9 @@ export function StudioPreview({
                   ? "studio.mic"
                   : failed === system
                     ? "studio.system"
-                    : "studio.background",
+                    : failed === events
+                      ? "studio.edit.pointer"
+                      : "studio.background",
           )}
         />
       ) : !screen ? (

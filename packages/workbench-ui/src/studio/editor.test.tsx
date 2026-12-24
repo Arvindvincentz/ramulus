@@ -1,5 +1,12 @@
 // @vitest-environment happy-dom
-import { type StudioClip, type StudioProject, type StudioRequest, StudioTimeline, studioDuration } from "@ramulus/core";
+import {
+  type StudioClip,
+  type StudioPointingHand,
+  type StudioProject,
+  type StudioRequest,
+  StudioTimeline,
+  studioDuration,
+} from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -49,10 +56,14 @@ function mount(
   wallpaper?: (ws: string, id: string, file: Blob, signal: AbortSignal) => Promise<{ path: string }>,
   fixture = project,
   suspended = false,
+  readFilePreview = vi.fn(async () => new Blob(['{"kind":"down","ms":1000,"x":0.5,"y":0.5}'])),
+  pointerEditing = false,
+  pointingHand?: StudioPointingHand,
 ) {
   const request = vi.fn(async (_req: StudioRequest) => {});
   const client = {
     studioWallpaper: wallpaper,
+    readFilePreview,
     createFileStreamTicket: vi.fn(async (_ws: string, path: string) => ({ url: `blob:${path}` })),
   };
   const api = { host: { client } } as unknown as ShellApi;
@@ -61,6 +72,8 @@ function mount(
       <ShellContext.Provider value={api}>
         <div className="vs-studio">
           <StudioEditor
+            pointerEditing={pointerEditing}
+            pointingHand={pointingHand}
             suspended={paused}
             workspace="w"
             project={fixture}
@@ -310,17 +323,25 @@ it("filters wallpapers, excludes the active random pick, and restores local favo
     localStorage.removeItem(storageKey);
   }
 });
-it("styles independent cursor tracks and never duplicates an embedded pointer", () => {
+it("styles independent cursor tracks and never duplicates an embedded pointer", async () => {
   const take = project.takes[0];
   if (!take) throw new Error("missing take");
   const initial = project.takes;
   try {
     project.takes = [{ ...take, events: "cursor.jsonl", cursorEmbedded: false }];
-    const { request, view } = mount();
+    const { request, view, client } = mount();
+    await waitFor(() => expect(view.container.querySelector('[data-cursor="classic"]')).toBeTruthy());
+    expect(client.readFilePreview).toHaveBeenCalledWith("w", "cursor.jsonl", expect.any(AbortSignal), undefined, {
+      download: true,
+    });
     const pointer = () => fireEvent.click(screen.getByRole("button", { name: "Pointer" }));
     pointer();
     expect(view.container.querySelectorAll(".vse-pointer-styles button")).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "Yellow arrow" }));
+    expect(view.container.querySelector('[data-cursor="sunny"]')?.getAttribute("transform")).toContain(
+      "translate(720 450)",
+    );
+    expect(client.readFilePreview).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("switch", { name: "Smooth cursor movement" }));
     fireEvent.click(screen.getByRole("switch", { name: "Hide after one second of inactivity" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -330,6 +351,8 @@ it("styles independent cursor tracks and never duplicates an embedded pointer", 
     view.unmount();
     project.takes = [{ ...take, events: "cursor.jsonl", cursorEmbedded: true }];
     const embedded = mount();
+    await waitFor(() => expect(embedded.view.container.querySelector(".vse-pointer-track")).toBeTruthy());
+    expect(embedded.view.container.querySelector("[data-cursor]")).toBeNull();
     pointer();
     expect(embedded.view.container.querySelector(".vse-pointer-styles")).toBeNull();
     expect(screen.getByText(/The cursor is part of this video/)).toBeTruthy();
@@ -611,4 +634,118 @@ it("undoes a continuous slider gesture in one step and keeps subsequent keyboard
   expect(input.getAttribute("aria-valuetext")).toBe("5%");
   fireEvent.click(screen.getByRole("button", { name: "Redo" }));
   expect(input.getAttribute("aria-valuetext")).toBe("12.5%");
+});
+
+it("retries malformed pointer events without reloading the video or resetting the draft", async () => {
+  const take = { ...project.takes[0]!, events: "cursor.jsonl", cursorEmbedded: false };
+  const read = vi
+    .fn(async () => new Blob(['{"kind":"down","ms":1000,"x":0.5,"y":0.5}']))
+    .mockResolvedValueOnce(new Blob(["bad track"]));
+  const { view, client } = mount(
+    undefined,
+    { ...project, takes: [take], timeline: { ...project.timeline, clickEffect: "ripple" } },
+    false,
+    read,
+  );
+  const button = await screen.findByRole("button", { name: "Retry" });
+  const requests = client.createFileStreamTicket.mock.calls.length;
+  fireEvent.click(button);
+  await waitFor(() => expect(view.container.querySelector(".vse-pointer-track > circle")).toBeTruthy());
+  expect(view.container.querySelector("[data-cursor]")).toBeTruthy();
+  expect(client.createFileStreamTicket).toHaveBeenCalledTimes(requests);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("uses the same press frame in the magnifier and the screen after a backward seek", async () => {
+  const take = { ...project.takes[0]!, events: "cursor.jsonl", cursorEmbedded: false };
+  const clip: StudioClip = { ...first, zoom: { x: 0.97, y: 0.04, style: "loupe", scale: 2 } };
+  const { view, client } = mount(undefined, {
+    ...project,
+    takes: [take],
+    timeline: { ...project.timeline, clips: [clip], clickEffect: "ripple", cursorScale: 2 },
+  });
+  const input = screen.getByRole("slider", { name: "Seek in timeline" });
+  const seek = (time: number) => fireEvent.change(input, { target: { value: String(time) } });
+  const glyphs = () =>
+    Array.from(view.container.querySelectorAll("[data-cursor]"), (node) => node.getAttribute("transform"));
+  await waitFor(() => expect(glyphs()).toHaveLength(1));
+  seek(300);
+  const atRest = glyphs();
+  expect(atRest).toHaveLength(2);
+  expect(atRest[0]).toEqual(atRest[1]);
+  expect(atRest[0]).toContain("scale(0.82)");
+  const crop = view.container.querySelector(".vse-lens svg")!.getAttribute("viewBox")!.split(" ").map(Number);
+  expect(crop[2]).toBe(193);
+  expect(crop[0]).toBeCloseTo(1225.4);
+  expect(crop[1]).toBeCloseTo(18);
+  seek(100);
+  expect(glyphs()[0]).toContain("scale(0.7)");
+  expect(glyphs()[1]).toEqual(glyphs()[0]);
+  seek(300);
+  expect(glyphs()).toEqual(atRest);
+  expect(client.readFilePreview).toHaveBeenCalledOnce();
+});
+
+it("edits independent timeline and clip cursor controls without resetting the source or sibling clip", async () => {
+  const take = { ...project.takes[0]!, events: "cursor.jsonl", cursorEmbedded: false };
+  const read = vi.fn(async () => new Blob(['{"kind":"down","ms":1000,"x":0.5,"y":0.5,"shape":"hand"}']));
+  const { view, request } = mount(undefined, { ...project, takes: [take] }, false, read, true);
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const toggle = (name: string) => fireEvent.click(screen.getByRole("switch", { name }));
+  click("Pointer");
+  await waitFor(() => expect(view.container.querySelector('[data-cursor="hand"]')).toBeTruthy());
+  toggle("Follow cursor shape");
+  expect(view.container.querySelector('[data-cursor="classic"]')).toBeTruthy();
+  click("Strong");
+  toggle("Tilt on movement");
+  fireEvent.change(screen.getByRole("slider", { name: "Motion blur" }), { target: { value: "0.6" } });
+  click("Loop");
+  click("Clip 1");
+  toggle("Use original motion");
+  toggle("Hide cursor and clicks");
+  expect(view.container.querySelector(".vse-pointer-track")).toBeNull();
+  click("Undo");
+  await waitFor(() => expect(view.container.querySelector('[data-cursor="classic"]')).toBeTruthy());
+  click("Save");
+  const input = request.mock.calls[0]?.[0];
+  expect(input).toMatchObject({
+    action: "save",
+    timeline: {
+      cursorEffects: { followShape: false, rotate: true, smoothing: "strong", ending: "loop", blur: 0.6 },
+      clips: [{ cursorRaw: true }, second],
+    },
+  });
+  if (input?.action !== "save") throw Error("missing save");
+  expect(read).toHaveBeenCalledOnce();
+  expect(input.timeline.clips[0]?.cursorHidden).toBeUndefined();
+  expect(input.timeline.clips[1]?.cursorRaw).toBeUndefined();
+  expect(StudioTimeline.safeParse(input.timeline).success).toBe(true);
+});
+
+it("keeps older tracks editable without offering a shape switch that cannot change them", async () => {
+  const take = { ...project.takes[0]!, events: "legacy.jsonl", cursorEmbedded: false };
+  const { view } = mount(undefined, { ...project, takes: [take] }, false, undefined, true);
+  fireEvent.click(screen.getByRole("button", { name: "Pointer" }));
+  await waitFor(() => expect(view.container.querySelector('[data-cursor="classic"]')).toBeTruthy());
+  expect(screen.queryByRole("switch", { name: "Follow cursor shape" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Strong" })).toBeTruthy();
+});
+
+it("anchors the Host hand on the recorded point and switches back to a fixed style", async () => {
+  const take = { ...project.takes[0]!, events: "cursor.jsonl", cursorEmbedded: false };
+  const read = vi.fn(async () => new Blob(['{"kind":"move","ms":1000,"x":0.5,"y":0.5,"shape":"hand"}']));
+  const hand = { png: "iVBORw0KGgo=", x: 0.375, y: 0.25, width: 80, height: 80 };
+  const { view } = mount(undefined, { ...project, takes: [take] }, false, read, true, hand);
+  const glyph = await waitFor(() => {
+    const el = view.container.querySelector('[data-cursor="hand"][data-native="true"]');
+    expect(el).toBeTruthy();
+    return el!;
+  });
+  expect(glyph.querySelector("image")?.getAttribute("href")).toBe(`data:image/png;base64,${hand.png}`);
+  expect(glyph.getAttribute("transform")).toBe("translate(720 450) scale(1) translate(-19 -13)");
+  fireEvent.click(screen.getByRole("button", { name: "Pointer" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Follow cursor shape" }));
+  expect(view.container.querySelector(".vse-pointer-track image")).toBeNull();
+  expect(view.container.querySelector('[data-cursor="classic"]')).toBeTruthy();
+  expect(read).toHaveBeenCalledOnce();
 });

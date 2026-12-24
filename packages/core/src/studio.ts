@@ -3,6 +3,20 @@ import { z } from "zod";
 import { artPalettes, artPreview, isStudioArt } from "./studio-art.ts";
 
 export { isStudioArt, studioArtSampler } from "./studio-art.ts";
+export {
+  type CursorGlyph as StudioCursorGlyph,
+  type CursorPose as StudioCursorPose,
+  type Point as StudioPointerPoint,
+  parseStudioPointer,
+  type Sample as StudioPointerSample,
+  studioClipPointer,
+  studioCursorMotion,
+  studioCursorSize,
+  studioPointerLimit,
+  studioPointerSampler,
+  studioPressScale,
+  studioRipple,
+} from "./studio-pointer.ts";
 
 const ms = z.number().finite().min(0).max(86400000);
 const unit = z.number().min(0).max(1);
@@ -24,6 +38,8 @@ export const StudioClip = z
     endMs: ms,
     rate: z.number().min(0.25).max(16),
     muted: z.boolean().optional(),
+    cursorHidden: z.boolean().optional(),
+    cursorRaw: z.boolean().optional(),
     caption: z.string().max(1200).optional(),
     reason: z.string().max(1000).optional(),
     locked: z.boolean().optional(),
@@ -140,6 +156,105 @@ export const studioCursorShapes: Record<StudioCursorStyle, CursorShape> = {
   white: { path: arrow, fill: "#ffffff", outline: "#171720", hotspot: 8 },
 };
 
+// The Host can supply its standard system hand for this session. It is
+// never part of a take, a saved edit or an agent's project data.
+export const StudioPointingHand = z.object({
+  png: z
+    .string()
+    .min(12)
+    .max(96_000)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  width: z.number().int().min(8).max(512),
+  height: z.number().int().min(8).max(512),
+  x: unit,
+  y: unit,
+});
+export type StudioPointingHand = z.infer<typeof StudioPointingHand>;
+
+// AppKit includes the shadow and transparent margins in the nominal size.
+// Fit the whole bitmap in the centered atlas tile, even for off-center tips.
+export function studioHandFrame(hand: StudioPointingHand, size: number) {
+  const span = size * Math.min(1.25, 1.15 / Math.max(hand.x, 1 - hand.x, hand.y, 1 - hand.y));
+  const scale = span / Math.max(hand.width, hand.height);
+  const width = Math.max(1, Math.round(hand.width * scale)),
+    height = Math.max(1, Math.round(hand.height * scale));
+  return { width, height, x: Math.round(width * hand.x), y: Math.round(height * hand.y) };
+}
+
+// Original fallback art, sampled once so SVG and the offline rasterizer
+// share the rounded silhouette, finger spacing and index fingertip.
+function handOutline() {
+  const points: [number, number][] = [[38, 10]];
+  function curve(cx: number, cy: number, x: number, y: number) {
+    const [sx, sy] = points[points.length - 1] ?? [38, 10];
+    for (let i = 1; i <= 5; i++) {
+      const t = i / 5,
+        u = 1 - t;
+      points.push([u * u * sx + 2 * u * t * cx + t * t * x, u * u * sy + 2 * u * t * cy + t * t * y]);
+    }
+  }
+  curve(44, 9, 45, 17);
+  points.push([48, 39]);
+  curve(49, 32, 55, 33);
+  curve(61, 33, 61, 42);
+  curve(63, 36, 68, 37);
+  curve(74, 37, 75, 47);
+  curve(76, 42, 81, 43);
+  curve(87, 44, 87, 54);
+  points.push([87, 62]);
+  curve(86, 77, 78, 85);
+  curve(73, 91, 60, 91);
+  curve(45, 92, 36, 84);
+  curve(28, 78, 15, 59);
+  curve(9, 49, 17, 46);
+  curve(22, 44, 28, 51);
+  points.push([35, 58], [31, 18]);
+  curve(30, 11, 38, 10);
+  points.pop();
+  return points;
+}
+export const studioSystemCursors = {
+  hand: {
+    tip: [38, 12],
+    path: handOutline(),
+    fill: "#fffefd",
+    outline: "#182027",
+    stroke: 5,
+    folds: [
+      [48, 57, 50, 72],
+      [60, 55, 61, 71],
+      [73, 56, 72, 69],
+    ],
+  },
+  text: {
+    tip: [50, 50],
+    path: [
+      [27, 6],
+      [43, 6],
+      [50, 10],
+      [57, 6],
+      [73, 6],
+      [73, 18],
+      [61, 18],
+      [58, 21],
+      [58, 79],
+      [61, 82],
+      [73, 82],
+      [73, 94],
+      [57, 94],
+      [50, 90],
+      [43, 94],
+      [27, 94],
+      [27, 82],
+      [39, 82],
+      [42, 79],
+      [42, 21],
+      [39, 18],
+      [27, 18],
+    ],
+  },
+} as const;
+
 export const StudioTimeline = z
   .object({
     clips: z.array(StudioClip).max(2000),
@@ -176,6 +291,16 @@ export const StudioTimeline = z
     cursorStyle: StudioCursorStyle.optional(),
     cursorSmooth: z.boolean().optional(),
     cursorHideIdle: z.boolean().optional(),
+    cursorEffects: z
+      .object({
+        followShape: z.boolean().optional(),
+        smoothing: z.enum(["light", "balanced", "strong"]).optional(),
+        rotate: z.boolean().optional(),
+        blur: unit.optional(),
+        ending: z.enum(["freeze", "loop"]).optional(),
+      })
+      .strict()
+      .optional(),
     clickEffect: z.enum(["none", "circle", "ripple"]).optional(),
     format: z.enum(["mp4", "gif"]).optional(),
   })
@@ -306,6 +431,8 @@ export const StudioResult = z.object({
     cameraMp4: z.boolean().optional(),
     applicationAudio: z.boolean().optional(),
     cursorEvents: z.boolean().optional(),
+    cursorEffects: z.boolean().optional(),
+    pointingHand: StudioPointingHand.optional(),
     microphone: z.boolean(),
     camera: z.boolean(),
     systemAudio: z.boolean(),
@@ -448,5 +575,28 @@ export function studioZoomAt(c: StudioClip, timeMs: number, motion?: Motion, pre
     progress,
     x: plan.fromX + (plan.x - plan.fromX) * move + (plan.toX - plan.x) * pan,
     y: plan.fromY + (plan.y - plan.fromY) * move + (plan.toY - plan.y) * pan,
+  };
+}
+
+// Keep the entire lens in the screen plane. When its center has to move
+// away from an edge, keep the sampled point under the same hotspot.
+export function studioLoupeDiameter(width: number, height: number) {
+  return Math.max(2, 2 * Math.floor((Math.min(width, height) * 0.43) / 2));
+}
+
+export function studioLoupeFrame(width: number, height: number, focus: { x: number; y: number }, scale: number) {
+  const diameter = studioLoupeDiameter(width, height);
+  const axis = (fraction: number, extent: number) => {
+    const at = fraction * extent;
+    const offset = Math.max(0, Math.min(extent - diameter, at - diameter / 2));
+    return { center: (offset + diameter / 2) / extent, source: at + (offset - at) / scale };
+  };
+  const x = axis(focus.x, width),
+    y = axis(focus.y, height);
+  return {
+    x: x.center,
+    y: y.center,
+    width: diameter / width,
+    crop: { x: x.source, y: y.source, size: diameter / scale },
   };
 }

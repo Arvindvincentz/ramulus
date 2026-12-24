@@ -9,7 +9,8 @@ import { Icon } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { useWindowTrafficLights } from "../shell/window-actions.ts";
-import { WizardOptionCard, WizardOptionGroup, WizardStep } from "../ui/Wizard.tsx";
+import { Disclosure } from "../ui/Disclosure.tsx";
+import { WizardStep } from "../ui/Wizard.tsx";
 import { saveMediaFile } from "../workbench/rich/media-actions.ts";
 import { CameraSettings, useCameras } from "./CameraSettings.tsx";
 import { CaptureSetup } from "./CaptureSetup.tsx";
@@ -55,10 +56,10 @@ const message = (code: string, t: T) => {
 };
 // A single mounted owner keeps camera, upload retries and editor state alive
 // while the user works elsewhere. Reopening reveals that owner in place.
-const opened = new WeakMap<ShellApi, () => void>();
+const opened = new WeakMap<ShellApi, (quick: boolean) => void>();
 export function openStudioDialog(api: ShellApi, workspace: string, agentId: string | null, id?: string, quick = false) {
   const reveal = opened.get(api);
-  if (reveal) return reveal();
+  if (reveal) return reveal(quick);
   if (api.host.directory && !api.host.directory.sourceForWorkspace(workspace)?.local) {
     api.overlays.toast(api.t("studio.localOnly"), { kind: "err" });
     return;
@@ -68,42 +69,17 @@ export function openStudioDialog(api: ShellApi, workspace: string, agentId: stri
     opened.delete(api);
     outlet.set(null);
   };
-  const show = (step?: StudioStep, projectId?: string, previous?: StudioCapture) => {
-    outlet.set(
-      <StudioDialog
-        key="studio"
-        workspace={workspace}
-        initialAgent={agentId}
-        initialId={projectId}
-        first={step}
-        previous={previous}
-        close={close}
-      />,
-    );
-  };
   const bridge = recorder();
   opened.set(api, () => void bridge?.highlight?.());
-  if (!quick || !bridge?.prepare || id) return show(undefined, id);
-  let closing = false;
-  const finish = async (step?: StudioStep, projectId?: string, previous?: StudioCapture) => {
-    if (closing) return;
-    closing = true;
-    outlet.set(null);
-    await bridge.leave(!!step).catch(() => {});
-    if (!step) return close();
-    if (!projectId) api.go("workbench");
-    show(step, projectId, previous);
-  };
   outlet.set(
     <StudioDialog
-      key="quick"
       workspace={workspace}
       initialAgent={agentId}
-      initialId={undefined}
-      first="record"
-      finishQuick={finish}
+      initialId={id}
+      initialQuick={quick && !id && !!bridge?.local && !!bridge.prepare}
       close={close}
     />,
+    workspace,
   );
 }
 
@@ -118,15 +94,11 @@ function StudioDialog({
   workspace,
   initialAgent,
   initialId,
-  first,
-  previous,
+  initialQuick,
   close,
-  finishQuick,
 }: {
   close: () => void;
-  first?: StudioStep | undefined;
-  previous?: StudioCapture | undefined;
-  finishQuick?: (step?: StudioStep, projectId?: string, previous?: StudioCapture) => Promise<void>;
+  initialQuick: boolean;
   workspace: string;
   initialAgent: string | null;
   initialId: string | undefined;
@@ -146,20 +118,25 @@ function StudioDialog({
       !a.scopeFence &&
       isBuiltinSkillEnabled("ramulus-video-studio", a.builtinSkills),
   );
-  // Explicit opt-in before any material is shared with Codex.
-  const [expanded, setExpanded] = useState(!finishQuick);
+  // The panel and the native picker share a single mounted CaptureSetup.
+  const [expanded, setExpanded] = useState(!initialQuick);
+  const bridge = recorder();
+  const canFloat = !!bridge?.local && !!bridge.prepare;
   const [minimized, setMinimized] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const [cutout, setCutout] = useState(false);
   const saveAndClose = useRef(false);
+  // Sharing with an Agent always requires explicit selection.
   const [agent, setAgent] = useState("");
   const selected = agents.find((a) => a.id === agent);
   const localWallpapers = useRef(new Map<string, File[]>());
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [caps, setCaps] = useState<StudioResult["capabilities"]>();
   const [current, setCurrent] = useState<StudioProject>();
-  const [step, setStep] = useState<StudioStep>(first ?? "recent");
+  const [step, setStep] = useState<StudioStep>(initialQuick ? "record" : "recent");
   const [paths, setPaths] = useState({ screen: "", camera: "", mic: "", system: "", subtitles: "" });
+  const [moreTracks, setMoreTracks] = useState(false);
+  const [assetState, setAssetState] = useState<"loading" | "ready" | "error">("loading");
   const [assets, setAssets] = useState<StudioAsset[]>([]);
   const [assetTarget, setAssetTarget] = useState<"screen" | "camera" | "mic" | "system" | "subtitles">("screen");
   const [name, setName] = useState("");
@@ -170,9 +147,9 @@ function StudioDialog({
   const detachedCamera = useRef<Promise<CameraFile> | undefined>(undefined);
   const closing = useRef(false);
   const [windowSelected, setWindowSelected] = useState(false);
-  const [capture, setCapture] = useState<StudioCapture | undefined>(previous);
+  const [capture, setCapture] = useState<StudioCapture>();
   const [hidden, setHidden] = useState(false);
-  const [fps, setFps] = useState<StudioCapture["fps"]>(previous?.fps ?? 30);
+  const [fps, setFps] = useState<StudioCapture["fps"]>(30);
   const [hasCamera, setHasCamera] = useState(false);
   const [cameraId, setCameraId] = useState("");
   const [resolution, setResolution] = useState(1080);
@@ -305,12 +282,12 @@ function StudioDialog({
     return () => {
       mounted.current = false;
       onExit.current();
-      if (!finishQuick && !live.current && !busyRef.current)
+      if (!live.current && !busyRef.current)
         void recorder()
           ?.leave(false)
           .catch(() => {});
     };
-  }, [finishQuick]);
+  }, []);
   const run = useCallback(
     async (fn: () => Promise<unknown>) => {
       if (busyRef.current) return;
@@ -343,10 +320,11 @@ function StudioDialog({
   useEffect(() => {
     const ac = new AbortController();
     setError("");
-    void client
-      .studio(workspace, { action: "list" }, ac.signal)
+    // Let an immediate unmount cancel the read before it reaches the Host.
+    void Promise.resolve()
+      .then(() => (ac.signal.aborted ? undefined : client.studio(workspace, { action: "list" }, ac.signal)))
       .then(async (data) => {
-        if (ac.signal.aborted) return;
+        if (!data || ac.signal.aborted) return;
         const found =
           data.projects.find((p) => p.status === "recording" || p.status === "paused") ??
           data.projects.find((p) => p.id === initialId);
@@ -355,24 +333,39 @@ function StudioDialog({
         }
         setProjects(data.projects);
         setCaps(data.capabilities);
-        void client
-          .studioAssets(workspace, ac.signal)
-          .then((items) => {
-            if (!ac.signal.aborted) setAssets(items);
-          })
-          .catch(() => {});
-        if (finishQuick && (found || !data.capabilities.recording)) {
-          void finishQuick(found || data.projects.length ? "recent" : "import", found?.id);
-          return;
+        if (found) apply({ ...data, projects: [found] });
+        if (initialQuick && (found || !data.capabilities.recording)) {
+          setExpanded(true);
+          setStep("recent");
+          if (!found)
+            void recorder()
+              ?.leave(true)
+              .catch((err) => setError(formatUserError(err, t)));
         }
-        if (found) apply({ ...data, projects: [found] }, undefined, first === "recent");
-        else if (!first) setStep("recent");
       })
       .catch((err) => {
         if (!ac.signal.aborted) setError(formatUserError(err, t));
       });
     return () => ac.abort();
-  }, [client, workspace, initialId, apply, t, reload, first, finishQuick, claimCapture]);
+  }, [client, workspace, initialId, apply, t, reload, initialQuick, claimCapture]);
+  // Opening the shelf or native picker never needs an asset-library read.
+  useEffect(() => {
+    if (!caps || current || step !== "import") return;
+    const ac = new AbortController();
+    setAssetState("loading");
+    void client
+      .studioAssets(workspace, ac.signal)
+      .then((items) => {
+        if (!ac.signal.aborted) {
+          setAssets(items);
+          setAssetState("ready");
+        }
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setAssetState("error");
+      });
+    return () => ac.abort();
+  }, [caps, client, current, step, workspace]);
   // When the user returns to Projects, only refresh cards with unfinished jobs.
   useEffect(() => {
     if (step !== "recent" || current || busy || minimized || error) return;
@@ -510,7 +503,7 @@ function StudioDialog({
                   .slice(-160),
               ...agentOpts,
             };
-      if (finishQuick) await recorder()?.conceal();
+      if (!expanded) await recorder()?.conceal();
       if (!mounted.current) return;
       if (next.camera && !camera.ready) throw new Error(t("studio.cameraLost"));
       if (!(await claimCapture())) return;
@@ -527,9 +520,11 @@ function StudioDialog({
       setCapture(next);
       const p = apply(result, next);
       owned.current = p.id;
-      if (bridge?.prepare && (!finishQuick || (!next.targetId.startsWith("window:") && !next.controlsWindowId))) {
-        setExpanded(true);
-        setMinimized(true);
+      if (bridge?.prepare) {
+        // Only show the Workbench fallback if native controls may be unavailable.
+        const fallback = !next.targetId.startsWith("window:") && !next.controlsWindowId;
+        setExpanded(fallback);
+        setMinimized(fallback);
       }
       if (next.camera && mounted.current) {
         try {
@@ -564,7 +559,6 @@ function StudioDialog({
   const finishingAfter = useRef<{ id: string; action?: "stop" | "save" } | null>(null);
   const control = (action: Control) => {
     if (action === "workbench") {
-      api.go("workbench");
       setExpanded(true);
       setMinimized(false);
       return;
@@ -588,7 +582,7 @@ function StudioDialog({
         setAgent("");
         owned.current = null;
         setStep("record");
-        setExpanded(!finishQuick);
+        setExpanded(!canFloat);
         setMinimized(false);
         setHidden(false);
       });
@@ -672,8 +666,13 @@ function StudioDialog({
         ...currentAssets.filter((asset) => !imported.some((item) => item.id === asset.id)),
       ]);
     });
+  const changePath = (kind: keyof typeof paths, value: string) => {
+    setError("");
+    setPaths((current) => ({ ...current, [kind]: value }));
+  };
   const selectAsset = (asset: StudioAsset) => {
-    setPaths((currentPaths) => ({ ...currentPaths, [assetTarget]: asset.path }));
+    if (assetTarget !== "screen") setMoreTracks(true);
+    changePath(assetTarget, asset.path);
   };
   const deleteAsset = (asset: StudioAsset) =>
     void run(async () => {
@@ -687,27 +686,45 @@ function StudioDialog({
     if (saveAndClose.current && !active && !pending && !error && current?.status === "ready") {
       saveAndClose.current = false;
       api.overlays.toast(t("file.savedToast", { name: current.title }), { kind: "ok" });
-      if (finishQuick) void finishQuick();
-      else close();
+      close();
       return;
     }
-    if (!finishQuick) return;
-    if (pending) {
+    if (!expanded && (pending || (current && (!active || error)) || (error && !caps))) {
       setExpanded(true);
-      if (!minimized) void recorder()?.leave(true);
-      return;
+      void recorder()
+        ?.leave(true)
+        .catch((err) => setError(formatUserError(err, t)));
     }
-    if (current && !active && !error) {
-      void finishQuick("recent", current.id);
-      return;
+  }, [active, api, busy, caps, close, current, error, expanded, pending, t]);
+
+  function navigate(next: StudioStep) {
+    if (step !== next) {
+      release();
+      if (expanded && step === "record") void bridge?.leave(false).catch((err) => setError(formatUserError(err, t)));
+      setAgent("");
+      setCapture(undefined);
+      setError("");
+      setStep(next);
     }
-    if (error && !caps) void finishQuick("record", current?.id);
-    if (error && current) setExpanded(true);
-  }, [active, api, busy, caps, close, current, error, finishQuick, minimized, pending, t]);
+    setMinimized(false);
+  }
+  function showPanel(next?: StudioStep) {
+    if (!next) return close();
+    // Conceal just the picker. Leaving capture entirely would tear down
+    // camera and prompter windows that the detailed controls still own.
+    setExpanded(true);
+    navigate(next);
+    const transition = next === "record" ? bridge?.conceal(true) : bridge?.leave(true);
+    void transition?.catch((err) => setError(formatUserError(err, t)));
+  }
   useEffect(() => {
-    opened.set(api, () => {
-      if (finishQuick && !active && !pending) void recorder()?.highlight();
+    opened.set(api, (quick) => {
+      if (!expanded && quick) void recorder()?.highlight();
       else {
+        if (!expanded && !active)
+          void recorder()
+            ?.conceal(true)
+            .catch((err) => setError(formatUserError(err, t)));
         setExpanded(true);
         setMinimized(false);
       }
@@ -715,7 +732,7 @@ function StudioDialog({
     return () => {
       opened.delete(api);
     };
-  }, [api, active, finishQuick, pending]);
+  }, [api, active, expanded, t]);
   const picker = (
     <label className="vs-inline">
       {t("studio.editor")}
@@ -783,19 +800,34 @@ function StudioDialog({
     ? t(busy ? "studio.savingCamera" : "studio.studio_camera_pending")
     : error
       ? t("common.retry")
-      : phase;
+      : current
+        ? phase
+        : t(`studio.${step}`);
   const visible = expanded || (!!pending && !busy);
+  const importing = !!caps && !current && step === "import";
+  const alert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error && visible && !compact) alert.current?.scrollIntoView?.({ block: "center" });
+  }, [error, visible, compact]);
+  const [opener] = useState(() => document.activeElement);
+  useEffect(
+    () => () => {
+      if (opener instanceof HTMLElement && opener.isConnected && document.activeElement === document.body)
+        opener.focus({ preventScroll: true });
+    },
+    [opener],
+  );
   useEffect(() => {
     if (visible && !compact) panel.current?.focus({ preventScroll: true });
-  }, [visible, compact]);
+    else if (compact && opener instanceof HTMLElement && opener.isConnected && document.activeElement === document.body)
+      opener.focus({ preventScroll: true });
+  }, [visible, compact, opener]);
   const dismiss = () => {
     if (active) control("save");
     else if (!pending && !busy) close();
   };
-  const minimize = () => {
-    setMinimized(true);
-    api.go("workbench");
-  };
+  const minimize = () => setMinimized(true);
+  const home = !current && step === "recent";
   return (
     <>
       {compact && visible ? (
@@ -806,7 +838,11 @@ function StudioDialog({
             aria-label={`${current?.title || workspaceName} · ${resumeText}`}
             onClick={() => setMinimized(false)}
           >
-            <Icon name={resumeStatus === "error" ? "info" : resumeStatus === "complete" ? "check" : "film"} />
+            <Icon
+              name={
+                resumeStatus === "error" ? "info" : resumeStatus === "complete" ? "check" : active ? "monitor" : "film"
+              }
+            />
             <span>
               <b className="ell">{current?.title || workspaceName}</b>
               <span role="status">
@@ -814,6 +850,18 @@ function StudioDialog({
               </span>
             </span>
           </button>
+          {active && !pending && (current?.status === "recording" || capture) ? (
+            <button
+              className="ibtn"
+              type="button"
+              disabled={busy}
+              title={t(current?.status === "recording" ? "studio.pause" : "studio.resume")}
+              aria-label={t(current?.status === "recording" ? "studio.pause" : "studio.resume")}
+              onClick={() => control(current?.status === "recording" ? "pause" : "resume")}
+            >
+              <Icon name={current?.status === "recording" ? "pause" : "play"} />
+            </button>
+          ) : null}
           {active && !pending ? (
             <button className="btn primary" type="button" disabled={busy} onClick={() => control("stop")}>
               {t("studio.stop")}
@@ -828,19 +876,44 @@ function StudioDialog({
               title={active ? t("studio.closeBehavior") : t("common.close")}
               onClick={dismiss}
             >
-              <Icon name="x" cls="sm" />
+              <Icon name={active ? "download" : "x"} cls="sm" />
             </button>
           ) : null}
         </div>
       ) : null}
-      <div className="vs-layer" data-lights={lights ? "on" : "off"} hidden={!visible || compact}>
+      <div
+        className={visible && !compact ? "vs-layer veil centered" : "vs-layer"}
+        data-home={home}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            minimize();
+          }
+        }}
+        data-lights={lights ? "on" : "off"}
+        hidden={!visible || compact}
+      >
         <section
           ref={panel}
           tabIndex={-1}
           role="dialog"
+          aria-modal={visible && !compact}
           className="dlg wiz studio-dialog"
           aria-label={t("studio.title")}
           onKeyDown={(event) => {
+            if (event.key === "Tab") {
+              const items = Array.from(
+                event.currentTarget.querySelectorAll<HTMLElement>(
+                  "button, input, textarea, select, summary, a[href], [tabindex]",
+                ),
+              ).filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length);
+              const end = event.shiftKey ? items[0] : items.at(-1);
+              if (!items.length || event.target === end || event.target === event.currentTarget) {
+                event.preventDefault();
+                (event.shiftKey ? items.at(-1) : items[0])?.focus();
+              }
+              return;
+            }
             if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
             event.preventDefault();
             event.stopPropagation();
@@ -848,9 +921,27 @@ function StudioDialog({
           }}
         >
           <div className="dlg-h">
+            {caps && !current && !home ? (
+              <button
+                className="ibtn"
+                type="button"
+                aria-label={t("studio.recent")}
+                title={t("studio.recent")}
+                disabled={busy}
+                onClick={() => navigate("recent")}
+              >
+                <Icon name="left" />
+              </button>
+            ) : null}
             <h3>
-              <Icon name="film" />
-              {t("studio.title")}
+              {!current && caps && !home ? (
+                t(`studio.${step}`)
+              ) : (
+                <>
+                  <Icon name="film" />
+                  {t("studio.title")}
+                </>
+              )}
               <span className="ell">{workspaceName}</span>
             </h3>
             <button
@@ -871,7 +962,7 @@ function StudioDialog({
                 aria-label={active ? t("studio.onlySave") : t("common.close")}
                 onClick={dismiss}
               >
-                <Icon name="x" cls="sm" />
+                <Icon name={active ? "download" : "x"} cls="sm" />
               </button>
             ) : null}
           </div>
@@ -880,8 +971,8 @@ function StudioDialog({
               className={`vs-studio${current && !pending && !active && current.status !== "processing" ? " vs-is-editing" : ""}`}
               aria-busy={busy}
             >
-              {error && !pending ? (
-                <div className="vs-row vs-alert" role="alert">
+              {error && !pending && !importing ? (
+                <div ref={alert} className="vs-row vs-alert" role="alert">
                   {error}
                   <button
                     className="btn sm"
@@ -947,34 +1038,48 @@ function StudioDialog({
                   ) : null}
                 </div>
               ) : null}
-              {caps && !current && !finishQuick ? (
+              {caps && !current && expanded ? (
                 <WizardStep stepKey={step}>
-                  <WizardOptionGroup label={t("studio.title")} cls="vs-modes">
-                    {(["recent", "record", "import"] as const).map((key) => (
-                      <WizardOptionCard
-                        key={key}
-                        icon={key === "record" ? "monitor" : key === "import" ? "importData" : "film"}
-                        title={t(`studio.${key}`)}
-                        disabled={busy}
-                        selected={step === key}
-                        compact
-                        onSelect={() => {
-                          if (step !== key) {
-                            release();
-                            setAgent("");
-                            setStep(key);
-                          }
-                        }}
-                      />
-                    ))}
-                  </WizardOptionGroup>
                   {step === "recent" ? (
-                    <ProjectShelf
-                      workspace={workspace}
-                      projects={projects}
-                      busy={busy}
-                      open={(id) => void request({ action: "get", id })}
-                    />
+                    <>
+                      <div className="vs-launch">
+                        {caps.recording ? (
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={busy}
+                            onClick={() => {
+                              navigate("record");
+                              if (canFloat) setExpanded(false);
+                            }}
+                          >
+                            <Icon name="monitor" />
+                            {t("studio.record")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className={caps.recording ? "btn" : "btn primary"}
+                          disabled={busy}
+                          onClick={() => navigate("import")}
+                        >
+                          <Icon name="importData" />
+                          {t("studio.importVideo")}
+                        </button>
+                      </div>
+                      {!caps.recording ? <small className="vs-capability">{t("studio.unavailable")}</small> : null}
+                      {projects.length ? (
+                        <h4 className="vs-recent">
+                          {t("studio.recent")} <span>{projects.length.toLocaleString(locale)}</span>
+                        </h4>
+                      ) : null}
+                      <ProjectShelf
+                        workspace={workspace}
+                        projects={projects}
+                        busy={busy}
+                        open={(id) => void request({ action: "get", id })}
+                      />
+                    </>
                   ) : (
                     <>
                       <div className="vs-row vs-setup-fields">
@@ -994,23 +1099,42 @@ function StudioDialog({
                           <StudioAssetShelf
                             workspace={workspace}
                             assets={assets}
-                            busy={busy}
+                            busy={busy || assetState === "loading"}
+                            state={assetState}
                             target={assetTarget}
                             onTargetChange={setAssetTarget}
                             onImport={importAssets}
                             onSelect={selectAsset}
                             onDelete={deleteAsset}
                           />
-                          <small>{t("studio.assets.workspaceHint")}</small>
-                          {(["screen", "mic", "camera", "system", "subtitles"] as const).map((k) => (
-                            <SourceInput
-                              key={k}
-                              workspace={workspace}
-                              kind={k}
-                              value={paths[k]}
-                              change={(value) => setPaths({ ...paths, [k]: value })}
-                            />
-                          ))}
+                          <SourceInput
+                            workspace={workspace}
+                            kind="screen"
+                            value={paths.screen}
+                            change={(value) => changePath("screen", value)}
+                          />
+                          {error ? (
+                            <div ref={alert} className="vs-alert" role="alert">
+                              {error}
+                            </div>
+                          ) : null}
+                          <Disclosure
+                            summary={t("studio.tracks")}
+                            variant="section"
+                            open={moreTracks}
+                            onToggle={setMoreTracks}
+                            bodyClassName="vs-stack"
+                          >
+                            {(["mic", "camera", "system", "subtitles"] as const).map((k) => (
+                              <SourceInput
+                                key={k}
+                                workspace={workspace}
+                                kind={k}
+                                value={paths[k]}
+                                change={(value) => changePath(k, value)}
+                              />
+                            ))}
+                          </Disclosure>
                           <div className="vs-row vs-import-foot">
                             <small>{t("studio.relative")}</small>
                             <button
@@ -1082,7 +1206,7 @@ function StudioDialog({
                   disabled={setup ? !windowSelected : !capture?.targetId.startsWith("window:")}
                 />
               ) : null}
-              {caps && setup && !pending && (!finishQuick || !active || expanded) ? (
+              {caps && setup && !pending && (!active || expanded) ? (
                 <CaptureSetup
                   caps={caps}
                   previous={capture}
@@ -1095,14 +1219,14 @@ function StudioDialog({
                   }}
                   cameraSettings={expanded && hasCamera ? <CameraSettings {...cameraSettings} /> : null}
                   quick={
-                    finishQuick && !expanded
+                    !expanded
                       ? {
                           workspace: workspaceName,
                           agentId: agent,
                           agents: agents.map((a) => ({ id: a.id, title: a.title })),
                           setAgent,
                           error,
-                          finish: finishQuick,
+                          finish: showPanel,
                           ...cameraSettings,
                         }
                       : undefined
@@ -1111,10 +1235,11 @@ function StudioDialog({
                   hasCamera={hasCamera}
                   onCamera={chooseCamera}
                   onWindow={setWindowSelected}
+                  onFloat={canFloat && !active && expanded ? () => setExpanded(false) : undefined}
                   onStart={launch}
                 />
               ) : null}
-              {current && !active && !finishQuick && !pending ? (
+              {current && !active && expanded && !pending ? (
                 <>
                   {processing ? (
                     <>
@@ -1142,6 +1267,8 @@ function StudioDialog({
                     <StudioEditor
                       key={`${current.id}:${current.version}`}
                       project={current}
+                      pointerEditing={caps?.cursorEffects === true}
+                      pointingHand={caps?.pointingHand}
                       heading={projectHead}
                       notices={notices}
                       suspended={compact}

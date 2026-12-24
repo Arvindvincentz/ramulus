@@ -5448,7 +5448,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     listFiles: (ws, path, signal) => json(z.array(FileEntry), Routes.files(ws) + q(path), { signal: signal ?? null }),
     workspaceTree: (ws, signal) => jsonConditional(WorkspaceTree, Routes.workspaceTree(ws), { signal: signal ?? null }),
     studio: (ws, input, signal) =>
-      json(StudioResult, studioRoute(ws), {
+      json(StudioResult, `${studioRoute(ws)}?cursorEffects=1`, {
         method: "POST",
         body: JSON.stringify(input),
         signal: signal ?? null,
@@ -5483,7 +5483,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     studioCamera: (ws, id, takeId, blob, offsetMs, signal) =>
       json(
         StudioResult,
-        `${studioRoute(ws)}/camera?${new URLSearchParams({ id, takeId, offsetMs: String(Math.round(offsetMs)) })}`,
+        `${studioRoute(ws)}/camera?${new URLSearchParams({ id, takeId, cursorEffects: "1", offsetMs: String(Math.round(offsetMs)) })}`,
         {
           method: "POST",
           body: blob,

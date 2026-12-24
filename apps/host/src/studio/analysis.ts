@@ -1,7 +1,7 @@
 // No edits based solely on silence: a silent screen may contain the only demonstration.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { StudioClip, StudioSpeech, StudioTake } from "@ramulus/core";
+import { type StudioClip, type StudioSpeech, type StudioTake, studioClipPointer } from "@ramulus/core";
 import { type LocalVoiceManager, wrapPcm16kMonoWav } from "../voice/stt-manager.ts";
 import { VoiceActivityDetector } from "../voice/vad.ts";
 import { fileInput } from "./media.ts";
@@ -98,28 +98,41 @@ export function roughCut(takes: StudioTake[], speech: StudioSpeech[]): StudioCli
   return clips;
 }
 
-// One close-up per local cluster. A click is evidence for framing, never for removing dialogue.
+// Select one verified cluster per editable clip. An adjacent take, cut
+// or covered click must never pull the camera toward discarded material.
 export function focusClicks(clips: StudioClip[], take: string, events: { ms: number; x: number; y: number }[]) {
-  const groups: { start: number; end: number; x: number; y: number }[] = [];
-  for (const click of events) {
-    const last = groups.at(-1);
-    if (last && click.ms - last.end < 1250 && Math.hypot(last.x - click.x, last.y - click.y) < 0.16)
-      last.end = click.ms;
-    else groups.push({ start: click.ms, end: click.ms, x: click.x, y: click.y });
-  }
+  const presses = events.map((e) => ({ ...e, kind: "down" as const }));
   for (const clip of clips) {
     if (clip.take !== take || clip.locked || clip.zoom) continue;
-    const group = groups.find((g) => g.start - 450 < clip.endMs && g.end + 1300 > clip.startMs);
-    if (!group) continue;
-    const a = Math.max(clip.startMs, group.start - 450),
-      b = Math.min(clip.endMs, group.end + 1300);
-    if (b - a < 300) continue;
+    type Group = { start: number; end: number; x: number; y: number; count: number };
+    let current: Group | undefined, best: Group | undefined;
+    const consider = (group: Group | undefined) => {
+      if (!group || (best && group.count <= best.count)) return best;
+      const start = Math.max(clip.startMs, group.start - 450 * clip.rate);
+      const end = Math.min(clip.endMs, group.end + 1300 * clip.rate);
+      return end - start >= 300 * clip.rate ? group : best;
+    };
+    for (const click of studioClipPointer(presses, clip).clicks) {
+      if (
+        current &&
+        (click.ms - current.end) / clip.rate < 1250 &&
+        Math.hypot(current.x - click.x, current.y - click.y) < 0.16
+      ) {
+        current.end = click.ms;
+        current.count++;
+      } else {
+        best = consider(current);
+        current = { start: click.ms, end: click.ms, x: click.x, y: click.y, count: 1 };
+      }
+    }
+    best = consider(current);
+    if (!best) continue;
     clip.zoom = {
       scale: 1.45,
-      x: group.x,
-      y: group.y,
-      startMs: (a - clip.startMs) / clip.rate,
-      endMs: (b - clip.startMs) / clip.rate,
+      x: best.x,
+      y: best.y,
+      startMs: Math.max(0, (best.start - clip.startMs) / clip.rate - 450),
+      endMs: Math.min((clip.endMs - clip.startMs) / clip.rate, (best.end - clip.startMs) / clip.rate + 1300),
     };
   }
 }

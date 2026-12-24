@@ -1,10 +1,20 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type StudioClip, type StudioTake, type StudioTimeline, studioZoomAt, studioZoomPlan } from "@ramulus/core";
+import {
+  type StudioClip,
+  type StudioTake,
+  type StudioTimeline,
+  studioCursorSize,
+  studioLoupeDiameter,
+  studioRipple,
+  studioZoomAt,
+  studioZoomPlan,
+} from "@ramulus/core";
 import { personMatte } from "./cutout.ts";
 import { type Box, cameraSurround, even, fitBox, frame, matte, type Subtitle } from "./layers.ts";
 import { encode, fileInput, type MediaJob } from "./media.ts";
-import { type ClipPointer, clipPointer, cursorImage, pointerCommands, type readPointer } from "./pointer.ts";
+import { type ClipPointer, clipPointer, cursorAtlas, cursorImage, pointerLayers, type readPointer } from "./pointer.ts";
+import { handTexture } from "./pointing-hand.ts";
 
 export interface Segment {
   clip: StudioClip;
@@ -161,14 +171,14 @@ async function ringImage(plan: Plan, size: number, lens: boolean) {
 async function pointer(g: Graph, plan: Plan, src: string, segment: Segment, track: ClipPointer) {
   const { timeline } = plan;
   const { clip, take } = segment;
-  if (!timeline.clickEffect || timeline.clickEffect === "none") return src;
+  if (clip.cursorHidden || !timeline.clickEffect || timeline.clickEffect === "none") return src;
   const { clicks } = track;
   if (!clicks.length) return src;
-  if (clicks.length > 64) plan.warnings.add("clicks_limited");
+  if (clicks.length > studioRipple.limit) plan.warnings.add("clicks_limited");
   const size = even(Math.max(12, Math.min(take.width, take.height) * 0.06));
   const path = await ringImage(plan, size, false);
   const ring = g.input(path);
-  for (const click of clicks.slice(0, 64)) {
+  for (const click of clicks.slice(0, studioRipple.limit)) {
     const t = (click.ms - clip.startMs) / clip.rate / 1000;
     let effect = `${ring}:v`;
     if (timeline.clickEffect === "ripple") {
@@ -190,38 +200,81 @@ async function redraw(
   track: ClipPointer,
   box: Box,
   progress: string,
+  index: number,
 ) {
   const { take, clip, frames } = segment;
-  if (take.cursorEmbedded !== false || !track.events.length) return src;
-  const commands = pointerCommands(track, clip, plan.timeline.fps, frames, take.width, take.height, plan.timeline);
-  if (!commands) return src;
-  const size = even(
-    Math.min(
-      384,
-      Math.max(
-        14,
-        Math.min(take.width, take.height) * 0.046 * (plan.timeline.cursorScale ?? 1),
-        (14 * take.width) / box.w,
-      ),
-    ),
+  if (clip.cursorHidden || take.cursorEmbedded !== false || !track.events.length) return src;
+  const size = studioCursorSize(take.width, take.height, box.w, plan.timeline.cursorScale);
+  const { positions, transforms, tile, slots, rotating, blurring } = pointerLayers(
+    track,
+    clip,
+    plan.timeline.fps,
+    frames,
+    take.width,
+    take.height,
+    plan.timeline,
+    plan.tracks.get(take.id) ?? [],
+    index,
+    size,
   );
-  const file = join(plan.cwd, `pointer-${plan.timeline.cursorStyle ?? "classic"}-${size}.pam`);
+  if (!positions) return src;
+  const file = join(
+    plan.cwd,
+    `pointer-${plan.timeline.cursorStyle ?? "classic"}-${size}-${tile}-${slots.join("-")}.pam`,
+  );
   if (!plan.layers.has(file)) {
-    await writeFile(file, cursorImage(size, plan.timeline.cursorStyle));
+    await writeFile(
+      file,
+      tile === size
+        ? cursorImage(size, plan.timeline.cursorStyle)
+        : cursorAtlas(
+            size,
+            tile,
+            slots,
+            plan.timeline.cursorStyle,
+            slots.includes("hand") ? await handTexture(plan, size) : undefined,
+          ),
+    );
     plan.layers.add(file);
   }
-  await writeFile(join(plan.cwd, "cursor.cmd"), commands, { mode: 0o600 });
+  await writeFile(join(plan.cwd, "cursor.cmd"), positions, { mode: 0o600 });
   const move = g.add(src, "sendcmd=f=cursor.cmd");
   let arrow = `${g.input(file)}:v`;
-  if (clip.zoom && clip.zoom.style !== "loupe" && clip.zoom.scale > 1) {
-    const curve = progress.replaceAll("on", `(t*${plan.timeline.fps})`);
-    // Counter-scale only the arrow. The hotspot is still in source pixels.
+  const fps = plan.timeline.fps;
+  const clock = `loop=loop=${frames - 1}:size=1,settb=1/${fps},setpts=N`;
+  if (transforms) {
+    await writeFile(join(plan.cwd, "motion.cmd"), transforms, { mode: 0o600 });
+    const filters = [clock, "sendcmd=f=motion.cmd", `crop@glyph=w=${tile}:h=${tile}:x=0:y=0:exact=1`];
+    if (rotating || blurring) {
+      filters.push("format=gbrap", "premultiply=inplace=1");
+      if (rotating) filters.push("rotate@tilt=angle=0:c=black@0");
+      if (blurring) filters.push("dblur@motion=radius=0:angle=0");
+      filters.push("unpremultiply=inplace=1");
+    }
+    arrow = g.add(arrow, filters.join(","));
+  }
+  const zoom = clip.zoom?.style !== "loupe" && clip.zoom && clip.zoom.scale > 1 ? clip.zoom : undefined;
+  const presses =
+    plan.timeline.clickEffect === "ripple" && plan.timeline.motion !== "instant"
+      ? track.clicks.slice(0, studioRipple.limit)
+      : [];
+  if (zoom || presses.length) {
+    // Resize the texture about its hotspot. The screen-space position
+    // remains independent of zoom and click feedback.
+    const curve = progress.replaceAll("on", `(t*${fps})`);
+    const counterZoom = zoom ? `/(1+${zoom.scale - 1}*${curve})` : "";
+    // Same bounded sine envelope as studioPressScale, in output seconds.
+    const pulses = presses.map((click) => {
+      const t = (click.ms - clip.startMs) / clip.rate / 1000;
+      return `pow(sin(PI*clip((t-${t})/${studioRipple.pressSeconds},0,1)),2)`;
+    });
+    const press = pulses.length ? `*(1-${studioRipple.shrink}*min(1,${pulses.join("+")}))` : "";
     arrow = g.add(
       arrow,
-      `loop=loop=${frames - 1}:size=1,settb=AVTB,setpts=N/(${plan.timeline.fps}*TB),scale=w='max(2,2*round(${size / 2}/(1+${clip.zoom.scale - 1}*${curve})))':h=-2:eval=frame`,
+      `${transforms ? "" : `${clock},`}scale=w='max(2,2*round(${tile / 2}${press}${counterZoom}))':h=-2:eval=frame`,
     );
   }
-  return g.combine(move, arrow, "overlay@cursor=x=-4096:y=-4096");
+  return g.combine(move, arrow, "overlay@cursor=x=-4096:y=-4096:format=yuv444");
 }
 
 async function addZoom(
@@ -239,7 +292,7 @@ async function addZoom(
   if (!zoom || zoom.scale === 1) return g.add(src, fitScreen);
   const { fps } = plan.timeline;
   if (zoom.style === "loupe") {
-    const d = even(Math.min(box.w, box.h) * 0.43);
+    const d = studioLoupeDiameter(box.w, box.h);
     const clock = (expr: string) => expr.replaceAll("on", `(t*${fps})`);
     // Clamp the lens and its sampled region together. Near an edge, place
     // the same source point under the tip rather than letting the crop drift.
@@ -468,7 +521,7 @@ export async function compose(plan: Plan, index: number, segment: Segment) {
   );
   const track = clipPointer(plan.tracks.get(take.id) ?? [], clip);
   src = await pointer(g, plan, src, segment, track);
-  src = await redraw(g, plan, src, segment, track, box, progress);
+  src = await redraw(g, plan, src, segment, track, box, progress, index);
   src = await addZoom(g, plan, src, segment, box, curve);
   if (box.w !== w || box.h !== h || timeline.radius !== 0) {
     src = g.add(src, `pad=${w}:${h}:${box.x}:${box.y}`);
