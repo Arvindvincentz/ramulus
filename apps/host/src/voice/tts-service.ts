@@ -285,7 +285,7 @@ export async function synthesizeWithSherpaLocal(input: {
   execFileFn: VoiceExecFileFn;
   env: NodeJS.ProcessEnv;
   worker: SherpaWorker;
-  addon: string | null;
+  workerOptions: { addon: string; env: NodeJS.ProcessEnv } | null;
   signal?: AbortSignal | undefined;
 }): Promise<SynthesizedSpeech> {
   const workDir = mkdtempSync(join(tmpdir(), "ramulus-tts-"));
@@ -300,12 +300,8 @@ export async function synthesizeWithSherpaLocal(input: {
       speakerId: input.speakerId,
       outputWavPath: outWav,
     });
-    const generated = input.addon
-      ? await input.worker.run(
-          { addon: input.addon, env: input.env, config },
-          { output: outWav, text, sid },
-          input.signal,
-        )
+    const generated = input.workerOptions
+      ? await input.worker.run({ ...input.workerOptions, config }, { output: outWav, text, sid }, input.signal)
       : null;
     input.signal?.throwIfAborted();
     if (generated === null)

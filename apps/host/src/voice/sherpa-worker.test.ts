@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_TTS_MODELS } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
-import { SherpaWorker } from "./sherpa-worker.ts";
+import { inspectSherpaAddon, resolveSherpaAddonInfo, SherpaWorker } from "./sherpa-worker.ts";
 import { synthesizeWithSherpaLocal } from "./tts-service.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -34,6 +35,7 @@ function fixture() {
 }
 
 it("reuses a process with fresh streams, isolates queued audio and replaces it on a model change", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const options = fixture();
   const worker = new SherpaWorker();
   try {
@@ -49,6 +51,7 @@ it("reuses a process with fresh streams, isolates queued audio and replaces it o
     expect(next.id).toBe(1);
     expect(next.pid).not.toBe(rows[0].pid);
     expect(await worker.run(options, { wav: "exit" })).toBeNull();
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Sherpa worker execution failed");
     expect(worker.available).toBe(false);
   } finally {
     await worker.close();
@@ -56,6 +59,7 @@ it("reuses a process with fresh streams, isolates queued audio and replaces it o
 });
 
 it("honors active cancellation, recovers and releases an idle recognizer", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const options = fixture();
   const worker = new SherpaWorker();
   try {
@@ -64,6 +68,7 @@ it("honors active cancellation, recovers and releases an idle recognizer", async
     const job = worker.run(options, { wav: "slow" }, cancel.signal);
     setTimeout(() => cancel.abort(), 70);
     await expect(job).rejects.toMatchObject({ name: "AbortError" });
+    expect(warn).not.toHaveBeenCalled();
     expect(worker.available).toBe(true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const a = JSON.parse((await worker.run(options, { wav: "recover" }))!);
@@ -87,7 +92,7 @@ it("passes the same bilingual Kokoro lexicons, normalized numbers and speaker to
   try {
     const clip = await synthesizeWithSherpaLocal({
       worker,
-      addon,
+      workerOptions: { addon, env: process.env },
       spec,
       env: {},
       ttsBin: "cli",
@@ -116,6 +121,7 @@ it("passes the same bilingual Kokoro lexicons, normalized numbers and speaker to
 });
 
 it("falls back to the CLI, skipping a Git LFS model pointer and forwarding cancellation", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   const { addon } = fixture();
   const dir = dirs[0]!;
   writeFileSync(join(dir, "model.int8.onnx"), "version https://git-lfs.github.com/spec/v1\n");
@@ -126,7 +132,7 @@ it("falls back to the CLI, skipping a Git LFS model pointer and forwarding cance
   try {
     const result = await synthesizeWithSherpaLocal({
       worker,
-      addon,
+      workerOptions: { addon, env: process.env },
       signal,
       env: process.env,
       ttsBin: "cli",
@@ -182,6 +188,78 @@ it("isolates online streams, rejects stale deltas and drains lookahead on releas
     controller.abort();
     await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
     expect(await send("b", 2, true)).toBe('{"samples":22403,"done":true}');
+  } finally {
+    await worker.close();
+  }
+});
+
+it.each([
+  ["darwin", "libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"],
+  ["linux", "libsherpa-onnx-c-api.so", "libonnxruntime.so"],
+  ["win32", "sherpa-onnx-c-api.dll", "onnxruntime.dll"],
+] as const)("requires both %s sibling libraries and reads the adjacent manifest", (platform, api, ort) => {
+  const { addon } = fixture();
+  const dir = dirs[0]!;
+  const inspect = () => inspectSherpaAddon(addon, platform);
+  expect(inspect()).toEqual({ dir, path: addon, version: null, hasBundledLibs: false });
+  writeFileSync(join(dir, "package.json"), '{"version":"2.0.4"}');
+  writeFileSync(join(dir, api), "api");
+  expect(inspect()).toMatchObject({ version: "2.0.4", hasBundledLibs: false });
+  writeFileSync(join(dir, ort), "ort");
+  expect(inspect().hasBundledLibs).toBe(true);
+  expect(inspectSherpaAddon(addon, platform === "darwin" ? "linux" : "darwin").hasBundledLibs).toBe(false);
+  rmSync(join(dir, api));
+  expect(inspect().hasBundledLibs).toBe(false);
+  expect(resolveSherpaAddonInfo(platform, "missing-arch")).toBeNull();
+});
+
+it("logs only one bounded native diagnostic from the last 2 KiB on startup failure", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const options = fixture();
+  writeFileSync(
+    options.addon,
+    `
+    module.exports = {createOfflineRecognizer() {
+      require("node:fs").writeSync(2, "MODULE_NOT_FOUND" + "语".repeat(800) +
+        "\\noffline-recognizer.cc:Validate:88\\nPlease use --decoding-method=modified_beam_search if you provide --hotwords-file\\n");
+      return null;
+    }};
+  `,
+  );
+  const worker = new SherpaWorker();
+  try {
+    expect(await worker.run(options)).toBeNull();
+    expect(await worker.run(options)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("initialization failed: offline-recognizer.cc:Validate:88 Please use --decoding-method");
+    expect(message).not.toMatch(/MODULE_NOT_FOUND|[\r\n]/);
+    expect(Buffer.byteLength(message)).toBeLessThanOrEqual(2048);
+  } finally {
+    await worker.close();
+  }
+});
+
+it("does not forward speech, audio or arbitrary stderr from a failing job", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const options = fixture();
+  writeFileSync(
+    options.addon,
+    `
+    module.exports = {
+      createOfflineRecognizer(){ return {}; },
+      createOfflineStream(){ return {}; },
+      readWave(wav){
+        console.error("undefined symbol", wav, '{"text":"private speech","pcm":"AAAA"}');
+        throw Error(wav);
+      }
+    };
+  `,
+  );
+  const worker = new SherpaWorker();
+  try {
+    expect(await worker.run(options, { wav: "private.wav" })).toBeNull();
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Sherpa worker execution failed: undefined symbol");
   } finally {
     await worker.close();
   }

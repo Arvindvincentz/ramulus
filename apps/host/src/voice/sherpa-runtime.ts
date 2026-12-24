@@ -1,4 +1,4 @@
-// Auto-managed Sherpa-ONNX v2.0.3 offline voice runtime (provides both `sherpa-onnx-offline` ASR
+// Auto-managed Sherpa-ONNX offline voice runtime (provides both `sherpa-onnx-offline` ASR
 // and `sherpa-onnx-offline-tts` neural TTS with bundled shared libs, zero manual CLI install).
 import { execFile } from "node:child_process";
 import {
@@ -18,11 +18,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { SherpaRuntimeStatus, VoiceDownloadMirror } from "@ramulus/core";
 import { resolveExecutablesOnPath } from "../runtime/manager.ts";
+import type { SherpaAddonInfo } from "./sherpa-worker.ts";
 import type { SileroVadBackend } from "./vad.ts";
 
 const execFileAsync = promisify(execFile);
 
-const SHERPA_ONNX_VERSION = "2.0.3";
+export const SHERPA_ONNX_VERSION = "2.0.4";
 const SHERPA_RELEASE_BASE = `https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_ONNX_VERSION}`;
 const CN_GH_PROXY = "https://gh-proxy.com/";
 
@@ -487,6 +488,36 @@ export class SherpaRuntimeManager {
     return base;
   }
 
+  buildWorkerExecEnv(
+    binaryPath: string | null,
+    addon: Pick<SherpaAddonInfo, "dir" | "hasBundledLibs">,
+  ): NodeJS.ProcessEnv {
+    if (!addon.hasBundledLibs) return binaryPath ? this.buildExecEnv(binaryPath) : { ...this.#getEnv() };
+
+    // An older CLI may coexist with a newer addon. Never let its search path
+    // override @loader_path / $ORIGIN, even when inherited from the Host.
+    const env = { ...this.#getEnv() };
+    const windows = this.#platform === "win32";
+    const separator = windows ? ";" : ":";
+    const key = windows ? "PATH" : this.#platform === "darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
+    if (key === "DYLD_LIBRARY_PATH" && !env[key]) return env;
+    if (windows) {
+      // Node passes only the first case-insensitive PATH key to a Windows child.
+      for (const name of Object.keys(env)) {
+        if (name !== "PATH" && name.toUpperCase() === "PATH") {
+          env.PATH ??= env[name];
+          delete env[name];
+        }
+      }
+    }
+    const managedLib = join(this.#runtimeDir, "lib");
+    const paths = (env[key] ?? "")
+      .split(separator)
+      .filter((entry) => entry && entry !== managedLib && entry !== addon.dir);
+    env[key] = [addon.dir, ...paths].join(separator);
+    return env;
+  }
+
   #readManagedVersion(): string | null {
     const metaPath = join(this.#runtimeDir, "version.json");
     if (!isRegularFile(metaPath)) return null;
@@ -498,8 +529,15 @@ export class SherpaRuntimeManager {
     }
   }
 
-  supportsWorker(binary: string): boolean {
-    return dirname(binary) === join(this.#runtimeDir, "bin") && this.#readManagedVersion() === SHERPA_ONNX_VERSION;
+  isManagedBinary(binary: string): boolean {
+    return dirname(binary) === join(this.#runtimeDir, "bin");
+  }
+
+  supportsWorker(binary: string | null, addon?: Pick<SherpaAddonInfo, "version" | "hasBundledLibs">): boolean {
+    if (addon?.hasBundledLibs) return true;
+    if (!binary || !this.isManagedBinary(binary)) return false;
+    const version = this.#readManagedVersion();
+    return version === SHERPA_ONNX_VERSION && (!addon || addon.version === version);
   }
 
   getStatus(): SherpaRuntimeStatus {
@@ -511,7 +549,7 @@ export class SherpaRuntimeManager {
       installed,
       installing: this.#installing,
       managed,
-      version: managed ? (this.#readManagedVersion() ?? SHERPA_ONNX_VERSION) : null,
+      version: managed ? this.#readManagedVersion() : null,
       asrPath: asr?.path ?? null,
       ttsPath: tts?.path ?? null,
       progressPercent: this.#installing ? this.#progressPercent : installed ? 100 : 0,
@@ -519,9 +557,13 @@ export class SherpaRuntimeManager {
     };
   }
 
+  #isCurrent(existing: SherpaRuntimeStatus): boolean {
+    return existing.installed && !!existing.ttsPath && (!existing.managed || existing.version === SHERPA_ONNX_VERSION);
+  }
+
   async ensureInstalled(mirror: VoiceDownloadMirror = "official"): Promise<SherpaRuntimeStatus> {
     const existing = this.getStatus();
-    if (existing.installed && existing.ttsPath) return existing;
+    if (this.#isCurrent(existing)) return existing;
     if (this.#inFlight) return this.#inFlight;
     const promise = this.#performInstall(mirror).finally(() => {
       this.#inFlight = null;
@@ -533,7 +575,7 @@ export class SherpaRuntimeManager {
   /** Kicks off runtime installation in the background and returns current status immediately (remote-safe). */
   startInstall(mirror: VoiceDownloadMirror = "official"): SherpaRuntimeStatus {
     const existing = this.getStatus();
-    if (existing.installed && existing.ttsPath) return existing;
+    if (this.#isCurrent(existing)) return existing;
     if (!this.#inFlight) {
       const asset = resolveSherpaRuntimeAsset(this.#platform, this.#arch);
       if (!asset) {

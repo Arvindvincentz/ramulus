@@ -1,5 +1,5 @@
 // Local-first Voice Manager:
-// - Auto-managed Sherpa-ONNX v2.0.3 offline runtime (ASR + neural TTS)
+// - Auto-managed Sherpa-ONNX offline runtime (ASR + neural TTS)
 // - Offline STT multi-model manager (SenseVoice Small INT8 + Whisper Tiny/Base/Turbo + optional whisper-cli)
 // - Multi-engine TTS (offline Kokoro by default, with optional VITS, Qwen and Edge voices)
 // - Persists VoiceConfig in SQLite `host_kv`.
@@ -57,7 +57,7 @@ import {
   type SherpaNodeAddon,
   SherpaRuntimeManager,
 } from "./sherpa-runtime.ts";
-import { resolveSherpaAddon, SherpaWorker } from "./sherpa-worker.ts";
+import { resolveSherpaAddonInfo, type SherpaAddonInfo, SherpaWorker } from "./sherpa-worker.ts";
 import { compressSpeech } from "./speech-encoding.ts";
 import {
   defaultEdgeSynthesize,
@@ -292,7 +292,7 @@ export class LocalVoiceManager {
   readonly #onlineWorker = new SherpaWorker();
   readonly #asrWorker = new SherpaWorker();
   readonly #ttsWorker = new SherpaWorker();
-  readonly #addon = resolveSherpaAddon();
+  readonly #addonInfo: SherpaAddonInfo | null;
   readonly #qwenWorker = new QwenWorker();
   #qwenInference: Promise<void> = Promise.resolve();
   #qwenRequests = 0;
@@ -334,6 +334,7 @@ export class LocalVoiceManager {
     this.#catalog = options.catalog ?? LOCAL_STT_MODELS;
     const runtimePlatform = options.platform ?? process.platform;
     this.#platform = runtimePlatform;
+    this.#addonInfo = resolveSherpaAddonInfo(runtimePlatform, options.arch);
     // The MLX Metal wheels require macOS 14 (Darwin 23) or later.
     const supportsMlx =
       runtimePlatform === "darwin" &&
@@ -1201,8 +1202,14 @@ export class LocalVoiceManager {
   }
 
   #workerAddon(binary: string | null) {
-    if (!binary || !this.#addon || !this.#sherpa.supportsWorker(binary)) return null;
-    return this.#addon;
+    // Respect explicit CLI overrides and keep readiness tied to an installed fallback.
+    if (!binary || !this.#sherpa.isManagedBinary(binary) || !this.#addonInfo) return null;
+    return this.#sherpa.supportsWorker(binary, this.#addonInfo) ? this.#addonInfo : null;
+  }
+
+  #workerOptions(binary: string | null) {
+    const addon = this.#workerAddon(binary);
+    return addon ? { addon: addon.path, env: this.#sherpa.buildWorkerExecEnv(binary, addon) } : null;
   }
 
   #recognizer(model: LocalSttModelSpec, language: string, terms: VoiceConfig["terms"]) {
@@ -1214,15 +1221,13 @@ export class LocalVoiceManager {
   }
 
   async previewDictation(owner: string, chunk: DictationChunk, signal: AbortSignal) {
-    const bin = this.#sherpa.resolveAsrBinary()?.path;
-    const addon = this.#workerAddon(bin ?? null);
+    const worker = this.#workerOptions(this.#sherpa.resolveAsrBinary()?.path ?? null);
     const model = this.#findSpec("x-asr-160ms");
     const config = this.getConfig();
     const length = Buffer.byteLength(chunk.pcm, "base64");
     if (length % 2 || (!length && !chunk.final)) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
     if (
-      !bin ||
-      !addon ||
+      !worker ||
       !this.#onlineWorker.available ||
       config.livePreview === false ||
       !existsSync(this.#sttTargetPath(model))
@@ -1230,7 +1235,7 @@ export class LocalVoiceManager {
       throw new VoiceError(409, "preview_unavailable", "Live preview unavailable");
     const recognizer = this.#recognizer(model, "auto", undefined);
     const result = await this.#onlineWorker.run(
-      { addon, env: this.#sherpa.buildExecEnv(bin), config: recognizer.config },
+      { ...worker, config: recognizer.config },
       { key: JSON.stringify([owner, chunk.session]), index: chunk.index, pcm: chunk.pcm, final: chunk.final },
       signal,
     );
@@ -1260,16 +1265,11 @@ export class LocalVoiceManager {
   }
 
   #prepareRecognizer(model: LocalSttModelSpec | undefined, config: VoiceConfig) {
-    const bin = this.#sherpa.resolveAsrBinary()?.path;
-    const addon = this.#workerAddon(bin ?? null);
-    if (!model || model.engine !== "sherpa_onnx" || !bin || !addon) return null;
+    const worker = this.#workerOptions(this.#sherpa.resolveAsrBinary()?.path ?? null);
+    if (!model || model.engine !== "sherpa_onnx" || !worker) return null;
     const recognizer = this.#recognizer(model, config.language, config.terms);
     return this.#recognitionWorker(model)
-      .run({
-        addon,
-        config: recognizer.config,
-        env: this.#sherpa.buildExecEnv(bin),
-      })
+      .run({ ...worker, config: recognizer.config })
       .then((result) => result !== null);
   }
 
@@ -1371,11 +1371,10 @@ export class LocalVoiceManager {
     try {
       const wavPath = await this.#ensureWavInput(input, workDir, true);
       const { args, config: recognizer } = this.#recognizer(activeSpec, language, config.terms);
-      const env = this.#sherpa.buildExecEnv(sherpaBin);
-      const addon = this.#workerAddon(sherpaBin);
-      const json = addon
+      const worker = this.#workerOptions(sherpaBin);
+      const json = worker
         ? await this.#recognitionWorker(activeSpec).run(
-            { addon, env, config: recognizer },
+            { ...worker, config: recognizer },
             { wav: wavPath },
             input.signal,
           )
@@ -1388,7 +1387,7 @@ export class LocalVoiceManager {
         json !== null
           ? { stdout: json, stderr: "" }
           : await this.#execFileFn(executable ?? sherpaBin, [...args, "--num-threads=2", "--debug=false", wavPath], {
-              env,
+              env: this.#sherpa.buildExecEnv(executable ?? sherpaBin),
               timeout: DEFAULT_TRANSCRIBE_TIMEOUT_MS,
               maxBuffer: 4 * 1024 * 1024,
               signal: input.signal,
@@ -1545,7 +1544,7 @@ export class LocalVoiceManager {
         execFileFn: this.#execFileFn,
         env: this.#sherpa.buildExecEnv(ttsBin),
         worker: this.#ttsWorker,
-        addon: this.#workerAddon(ttsBin),
+        workerOptions: this.#workerOptions(ttsBin),
         signal,
       });
     } catch (err) {

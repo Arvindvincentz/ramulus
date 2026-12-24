@@ -52,7 +52,7 @@ Host 在处理跳过操作前检查 `skipPolicy`。跳过消息问题只关闭�
 
 X-ASR 通过需鉴权的 `/api/voice/preview` 接口按顺序接收 16 kHz 单声道 PCM16 增量音频。每条流按设备授权与录音隔离，限制存活时间、队列和音频长度。另一个进程可用 Qwen3-ASR 或 Fun-ASR Nano 分句定稿。托管桥接模块通过进程间通信传入词表提示，命令行回退在识别后统一拼写。离线合成支持指定读音。请求压缩播放时，主机可用支持 MP3 的本地 FFmpeg 在内存中压缩音频，缺少编码器时仍返回 WAV。
 
-托管的 Sherpa 2.0.3 运行时分别用独立子进程识别和合成语音。每个进程只保留一个模型，在最后一次使用 60 秒后释放。Host 在各进程内依次处理请求，每段录音都使用独立的识别流。`POST /api/voice/prepare` 预加载当前识别模型，无需发送音频或下载模型，权限与转写相同。自定义可执行文件或缺少兼容 Node 桥接模块的环境仍使用命令行推理。
+Host 分别用独立的 Sherpa 子进程识别和合成语音。自带动态库的 Node 插件可与旧版托管 CLI 共存。未自带动态库的插件需要版本匹配的托管运行时（2.0.4）。显式安装会升级运行时。离线推理仍可使用已安装的 CLI，无需下载。每个进程只保留一个模型，在最后一次使用 60 秒后释放。Host 在各进程内依次处理请求，每段录音都使用独立的识别流。`POST /api/voice/prepare` 预加载当前识别模型，无需发送音频或下载模型，权限与转写相同。自定义可执行文件或缺少兼容 Node 桥接模块的环境仍使用命令行推理。
 
 离线朗读默认使用 [Kokoro v1.1](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html) 读中文、[Kokoro v1.0](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_0.html) 读英文。Host 按需下载并校验各包的 SHA-256 摘要。安装两个包后，Host 优先使用合成请求指定的语言，否则在本地识别。夹杂英文术语的中文使用中文音色，其他语言沿用当前选择。显式指定模型或发音人时优先使用指定值。用户指定的读音优先于 Sherpa 词典。没有本地模型时，合成接口返回 `tts_model_not_installed`。
 

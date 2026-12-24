@@ -1,16 +1,58 @@
-// Keep native inference out of the Host event loop. Only the adapter ships with Ramulus.
-// It links against the same managed Sherpa shared libraries as the command-line fallback.
+// Keep native inference out of the Host event loop. The standalone npm Host ships
+// only the adapter, while platform packages can provide their own shared libraries.
 import { type ChildProcess, spawn } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { stripHostInternalChildEnv } from "../util/child-env.ts";
 
-export function resolveSherpaAddon(): string | null {
-  const platform = process.platform === "win32" ? "win" : process.platform;
+export interface SherpaAddonInfo {
+  readonly path: string;
+  readonly dir: string;
+  readonly version: string | null;
+  readonly hasBundledLibs: boolean;
+}
+
+const sharedLibs: Partial<Record<NodeJS.Platform, string[]>> = {
+  darwin: ["libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"],
+  linux: ["libsherpa-onnx-c-api.so", "libonnxruntime.so"],
+  win32: ["sherpa-onnx-c-api.dll", "onnxruntime.dll"],
+};
+
+export function resolveSherpaAddonInfo(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): SherpaAddonInfo | null {
+  const name = `sherpa-onnx-${platform === "win32" ? "win" : platform}-${arch}`;
+  let path: string;
   try {
-    return createRequire(import.meta.url).resolve(`sherpa-onnx-${platform}-${process.arch}/sherpa-onnx.node`);
+    path = createRequire(import.meta.url).resolve(`${name}/sherpa-onnx.node`);
   } catch {
     return null;
   }
+  return inspectSherpaAddon(path, platform);
+}
+
+export function inspectSherpaAddon(path: string, platform: NodeJS.Platform): SherpaAddonInfo {
+  const dir = dirname(path);
+  let version: string | null = null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    if (typeof pkg?.version === "string" && pkg.version) version = pkg.version;
+  } catch {
+    // An unpacked bridge may lack package metadata.
+  }
+  let hasBundledLibs = false;
+  try {
+    hasBundledLibs = sharedLibs[platform]?.every((lib) => statSync(join(dir, lib)).isFile()) ?? false;
+  } catch {
+    // Missing or inaccessible libraries require a matching managed runtime.
+  }
+  return { path, dir, version, hasBundledLibs };
+}
+
+export function resolveSherpaAddon(): string | null {
+  return resolveSherpaAddonInfo()?.path ?? null;
 }
 
 type Job =
@@ -99,6 +141,33 @@ interface Session {
   child: ChildProcess;
   key: string;
   closed: Promise<void>;
+  diagnostic: () => string;
+}
+
+function captureDiagnostic(child: ChildProcess) {
+  const limit = 2048;
+  let tail: Buffer = Buffer.alloc(0);
+  child.stderr
+    ?.on("error", () => {})
+    .on("data", (chunk: Buffer) => {
+      const end = chunk.subarray(-limit);
+      const keep = Math.min(tail.length, limit - end.length);
+      tail = Buffer.concat([tail.subarray(tail.length - keep), end]);
+    });
+  return () => {
+    // Native libraries can echo input or recognition results. Only forward known
+    // diagnostic fragments, never raw lines, IPC payloads or exception messages.
+    const stderr = tail.toString();
+    const fragments = [
+      stderr.match(
+        /ERR_DLOPEN_FAILED|MODULE_NOT_FOUND|undefined symbol|library not loaded|cannot open shared object file|symbol not found/i,
+      ),
+      stderr.match(/(?:lib)?(?:sherpa-onnx-c-api|onnxruntime)\.(?:so|dylib|dll)/i),
+      stderr.match(/(?:offline|online)-recognizer\.cc:Validate:\d{1,6}/),
+      stderr.match(/Please use --decoding-method=modified_beam_search if you provide --hotwords-file/),
+    ];
+    return fragments.flatMap((match) => (match ? [match[0]] : [])).join(" ");
+  };
 }
 
 function exchange(child: ChildProcess, message: object, signal: AbortSignal): Promise<string> {
@@ -170,6 +239,7 @@ export class SherpaWorker {
         const preview = job && "pcm" in job;
         const deadline = AbortSignal.timeout(preview ? 45_000 : job ? 120_000 : 30_000);
         const stop = AbortSignal.any(signal && !preview ? [signal, lifetime, deadline] : [lifetime, deadline]);
+        let phase = "initialization";
         try {
           if (this.#session?.key !== key || !this.#session.child.connected) {
             await this.#terminate();
@@ -180,13 +250,14 @@ export class SherpaWorker {
                 ...stripHostInternalChildEnv(options.env, ["NODE_OPTIONS", "NODE_PATH"]),
                 ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
               },
-              stdio: ["ignore", "ignore", "ignore", "ipc"],
+              stdio: ["ignore", "ignore", "pipe", "ipc"],
             });
             child.on("error", () => {});
             const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-            this.#session = { child, key, closed };
+            this.#session = { child, key, closed, diagnostic: captureDiagnostic(child) };
             await exchange(child, { config: options.config }, stop);
           }
+          phase = "execution";
           const value = job && !signal?.aborted ? await exchange(this.#session.child, job, stop) : "";
           this.#idle = setTimeout(() => {
             void this.#terminate();
@@ -194,8 +265,13 @@ export class SherpaWorker {
           this.#idle.unref();
           return value;
         } catch {
+          const session = this.#session;
           await this.#terminate();
           stop.throwIfAborted();
+          if (!signal?.aborted) {
+            const detail = session?.diagnostic();
+            console.warn(`Sherpa worker ${phase} failed${detail ? `: ${detail}` : ""}`);
+          }
           // A missing/incompatible native library must not add a failed spawn to every request.
           this.#retryAt = Date.now() + 60_000;
           return null;

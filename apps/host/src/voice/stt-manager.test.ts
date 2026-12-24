@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID } from "@ramulus/core";
+import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Repo } from "../storage/repo.ts";
 import { kokoroModelForSpeech, kokoroSpeechText } from "./kokoro.ts";
-import { LocalVoiceManager, type VoiceError } from "./stt-manager.ts";
+import * as sherpa from "./sherpa-worker.ts";
+import { LocalVoiceManager, type VoiceError, wrapPcm16kMonoWav } from "./stt-manager.ts";
 
 function createFakeRepo(): Repo {
   const kv = new Map<string, unknown>();
@@ -21,6 +22,7 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
+    vi.restoreAllMocks();
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir) rmSync(dir, { recursive: true, force: true });
@@ -32,6 +34,84 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     tempDirs.push(dir);
     return dir;
   }
+
+  it.each([true, false])(
+    "keeps the 2.0.3 CLI offline and gates all 2.0.4 workers (bundled=%s)",
+    async (hasBundledLibs) => {
+      const modelsDir = makeModelsDir();
+      const runtime = join(modelsDir, "_runtime", "sherpa-onnx");
+      const lib = join(runtime, "lib");
+      const dir = join(modelsDir, "addon");
+      const path = join(dir, "sherpa-onnx.node");
+      const install = (target: string, files: string[]) => {
+        mkdirSync(target, { recursive: true });
+        for (const file of files) writeFileSync(join(target, file), "fixture");
+      };
+      install(join(runtime, "bin"), ["sherpa-onnx-offline", "sherpa-onnx-offline-tts"]);
+      mkdirSync(lib);
+      writeFileSync(join(runtime, "version.json"), '{"version":"2.0.3"}');
+      const sttDir = (id: string) => join(modelsDir, LOCAL_STT_MODELS.find((model) => model.id === id)!.dirName!);
+      install(sttDir("sensevoice-small-int8"), ["model.int8.onnx", "tokens.txt"]);
+      install(sttDir("x-asr-160ms"), ["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"]);
+      install(join(modelsDir, "tts", KOKORO_TTS_MODEL_ID), [
+        "model.int8.onnx",
+        "voices.bin",
+        "tokens.txt",
+        "lexicon.txt",
+      ]);
+      vi.spyOn(sherpa, "resolveSherpaAddonInfo").mockReturnValue({ path, dir, version: "2.0.4", hasBundledLibs });
+      const run = vi.spyOn(sherpa.SherpaWorker.prototype, "run").mockImplementation(async (_, job) => {
+        if (!job) return "";
+        return "pcm" in job ? '{"text":"preview"}' : null; // Exercise both CLI fallbacks.
+      });
+      const fetchFn = vi.fn<typeof fetch>();
+      const cli: string[] = [];
+      const manager = new LocalVoiceManager({
+        modelsDir,
+        repo: createFakeRepo(),
+        platform: "darwin",
+        fetchFn,
+        getEnv: () => ({ DYLD_LIBRARY_PATH: "other" }),
+        execFileFn: async (file, args, opts) => {
+          cli.push(file);
+          expect(opts.env?.DYLD_LIBRARY_PATH).toBe(`${lib}:other`);
+          const output = args.find((arg) => arg.startsWith("--output-filename="));
+          if (output) writeFileSync(output.slice("--output-filename=".length), Buffer.alloc(80));
+          return { stdout: '{"text":"fallback"}', stderr: "" };
+        },
+      });
+      try {
+        expect(manager.getStatus()).toMatchObject({
+          sherpaAvailable: true,
+          incrementalDictation: hasBundledLibs,
+          livePreviewReady: hasBundledLibs,
+        });
+        expect(await manager.prepareDictation()).toBe(hasBundledLibs);
+        const preview = manager.previewDictation(
+          "owner",
+          { session: "session", index: 0, pcm: "AAA=", final: true },
+          new AbortController().signal,
+        );
+        if (hasBundledLibs) await expect(preview).resolves.toBe("preview");
+        else await expect(preview).rejects.toMatchObject({ code: "preview_unavailable" });
+        expect(
+          (await manager.transcribeAudio({ bytes: wrapPcm16kMonoWav(Buffer.alloc(128, 1)), mime: "audio/wav" })).text,
+        ).toBe("fallback");
+        expect((await manager.synthesizeSpeech({ text: "hello" })).bytes).toHaveLength(80);
+        expect(run).toHaveBeenCalledTimes(hasBundledLibs ? 4 : 0);
+        for (const [options] of run.mock.calls) {
+          expect(options.addon).toBe(path);
+          expect(options.env.DYLD_LIBRARY_PATH).toBe(`${dir}:other`);
+        }
+        expect(cli).toEqual(
+          ["sherpa-onnx-offline", "sherpa-onnx-offline-tts"].map((name) => join(runtime, "bin", name)),
+        );
+        expect(fetchFn).not.toHaveBeenCalled();
+      } finally {
+        await manager.close();
+      }
+    },
+  );
 
   it("only activates a complete Kokoro pack and preserves saved provider and voice choices", async () => {
     const repo = createFakeRepo();
