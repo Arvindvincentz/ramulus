@@ -1975,7 +1975,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(srcDoc).toContain(".rm-list{");
     expect(srcDoc).toContain(".rm-list-item{");
     expect(srcDoc).toContain(".rm-disc-group{");
-    expect(srcDoc).toContain(".rm-tbl-shell::before,.rm-tbl-shell::after{");
+    expect(srcDoc).toContain(".rm-tbl-shell:is(.is-scroll-l,.is-scroll-r) > .rm-tbl-scroll{");
+    expect(srcDoc).toContain("mask-image:var(--rm-edge-mask)");
+    expect(srcDoc).not.toContain(".rm-tbl-shell::before");
     expect(srcDoc).toContain("rm-sort-svg");
     expect(srcDoc).toContain("insertCodeBreakHints");
 
@@ -2120,12 +2122,6 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const h5Wrap = h5Tbl.closest(".rm-tbl-wrap") as HTMLElement;
       const h5Scroll = h5Tbl.closest(".rm-tbl-scroll") as HTMLElement;
       expect(h5Scroll.classList.contains("is-sticky-y")).toBe(true);
-      h5Scroll.scrollTop = 32;
-      fireEvent.scroll(h5Scroll);
-      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(true);
-      h5Scroll.scrollTop = 0;
-      fireEvent.scroll(h5Scroll);
-      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(false);
       expect(h5Scroll.style.maxHeight).toBe("280px");
       expect(h5Wrap.classList.contains("is-card-view")).toBe(true);
 
@@ -2149,8 +2145,25 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       segBtns[0]!.click();
       expect(h5Wrap.classList.contains("is-card-view")).toBe(false);
       expect(segBtns[0]!.getAttribute("aria-pressed")).toBe("true");
+      // The caption has already scrolled away. Only the overlap with the
+      // pinned header should be clipped, independently for each row group.
+      const body = h5Tbl.querySelector("tbody")!;
+      const foot = h5Tbl.querySelector("tfoot")!;
+      vi.spyOn(h5Tbl.querySelector("thead")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 40));
+      vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 20, 200, 80));
+      vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 200, 40));
+      h5Scroll.scrollTop = 52;
+      fireEvent.scroll(h5Scroll);
+      expect(body.style.clipPath).toBe("inset(20px 0 0)");
+      expect(foot.style.clipPath).toBe("");
+      h5Scroll.scrollTop = 0;
+      fireEvent.scroll(h5Scroll);
+      expect(body.style.clipPath).toBe("");
+      h5Scroll.scrollTop = 52;
+      fireEvent.scroll(h5Scroll);
       segBtns[1]!.click();
       expect(h5Wrap.classList.contains("is-card-view")).toBe(true);
+      expect(body.style.clipPath).toBe("");
 
       // Search to 0 rows -> shows empty state & Clear filter button; clicking Clear filter restores all 3 rows
       const searchInput = h5Wrap.querySelector<HTMLInputElement>("input.rm-tbl-search")!;

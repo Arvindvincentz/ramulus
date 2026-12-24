@@ -694,13 +694,27 @@ describe("performance & virtualization regressions", () => {
     expect(document.querySelector(".preview-grid-spacer")).toBeTruthy();
 
     const grid = document.querySelector<HTMLElement>(".preview-grid")!;
+    const body = grid.querySelector("tbody")!;
+    const secondCol = grid.querySelectorAll<HTMLElement>(".preview-col-th")[1]!;
+    const secondCell = body.querySelector<HTMLElement>("td:nth-child(3)")!;
+    const start = grid.querySelectorAll("col")[1]!.style.width;
+    expect(secondCol.style.getPropertyValue("--column-start")).toBe(start);
+    expect(secondCell.style.getPropertyValue("--column-start")).toBe(start);
     grid.scrollLeft = 50;
     fireEvent.scroll(grid);
     expect(grid.hasAttribute("data-scrolled-x")).toBe(true);
-    expect(grid.hasAttribute("data-scrolled-y")).toBe(false);
+    expect(grid.style.getPropertyValue("--grid-scroll-x")).toBe("50px");
+    expect(body.style.clipPath).toBe("");
+    grid.scrollTop = 36;
+    fireEvent.scroll(grid);
+    expect(body.style.clipPath).toBe("inset(36px 0 0)");
     grid.scrollLeft = 0;
     fireEvent.scroll(grid);
     expect(grid.hasAttribute("data-scrolled-x")).toBe(false);
+    expect(body.style.clipPath).toBe("inset(36px 0 0)");
+    grid.scrollTop = 0;
+    fireEvent.scroll(grid);
+    expect(body.style.clipPath).toBe("");
 
     // Select a cell in numeric column B -> bottom status bar displays Count / Sum / Avg / Min / Max.
     const numCell = document.querySelector<HTMLButtonElement>('.preview-grid td[data-number="true"] .preview-cell-btn');
@@ -876,13 +890,20 @@ describe("performance & virtualization regressions", () => {
       });
 
       const scroller = editorHost.querySelector<HTMLElement>(".cm-scroller")!;
-      expect(scroller.querySelector(".cm-gutters")).toBeTruthy();
+      const gutter = scroller.querySelector<HTMLElement>(".cm-gutters")!;
+      const content = scroller.querySelector<HTMLElement>(".cm-content")!;
+      expect(getComputedStyle(gutter).backgroundColor).toBe("transparent");
       scroller.scrollTop = 40;
       fireEvent.scroll(scroller);
       expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);
       scroller.scrollLeft = 80;
       fireEvent.scroll(scroller);
       expect(scroller.hasAttribute("data-scrolled-x")).toBe(true);
+      expect(getComputedStyle(gutter).backgroundColor).toBe("transparent");
+      expect(getComputedStyle(content).clipPath).toBe("inset(0 0 0 80px)");
+      scroller.scrollLeft = 24;
+      fireEvent.scroll(scroller);
+      expect(getComputedStyle(content).clipPath).toBe("inset(0 0 0 24px)");
       scroller.scrollLeft = 0;
       fireEvent.scroll(scroller);
       expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);

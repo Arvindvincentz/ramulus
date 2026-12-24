@@ -196,8 +196,13 @@ const editorTheme = EditorView.theme({
     userSelect: "none",
   },
   ".cm-scroller[data-scrolled-x] .cm-gutters": {
-    backgroundColor: "var(--surface)",
     boxShadow: "inset -1px 0 var(--hairline)",
+  },
+  ".cm-scroller[data-scrolled-x] .cm-content": {
+    clipPath: "inset(0 0 0 var(--source-scroll-x))",
+  },
+  ".cm-scroller[data-scrolled-x] .cm-layer": {
+    clipPath: "var(--source-layer-clip)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     paddingInline: "14px 10px",
@@ -704,6 +709,18 @@ export default function SourcePreview({
     syncMetricsNow(view);
 
     const scroller = view.scrollDOM;
+    // The text starts after the sticky gutter. CodeMirror's zero-size cursor and
+    // selection layers start at the scroll origin and paint outside their boxes.
+    const clipObserver = new ResizeObserver(() => {
+      scroller.style.setProperty(
+        "--source-layer-clip",
+        `inset(0 -${scroller.scrollWidth}px -${scroller.scrollHeight}px calc(var(--source-scroll-x) + ${view.contentDOM.offsetLeft}px))`,
+      );
+    });
+    clipObserver.observe(view.contentDOM, { box: "border-box" });
+    const gutter = scroller.querySelector(".cm-gutters");
+    if (gutter) clipObserver.observe(gutter);
+    let lastScrollLeft = 0;
     let lastScrollTop =
       !initial.hasPendingLine && initial.initialViewState && initial.initialViewState.scrollTop > 0
         ? initial.initialViewState.scrollTop
@@ -724,8 +741,13 @@ export default function SourcePreview({
     }
     const onScroll = () => {
       lastScrollTop = scroller.scrollTop;
-      // Only mask the sticky gutter when source can slide underneath it.
-      scroller.toggleAttribute("data-scrolled-x", scroller.scrollLeft !== 0);
+      // Clip the moving content instead of painting over the reading surface.
+      const left = Math.max(0, scroller.scrollLeft);
+      if (left !== lastScrollLeft) {
+        lastScrollLeft = left;
+        scroller.toggleAttribute("data-scrolled-x", left > 0);
+        scroller.style.setProperty("--source-scroll-x", `${left}px`);
+      }
       if (scrollRafRef.current !== null) return;
       scrollRafRef.current = requestAnimationFrame(() => {
         scrollRafRef.current = null;
@@ -794,6 +816,7 @@ export default function SourcePreview({
         cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = null;
       }
+      clipObserver.disconnect();
       scroller.removeEventListener("scroll", onScroll);
       view.dom.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);

@@ -803,9 +803,6 @@ const GENUI_NATIVE_KIT_CSS = `
   --rm-block-fill:var(--stage-inset,var(--inset));
   --rm-code-fill:color-mix(in srgb,var(--code-fill,var(--code-surface)) 60%,transparent);
 }
-:where(.rm-tbl-scroll.is-sticky-y[data-scrolled-y]){
-  --rm-table-head:color-mix(in oklab,var(--inset) 58%,var(--raised));
-}
 
 /* Concentric Ramulus containers & 4-tier Liquid Glass architecture (DESIGN.md) */
 /* Tier 2: Stage-adaptive reading sheet with zero blur and subtle top specular ridge */
@@ -1001,12 +998,11 @@ const GENUI_NATIVE_KIT_CSS = `
   border-radius:var(--radius-control,16px);
   background:var(--stage-card,var(--raised));
   box-shadow:var(--stage-shadow,var(--elevation-raised)),inset 0 1px 0 var(--stage-rim,transparent);
-  --rm-tbl-bg:var(--raised);
 }
 .rm-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;}
 .rm-card :is(.rm-table-wrap,.rm-tbl-shell){
   border-radius:var(--radius-nav,12px);border-color:var(--hairline);
-  background:var(--rm-block-fill);box-shadow:none;--rm-tbl-bg:var(--surface);
+  background:var(--rm-block-fill);box-shadow:none;
 }
 .rm-table,.rm-tbl-scroll > table{
   width:100%;border-collapse:collapse;margin:0;
@@ -1024,7 +1020,8 @@ const GENUI_NATIVE_KIT_CSS = `
   background:var(--rm-table-head);
   white-space:nowrap;vertical-align:middle;
 }
-.rm-tbl-scroll.is-sticky-y > table thead th{position:sticky;top:0;z-index:2;}
+.rm-tbl-scroll.is-sticky-y > table{border-collapse:separate;border-spacing:0;}
+.rm-tbl-scroll.is-sticky-y > table > thead{position:sticky;top:0;z-index:2;}
 .rm-table tbody th,.rm-tbl-scroll > table tbody th{
   text-align:left;font-weight:var(--weight-semibold,600);color:var(--secondary);
   font-size:var(--text-caption,12.5px);line-height:1.5;
@@ -1538,22 +1535,13 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-tbl-view-seg > button{min-height:24px;padding:0 9px;font-size:var(--text-micro,11.5px);}
 .rm-tbl-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;background:transparent;}
 .rm-tbl-scroll.is-sticky-y{overflow-y:auto;}
-.rm-tbl-shell::before,.rm-tbl-shell::after{
-  content:"";position:absolute;top:0;bottom:0;width:30px;z-index:3;pointer-events:none;opacity:0;
-  transition:opacity var(--motion-feedback,140ms) var(--ease-standard);
+.rm-tbl-shell.is-scroll-l > .rm-tbl-scroll{--rm-fade-left:30px;}
+.rm-tbl-shell.is-scroll-r > .rm-tbl-scroll{--rm-fade-right:30px;}
+.rm-tbl-shell:is(.is-scroll-l,.is-scroll-r) > .rm-tbl-scroll{
+  --rm-edge-mask:linear-gradient(to right,transparent,#000 var(--rm-fade-left,0px),#000 calc(100% - var(--rm-fade-right,0px)),transparent);
+  -webkit-mask-image:var(--rm-edge-mask);
+  mask-image:var(--rm-edge-mask);
 }
-.rm-tbl-shell::before{
-  left:0;
-  background:linear-gradient(to right,var(--rm-tbl-bg,var(--raised)) 12%,color-mix(in oklab,var(--rm-tbl-bg,var(--raised)) 70%,transparent) 52%,transparent 100%);
-  box-shadow:inset 1px 0 0 color-mix(in oklab,var(--text) 8%,transparent);
-}
-.rm-tbl-shell::after{
-  right:0;
-  background:linear-gradient(to left,var(--rm-tbl-bg,var(--raised)) 12%,color-mix(in oklab,var(--rm-tbl-bg,var(--raised)) 70%,transparent) 52%,transparent 100%);
-  box-shadow:inset -1px 0 0 color-mix(in oklab,var(--text) 8%,transparent);
-}
-.rm-tbl-shell.is-scroll-l::before{opacity:1;}
-.rm-tbl-shell.is-scroll-r::after{opacity:1;}
 .rm-tbl-sort-btn{
   display:flex;align-items:center;justify-content:flex-start;gap:5px;width:100%;min-height:38px;
   padding:9px 14px;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;
@@ -1590,12 +1578,11 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-tbl-wrap.is-card-view .rm-tbl-shell{
   border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;
 }
-.rm-tbl-wrap.is-card-view .rm-tbl-shell::before,.rm-tbl-wrap.is-card-view .rm-tbl-shell::after{opacity:0 !important;}
-.rm-tbl-wrap.is-card-view .rm-tbl-scroll{overflow:visible;max-height:none !important;}
+.rm-tbl-wrap.is-card-view .rm-tbl-scroll{overflow:visible;max-height:none !important;-webkit-mask-image:none;mask-image:none;}
 .rm-tbl-wrap.is-card-view .rm-tbl-scroll > table,
 .rm-tbl-wrap.is-card-view .rm-tbl-scroll > table tbody,
 .rm-tbl-wrap.is-card-view .rm-tbl-scroll > table tfoot{display:block;width:100%;}
-.rm-tbl-wrap.is-card-view .rm-tbl-scroll > table thead{display:none;}
+.rm-tbl-wrap.is-card-view .rm-tbl-scroll > table thead{display:none;position:static;}
 .rm-tbl-wrap.is-card-view.is-sortable .rm-tbl-scroll > table thead{
   display:block;margin-bottom:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
 }
@@ -2578,9 +2565,22 @@ const GENUI_TABLE_RUNTIME_JS = `
     }
 
     function bindScrollHints(shell, scroll) {
+      var head = scroll.classList.contains("is-sticky-y") && scroll.querySelector(":scope > table > thead");
+      var sections = head ? Array.from(scroll.querySelectorAll(":scope > table > :is(tbody,tfoot)")) : [];
       function update() {
         var maxLeft = scroll.scrollWidth - scroll.clientWidth;
-        scroll.toggleAttribute("data-scrolled-y", scroll.scrollTop > 0);
+        // A caption scrolls away before the whole header group sticks. Read
+        // all section edges before writing so tall tables need one layout pass.
+        if (head) {
+          var pinned = scroll.scrollTop > 0 && !shell.closest(".is-card-view");
+          var bottom = pinned ? head.getBoundingClientRect().bottom : 0;
+          var cuts = sections.map(function(section) {
+            return pinned ? bottom - section.getBoundingClientRect().top : 0;
+          });
+          sections.forEach(function(section, i) {
+            section.style.clipPath = cuts[i] > 0 ? "inset(" + cuts[i] + "px 0 0)" : "";
+          });
+        }
         shell.classList.toggle("is-scroll-l", maxLeft > 3 && scroll.scrollLeft > 2);
         shell.classList.toggle("is-scroll-r", maxLeft > 3 && scroll.scrollLeft < maxLeft - 2);
       }

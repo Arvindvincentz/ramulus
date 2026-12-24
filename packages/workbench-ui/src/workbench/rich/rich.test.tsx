@@ -313,12 +313,13 @@ describe("Step 6 rich rendering primitives", () => {
     expect(container.querySelector(".md-alert.is-warning")).not.toBeNull();
     expect(container.querySelector(".rich-table table thead th")).not.toBeNull();
     const scroll = container.querySelector<HTMLElement>(".rich-table-scroll")!;
+    const body = scroll.querySelector("tbody")!;
     scroll.scrollTop = 25;
     fireEvent.scroll(scroll);
-    expect(scroll.hasAttribute("data-scrolled-y")).toBe(true);
+    expect(body.style.clipPath).toBe("inset(25px 0 0)");
     scroll.scrollTop = 0;
     fireEvent.scroll(scroll);
-    expect(scroll.hasAttribute("data-scrolled-y")).toBe(false);
+    expect(body.style.clipPath).toBe("");
     const table = container.querySelector(".rich-table table");
     expect(table?.textContent).toContain("联系人");
     expect(table?.querySelector('a[href="mailto:hello@example.org"]')).not.toBeNull();

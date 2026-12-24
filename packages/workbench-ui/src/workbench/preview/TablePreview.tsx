@@ -10,6 +10,7 @@ import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import type { MenuItem } from "../../ui/overlays.tsx";
+import { clipTableBody } from "../../ui/table-scroll.ts";
 import { writeClipboardText } from "../actions.tsx";
 import { observeNonZeroElementRect, triggerBlobDownload } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu } from "./header-slot.tsx";
@@ -33,6 +34,7 @@ const DEFAULT_VIRTUAL_RECT = { width: 960, height: 720 };
 const COL_SPACER_TH_STYLE: CSSProperties = {
   padding: 0,
   borderRight: 0,
+  background: "transparent",
   pointerEvents: "none",
 };
 
@@ -276,6 +278,11 @@ interface IndexedRow {
   cells: TableCell[];
 }
 
+interface VisibleColumn {
+  col: number;
+  style: CSSProperties;
+}
+
 const SheetRow = memo(function SheetRow({
   rowIndex,
   origRow,
@@ -297,7 +304,7 @@ const SheetRow = memo(function SheetRow({
   rowIndex: number;
   origRow: number;
   cells: TableCell[];
-  visibleColumns: readonly number[];
+  visibleColumns: readonly VisibleColumn[];
   hasLeftSpacer: boolean;
   hasRightSpacer: boolean;
   selectedCol: number | null;
@@ -317,7 +324,7 @@ const SheetRow = memo(function SheetRow({
         {origRow + 1}
       </th>
       {hasLeftSpacer ? <td role="presentation" style={COL_SPACER_TD_STYLE} /> : null}
-      {visibleColumns.map((col) => {
+      {visibleColumns.map(({ col, style }) => {
         const value = cells[col];
         const label = cellText(value);
         const isSel = selectedCol === col;
@@ -326,6 +333,7 @@ const SheetRow = memo(function SheetRow({
         return (
           <td
             key={col}
+            style={style}
             data-number={looksLikeNumeric(value)}
             data-selected={isSel ? "true" : undefined}
             data-match={isMatch ? "true" : undefined}
@@ -516,14 +524,16 @@ function SheetGrid({
   const rightColPad = shouldVirtualizeCols && lastVCol ? Math.max(0, colVirtualizer.getTotalSize() - lastVCol.end) : 0;
 
   const visibleColumns = useMemo(() => {
-    if (!shouldVirtualizeCols) {
-      return Array.from({ length: sheet.columns }, (_, index) => index);
-    }
-    if (lastColIdx < firstColIdx) {
-      return Array.from({ length: Math.min(sheet.columns, 16) }, (_, index) => index);
-    }
-    return Array.from({ length: lastColIdx - firstColIdx + 1 }, (_, index) => firstColIdx + index);
-  }, [shouldVirtualizeCols, sheet.columns, firstColIdx, lastColIdx]);
+    const count = !shouldVirtualizeCols
+      ? sheet.columns
+      : lastColIdx < firstColIdx
+        ? Math.min(sheet.columns, 16)
+        : lastColIdx - firstColIdx + 1;
+    return Array.from({ length: count }, (_, index) => {
+      const col = firstColIdx + index;
+      return { col, style: { "--column-start": `${colOffsets[col]}px` } as CSSProperties };
+    });
+  }, [shouldVirtualizeCols, sheet.columns, firstColIdx, lastColIdx, colOffsets]);
 
   const scrollToColumn = useCallback(
     (col: number, align: "start" | "auto") => {
@@ -841,9 +851,12 @@ function SheetGrid({
       <div
         ref={scrollRef}
         className="preview-scroll preview-grid"
-        onScroll={({ currentTarget }) => {
-          currentTarget.toggleAttribute("data-scrolled-x", currentTarget.scrollLeft !== 0);
-          currentTarget.toggleAttribute("data-scrolled-y", currentTarget.scrollTop > 0);
+        onScroll={(event) => {
+          const grid = event.currentTarget;
+          const left = Math.max(0, grid.scrollLeft);
+          clipTableBody(event);
+          grid.toggleAttribute("data-scrolled-x", left > 0);
+          grid.style.setProperty("--grid-scroll-x", `${left}px`);
         }}
         onKeyDown={(e) => {
           if (editingCell || !selectedCell || (e.target as HTMLElement).tagName === "INPUT") return;
@@ -891,12 +904,12 @@ function SheetGrid({
         ) : (
           <table
             aria-label={sheet.name || t("preview.sheet")}
-            style={shouldVirtualizeCols ? { width: colVirtualizer.getTotalSize() } : undefined}
+            style={{ width: ROW_NUM_COL_WIDTH + (colOffsets[sheet.columns] ?? 0) }}
           >
             <colgroup>
               <col style={{ width: ROW_NUM_COL_WIDTH }} />
               {leftColPad > 0 ? <col style={{ width: leftColPad }} /> : null}
-              {visibleColumns.map((col) => (
+              {visibleColumns.map(({ col }) => (
                 <col key={col} style={{ width: colWidths[col] ?? 130 }} />
               ))}
               {rightColPad > 0 ? <col style={{ width: rightColPad }} /> : null}
@@ -905,7 +918,7 @@ function SheetGrid({
               <tr>
                 <th scope="col">#</th>
                 {leftColPad > 0 ? <th style={COL_SPACER_TH_STYLE} /> : null}
-                {visibleColumns.map((col) => {
+                {visibleColumns.map(({ col, style }) => {
                   const headerLabel = headerRow ? cellText(headerRow[col]) : "";
                   const activeSort = sort?.col === col ? sort.dir : null;
                   return (
@@ -913,6 +926,7 @@ function SheetGrid({
                       scope="col"
                       key={col}
                       className="preview-col-th"
+                      style={style}
                       aria-sort={activeSort === "asc" ? "ascending" : activeSort === "desc" ? "descending" : "none"}
                     >
                       <button type="button" className="preview-col-sort" onClick={() => toggleSort(col)}>

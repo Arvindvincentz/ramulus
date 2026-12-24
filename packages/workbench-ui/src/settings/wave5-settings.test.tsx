@@ -110,6 +110,10 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       expect(within(group).getByRole("columnheader", { name: "词条" })).toBeTruthy();
       expect(within(group).getByRole("columnheader", { name: "读音" })).toBeTruthy();
       expect(group.querySelectorAll(".voice-term-table tbody tr").length).toBeGreaterThan(1);
+      const terms = group.querySelector<HTMLElement>(".voice-term-table-wrap")!;
+      terms.scrollTop = 17;
+      fireEvent.scroll(terms);
+      expect(terms.querySelector("tbody")!.style.clipPath).toBe("inset(17px 0 0)");
       fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
       const input = within(group).getByRole("textbox");
       fireEvent.change(input, { target: { value: "API\napi" } });

@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
+import { clipTableBody } from "../../ui/table-scroll.ts";
 
 function tableToTsv(token: Tokens.Table): string {
   const esc = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, " ").trim();
@@ -102,12 +103,7 @@ export const RichTable = memo(
             <span>{t("rich.table.copyTsv")}</span>
           </button>
         </div>
-        <div
-          className="rich-table-scroll"
-          onScroll={({ currentTarget }) =>
-            currentTarget.toggleAttribute("data-scrolled-y", currentTarget.scrollTop > 0)
-          }
-        >
+        <div className="rich-table-scroll" onScroll={clipTableBody}>
           <table>
             <thead>
               <tr>

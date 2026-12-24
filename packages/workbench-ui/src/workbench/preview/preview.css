@@ -3100,7 +3100,6 @@
 }
 .preview-grid table {
   table-layout: fixed;
-  width: max-content;
   min-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
@@ -3121,10 +3120,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-/* Only the pinned edges need to hide cells passing underneath. */
-.preview-grid[data-scrolled-y] thead th,
-.preview-grid[data-scrolled-x] tr > th:first-child {
-  background: color-mix(in oklab, var(--inset) 68%, var(--surface));
+/* Header and body cells share offsets from the edge of the pinned row numbers. */
+.preview-grid[data-scrolled-x] :is(.preview-col-th, td[data-number]) {
+  clip-path: inset(0 0 0 max(0px, var(--grid-scroll-x) - var(--column-start)));
 }
 .preview-grid thead th {
   top: 0;

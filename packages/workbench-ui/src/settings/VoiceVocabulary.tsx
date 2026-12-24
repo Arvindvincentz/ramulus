@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { clipTableBody } from "../ui/table-scroll.ts";
 
 function formatTerms(terms: readonly VoiceTerm[]) {
   return terms.map(({ term, pronunciation }) => (pronunciation ? `${term} = ${pronunciation}` : term)).join("\n");
@@ -80,7 +81,7 @@ export function VoiceVocabulary({
           </div>
           {edited === null && terms.length > 0 ? (
             <>
-              <div className="voice-term-table-wrap">
+              <div className="voice-term-table-wrap" onScroll={clipTableBody}>
                 <table className="voice-term-table" aria-label={t("voice.terms")}>
                   <thead>
                     <tr>

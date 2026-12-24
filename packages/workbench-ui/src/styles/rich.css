@@ -209,7 +209,8 @@
 }
 .rich-table table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-meta);
   line-height: 1.5;
   margin: 0;
@@ -225,9 +226,6 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
-}
-.rich-table-scroll[data-scrolled-y] thead th {
-  background: color-mix(in oklab, var(--raised) 88%, var(--inset));
 }
 .rich-table tbody td {
   padding: 8px 12px;
