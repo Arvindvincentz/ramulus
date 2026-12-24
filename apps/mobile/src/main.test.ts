@@ -512,6 +512,37 @@ describe("@ramulus/mobile", () => {
       window.removeEventListener("ramulus:deep-link", handler);
     });
 
+    it.each(["event", "launch"])("delivers a cold OAuth callback once when %s arrives first", async (first) => {
+      const url = "ramulus://auth/callback?code=demo&state=first";
+      const onDeepLink = vi.fn();
+      const close = vi.fn(async () => {});
+      const listeners = new Map<string, ListenerFn>();
+      setCapacitorPlugins({
+        Browser: { close },
+        App: {
+          getLaunchUrl: async () => ({ url }),
+          addListener: (name: string, fn: ListenerFn) => {
+            listeners.set(name, fn);
+            return { remove: vi.fn() };
+          },
+        },
+      });
+      const dispose = installMobileLifecycleHooks({ onDeepLink });
+      try {
+        if (first === "launch") await flushMicrotasks();
+        listeners.get("appUrlOpen")?.({ url });
+        await flushMicrotasks();
+        expect(onDeepLink).toHaveBeenCalledTimes(1);
+        expect(close).toHaveBeenCalledTimes(1);
+        listeners.get("appUrlOpen")?.({ url: "ramulus://auth/callback?error=access_denied&state=second" });
+        listeners.get("appUrlOpen")?.({ url: "ramulus://auth/callback?code=retry&state=third" });
+        expect(onDeepLink.mock.calls.map(([link]) => link.cloudAuthState)).toEqual(["first", "second", "third"]);
+        expect(close).toHaveBeenCalledTimes(3);
+      } finally {
+        dispose();
+      }
+    });
+
     it("dispatches cancelable ramulus:back-navigation first and only minimizes when NOT prevented", async () => {
       const appListeners = new Map<string, ListenerFn>();
       const minimizeApp = vi.fn(async () => {});

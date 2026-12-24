@@ -1362,34 +1362,29 @@ export function savePendingOAuthPkce(pkce: Omit<StoredPkceState, "createdAt">): 
 }
 
 export function consumePendingOAuthPkce(expectedState?: string | null): StoredPkceState | null {
-  try {
-    const raw =
-      globalThis.localStorage?.getItem(CLOUD_PKCE_KEY) ?? globalThis.sessionStorage?.getItem(CLOUD_PKCE_KEY) ?? null;
+  if (!expectedState) return null;
+  // A newer attempt may own the shared slot while this tab still has its own verifier.
+  // Consume both copies of the matching attempt and leave other sign-ins intact.
+  let match: StoredPkceState | null = null;
+  for (const key of ["sessionStorage", "localStorage"] as const) {
     try {
-      globalThis.localStorage?.removeItem(CLOUD_PKCE_KEY);
+      const storage = globalThis[key];
+      const raw = storage?.getItem(CLOUD_PKCE_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Partial<StoredPkceState> | null;
+      if (parsed?.state !== expectedState) continue;
+      if (
+        typeof parsed.codeVerifier === "string" &&
+        typeof parsed.redirectUri === "string" &&
+        typeof parsed.createdAt === "number" &&
+        Date.now() - parsed.createdAt <= PKCE_TTL_MS
+      ) {
+        match ??= parsed as StoredPkceState;
+      }
+      storage.removeItem(CLOUD_PKCE_KEY);
     } catch {
-      // ignore
+      // Either store can be restricted or contain malformed data independently.
     }
-    try {
-      globalThis.sessionStorage?.removeItem(CLOUD_PKCE_KEY);
-    } catch {
-      // ignore
-    }
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredPkceState>;
-    if (
-      !parsed ||
-      typeof parsed.codeVerifier !== "string" ||
-      typeof parsed.state !== "string" ||
-      typeof parsed.redirectUri !== "string" ||
-      typeof parsed.createdAt !== "number" ||
-      Date.now() - parsed.createdAt > PKCE_TTL_MS
-    ) {
-      return null;
-    }
-    if (expectedState && parsed.state !== expectedState) return null;
-    return parsed as StoredPkceState;
-  } catch {
-    return null;
   }
+  return match;
 }

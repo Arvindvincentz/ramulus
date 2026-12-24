@@ -1510,33 +1510,13 @@ function handleDefaultBackButton(canGoBack: boolean, appPlugin: CapacitorAppPlug
   void appPlugin?.minimizeApp?.().catch(() => {});
 }
 
-function emitDeepLink(rawUrl: string, onDeepLink?: (detail: MobileDeepLinkDetail) => void): void {
-  const detail = parseMobileDeepLink(rawUrl);
+function emitDeepLink(input: string | MobileDeepLinkDetail, onDeepLink?: (detail: MobileDeepLinkDetail) => void): void {
+  const detail = typeof input === "string" ? parseMobileDeepLink(input) : input;
   if (!detail.url) return;
   onDeepLink?.(detail);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent<MobileDeepLinkDetail>("ramulus:deep-link", { detail }));
   }
-}
-
-function handleIncomingAppUrl(
-  rawUrl: string,
-  options: Pick<MobileLifecycleOptions, "onDeepLink" | "onShareIntake">,
-): void {
-  if (
-    isMobileDeepLinkForDistribution(rawUrl, MOBILE_DISTRIBUTION) &&
-    /^ramulus(?:-nightly)?:\/\/auth\/callback(?:[?#]|$)/i.test(rawUrl.trim())
-  ) {
-    void getBridgePlugin("Browser")
-      ?.close?.()
-      .catch(() => {});
-  }
-  const sharePayload = parseIncomingShareUrl(rawUrl, MOBILE_DISTRIBUTION);
-  if (sharePayload) {
-    emitIncomingShare(sharePayload, options.onShareIntake);
-    return;
-  }
-  emitDeepLink(rawUrl, options.onDeepLink);
 }
 
 /**
@@ -1587,6 +1567,29 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
   // App lifecycle: foreground/background, Android hardware back button, and deep/universal/share links.
   const app = getBridgePlugin("App");
   if (app) {
+    // Capacitor can deliver the launch intent through both appUrlOpen and getLaunchUrl.
+    // Remember only the sign-in state so the second delivery cannot consume PKCE twice.
+    let lastSignInState: string | undefined;
+    const handleIncomingAppUrl = (url?: string) => {
+      if (disposed || !url) return;
+      const share = parseIncomingShareUrl(url, MOBILE_DISTRIBUTION);
+      if (share) {
+        emitIncomingShare(share, options.onShareIntake);
+        return;
+      }
+      const detail = parseMobileDeepLink(url);
+      if (detail.cloudAuthCode || detail.cloudAuthError || detail.cloudAuthLinked) {
+        // Account linking uses a shared "link" marker instead of a unique sign-in state.
+        if (detail.cloudAuthState && detail.cloudAuthState !== "link") {
+          if (detail.cloudAuthState === lastSignInState) return;
+          lastSignInState = detail.cloudAuthState;
+        }
+        void getBridgePlugin("Browser")
+          ?.close?.()
+          .catch(() => {});
+      }
+      emitDeepLink(detail, options.onDeepLink);
+    };
     try {
       if (app.addListener) {
         track(
@@ -1618,21 +1621,12 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
             handleDefaultBackButton(canGoBack, app);
           }),
         );
-        track(
-          app.addListener("appUrlOpen", ({ url }) => {
-            if (disposed || !url) return;
-            handleIncomingAppUrl(url, options);
-          }),
-        );
+        track(app.addListener("appUrlOpen", ({ url }) => handleIncomingAppUrl(url)));
       }
       if (app.getLaunchUrl) {
         void app
           .getLaunchUrl()
-          .then((launch) => {
-            if (!disposed && launch?.url) {
-              handleIncomingAppUrl(launch.url, options);
-            }
-          })
+          .then((launch) => handleIncomingAppUrl(launch?.url))
           .catch(() => {});
       }
     } catch {

@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createCloudClient, saveStoredCloudSession } from "./cloud-client.ts";
+import {
+  consumePendingOAuthPkce,
+  createCloudClient,
+  savePendingOAuthPkce,
+  saveStoredCloudSession,
+} from "./cloud-client.ts";
 import {
   createEmptyLocalSyncState,
   deriveSyncKeyMaterial,
@@ -10,13 +15,71 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function sessionFixture() {
+function memoryStorage() {
   const storage = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
+  return {
     getItem: (k: string) => storage.get(k) ?? null,
     setItem: (k: string, v: string) => storage.set(k, v),
     removeItem: (k: string) => storage.delete(k),
+  };
+}
+
+const pending = {
+  provider: "github",
+  state: "first",
+  codeVerifier: "first-verifier",
+  redirectUri: "https://ramulus.app/auth/callback",
+} as const;
+
+it("keeps the current sign-in when a previous or incomplete callback arrives first", () => {
+  vi.stubGlobal("localStorage", memoryStorage());
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  savePendingOAuthPkce(pending);
+  const retry = { ...pending, state: "retry", codeVerifier: "retry-verifier" };
+  savePendingOAuthPkce(retry);
+  expect(consumePendingOAuthPkce(pending.state)).toBeNull();
+  expect(consumePendingOAuthPkce(null)).toBeNull();
+  expect(consumePendingOAuthPkce(retry.state)).toMatchObject(retry);
+  expect(consumePendingOAuthPkce(retry.state)).toBeNull();
+});
+
+it("matches each tab's OAuth state without clearing the other tab's shared fallback", () => {
+  vi.stubGlobal("localStorage", memoryStorage());
+  const firstTab = memoryStorage();
+  vi.stubGlobal("sessionStorage", firstTab);
+  savePendingOAuthPkce(pending);
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  const second = { ...pending, provider: "google", state: "second", codeVerifier: "second-verifier" } as const;
+  savePendingOAuthPkce(second);
+  vi.stubGlobal("sessionStorage", firstTab);
+  expect(consumePendingOAuthPkce(pending.state)).toMatchObject(pending);
+  expect(consumePendingOAuthPkce(pending.state)).toBeNull();
+  // The second callback opens in a new window with no tab-local copy.
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  expect(consumePendingOAuthPkce(second.state)).toMatchObject(second);
+});
+
+it("uses tab storage when local storage is blocked and still expires old sign-ins", () => {
+  vi.stubGlobal("localStorage", {
+    getItem() {
+      throw new Error("Storage unavailable");
+    },
   });
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  savePendingOAuthPkce(pending);
+  expect(consumePendingOAuthPkce(pending.state)).toMatchObject(pending);
+  vi.useFakeTimers();
+  try {
+    savePendingOAuthPkce(pending);
+    vi.advanceTimersByTime(10 * 60_000 + 1);
+    expect(consumePendingOAuthPkce(pending.state)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+function sessionFixture() {
+  vi.stubGlobal("localStorage", memoryStorage());
   const session = {
     sessionId: "session-a",
     accessToken: "a".repeat(32),
