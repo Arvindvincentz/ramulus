@@ -1,14 +1,20 @@
 import type { HostClient } from "@ramulus/client";
 import type { VoiceTranscribeResult } from "@ramulus/core";
 import { type PcmBlock, wavFromPcm } from "./audio-wav.ts";
-import { appendText, type IncrementalDictation } from "./incremental-dictation.ts";
+import { appendText, BYTES_PER_MS, type IncrementalDictation, MAX_PHRASE_BYTES } from "./incremental-dictation.ts";
 
-const BYTES_PER_MS = 32;
 const PREVIEW_BYTES = 240 * BYTES_PER_MS;
 const MAX_CHUNK = 4000 * BYTES_PER_MS;
+const MAX_CONSECUTIVE_PREVIEW_FAILURES = 3;
 
-/** One outstanding delta per recording. Pauses rotate the stream, while a separate
- * serialized queue replaces completed phrases with the selected model's final text. */
+function isPermanentPreviewError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  if ("code" in error && error.code === "preview_unavailable") return true;
+  return "status" in error && (error.status === 403 || error.status === 404 || error.status === 503);
+}
+
+/** One outstanding delta per recording. Pauses and the phrase limit rotate the stream,
+ * while a separate queue replaces completed phrases with the selected model's final text. */
 export function startLiveDictation(
   client: HostClient,
   language: string,
@@ -21,16 +27,17 @@ export function startLiveDictation(
   const onlyLive = modelId === "x-asr-160ms";
   const controller = new AbortController();
   const { signal } = controller;
-  let stopped = false,
-    failed = false;
+  let stopped = false;
+  let finalFailed = false;
   let previewUnavailable = false;
+  let consecutivePreviewFailures = 0;
   let previewPending = false;
   let live = Promise.resolve(),
     final = Promise.resolve();
   let last: VoiceTranscribeResult | undefined;
   const segments: string[] = [];
   function emit() {
-    if (!stopped && !failed && !signal.aborted) show(segments.reduce(appendText, ""));
+    if (!stopped && !signal.aborted) show(segments.reduce(appendText, ""));
   }
   function phrase() {
     return {
@@ -43,23 +50,25 @@ export function startLiveDictation(
       sentBytes: 0,
       lastVoice: 0,
       sealed: false,
+      finalized: false,
+      previewFailed: false,
     };
   }
   let current = phrase();
-  const enqueue = (p: typeof current, seal: boolean) => {
-    if (!seal && (previewPending || previewUnavailable)) return;
+  function previewCurrent() {
+    if (stopped || signal.aborted || !current.lastVoice) return;
+    if (current.bytes - current.sentBytes >= PREVIEW_BYTES) enqueuePreview(current, false);
+  }
+  const enqueuePreview = (p: typeof current, seal: boolean) => {
+    if (previewUnavailable || p.previewFailed || (!seal && previewPending)) return;
     if (!seal) previewPending = true;
     const blocks = p.blocks.slice(p.sent);
     p.sent = p.blocks.length;
     p.sentBytes = p.bytes;
-    if (seal) {
-      p.sealed = true;
-      segments[p.position] ??= "";
-      current = phrase();
-    }
     live = live
       .then(async () => {
-        if (failed || previewUnavailable || signal.aborted || (!onlyLive && stopped)) return;
+        // A queued seal may follow a failed delta on the same stream.
+        if (previewUnavailable || p.previewFailed || signal.aborted || (!onlyLive && stopped)) return;
         const pcm = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
         let offset = 0;
         for (const block of blocks) {
@@ -70,77 +79,103 @@ export function startLiveDictation(
           signal.throwIfAborted();
           const done = seal && start + MAX_CHUNK >= pcm.length;
           const started = Date.now();
-          const text = await send(
+          const response = await send(
             { session: p.session, index: p.index++, pcm: pcm.subarray(start, start + MAX_CHUNK), final: done },
             signal,
           );
-          if (done && onlyLive && !text.trim()) throw new Error("Empty dictation");
-          if (text.trim() && (!p.sealed || onlyLive || !segments[p.position])) {
-            segments[p.position] = text.trim();
-            emit();
-          }
-          if (done && onlyLive)
+          consecutivePreviewFailures = 0;
+          const text = response.trim();
+          if (!onlyLive && (p.finalized || (p.sealed && segments[p.position]))) continue;
+          if (!text && !(onlyLive && done && segments[p.position])) continue;
+          segments[p.position] = text;
+          emit();
+          if (onlyLive && done && text) {
             last = {
               text,
-              modelId: "x-asr-160ms",
+              modelId,
               language: language === "auto" ? null : language,
               engine: "sherpa_onnx",
               durationMs: Math.max(0, Date.now() - started),
             };
+          }
         }
       })
-      .catch(() => {
-        if (onlyLive) failed = true;
-        else previewUnavailable = true;
+      .catch((error: unknown) => {
+        // X-ASR owns the final too. Resume captions on the next phrase, but never
+        // submit an incomplete transcript if this stream lost any audio.
+        if (onlyLive) finalFailed = true;
+        p.previewFailed = true;
+        consecutivePreviewFailures++;
+        if (isPermanentPreviewError(error) || consecutivePreviewFailures >= MAX_CONSECUTIVE_PREVIEW_FAILURES) {
+          previewUnavailable = true;
+        }
       })
       .finally(() => {
-        if (!seal) previewPending = false;
+        if (!seal) {
+          previewPending = false;
+          previewCurrent();
+        }
       });
-    if (seal && !onlyLive) {
-      final = final
-        .then(async () => {
-          if (failed || signal.aborted) return;
-          const result = await transcribe(
-            {
-              audioBlob: wavFromPcm(p.blocks),
-              mime: "audio/wav",
-              fileName: "dictation.wav",
-              ...(language !== "auto" ? { language } : {}),
-            },
-            signal,
-          );
-          if (result.modelId !== modelId || !result.text.trim()) throw new Error("Dictation unavailable");
-          segments[p.position] = result.text.trim();
-          last = result;
-          emit();
-        })
-        .catch(() => {
-          failed = true;
-        });
-    }
+  };
+  const sealPhrase = (p: typeof current) => {
+    p.sealed = true;
+    segments[p.position] ??= "";
+    current = phrase();
+    enqueuePreview(p, true);
+    if (onlyLive || finalFailed || signal.aborted) return;
+    final = final
+      .then(async () => {
+        if (finalFailed || signal.aborted) return;
+        const result = await transcribe(
+          {
+            audioBlob: wavFromPcm(p.blocks),
+            mime: "audio/wav",
+            fileName: "dictation.wav",
+            ...(language !== "auto" ? { language } : {}),
+          },
+          signal,
+        );
+        if (result.modelId !== modelId) throw new Error("Dictation model changed");
+        p.finalized = true;
+        const text = result.text.trim();
+        segments[p.position] = text;
+        if (text) last = result;
+        emit();
+      })
+      .catch(() => {
+        // Keep streaming captions. Done will recover from the recorder's complete WAV.
+        finalFailed = true;
+      });
   };
   void client.prepareVoiceDictation?.(signal).catch(() => {});
   return {
-    append(block, rms) {
-      if (stopped || failed || signal.aborted) return;
-      const p = current;
-      p.blocks.push(block);
-      p.bytes += block.length;
-      if (rms >= 0.004) p.lastVoice = p.bytes;
-      if (!p.lastVoice) {
-        while (p.bytes > PREVIEW_BYTES && p.blocks.length > 1) p.bytes -= p.blocks.shift()?.length ?? 0;
-        return;
+    append(pcm, rms) {
+      if (stopped || signal.aborted || (onlyLive && previewUnavailable)) return;
+      while (pcm.length) {
+        const p = current;
+        const room = MAX_PHRASE_BYTES - p.bytes;
+        const block = pcm.length > room ? pcm.subarray(0, room) : pcm;
+        p.blocks.push(block);
+        p.bytes += block.length;
+        if (rms >= 0.004) p.lastVoice = p.bytes;
+        if (!p.lastVoice) {
+          while (p.bytes > PREVIEW_BYTES && p.blocks.length > 1) p.bytes -= p.blocks.shift()?.length ?? 0;
+          if (p.bytes === MAX_PHRASE_BYTES) current = phrase();
+        } else if (p.bytes - p.lastVoice >= 560 * BYTES_PER_MS || p.bytes >= MAX_PHRASE_BYTES) {
+          sealPhrase(p);
+        }
+        if (block === pcm) break;
+        pcm = pcm.subarray(room);
       }
-      const pause = p.bytes - p.lastVoice >= 560 * BYTES_PER_MS;
-      if (pause || p.bytes >= 30000 * BYTES_PER_MS) enqueue(p, true);
-      else if (p.bytes - p.sentBytes >= PREVIEW_BYTES) enqueue(p, false);
+      previewCurrent();
     },
     async finish() {
       stopped = true;
-      if (current.lastVoice && !failed && !signal.aborted) enqueue(current, true);
+      if (current.lastVoice && !signal.aborted) sealPhrase(current);
       await (onlyLive ? live : final);
-      if (failed || signal.aborted || !last) return null;
-      return { ...last, text: segments.reduce(appendText, "") };
+      const text = segments.reduce(appendText, "").trim();
+      if (finalFailed || signal.aborted || !last || !text) return null;
+      return { ...last, text };
     },
     cancel() {
       controller.abort();
