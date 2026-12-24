@@ -2,7 +2,7 @@
 // syntax-highlighted code with intra-line word-diff highlights, collapsible hunks, in-diff ⌘F search,
 // hunk navigation, changed-file prev/next stepping, inline stage/unstage/discard and Agent handoff.
 
-import type { ChangeArea, WorkspaceCommitDetail } from "@ramulus/core";
+import { binaryFilePreview, type ChangeArea, type WorkspaceCommitDetail } from "@ramulus/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
@@ -21,11 +21,13 @@ import { useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { useHoldRepeat } from "../ui/use-hold-repeat.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { commitDiffKey, diffKey, fileKey } from "./keys.ts";
+import { FileView } from "./lazy-surfaces.ts";
 import {
   DIFF_RESOURCE_STALE_MS,
   prefetchWorkspaceCommitDiff,
   prefetchWorkspaceDiff,
   prefetchWorkspaceFile,
+  preloadFileViewForPath,
 } from "./model/file-preload.ts";
 import { notifyWorkspaceFilesChanged, requestFileLine } from "./model/file-sessions.ts";
 import {
@@ -73,6 +75,8 @@ export function DiffView({
   const env = useDeviceEnvironment();
   const t = useT();
   const isCommitDiff = Boolean(commit);
+  const format = binaryFilePreview(path);
+  const binaryPreview = !isCommitDiff && !!format && format.mime !== "image/svg+xml";
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const workspace = useHostTree((s) => s.workspaces.find((w) => w.id === ws));
   const connection = useHostTree((s) => host.connectionForWorkspace?.(ws) ?? s.connection);
@@ -90,8 +94,16 @@ export function DiffView({
 
   useEffect(() => {
     if (isCommitDiff || hidden || !live || workspace?.unavailable) return;
-    return host.watchWorkspaceChanges?.(ws);
-  }, [hidden, host, isCommitDiff, live, workspace?.unavailable, ws]);
+    const release = host.watchWorkspaceChanges?.(ws);
+    // A restored tab can be the first Git reader, before the Changes sidebar mounts.
+    if (binaryPreview) host.loadWorkspaceChanges(ws, { whileObserved: true });
+    return release;
+  }, [binaryPreview, hidden, host, isCommitDiff, live, workspace?.unavailable, ws]);
+
+  useEffect(() => {
+    // Warm the viewer alongside the patch, but wait for the patch before reading any file bytes.
+    if (binaryPreview && !hidden) preloadFileViewForPath(path);
+  }, [binaryPreview, hidden, path]);
 
   const commitDetailTags = useMemo(() => ["commits", `commits:${ws}`], [ws]);
   const commitDetail = useHostResource<WorkspaceCommitDetail>(
@@ -138,10 +150,11 @@ export function DiffView({
   }, [area, isCommitDiff, orderedFiles, path]);
   const currentEntry = currentIdx >= 0 ? orderedFiles[currentIdx] : null;
   const oppositeArea: ChangeArea = area === "staged" ? "unstaged" : "staged";
-  const hasCurrentArea = useMemo(
-    () => !isCommitDiff && (changesData?.files ?? []).some((f) => f.area === area && f.path === path),
-    [area, changesData?.files, isCommitDiff, path],
+  const currentChange = useMemo(
+    () => changesData?.files.find((f) => f.area === area && f.path === path),
+    [area, changesData?.files, path],
   );
+  const hasCurrentArea = Boolean(currentChange);
   const hasOpposite = useMemo(
     () => !isCommitDiff && (changesData?.files ?? []).some((f) => f.area === oppositeArea && f.path === path),
     [changesData?.files, isCommitDiff, oppositeArea, path],
@@ -629,7 +642,7 @@ export function DiffView({
     return () => clearTimeout(timer);
   }, [hidden, live, nextEntry, prefetchEntry, prevEntry, visible?.kind]);
 
-  const openDiffMenu = (anchor: HTMLElement) => {
+  const openDiffMenu = (anchor: HTMLElement, viewerItems: MenuItem[] = [], reloadPreview?: () => void) => {
     const items: MenuItem[] = [];
     if (parsed && parsed.hunks.length > 0) {
       items.push(
@@ -690,9 +703,15 @@ export function DiffView({
         label: t("file.reload"),
         icon: "reload",
         disabled: !live,
-        run: reload,
+        run: reloadPreview
+          ? () => {
+              reloadPreview();
+              void resource.refresh(true);
+            }
+          : reload,
       },
     );
+    if (viewerItems.length) items.push({ sep: true }, ...viewerItems);
     if (canWrite && currentEntry && area === "unstaged") {
       items.push(
         { sep: true },
@@ -707,6 +726,124 @@ export function DiffView({
     }
     api.overlays.menu(anchor, items, { align: "end" });
   };
+
+  const changeControls = (
+    <>
+      {orderedFiles.length > 1 && currentIdx >= 0 ? (
+        <div className="diff-file-nav">
+          <button
+            type="button"
+            className="ibtn sm"
+            disabled={!prevEntry}
+            data-tip={t("changes.previous")}
+            aria-label={t("changes.previous")}
+            onPointerEnter={() => prefetchEntry(prevEntry)}
+            onFocus={() => prefetchEntry(prevEntry)}
+            {...prevFileHold.bind}
+          >
+            <Icon name="arrowUp" cls="sm" />
+          </button>
+          <span className="preview-meta num">
+            {t("diff.fileProgress", { current: currentIdx + 1, total: orderedFiles.length })}
+          </span>
+          <button
+            type="button"
+            className="ibtn sm"
+            disabled={!nextEntry}
+            data-tip={t("changes.next")}
+            aria-label={t("changes.next")}
+            onPointerEnter={() => prefetchEntry(nextEntry)}
+            onFocus={() => prefetchEntry(nextEntry)}
+            {...nextFileHold.bind}
+          >
+            <Icon name="arrowDown" cls="sm" />
+          </button>
+        </div>
+      ) : null}
+      {parsed && parsed.hunks.length > 0 && !narrowSplit ? (
+        <fieldset className="seg diff-mode-seg" aria-label={t("diff.layout")}>
+          <button
+            type="button"
+            aria-pressed={layout === "unified"}
+            onClick={() => {
+              userToggledLayoutRef.current = true;
+              setLayout("unified");
+            }}
+          >
+            {t("diff.unified")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={layout === "split"}
+            onClick={() => {
+              userToggledLayoutRef.current = true;
+              setLayout("split");
+            }}
+          >
+            {t("diff.split")}
+          </button>
+        </fieldset>
+      ) : null}
+      {canWrite && currentEntry ? (
+        <button
+          type="button"
+          className="btn xs ghost diff-stage-btn"
+          disabled={mutating}
+          aria-busy={mutating || undefined}
+          onClick={() => void toggleStageCurrent()}
+        >
+          {mutating ? (
+            <span className="spin" aria-hidden="true" />
+          ) : (
+            <Icon name={area === "unstaged" ? "plus" : "minus"} cls="xs" />
+          )}
+          <span>{t(area === "unstaged" ? "changes.stage" : "changes.unstage")}</span>
+        </button>
+      ) : null}
+    </>
+  );
+
+  // FileView reads the working tree. Never substitute it for history, a deletion or a
+  // partially staged file whose index and working copy can contain different bytes.
+  const previewWorkingFile =
+    binaryPreview &&
+    !resource.isPreviousData &&
+    (area === "unstaged" || (hasCurrentArea && !hasOpposite)) &&
+    (!currentChange || currentChange.status === "A" || currentChange.status === "M") &&
+    visible?.kind === "ready" &&
+    // Untracked binaries have a null patch. For tracked files Git reports no line
+    // counts and a localized binary marker. Preserve real hunks and empty diffs.
+    (visible.patch === null ||
+      (visible.patch !== "" &&
+        !parsed?.hunks.length &&
+        currentChange?.additions === null &&
+        currentChange.deletions === null));
+
+  const refreshError =
+    visible?.kind === "ready" && resource.error ? (
+      <div className="preview-banner preview-error-bar" role="alert">
+        <Icon name="info" cls="sm" />
+        <span className="preview-banner-text">{t("diff.refreshFailed", { message: resource.error })}</span>
+        <button type="button" className="btn xs ghost" disabled={!live} onClick={reload}>
+          {t("common.retry")}
+        </button>
+      </div>
+    ) : null;
+
+  if (previewWorkingFile) {
+    return (
+      <div ref={rootRef} className="file-preview diff-view" tabIndex={-1}>
+        {refreshError}
+        <FileView
+          key={path}
+          ws={ws}
+          path={path}
+          {...(paneId ? { paneId } : {})}
+          embedded={{ navigation: { controls: changeControls, openMenu: openDiffMenu } }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div ref={rootRef} className="file-preview diff-view" tabIndex={-1}>
@@ -734,77 +871,7 @@ export function DiffView({
             </span>
           </span>
         ) : null}
-        {orderedFiles.length > 1 && currentIdx >= 0 ? (
-          <div className="diff-file-nav">
-            <button
-              type="button"
-              className="ibtn sm"
-              disabled={!prevEntry}
-              data-tip={t("changes.previous")}
-              aria-label={t("changes.previous")}
-              onPointerEnter={() => prefetchEntry(prevEntry)}
-              onFocus={() => prefetchEntry(prevEntry)}
-              {...prevFileHold.bind}
-            >
-              <Icon name="arrowUp" cls="sm" />
-            </button>
-            <span className="preview-meta num">
-              {t("diff.fileProgress", { current: currentIdx + 1, total: orderedFiles.length })}
-            </span>
-            <button
-              type="button"
-              className="ibtn sm"
-              disabled={!nextEntry}
-              data-tip={t("changes.next")}
-              aria-label={t("changes.next")}
-              onPointerEnter={() => prefetchEntry(nextEntry)}
-              onFocus={() => prefetchEntry(nextEntry)}
-              {...nextFileHold.bind}
-            >
-              <Icon name="arrowDown" cls="sm" />
-            </button>
-          </div>
-        ) : null}
-        {parsed && parsed.hunks.length > 0 && !narrowSplit ? (
-          <fieldset className="seg diff-mode-seg" aria-label={t("diff.layout")}>
-            <button
-              type="button"
-              aria-pressed={layout === "unified"}
-              onClick={() => {
-                userToggledLayoutRef.current = true;
-                setLayout("unified");
-              }}
-            >
-              {t("diff.unified")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={layout === "split"}
-              onClick={() => {
-                userToggledLayoutRef.current = true;
-                setLayout("split");
-              }}
-            >
-              {t("diff.split")}
-            </button>
-          </fieldset>
-        ) : null}
-        {canWrite && currentEntry ? (
-          <button
-            type="button"
-            className="btn xs ghost diff-stage-btn"
-            disabled={mutating}
-            aria-busy={mutating || undefined}
-            onClick={() => void toggleStageCurrent()}
-          >
-            {mutating ? (
-              <span className="spin" aria-hidden="true" />
-            ) : (
-              <Icon name={area === "unstaged" ? "plus" : "minus"} cls="xs" />
-            )}
-            <span>{t(area === "unstaged" ? "changes.stage" : "changes.unstage")}</span>
-          </button>
-        ) : null}
+        {changeControls}
         <button
           type="button"
           className="ibtn"
@@ -885,15 +952,7 @@ export function DiffView({
             {t("changes.offline")}
           </div>
         ) : null}
-        {visible?.kind === "ready" && resource.error ? (
-          <div className="preview-banner preview-error-bar" role="alert">
-            <Icon name="info" cls="sm" />
-            <span className="preview-banner-text">{t("diff.refreshFailed", { message: resource.error })}</span>
-            <button type="button" className="btn xs ghost" disabled={!live} onClick={reload}>
-              {t("common.retry")}
-            </button>
-          </div>
-        ) : null}
+        {refreshError}
         {visible?.kind === "ready" ? (
           visible.patch && parsed ? (
             parsed.hunks.length > 0 ? (
@@ -922,7 +981,12 @@ export function DiffView({
               tone={visible.patch === null ? "brand" : "accepted"}
               title={t(visible.patch === null ? "changes.diffUnavailable" : "changes.diffEmpty")}
               actions={
-                visible.patch !== null && hasOpposite ? (
+                visible.patch === null && !isCommitDiff && currentEntry?.status !== "D" ? (
+                  <button type="button" className="btn sm" onClick={() => openAtLine()}>
+                    <Icon name="file" cls="sm" />
+                    {t("changes.openFile")}
+                  </button>
+                ) : visible.patch !== null && hasOpposite ? (
                   <button
                     type="button"
                     className="btn sm"

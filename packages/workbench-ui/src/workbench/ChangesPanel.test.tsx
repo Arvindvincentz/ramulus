@@ -104,6 +104,54 @@ describe("ChangesPanel simplified UX, smart commit, and inline Commits history",
     }
   });
 
+  it("previews untracked images with Git controls and stops showing disk bytes when the index diverges", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const path = "photo.PNG";
+    const file = { path, status: "A", additions: null, deletions: null } as const;
+    const working = { ...file, area: "unstaged", untracked: true } as const;
+    const staged = { ...file, area: "staged" } as const;
+    const other = { ...working, path: "readme.txt" };
+    const read = vi.spyOn(fixture, "readFilePreview").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    const changes = vi
+      .spyOn(fixture, "workspaceChanges")
+      .mockResolvedValue({ branch: "main", files: [working, other] });
+    const stage = vi.spyOn(fixture, "stageChanges").mockImplementation(async () => {
+      const next = { branch: "main", files: [staged, other] };
+      changes.mockResolvedValue(next);
+      return next;
+    });
+    vi.spyOn(fixture, "workspaceDiff").mockImplementation(async (_ws, _path, area) => ({
+      patch: area === "staged" ? "Binary files /dev/null and b/photo.PNG differ\n" : null,
+    }));
+    try {
+      const { store } = await openChangesSidebar(fixture);
+      const list = vi.spyOn(fixture, "listFiles");
+      fireEvent.click(await screen.findByRole("treeitem", { name: /photo.PNG/ }));
+      const image = () => document.querySelector('.diff-view [data-media-kind="image"]');
+      await waitFor(() => expect(image()).toBeTruthy(), { timeout: 4000 });
+      expect(document.querySelectorAll(".diff-view .fv-head")).toHaveLength(1);
+      expect(document.querySelector(".diff-file-nav")).toBeTruthy();
+      expect(read.mock.calls[0]?.slice(0, 2)).toEqual(["w-main", path]);
+      expect(list).not.toHaveBeenCalled();
+
+      fireEvent.click(document.querySelector(".diff-stage-btn")!);
+      await waitFor(() => expect(stage).toHaveBeenCalledWith("w-main", [path]));
+      await waitFor(() => expect(document.querySelector(".diff-stage-btn")?.textContent).toMatch(/Unstage|取消暂存/));
+      await waitFor(() => expect(image()).toBeTruthy());
+      expect(read).toHaveBeenCalledOnce();
+      act(() =>
+        store.primeWorkspaceChanges?.("w-main", {
+          branch: "main",
+          files: [staged, { ...file, area: "unstaged", status: "M" }],
+        }),
+      );
+      await waitFor(() => expect(document.querySelector(".change-patch")).toBeTruthy());
+      expect(image()).toBeNull();
+    } finally {
+      fixture.dispose();
+    }
+  });
+
   it("keeps the badge and rows on the browsed worktree while the active worktree changes", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const readChanges = fixture.workspaceChanges.bind(fixture);

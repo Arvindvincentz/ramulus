@@ -1405,6 +1405,40 @@ describe("Pillar 2 — GraphView, DiffView & FileView weak-network resilience", 
     client.dispose();
   });
 
+  it.each([
+    ["history", "photo.png", "Binary files a/photo.png and b/photo.png differ", ".change-patch"],
+    ["deleted", "photo.png", "Binary files a/photo.png and /dev/null differ", ".change-patch"],
+    ["unsupported", "archive.bin", null, ".es-stage"],
+    ["empty", "photo.png", "", ".es-stage"],
+    ["text", "photo.png", "@@ -1 +1 @@\n-old\n+new\n", ".diff-code"],
+  ] as const)("keeps the %s diff without reading working-tree bytes", async (scenario, path, patch, selector) => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const read = vi.spyOn(client, "readFilePreview");
+    vi.spyOn(client, "workspaceDiff").mockResolvedValue({ patch });
+    vi.spyOn(client, "workspaceCommitDiff").mockResolvedValue({ patch });
+    vi.spyOn(client, "workspaceChanges").mockResolvedValue({
+      branch: "main",
+      files: [{ path, area: "unstaged", status: scenario === "deleted" ? "D" : "M", additions: null, deletions: null }],
+    });
+    try {
+      const { container } = render(
+        <Harness client={client}>
+          <DiffView
+            ws="w-renderer"
+            path={path}
+            area="unstaged"
+            {...(scenario === "history" ? { commit: "abcdef0" } : {})}
+          />
+        </Harness>,
+      );
+      await waitFor(() => expect(container.querySelector(selector)).toBeTruthy());
+      expect(read).not.toHaveBeenCalled();
+      if (scenario === "unsupported") expect(screen.getByRole("button", { name: "Open current file" })).toBeTruthy();
+    } finally {
+      client.dispose();
+    }
+  });
+
   it("FileView keeps open file visible when mounted and loaded", async () => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
     const mockFile: FileContent = {

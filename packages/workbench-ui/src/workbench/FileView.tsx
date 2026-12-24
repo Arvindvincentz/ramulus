@@ -152,6 +152,11 @@ export interface EmbeddedFileViewOptions {
   headerLeading?: ReactNode | undefined;
   /** Hides the default filename/path segment inside `.fv-head`. */
   hidePath?: boolean | undefined;
+  /** Let an enclosing view own file stepping and actions while keeping the preview tools. */
+  navigation?: {
+    controls: ReactNode;
+    openMenu: (anchor: HTMLElement, viewerItems: MenuItem[], reload: () => void) => void;
+  };
   /** Invoked after a successful save or interactive checkbox write. */
   onSaved?: (() => void) | undefined;
 }
@@ -495,14 +500,15 @@ export function FileView({
   }, [disconnected, hidden, isStreamableBinary, readStream, unauthorized]);
 
   // Share the Files sidebar's `dir:<ws>:<parentDir>` ResourceCache entry for instant sibling image browsing.
+  const browseDirectory = isImageFile && !embedded?.navigation;
   const dirResource = useHostResource<FileEntry[]>(
     host,
-    isImageFile && !unauthorized ? `dir:${ws}:${parentDir}` : null,
+    browseDirectory && !unauthorized ? `dir:${ws}:${parentDir}` : null,
     (signal) => host.client.listFiles(ws, parentDir, signal),
     {
       staleTimeMs: 10_000,
       tags: resourceTags,
-      enabled: !hidden && !disconnected && isImageFile,
+      enabled: !hidden && !disconnected && browseDirectory,
     },
   );
   const siblingImages = useMemo<MediaSiblingImage[]>(() => {
@@ -1247,6 +1253,10 @@ export function FileView({
         : Boolean(workspace && !workspace.archived);
 
   const moreMenu = (anchor: HTMLElement) => {
+    if (embedded?.navigation) {
+      embedded.navigation.openMenu(anchor, headerHost.getMenuItems(), () => void reloadFromDisk());
+      return;
+    }
     const items: MenuItem[] = [];
     if (session?.dirty) {
       items.push(
@@ -1463,7 +1473,7 @@ export function FileView({
     if (items.length) api.overlays.menu(anchor, items, { align: "start" });
   };
 
-  const showWorkspaceBadge = Boolean(workspace && (wtFamily.length > 1 || isCrossWorkspace));
+  const showWorkspaceBadge = Boolean(!embedded?.navigation && workspace && (wtFamily.length > 1 || isCrossWorkspace));
   const wsBadgeLabel = workspace?.branch || workspace?.name || "";
 
   const staleRefreshError = read && read.kind !== "error" ? (reloadError?.message ?? resource.error ?? null) : null;
@@ -1553,7 +1563,9 @@ export function FileView({
           ) : null}
 
           <div className="fv-slot" ref={headerHost.slotRef} />
-          {!noPreview && !unauthorized ? (
+          {embedded?.navigation ? (
+            embedded.navigation.controls
+          ) : !noPreview && !unauthorized ? (
             <FileActions key={targetKey} source={downloadSource} revealPath={localFilePath} canDownload={canDownload} />
           ) : null}
 
