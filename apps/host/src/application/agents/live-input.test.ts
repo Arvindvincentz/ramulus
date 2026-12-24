@@ -206,6 +206,14 @@ describe("Live input isolation", () => {
     vi.spyOn(host.computer, "getSession").mockReturnValue(screen);
     vi.spyOn(host.computer, "beginStandardCorrection").mockReturnValue(new AbortController().signal);
     const capture = vi.spyOn(host.computer.liveRunner, "prepareAgentFrame").mockResolvedValue({
+      describeView: () => ({
+        mode: "guide",
+        surface: "window",
+        view: "changed",
+        previousFrameSeq: 0,
+        elapsedMs: 20,
+        controls: { ageMs: 5, items: [{ role: "button", name: "Continue", center: [0.3, 0.5] }] },
+      }),
       frame: {
         frameBase64: image.toString("base64"),
         mimeType: "image/png",
@@ -428,6 +436,8 @@ describe("Live input isolation", () => {
     expect(session.sent[1]?.text).toContain("Follow the latest correction");
     expect(session.sent[1]?.text).toContain("Keep the pending step separate");
     expect(session.sent[1]?.text).toContain("last attached image (frame 1)");
+    expect(session.sent[1]?.text).toContain('"previousFrameSeq":0');
+    expect(session.sent[1]?.text).toContain('"name":"Continue"');
     const saved = host.repo.itemsForTurns(agentId, [turn.id], false).filter((i) => i.kind === "user_message");
     expect(saved.map((i) => [i.text, i.computerLiveInput, i.attachments?.length])).toEqual([
       ["Review the first chart", true, 1],

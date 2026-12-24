@@ -256,6 +256,8 @@ During Live sharing, open **Controls → Connection & quality → Live stream te
 
 Computer settings keep action speed separate from confirmation. Instructions and memory contain only text the operator enters. They are saved locally per Host, data epoch, grant and workspace and apply at the next explicit Live start. Clearing memory preserves earlier conversations and their attachments.
 
+With **Fast** action speed and the default AI vision setting of 5 FPS, the Workbench requests up to 15 FPS for the next Realtime share. This also applies when switching the shared target. Other frame-rate settings stay in effect. The request leaves saved settings and Standard mode unchanged. Rapid screen changes may increase bandwidth and model usage.
+
 The browser capture dock measures elements in guest viewport CSS pixels and projects their bounds through page zoom and device-frame fit. A locked selection follows its original DOM node while the page scrolls or relayouts. Grab mode immediately copies element details on click-lock and `↑`/`↓` DOM stepping by default (configurable via `autoCopyOnGrab`), and also accepts `C`, `Ctrl+C` and `Cmd+C` to copy the current selection.
 
 - Entry: `src/index.tsx`

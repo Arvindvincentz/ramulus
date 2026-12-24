@@ -1676,7 +1676,8 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         const preview = await screen.findByRole("radio", { name: /Ramulus Preview/ });
         expect(preview.getAttribute("aria-checked")).toBe("false");
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Share" }).disabled).toBe(true);
-        expect(wizard.listeners.size).toBe(0);
+        // React releases the drag guide subscription in the passive effect cleanup.
+        await waitFor(() => expect(wizard.listeners.size).toBe(0));
         expect(wizard.opened).not.toHaveBeenCalled();
         expect(wizard.enable).not.toHaveBeenCalled();
         expect(wizard.start).not.toHaveBeenCalled();
@@ -3706,7 +3707,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await act(async () => {
       await computer.updateSettings({
         ...DEFAULT_COMPUTER_SETTINGS,
-        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true, actionSpeed: source === "text" ? "fast" : "normal" },
       });
       const sess = await computer.openSession("win:101", {
         workspaceId: "w-renderer",
@@ -3725,6 +3726,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     fireEvent.click(launch);
     const task = await screen.findByTestId("computer-live-task", {}, { timeout: 5000 });
     expect(start).toHaveBeenCalledOnce();
+    expect(start.mock.calls[0]?.[1]?.maxFps).toBe(source === "text" ? 15 : 5);
     expect(document.querySelector(".comp-stage-top-stack")).toBeNull();
     const sendCommand = host.command.bind(host);
     const command = vi.spyOn(host, "command");
@@ -5112,6 +5114,14 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(liveStartOptions(api!, workspaceId)).toEqual({
       instructions: "Use short sentences.\nKeep the title unchanged.",
     });
+    const fast = { ...DEFAULT_COMPUTER_SETTINGS.live, actionSpeed: "fast" as const };
+    expect(liveStartOptions(api!, workspaceId, fast)).toEqual({
+      instructions: "Use short sentences.\nKeep the title unchanged.",
+      maxFps: 15,
+    });
+    expect(liveStartOptions(api!, null, { ...fast, aiVisionMaxFps: 3 })).toEqual({});
+    expect(liveStartOptions(api!, null, { ...fast, actionSpeed: "normal" })).toEqual({});
+    expect(fast.aiVisionMaxFps).toBe(5);
     expect(liveStartOptions(api!, "another-workspace")).toEqual({});
     for (const patch of [{ hostId: "another" }, { dataEpoch: "b" }, { grantId: "device2" }]) {
       scopeFor.mockReturnValue({ ...scope, ...patch });

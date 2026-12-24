@@ -83,6 +83,7 @@ import {
   IpcRpcError,
   type PersistentIpcClient,
 } from "./ipc-client.ts";
+import { visibleLiveControls } from "./live-context.ts";
 import { ComputerLiveCredentialsStore } from "./live-credentials.ts";
 import { ComputerLiveRunnerManager, type LiveRealtimeAdapterFactory } from "./live-runner.ts";
 import {
@@ -787,6 +788,10 @@ export class ComputerCoordinator {
       throw new ComputerError(409, "privacy_changed", "Screen privacy settings changed.");
   }
 
+  private readonly onDamageListener = (event: { targetId: string; geometryEpoch: number }) => {
+    if (event?.targetId) this.liveRunner.notifyDamage(event.targetId, event.geometryEpoch);
+  };
+
   private readonly onIpcConnectedListener = () => {
     if (this.closed) return;
     this.targetsCache.clear();
@@ -866,10 +871,12 @@ export class ComputerCoordinator {
         getSettings: () => this.getSettings(),
         takeControl: (sessionId, actor) => this.takeControl(sessionId, actor),
         getAiVisionFrame: (sessionId, opts, actor, signal) => this.getAiVisionFrame(sessionId, opts, actor, signal),
+        getLiveControls: (id, actor, signal) => this.getLiveControls(id, actor, signal),
         upsertAnnotations: (sessionId, body, actor, signal) => this.upsertAnnotations(sessionId, body, actor, signal),
         clearAnnotations: (sessionId, ids, actor, signal) => this.clearAnnotations(sessionId, ids, actor, signal),
-        dispatchInput: (sessionId, body, actor, signal) => this.dispatchInput(sessionId, body, actor, signal),
-        act: (sessionId, input, actor, signal) => this.act(sessionId, input, actor, signal),
+        dispatchInput: (sessionId, body, actor, signal, onDispatch) =>
+          this.dispatchInput(sessionId, body, actor, signal, onDispatch),
+        act: (sessionId, input, actor, signal, onDispatch) => this.act(sessionId, input, actor, signal, onDispatch),
         transferMode: (sessionId, req, actor, signal) => this.transferMode(sessionId, req, actor, signal),
       },
       credentials: this.liveCredentials,
@@ -921,6 +928,7 @@ export class ComputerCoordinator {
     }
 
     this.ipc.on("targets.changed", this.onTargetsChangedListener);
+    this.ipc.on("damage.event", this.onDamageListener);
     this.ipc.on("permissions.changed", this.onPermissionsChangedListener);
     this.ipc.on("connected", this.onIpcConnectedListener);
     this.ipc.on("disconnected", this.onIpcDisconnectedListener);
@@ -2570,12 +2578,13 @@ export class ComputerCoordinator {
     body: LiveInputBody,
     actor: ComputerActor,
     signal?: AbortSignal,
+    onDispatch?: () => void,
   ): Promise<ComputerInputResult> {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
     const started = performance.now();
     try {
-      return await this.performInput(session, body, actor, signal);
+      return await this.performInput(session, body, actor, signal, onDispatch);
     } catch (error) {
       if (!isAutonomousComputerActor(actor) && body.action.kind === "pointer_move") throw error;
       return this.recordActionFailure(session, actor, `input.${body.action.kind}`, started, error);
@@ -2587,6 +2596,7 @@ export class ComputerCoordinator {
     body: LiveInputBody,
     actor: ComputerActor,
     signal?: AbortSignal,
+    onDispatch?: () => void,
   ): Promise<ComputerInputResult> {
     const stepStarted = performance.now();
     const sessionId = session.id;
@@ -2694,6 +2704,9 @@ export class ComputerCoordinator {
       try {
         let rpcResult: unknown;
         const actorKind: "agent" | "human" = isAutonomousComputerActor(actor) ? "agent" : "human";
+        // Start the Live observation clock only after approval, lease and
+        // frame checks. It must not include the operator's decision time.
+        onDispatch?.();
         if (action.kind === "text") {
           rpcResult = await this.ipc.inputText(
             { targetId: session.targetId, sessionId, text: action.text, actorKind },
@@ -2889,19 +2902,8 @@ export class ComputerCoordinator {
     ]);
   }
 
-  async inspect(
-    sessionId: string,
-    opts: {
-      since?: number | string;
-      query?: string;
-      screenshot?: "none" | "jpeg" | "png";
-      maxElements?: number;
-      maxDepth?: number;
-    } = {},
-    actor: ComputerActor,
-    signal?: AbortSignal,
-  ) {
-    const session = this.getSession(sessionId, actor);
+  private assertCanInspect(session: ComputerSession, actor: ComputerActor) {
+    const sessionId = session.id;
     this.assertSessionViewable(session, actor);
     if (actor.kind === "agent" && actor.agentPrincipal) {
       this.checkAgentTargetPolicy(
@@ -2920,7 +2922,97 @@ export class ComputerCoordinator {
         sessionId,
       );
     }
+  }
 
+  // Keep background reads out of both the caller's native snapshot namespace
+  // and the Host's inspection baselines, password and approval token tables.
+  private async getLiveControls(sessionId: string, actor: ComputerActor, signal: AbortSignal) {
+    const session = this.getSession(sessionId, actor);
+    this.assertCanInspect(session, actor);
+    const { target } = session;
+    if (
+      !actor.liveModel ||
+      target.kind !== "window" ||
+      target.pid === null ||
+      target.windowId === null ||
+      session.preempted ||
+      !this.ipc.isConnected() ||
+      this.protectedAreas(target).length
+    )
+      return;
+    const scope = this.inspectScope(session, actor);
+    const generation = this.ipcGeneration;
+    await this.checkCapturePermission(signal);
+    if (this.platform === "darwin") {
+      const permissions = await this.permissionsCache.get("perms", (s) => this.ipc.permissionsStatus(s), signal);
+      if (!permissions.accessibility) return;
+    }
+    await this.ensureLivePrivacy(signal);
+    const policy = this.privacySync;
+    const current = () => {
+      signal.throwIfAborted();
+      const updated = this.getSession(sessionId, actor);
+      this.assertCanInspect(updated, actor);
+      return (
+        !updated.preempted &&
+        generation === this.ipcGeneration &&
+        policy === this.privacySync &&
+        scope === this.inspectScope(updated, actor) &&
+        !this.protectedAreas(updated.target).length
+      );
+    };
+    if (!current()) return;
+    const { advanced } = this.getSettings();
+    return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
+      const raw = await this.ipc.agentTool<AgentToolResult>(
+        {
+          name: "get_window_state",
+          session: `live-view-${sessionId}`,
+          args: {
+            pid: target.pid,
+            window_id: target.windowId,
+            tree_format: "elements",
+            include_accessibility_tree: true,
+            include_screenshot: false,
+            max_elements: Math.min(160, advanced.axMaxElements),
+            max_depth: Math.min(12, advanced.axMaxDepth),
+            ...(this.platform === "darwin" ? { timeout_ms: 120 } : {}),
+          },
+        },
+        bounded,
+        350,
+      );
+      bounded.throwIfAborted();
+      if (!current()) return;
+      const { structured } = unwrapAgentToolResult(raw, "get_window_state");
+      if (
+        structured.pid !== target.pid ||
+        structured.window_id !== target.windowId ||
+        (structured.ax_host_window_id != null && structured.ax_host_window_id !== target.windowId) ||
+        (structured.geometryEpoch !== undefined && structured.geometryEpoch !== target.geometryEpoch) ||
+        structured.degraded ||
+        structured.degraded_reason ||
+        !Array.isArray(structured.elements)
+      )
+        return;
+      return visibleLiveControls(structured.elements, target.bounds);
+    });
+  }
+
+  async inspect(
+    sessionId: string,
+    opts: {
+      since?: number | string;
+      query?: string;
+      screenshot?: "none" | "jpeg" | "png";
+      maxElements?: number;
+      maxDepth?: number;
+    } = {},
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ) {
+    const session = this.getSession(sessionId, actor);
+    this.assertCanInspect(session, actor);
     const settings = this.getSettings();
     const screenshotFormat =
       opts.screenshot ?? (isAutonomousComputerActor(actor) ? settings.advanced.agentScreenshotFormat : "none");
@@ -3249,12 +3341,18 @@ export class ComputerCoordinator {
     return out;
   }
 
-  async act(sessionId: string, input: SemanticAction, actor: ComputerActor, signal?: AbortSignal) {
+  async act(
+    sessionId: string,
+    input: SemanticAction,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+    onDispatch?: () => void,
+  ) {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
     const started = performance.now();
     try {
-      return await this.performSemanticAction(session, input, actor, signal);
+      return await this.performSemanticAction(session, input, actor, signal, onDispatch);
     } catch (error) {
       return this.recordActionFailure(session, actor, "act", started, error);
     }
@@ -3265,6 +3363,7 @@ export class ComputerCoordinator {
     input: SemanticAction,
     actor: ComputerActor,
     signal?: AbortSignal,
+    onDispatch?: () => void,
   ) {
     const stepStarted = performance.now();
     const sessionId = session.id;
@@ -3380,6 +3479,7 @@ export class ComputerCoordinator {
           args.post_action_wait = "none";
         }
 
+        onDispatch?.();
         const raw = await this.ipc.agentTool<AgentToolResult>(
           {
             name: toolName,
@@ -5741,6 +5841,7 @@ export class ComputerCoordinator {
     if (this.closed) return;
     this.closed = true;
     this.ipc.off("targets.changed", this.onTargetsChangedListener);
+    this.ipc.off("damage.event", this.onDamageListener);
     this.ipc.off("permissions.changed", this.onPermissionsChangedListener);
     this.ipc.off("connected", this.onIpcConnectedListener);
     this.ipc.off("disconnected", this.onIpcDisconnectedListener);

@@ -13,6 +13,7 @@ import { createHost } from "../host.ts";
 import { attachServerUpgrade, createApp } from "../server.ts";
 import { type ComputerActor, ComputerCoordinator } from "./coordinator.ts";
 import type { PersistentIpcClient } from "./ipc-client.ts";
+import { LiveControlSampler, visibleLiveControls } from "./live-context.ts";
 import { ComputerLiveCredentialsStore, maskSecretKey } from "./live-credentials.ts";
 import type {
   LiveRealtimeAdapterFactory,
@@ -25,7 +26,7 @@ import type {
   LiveRealtimeToolResultInput,
   LiveRealtimeVideoFrame,
 } from "./live-runner.ts";
-import { createDefaultLiveRealtimeAdapter, openAiLivePolicy } from "./live-runner.ts";
+import { createDefaultLiveRealtimeAdapter, geminiLiveTurnCoverage, openAiLivePolicy } from "./live-runner.ts";
 import { LiveTimingWindow } from "./telemetry.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -123,6 +124,13 @@ function createMockRealtimeSession(config: LiveRealtimeSessionConfig): MockRealt
 }
 
 class FakeIpcClient extends EventEmitter {
+  target = SAMPLE_TARGET;
+  async agentTool(
+    _input: { name: string; session: string; args: Record<string, unknown> },
+    _signal?: AbortSignal,
+  ): Promise<unknown> {
+    return { structuredContent: { pid: this.target.pid, window_id: this.target.windowId, elements: [] } };
+  }
   connected = true;
   frameSeq = 100;
   advanceFrameEachCall = true;
@@ -147,10 +155,10 @@ class FakeIpcClient extends EventEmitter {
     this.connected = false;
   }
   async listTargets() {
-    return { targets: [SAMPLE_TARGET], geometryEpoch: SAMPLE_TARGET.geometryEpoch };
+    return { targets: [this.target], geometryEpoch: this.target.geometryEpoch };
   }
   async subscribeTargets() {
-    return { targets: [SAMPLE_TARGET], geometryEpoch: SAMPLE_TARGET.geometryEpoch };
+    return { targets: [this.target], geometryEpoch: this.target.geometryEpoch };
   }
   async configure() {
     return { ok: true };
@@ -366,6 +374,17 @@ describe("ComputerLiveCredentialsStore", () => {
 });
 
 describe("Live provider wire protocol on loopback", () => {
+  it("requests video between utterances only for known Gemini 2.5 models on the native endpoint", () => {
+    const config = { provider: "gemini_live", model: "gemini-2.5-flash-native-audio" } as const;
+    const coverage = { turnCoverage: "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO" };
+    expect(geminiLiveTurnCoverage(config)).toEqual(coverage);
+    expect(
+      geminiLiveTurnCoverage({ ...config, model: "models/gemini-2.5-flash-native-audio-preview-12-2025" }),
+    ).toEqual(coverage);
+    expect(geminiLiveTurnCoverage({ ...config, endpointUrl: "wss://example.test/live" })).toBeUndefined();
+    expect(geminiLiveTurnCoverage({ ...config, model: "gemini-live-1" })).toBeUndefined();
+    expect(geminiLiveTurnCoverage({ ...config, vadEnabled: false })).toBeUndefined();
+  });
   it("selects semantic endpoints for known OpenAI sessions without changing proxies or manual turns", () => {
     const config = { provider: "openai_realtime", model: "gpt-realtime" } as const;
     expect(openAiLivePolicy(config)).toEqual({
@@ -477,6 +496,165 @@ describe("Live provider wire protocol on loopback", () => {
     await vi.waitFor(() =>
       expect(received.at(-2)).toMatchObject({ item: { type: "function_call_output", call_id: "new-call" } }),
     );
+    await client.close();
+  });
+
+  it("writes the OpenAI receipt immediately but lets an eligible view precede the next response", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    const ready = deferred<boolean>();
+    const result = { toolName: "computer_act", callId: "step", output: { status: "confirmed" } };
+    const delivery = client.sendToolResult({ ...result, beforeContinue: () => ready.promise });
+    await vi.waitFor(() => expect(received.at(-1)).toMatchObject({ item: { type: "function_call_output" } }));
+    await client.sendVideoFrame({ dataBase64: "AQID", mimeType: "image/jpeg", width: 1, height: 1 });
+    ready.resolve(true);
+    await delivery;
+    await client.sendToolResult({ ...result, callId: "retired", beforeContinue: async () => false });
+    await client.sendAudioChunk({ sampleRateHz: 16000, channels: 1, pcm16Base64: "AAA=" });
+    await vi.waitFor(() => expect(received.at(-1)?.type).toBe("input_audio_buffer.append"));
+    expect(received.slice(1)).toMatchObject([
+      { item: { type: "function_call_output", call_id: "step" } },
+      { item: { type: "message", content: [{ type: "input_image" }] } },
+      { type: "response.create" },
+      { item: { type: "function_call_output", call_id: "retired" } },
+      { type: "input_audio_buffer.append" },
+    ]);
+    await client.close();
+  });
+
+  it.each(["early", "late", "cancel"])("continues a group of OpenAI tool receipts only once (%s)", async (when) => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    const ready: string[] = [];
+    client.onEvent((event) => {
+      if (event.type === "action" && event.phase === "ready") ready.push(event.callId);
+    });
+    const name = "computer_annotate";
+    const call = (id: string) =>
+      send({ type: "response.function_call_arguments.done", response_id: "one", call_id: id, name, arguments: "{}" });
+    const result = (id: string) => client.sendToolResult({ callId: id, toolName: name, output: { ok: true } });
+    const done = () => send({ type: "response.done", response: { id: "one", status: "completed" } });
+    send({ type: "response.created", response: { id: "one" } });
+    call("first");
+    await vi.waitFor(() => expect(ready).toEqual(["first"]));
+    await result("first");
+    call("second");
+    if (when === "early") done();
+    await vi.waitFor(() => expect(ready).toHaveLength(2));
+    await result("second");
+    if (when === "cancel") await client.interrupt("barge_in");
+    if (when !== "early") done();
+    send({ type: "response.created", response: { id: "next" } });
+    const seen = deferred<void>();
+    client.onEvent((event) => {
+      if (event.type === "transcript_delta") seen.resolve();
+    });
+    send({ type: "response.output_text.delta", response_id: "next", delta: "ok" });
+    await seen.promise;
+    await client.sendAudioChunk({ sampleRateHz: 16000, channels: 1, pcm16Base64: "AAA=" });
+    await vi.waitFor(() => expect(received.at(-1)?.type).toBe("input_audio_buffer.append"));
+    expect(received.slice(1, 3)).toMatchObject([{ item: { call_id: "first" } }, { item: { call_id: "second" } }]);
+    expect(received.filter((e) => e.type === "response.create")).toHaveLength(when === "cancel" ? 0 : 1);
+    await client.close();
+  });
+
+  it.each(["openai_realtime", "gemini_live", "open_vlm"] as const)(
+    "keeps %s observations passive and associated with the image",
+    async (kind) => {
+      const { send, connecting, received } = await receiver(kind);
+      send(
+        kind === "gemini_live"
+          ? { setupComplete: {} }
+          : { type: kind === "open_vlm" ? "session_ready" : "session.updated" },
+      );
+      const client = await connecting;
+      const frame: LiveRealtimeVideoFrame = {
+        dataBase64: "AQID",
+        mimeType: "image/jpeg",
+        width: 320,
+        height: 200,
+        anchor: { frameSeq: 42, geometryEpoch: 1, displayId: null, captureTsUs: 1000 },
+        context: {
+          surface: "window",
+          mode: "act",
+          view: "changed",
+          controls: { ageMs: 2, items: [{ role: "button", name: "Next", center: [0.5, 0.6] }] },
+        },
+      };
+      await client.sendVideoFrame(frame);
+      await client.sendAudioChunk({ sampleRateHz: 16000, channels: 1, pcm16Base64: "AAA=" });
+      await vi.waitFor(() => expect(received).toHaveLength(3));
+      if (kind === "openai_realtime") {
+        const item = received[1]!.item as { content: { text: string }[] };
+        expect(JSON.parse(item.content[1]!.text)).toMatchObject({ frameAnchor: frame.anchor, context: frame.context });
+      } else if (kind === "open_vlm") {
+        expect(received[1]).toMatchObject({ type: "video_frame", anchor: frame.anchor, context: frame.context });
+        expect(client.sendViewUpdate?.({ forFrameSeq: 42, geometryEpoch: 1, cursor: [0.5, 0.2] })).toBe(false);
+      } else {
+        expect(received[1]).toEqual({ realtimeInput: { video: { mimeType: "image/jpeg", data: "AQID" } } });
+        expect(client.sendViewUpdate?.({ forFrameSeq: 42, geometryEpoch: 1, cursor: [0.5, 0.2] })).toBe(true);
+        await client.sendText("Explain");
+        await client.sendToolResult({ toolName: "computer_annotate", callId: "guide", output: { ok: true } });
+        await vi.waitFor(() => expect(received).toHaveLength(5));
+        expect(JSON.stringify(received[3])).toContain("recentView");
+        expect(JSON.stringify(received[3])).toContain("viewUpdate");
+        expect(received[4]).toMatchObject({
+          toolResponse: {
+            functionResponses: [
+              {
+                response: {
+                  recentView: {
+                    frameAnchor: frame.anchor,
+                    context: frame.context,
+                    viewUpdate: { forFrameSeq: 42, cursor: [0.5, 0.2] },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        await client.interrupt("barge_in");
+        expect(client.sendViewUpdate?.({ forFrameSeq: 42, geometryEpoch: 1, cursor: [0.2, 0.2] })).toBe(false);
+        await client.sendText("Correct");
+        await vi.waitFor(() => expect(received).toHaveLength(6));
+        expect(JSON.stringify(received[5])).not.toContain("recentView");
+      }
+      await client.close();
+    },
+  );
+
+  it("sends passive OpenAI control updates without starting inference or evicting the image", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    const image = {
+      dataBase64: "AQID",
+      mimeType: "image/jpeg" as const,
+      width: 100,
+      height: 100,
+      anchor: { frameSeq: 42, geometryEpoch: 1, captureTsUs: 1000, displayId: null },
+    };
+    await client.sendVideoFrame(image);
+    const update = {
+      forFrameSeq: 42,
+      geometryEpoch: 1,
+      controls: { ageMs: 15, items: [{ role: "button", name: "Next", center: [0.4, 0.5] as [number, number] }] },
+    };
+    expect(client.sendViewUpdate?.(update)).toBe(true);
+    client.markSpeechStart?.();
+    expect(client.sendViewUpdate?.({ ...update, cursor: [0.5, 0.1] })).toBe(true);
+    await vi.waitFor(() => expect(received).toHaveLength(4));
+    const items = received.slice(1).map((e) => e.item as { id: string; content: { type: string; text?: string }[] });
+    expect(items[1]?.content).toEqual([{ type: "input_text", text: JSON.stringify({ viewUpdate: update }) }]);
+    for (const i of [0, 2, 1])
+      send({ type: "conversation.item.done", item: { id: items[i]!.id, role: "user", type: "message" } });
+    await vi.waitFor(() =>
+      expect(received.at(-1)).toMatchObject({ type: "conversation.item.delete", item_id: items[1]!.id }),
+    );
+    expect(received).toHaveLength(5);
+    expect(received.some((m) => m.type === "response.create")).toBe(false);
     await client.close();
   });
 
@@ -629,6 +807,137 @@ describe("Live provider wire protocol on loopback", () => {
     await client.close();
   });
 
+  it("keeps Gemini control and cursor updates together without a text turn, stale hints or cross-frame reuse", async () => {
+    const { send, connecting, received } = await receiver("gemini_live");
+    send({ setupComplete: {} });
+    const client = await connecting;
+    const anchor = { frameSeq: 42, geometryEpoch: 5, captureTsUs: 1000, displayId: null };
+    const frame: LiveRealtimeVideoFrame = {
+      anchor,
+      dataBase64: "AQID",
+      mimeType: "image/jpeg",
+      width: 100,
+      height: 80,
+      context: {
+        surface: "window",
+        mode: "guide",
+        view: "initial",
+        controls: { ageMs: 5, items: [{ role: "button", name: "Old", center: [0.5, 0.6] }] },
+      },
+    };
+    const update = { forFrameSeq: 42, geometryEpoch: 5 };
+    const controls = { ageMs: 8, items: [{ role: "button", name: "New", center: [0.3, 0.2] as [number, number] }] };
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    await client.sendVideoFrame(frame);
+    expect(client.sendViewUpdate?.({ ...update, controls })).toBe(true);
+    expect(client.sendViewUpdate?.({ ...update, forFrameSeq: 41, cursor: [0, 0] })).toBe(false);
+    expect(client.sendViewUpdate?.({ ...update, geometryEpoch: 4, cursor: [0, 0] })).toBe(false);
+    clock.mockReturnValue(1700);
+    expect(client.sendViewUpdate?.({ ...update, cursor: [0.3, 0.4] })).toBe(true);
+    await client.sendToolResult({ callId: "first", toolName: "computer_annotate", output: { ok: true } });
+    clock.mockReturnValue(1750);
+    await client.sendToolResult({ callId: "second", toolName: "computer_annotate", output: { ok: true } });
+    clock.mockRestore();
+    await vi.waitFor(() => expect(received).toHaveLength(4));
+    expect(received[2]).toMatchObject({
+      toolResponse: {
+        functionResponses: [
+          {
+            response: {
+              recentView: {
+                frameAnchor: anchor,
+                viewUpdate: { controls, cursor: [0.3, 0.4] },
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(received[2])).not.toContain("Old");
+    expect(frame.context?.controls?.items[0]?.name).toBe("Old");
+    expect(JSON.stringify(received[3])).not.toContain("recentView");
+    expect(received.some((item) => item.clientContent)).toBe(false);
+    await client.close();
+  });
+
+  it("never reports a previous Gemini action as the observation of a new input when its view is late", async () => {
+    const { send, connecting, received } = await receiver("gemini_live");
+    send({ setupComplete: {} });
+    const client = await connecting;
+    const afterInput = { fromFrameSeq: 42, elapsedMs: 24, receipt: "confirmed" as const };
+    await client.sendVideoFrame({
+      dataBase64: "AQID",
+      mimeType: "image/jpeg",
+      width: 100,
+      height: 80,
+      anchor: { frameSeq: 42, geometryEpoch: 1, captureTsUs: 10, displayId: null },
+      context: { mode: "act", surface: "window", view: "unchanged", afterInput },
+    });
+    const update = { forFrameSeq: 42, geometryEpoch: 1, unchangedAfterInput: afterInput };
+    expect(client.sendViewUpdate?.(update)).toBe(true);
+    const result = { toolName: "computer_act", output: { status: "confirmed" }, inputFrameSeq: 42 };
+    await client.sendToolResult({ ...result, callId: "timeout", beforeContinue: async () => true });
+    await client.sendToolResult({
+      ...result,
+      callId: "sample",
+      beforeContinue: async () => client.sendViewUpdate!(update),
+    });
+    await vi.waitFor(() => expect(received).toHaveLength(4));
+    expect(received[2]).toMatchObject({
+      toolResponse: { functionResponses: [{ response: { observationPending: true, fromFrameSeq: 42 } }] },
+    });
+    expect(JSON.stringify(received[2])).not.toContain("recentView");
+    expect(received[3]).toMatchObject({
+      toolResponse: { functionResponses: [{ response: { recentView: { viewUpdate: update } } }] },
+    });
+    expect(JSON.stringify(received[3])).not.toContain("observationPending");
+    await client.close();
+  });
+
+  it.each(["changed", "cancelled"] as const)(
+    "keeps Gemini input cancellable while a post-action view is %s",
+    async (mode) => {
+      const { send, connecting, received } = await receiver("gemini_live");
+      send({ setupComplete: {} });
+      const client = await connecting;
+      const events: LiveRealtimeOutputEvent[] = [];
+      client.onEvent((e) => events.push(e));
+      const callId = "step";
+      send({ toolCall: { functionCalls: [{ id: callId, name: "computer_act", args: { kind: "click" } }] } });
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ phase: "ready" }));
+      const gate = deferred<boolean>();
+      const delivery = client.sendToolResult({
+        callId,
+        toolName: "computer_act",
+        output: { status: "confirmed" },
+        beforeContinue: () => gate.promise,
+      });
+      if (mode === "cancelled") {
+        send({ toolCallCancellation: { ids: ["other", callId] } });
+        await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ phase: "cancelled", callId }));
+      }
+      await client.sendVideoFrame({
+        dataBase64: "AQID",
+        mimeType: "image/jpeg",
+        width: 100,
+        height: 80,
+        anchor: { frameSeq: 55, geometryEpoch: 2, captureTsUs: 5000, displayId: null },
+        context: { surface: "window", mode: "act", view: "changed" },
+      });
+      gate.resolve(true);
+      await delivery;
+      await client.sendAudioChunk({ sampleRateHz: 16000, channels: 1, pcm16Base64: "AAA=" });
+      await vi.waitFor(() => expect(received.at(-1)).toHaveProperty("realtimeInput.audio"));
+      expect(received[1]).toHaveProperty("realtimeInput.video");
+      expect(received.filter((m) => m.toolResponse)).toHaveLength(mode === "changed" ? 1 : 0);
+      if (mode === "changed")
+        expect(received[2]).toMatchObject({
+          toolResponse: { functionResponses: [{ response: { recentView: { frameAnchor: { frameSeq: 55 } } } }] },
+        });
+      await client.close();
+    },
+  );
+
   it("waits for Gemini setup and keeps the image, mono PCM, captions and voice response in the negotiated format", async () => {
     const { send, connecting, received } = await receiver("gemini_live");
     expect(received[0]).toMatchObject({
@@ -730,7 +1039,7 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       coordinator.updateSettings({ ...current, live: { ...current.live, enabled } }, HUMAN_ACTOR);
     };
     const open = () =>
-      coordinator.openSession({ targetId: SAMPLE_TARGET.id, mode: "live", liveSubMode: "guide" }, HUMAN_ACTOR);
+      coordinator.openSession({ targetId: ipc.target.id, mode: "live", liveSubMode: "guide" }, HUMAN_ACTOR);
     return { coordinator, ipc, handles, enable, open };
   }
 
@@ -867,6 +1176,803 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       vi.useRealTimers();
     });
 
+    it("paces urgent observations by actual tree latency and never queues behind a slow read", async () => {
+      vi.useFakeTimers();
+      const sampler = new LiveControlSampler();
+      const gate = deferred<[]>();
+      const read = vi.fn(async () => gate.promise);
+      const sample = (urgent = true) => sampler.begin(performance.now(), 1, urgent, read);
+      sample();
+      await vi.advanceTimersByTimeAsync(120);
+      sample();
+      expect(read).toHaveBeenCalledOnce();
+      gate.resolve([]);
+      await vi.advanceTimersByTimeAsync(239);
+      sample();
+      expect(read).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      sample();
+      await vi.advanceTimersByTimeAsync(90);
+      sample(false);
+      expect(read).toHaveBeenCalledTimes(2);
+      sample();
+      expect(read).toHaveBeenCalledTimes(3);
+    });
+
+    function windowHarness() {
+      vi.useFakeTimers();
+      const harness = liveHarness();
+      const { ipc } = harness;
+      ipc.advanceFrameEachCall = false;
+      ipc.target = { ...SAMPLE_TARGET, id: "win:15:7", pid: 15, windowId: 7, kind: "window", appName: "Fixture" };
+      const reply = (label: string) => ({
+        structuredContent: {
+          window_id: 7,
+          pid: 15,
+          elements: [
+            {
+              element_token: "private",
+              role: "AXButton",
+              label,
+              frame: { x: 96, y: 54, w: 192, h: 108 },
+              enabled: true,
+            },
+          ],
+        },
+      });
+      const tree = vi.spyOn(ipc, "agentTool").mockResolvedValue(reply("Next"));
+      return { ...harness, tree, reply };
+    }
+
+    it("compares only accepted Standard views and lets late controls join the same instruction without polling", async () => {
+      const { coordinator, ipc, tree, reply, open } = windowHarness();
+      const { id } = await open();
+      const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+      const capture = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+      const gate = deferred<unknown>();
+      tree.mockReturnValueOnce(gate.promise);
+      const first = await capture();
+      expect(first.describeView()).toEqual({ surface: "window", mode: "guide", view: "initial" });
+      gate.resolve(reply("Next"));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(first.describeView().controls?.items[0]?.name).toBe("Next");
+      first.accepted();
+      ipc.frameSeq = 101;
+      await vi.advanceTimersByTimeAsync(250);
+      const rejected = await capture();
+      expect(rejected.describeView()).toMatchObject({ view: "changed", previousFrameSeq: 100, elapsedMs: 255 });
+      rejected.failed();
+      ipc.frameSeq = 100;
+      tree.mockResolvedValue(reply("Done"));
+      await vi.advanceTimersByTimeAsync(250);
+      const same = await capture();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(same.describeView()).toMatchObject({
+        view: "unchanged",
+        previousFrameSeq: 100,
+        elapsedMs: 505,
+        controlsChanged: true,
+      });
+      same.accepted();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(same.describeView().controls).toBeUndefined();
+      expect(tree).toHaveBeenCalledTimes(3);
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({ framesCaptured: 3, framesSent: 2 });
+      await coordinator.liveRunner.interrupt(id);
+      coordinator.liveRunner.resume(id);
+      expect((await capture()).describeView().view).toBe("initial");
+    });
+
+    it("wakes an idle pump from a matching viewer alone, ignoring old targets and coalescing native events", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, open, handles } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const pull = vi.spyOn(ipc, "aiVisionFrame");
+      const runner = coordinator.liveRunner;
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(300);
+      runner.notifyViewerFrame("other", SAMPLE_TARGET.id, 4);
+      runner.notifyViewerFrame(id, "other", 4);
+      runner.notifyViewerFrame(id, SAMPLE_TARGET.id, 3);
+      await vi.advanceTimersByTimeAsync(3);
+      expect(pull).toHaveBeenCalledTimes(4);
+      ipc.frameSeq++;
+      for (let n = 0; n < 20; n++) runner.notifyViewerFrame(id, SAMPLE_TARGET.id, 4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(handles[0]?.frames.at(-1)?.anchor?.frameSeq).toBe(101);
+      expect(pull).toHaveBeenCalledTimes(5);
+      runner.notifyDamage(SAMPLE_TARGET.id, 4);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(pull).toHaveBeenCalledTimes(5);
+      await runner.interrupt(id);
+      runner.notifyViewerFrame(id, SAMPLE_TARGET.id, 4);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(pull).toHaveBeenCalledTimes(5);
+    });
+
+    it("observes state-only changes when damage arrives and does not mint a new click anchor", async () => {
+      const { coordinator, ipc, open, tree, reply, handles } = windowHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = true;
+      const capture = ipc.aiVisionFrame.bind(ipc);
+      vi.spyOn(ipc, "aiVisionFrame").mockImplementation(async (params) => ({
+        ...(await capture(params)),
+        frameBase64: "AQID",
+      }));
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const updates = vi.fn(() => true);
+      rt.session.sendViewUpdate = updates;
+      await vi.advanceTimersByTimeAsync(300);
+      const anchor = coordinator.liveRunner.getLatestFrame(id)?.anchor;
+      expect(anchor?.frameSeq).toBe(101);
+      updates.mockClear();
+      tree.mockResolvedValue(reply("Done"));
+      const damage = () => ipc.emit("damage.event", { targetId: ipc.target.id, geometryEpoch: 4, dirtyRects: [] });
+      for (let i = 0; i < 50; i++) damage();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(updates).toHaveBeenCalledOnce();
+      expect(updates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          forFrameSeq: 101,
+          geometryEpoch: 4,
+          controlsChanged: true,
+          controls: expect.objectContaining({ items: [expect.objectContaining({ name: "Done" })] }),
+        }),
+      );
+      expect(tree).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(700);
+      expect(updates).toHaveBeenCalledOnce();
+      expect(rt.frames).toHaveLength(1);
+      expect(coordinator.liveRunner.getLatestFrame(id)?.anchor).toBe(anchor);
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({ actionsExecuted: 0, instructionsSent: 0 });
+    });
+
+    it.each(["ready", "damage", "interrupt", "stall", "pressure", "stop"])(
+      "checks a late control result before supplementing the view on %s",
+      async (scenario) => {
+        const { coordinator, ipc, open, tree, reply, handles } = windowHarness();
+        const gate = deferred<unknown>();
+        tree.mockReturnValueOnce(gate.promise);
+        const { id } = await open();
+        await coordinator.startLiveLoop(id, { maxFps: 1 }, HUMAN_ACTOR);
+        const rt = handles[0]!;
+        const updates = vi.fn(() => true);
+        rt.session.sendViewUpdate = updates;
+        await vi.advanceTimersByTimeAsync(scenario === "stall" ? 800 : 40);
+        expect(rt.frames).toHaveLength(1);
+        if (scenario === "damage")
+          ipc.emit("damage.event", { targetId: ipc.target.id, geometryEpoch: 4, dirtyRects: [] });
+        if (scenario === "interrupt") rt.emit({ type: "interrupted", source: "server", reason: "barge_in" });
+        if (scenario === "pressure") Object.defineProperty(rt.session, "videoBackpressured", { value: true });
+        if (scenario === "stop") await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+        gate.resolve(reply("Done"));
+        await vi.advanceTimersByTimeAsync(0);
+        if (scenario === "ready") {
+          expect(updates).toHaveBeenCalledWith({
+            forFrameSeq: 100,
+            geometryEpoch: 4,
+            controls: { ageMs: 40, items: [{ role: "button", name: "Done", center: [0.1, 0.1], enabled: true }] },
+          });
+        } else expect(updates).not.toHaveBeenCalled();
+        expect(rt.frames).toHaveLength(1);
+      },
+    );
+
+    it("coalesces damage during a pending pull, backs off when idle and keeps the heartbeat", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, open, handles } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const capture = ipc.aiVisionFrame.bind(ipc);
+      const spy = vi.spyOn(ipc, "aiVisionFrame");
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(300);
+      const gate = deferred<void>();
+      spy.mockImplementationOnce(async (params) => {
+        const result = await capture(params);
+        await gate.promise;
+        return result;
+      });
+      const damage = () => ipc.emit("damage.event", { targetId: SAMPLE_TARGET.id, geometryEpoch: 4 });
+      damage();
+      await vi.advanceTimersByTimeAsync(1);
+      ipc.frameSeq++;
+      for (let i = 0; i < 50; i++) damage();
+      await vi.advanceTimersByTimeAsync(75);
+      expect(spy).toHaveBeenCalledTimes(5);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(spy).toHaveBeenCalledTimes(6);
+      expect(handles[0]!.frames.map((f) => f.anchor?.frameSeq)).toEqual([100, 101]);
+      await vi.advanceTimersByTimeAsync(3000);
+      // The protected heartbeat lands after two short guard polls and
+      // then at most two idle pulls per second.
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(16);
+      expect(handles[0]!.frames).toHaveLength(3);
+    });
+
+    it("limits hints to located controls, separating state and position from field contents", () => {
+      const common = {
+        nx: 0.1,
+        ny: 0.2,
+        nw: 0.2,
+        nh: 0.1,
+        label: "private",
+        value: "private",
+        element_token: "private",
+      };
+      const controls = visibleLiveControls(
+        [
+          { ...common, role: "AXSecureTextField" },
+          { ...common, role: "AXTextArea" },
+          { ...common, role: "AXButton", label: "hidden", hidden: true },
+          { ...common, role: "AXButton", label: "clipped", nx: 0.99 },
+          { ...common, role: "AXButton", label: "password", is_password: true },
+          { ...common, role: "AXButton", label: "gone", nw: NaN },
+          { ...common, role: "AXCheckBox", label: "Stay", selected: true, enabled: false },
+          { ...common, role: "AXTextField", title: "private", focused: true },
+        ],
+        SAMPLE_TARGET.bounds,
+      );
+      expect(controls).toEqual([
+        { role: "input", center: [0.2, 0.25], focused: true },
+        { role: "checkbox", center: [0.2, 0.25], selected: true, enabled: false, name: "Stay" },
+      ]);
+      expect(visibleLiveControls(Array(200).fill({ ...common, role: "button" }), SAMPLE_TARGET.bounds)).toHaveLength(
+        160,
+      );
+    });
+
+    it("surfaces newly enabled controls outside the first twelve while keeping focus and stable order", async () => {
+      vi.useFakeTimers();
+      const controls = new LiveControlSampler();
+      const buttons = Array.from({ length: 30 }, (_, i) => ({
+        role: "button",
+        center: [0.5, (i + 1) / 32] as [number, number],
+        name: `Option ${i}`,
+        enabled: false,
+        focused: i === 0 ? (true as const) : undefined,
+      }));
+      const sample = async (epoch = 4) => {
+        const reading = controls.begin(performance.now(), epoch, true, async () =>
+          buttons.map(({ focused, ...row }) => (focused ? { ...row, focused } : row)),
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        return reading?.items?.map((item) => item.name);
+      };
+      const first = await sample();
+      expect(first).toHaveLength(12);
+      expect(first).not.toContain("Option 29");
+      buttons[29]!.enabled = true;
+      const changed = await sample();
+      expect(changed?.slice(0, 2)).toEqual(["Option 0", "Option 29"]);
+      expect(await sample()).toEqual(changed);
+      expect(await sample(5)).toEqual(first);
+    });
+
+    it("pairs a new headless image with its own controls before the periodic tree refresh", async () => {
+      const { coordinator, ipc, tree, reply, handles, open } = windowHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const updates = vi.fn(() => true);
+      rt.session.sendViewUpdate = updates;
+      await vi.advanceTimersByTimeAsync(100);
+      updates.mockClear();
+      tree.mockResolvedValue(reply("Finish"));
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(tree).toHaveBeenCalledTimes(2);
+      expect(rt.frames).toHaveLength(2);
+      expect(updates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          forFrameSeq: 101,
+          controls: expect.objectContaining({ items: [expect.objectContaining({ name: "Finish" })] }),
+        }),
+      );
+    });
+
+    it("streams a changed control on an identical screen without overwriting operator snapshots", async () => {
+      const { coordinator, open, handles, tree, reply } = windowHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      await vi.advanceTimersByTimeAsync(400);
+      expect(tree).toHaveBeenCalledOnce();
+      expect(tree.mock.calls[0]![0]).toMatchObject({
+        name: "get_window_state",
+        session: `live-view-${id}`,
+        args: { pid: 15, window_id: 7, include_screenshot: false },
+      });
+      expect(rt.frames.at(-1)?.context?.controls?.items).toEqual([
+        { role: "button", name: "Next", center: [0.1, 0.1], enabled: true },
+      ]);
+      expect(JSON.stringify(rt.frames)).not.toContain("private");
+      const count = rt.frames.length;
+      tree.mockResolvedValue(reply("Done"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(rt.frames).toHaveLength(count + 1);
+      expect(rt.frames.at(-1)?.context).toMatchObject({
+        mode: "guide",
+        surface: "window",
+        view: "unchanged",
+        controls: { items: [{ name: "Done" }] },
+      });
+    });
+
+    it.each(["mask", "wrongWindow", "retire", "changedPixels", "denied"])(
+      "drops invalid window hints on %s",
+      async (reason) => {
+        const { coordinator, ipc, open, handles, tree, reply } = windowHarness();
+        if (reason === "mask") {
+          const s = coordinator.getSettings();
+          coordinator.updateSettings(
+            {
+              ...s,
+              live: {
+                ...s.live,
+                customRedactedRects: [{ id: "mask", displayId: null, nx: 0, ny: 0, nw: 0.3, nh: 0.3 }],
+              },
+            },
+            HUMAN_ACTOR,
+          );
+        }
+        if (reason === "denied")
+          vi.spyOn(ipc, "permissionsStatus").mockResolvedValue({ accessibility: false, screen_recording: true });
+        const gate = deferred<unknown>();
+        tree.mockReturnValueOnce(gate.promise).mockRejectedValue(new Error("busy"));
+        const { id } = await open();
+        await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+        await vi.advanceTimersByTimeAsync(0);
+        const rt = handles[0]!;
+        expect(rt.frames).toHaveLength(1);
+        if (reason === "mask" || reason === "denied") expect(tree).not.toHaveBeenCalled();
+        if (reason === "retire") {
+          await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+          expect(tree.mock.calls[0]![1]?.aborted).toBe(true);
+        }
+        if (reason === "changedPixels") ipc.frameSeq++;
+        const result = reply("forbidden");
+        if (reason === "wrongWindow") result.structuredContent.window_id++;
+        gate.resolve(result);
+        await vi.advanceTimersByTimeAsync(450);
+        expect(JSON.stringify(rt.frames)).not.toContain("forbidden");
+        expect(rt.frames.length).toBe(reason === "changedPixels" ? 2 : 1);
+      },
+    );
+
+    async function startActing(openAi = false) {
+      vi.useFakeTimers();
+      const { coordinator, ipc, handles, open } = liveHarness(
+        undefined,
+        openAi ? { OPENAI_API_KEY: "fixture" } : undefined,
+      );
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      await coordinator.transferMode(id, { mode: "live", liveSubMode: "act" }, HUMAN_ACTOR);
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(0);
+      const rt = handles[0]!;
+      const click = (callId: string) =>
+        rt.emit({
+          type: "action",
+          phase: "ready",
+          toolName: "computer_act",
+          callId,
+          args: { kind: "click", nx: 0.4, ny: 0.2 },
+        });
+      return { coordinator, ipc, id, rt, click };
+    }
+
+    it.each(["pointer", "semantic"])(
+      "streams a protected change during %s dispatch without waiting for a redundant pull",
+      async (kind) => {
+        const { coordinator, ipc, rt, id, click } = await startActing(true);
+        await vi.advanceTimersByTimeAsync(210);
+        const ack = deferred<void>();
+        const pull = vi.spyOn(ipc, "aiVisionFrame");
+        const pointer = vi.spyOn(ipc, "inputPointer").mockImplementationOnce(async () => {
+          await ack.promise;
+          return { effect: "confirmed" };
+        });
+        const semantic = vi.spyOn(ipc, "agentTool").mockImplementationOnce(async () => {
+          await ack.promise;
+          return { structuredContent: { effect: "confirmed" } };
+        });
+        if (kind === "pointer") click("click");
+        else
+          rt.emit({
+            type: "action",
+            phase: "ready",
+            callId: "click",
+            toolName: "computer_act",
+            args: { op: "click", token: "button" },
+          });
+        await vi.advanceTimersByTimeAsync(16);
+        ipc.frameSeq++;
+        await vi.advanceTimersByTimeAsync(8);
+        expect(pull).toHaveBeenCalledOnce();
+        expect(rt.frames[1]?.context?.duringInput).toEqual({ fromFrameSeq: 100, elapsedMs: 24 });
+        expect(rt.frames[1]?.context).not.toHaveProperty("afterInput");
+        expect(rt.toolResults).toHaveLength(0);
+        expect(coordinator.liveRunner.getStatus(id).actionsExecuted).toBe(0);
+        await vi.advanceTimersByTimeAsync(96);
+        ack.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(rt.toolResults[0]?.concurrentFrame).toBe(rt.frames[1]?.anchor);
+        expect(rt.toolResults[0]?.beforeContinue).toBeUndefined();
+        expect(rt.toolResults[0]?.output).toMatchObject({ status: "confirmed" });
+        expect(pointer.mock.calls.length + semantic.mock.calls.length).toBe(1);
+        await vi.advanceTimersByTimeAsync(90);
+        expect(pull).toHaveBeenCalledOnce();
+        expect(coordinator.liveRunner.getStatus(id).actionsExecuted).toBe(1);
+      },
+    );
+
+    it.each([false, true])(
+      "bounds continuation time with 120 ms acknowledgement and 8 ms capture, dispatch callback %s",
+      async (overlap) => {
+        const { coordinator, ipc, rt, click } = await startActing(true);
+        await vi.advanceTimersByTimeAsync(210);
+        if (!overlap) {
+          // A bridge without dispatch notifications can only start its
+          // observation budget when the native action returns.
+          const dispatch = coordinator.dispatchInput.bind(coordinator);
+          vi.spyOn(coordinator, "dispatchInput").mockImplementationOnce((session, body, actor, signal) =>
+            dispatch(session, body, actor, signal),
+          );
+        }
+        const original = ipc.aiVisionFrame.bind(ipc);
+        const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+        const collect = vi.spyOn(ipc, "aiVisionFrame").mockImplementation(async (params) => {
+          const image = await original(params);
+          await later(8);
+          return image;
+        });
+        vi.spyOn(ipc, "inputPointer").mockImplementationOnce(async () => {
+          await later(16);
+          ipc.frameSeq++;
+          await later(104);
+          return { effect: "confirmed" };
+        });
+        const origin = performance.now();
+        const log: Array<[string, number]> = [];
+        vi.spyOn(rt.session, "sendVideoFrame").mockImplementation(async () => {
+          log.push(["image", performance.now() - origin]);
+        });
+        vi.spyOn(rt.session, "sendToolResult").mockImplementation(async (result) => {
+          log.push(["receipt", performance.now() - origin]);
+          if (!result.beforeContinue || (await result.beforeContinue()))
+            log.push(["continue", performance.now() - origin]);
+        });
+        click("delayed");
+        await vi.advanceTimersByTimeAsync(160);
+        expect(collect).toHaveBeenCalledOnce();
+        expect(log).toEqual(
+          overlap
+            ? [
+                ["image", 32],
+                ["receipt", 120],
+                ["continue", 120],
+              ]
+            : [
+                ["receipt", 120],
+                ["image", 152],
+                ["continue", 152],
+              ],
+        );
+      },
+    );
+
+    it("leaves the vision timer alone until the last target check completes", async () => {
+      const { ipc, rt, click } = await startActing(true);
+      await vi.advanceTimersByTimeAsync(210);
+      const check = deferred<void>();
+      vi.spyOn(ipc, "cursorHitTest").mockImplementationOnce(async () => {
+        await check.promise;
+        return { role: "AXButton", isPassword: false, label: "Open" };
+      });
+      const pointer = vi.spyOn(ipc, "inputPointer");
+      const pull = vi.spyOn(ipc, "aiVisionFrame");
+      click("blocked");
+      await vi.advanceTimersByTimeAsync(120);
+      expect(pointer).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
+      check.resolve();
+      await vi.advanceTimersByTimeAsync(16);
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(8);
+      expect(pointer).toHaveBeenCalledOnce();
+      expect(rt.frames[1]?.context?.afterInput).toMatchObject({ elapsedMs: 24, receipt: "confirmed" });
+    });
+
+    it("joins a capture that finishes after its input acknowledgement", async () => {
+      const { ipc, rt, click } = await startActing(true);
+      await vi.advanceTimersByTimeAsync(210);
+      const ack = deferred<{ effect: string }>();
+      const image = deferred<void>();
+      vi.spyOn(ipc, "inputPointer").mockReturnValueOnce(ack.promise);
+      const original = ipc.aiVisionFrame.bind(ipc);
+      const pull = vi.spyOn(ipc, "aiVisionFrame").mockImplementationOnce(async (params) => {
+        const captured = await original(params);
+        await image.promise;
+        return captured;
+      });
+      const resumed = vi.fn();
+      vi.spyOn(rt.session, "sendToolResult").mockImplementationOnce(async (result) => {
+        resumed(await result.beforeContinue!());
+      });
+      click("slow");
+      await vi.advanceTimersByTimeAsync(15);
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(17);
+      ack.resolve({ effect: "confirmed" });
+      await vi.advanceTimersByTimeAsync(4);
+      expect(resumed).not.toHaveBeenCalled();
+      image.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(resumed).toHaveBeenCalledWith(true);
+      expect(rt.frames[1]?.context?.duringInput).toMatchObject({ fromFrameSeq: 100, elapsedMs: 24 });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(pull).toHaveBeenCalledOnce();
+    });
+
+    it.each(["unchanged", "damage", "old", "failure", "takeover", "cached"])(
+      "does not consume an unverified concurrent view on %s",
+      async (scenario) => {
+        const { ipc, rt, click, coordinator, id } = await startActing(true);
+        await vi.advanceTimersByTimeAsync(210);
+        const ack = deferred<void>();
+        const pointer = vi.spyOn(ipc, "inputPointer").mockImplementationOnce(async () => {
+          await ack.promise;
+          if (scenario === "failure") throw new Error("input rejected");
+          return { effect: "confirmed" };
+        });
+        if (scenario === "cached") {
+          const original = ipc.aiVisionFrame.bind(ipc);
+          const capturedBeforeDispatch = Date.now() * 1000 - 1000;
+          vi.spyOn(ipc, "aiVisionFrame").mockImplementationOnce(async (params) => {
+            const frame = await original(params);
+            frame.anchor.captureTsUs = capturedBeforeDispatch;
+            return frame;
+          });
+        }
+        click("slow");
+        await vi.advanceTimersByTimeAsync(16);
+        if (scenario !== "unchanged") ipc.frameSeq++;
+        await vi.advanceTimersByTimeAsync(scenario === "old" ? 212 : 45);
+        if (scenario === "damage") ipc.emit("damage.event", { targetId: ipc.target.id, geometryEpoch: 4 });
+        if (scenario === "takeover") await coordinator.liveRunner.interrupt(id, "physical_preempt");
+        ack.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(pointer).toHaveBeenCalledOnce();
+        if (scenario === "takeover") {
+          expect(rt.toolResults).toHaveLength(0);
+          expect(coordinator.liveRunner.getStatus(id).state).toBe("paused");
+        } else {
+          expect(rt.toolResults).toHaveLength(1);
+          expect(rt.toolResults[0]?.concurrentFrame).toBeUndefined();
+          expect(rt.toolResults[0]?.isError).toBe(scenario === "failure");
+          if (scenario === "unchanged") {
+            ipc.frameSeq++;
+            await vi.advanceTimersByTimeAsync(24);
+            expect(rt.frames.at(-1)?.context?.afterInput).toMatchObject({ receipt: "confirmed" });
+          }
+        }
+      },
+    );
+
+    it("passively reports a still-unchanged post-click screen once and continues checking for later changes", async () => {
+      const { ipc, click, rt } = await startActing(true);
+      const update = vi.fn(() => true);
+      rt.session.sendViewUpdate = update;
+      await vi.advanceTimersByTimeAsync(210);
+      click("slow");
+      await vi.advanceTimersByTimeAsync(55);
+      expect(update).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(update).toHaveBeenCalledWith({
+        forFrameSeq: 100,
+        geometryEpoch: 4,
+        unchangedAfterInput: { elapsedMs: 56, receipt: "confirmed", fromFrameSeq: 100 },
+      });
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(210);
+      expect(update).toHaveBeenCalledOnce();
+      expect(rt.frames.at(-1)?.context?.afterInput?.fromFrameSeq).toBe(100);
+    });
+
+    it("moves the next idle sample to just after a click, bypassing the pre-click stream cache once", async () => {
+      const { coordinator, ipc, id, rt, click } = await startActing();
+      const hello = ipc.helloInfo();
+      vi.spyOn(ipc, "helloInfo").mockReturnValue({
+        ...hello,
+        capabilities: { ...hello.capabilities, ...{ scopedVisionFrames: true } },
+      });
+      coordinator.registerSessionStream(id, "viewer", { maxFps: 30, maxBitrateBps: 500000 }, "auto");
+      const capture = vi.spyOn(ipc, "aiVisionFrame");
+      await vi.advanceTimersByTimeAsync(210);
+      expect(capture.mock.calls[0]?.[0]).toHaveProperty("streamId", "viewer");
+      click("open");
+      await vi.advanceTimersByTimeAsync(16);
+      expect(rt.toolResults).toMatchObject([{ callId: "open", isError: false }]);
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(8);
+      expect(rt.frames.map((frame) => frame.anchor?.frameSeq)).toEqual([100, 101]);
+      expect(rt.frames[1]?.context).toMatchObject({
+        mode: "act",
+        view: "changed",
+        surface: "display",
+        previousFrameSeq: 100,
+        elapsedMs: 234,
+        afterInput: { fromFrameSeq: 100, receipt: "confirmed", elapsedMs: 24 },
+      });
+      expect(capture.mock.calls[1]?.[0]).not.toHaveProperty("streamId");
+      expect(coordinator.liveRunner.getStatus(id).timings?.changedFrame).toMatchObject({ samples: 1, p50Ms: 24 });
+      await vi.advanceTimersByTimeAsync(199);
+      expect(capture).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(capture.mock.calls[2]?.[0]).toHaveProperty("streamId", "viewer");
+      expect(rt.frames).toHaveLength(2);
+      coordinator.unregisterSessionStream(id);
+    });
+
+    it.each([false, true])("rechecks an unchanged early view once, with delayed redraw %s", async (redraw) => {
+      const { ipc, rt, click } = await startActing(true);
+      const capture = vi.spyOn(ipc, "aiVisionFrame");
+      await vi.advanceTimersByTimeAsync(210);
+      capture.mockClear();
+      click("open");
+      await vi.advanceTimersByTimeAsync(1);
+      const next = vi.fn();
+      const resume = rt.toolResults[0]!.beforeContinue!().then(next);
+      await vi.advanceTimersByTimeAsync(47);
+      expect(capture).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+      if (redraw) ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(8);
+      await resume;
+      expect(next).toHaveBeenCalledWith(true);
+      expect(rt.frames).toHaveLength(redraw ? 2 : 1);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(capture).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["stall", "interrupt"])("bounds the OpenAI wait across a capture %s", async (scenario) => {
+      const { coordinator, id, ipc, rt, click } = await startActing(true);
+      await vi.advanceTimersByTimeAsync(210);
+      const gate = deferred<void>();
+      const original = ipc.aiVisionFrame.bind(ipc);
+      const capture = vi.spyOn(ipc, "aiVisionFrame").mockImplementationOnce(async (params) => {
+        await gate.promise;
+        return original(params);
+      });
+      const resumed = vi.fn();
+      vi.spyOn(rt.session, "sendToolResult").mockImplementationOnce(async (result) => {
+        resumed(await result.beforeContinue!());
+      });
+      click("check");
+      await vi.advanceTimersByTimeAsync(79);
+      expect(resumed).not.toHaveBeenCalled();
+      if (scenario === "interrupt") await coordinator.liveRunner.interrupt(id, "vad_speech_onset");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(resumed).toHaveBeenCalledWith(scenario === "stall");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(capture).toHaveBeenCalledOnce();
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(resumed).toHaveBeenCalledOnce();
+    });
+
+    it("discards an in-flight pre-click capture and waits for that pull to finish before refreshing", async () => {
+      const { ipc, rt, click } = await startActing();
+      const gate = deferred<void>();
+      const original = ipc.aiVisionFrame.bind(ipc);
+      const capture = vi.spyOn(ipc, "aiVisionFrame").mockImplementationOnce(async (params) => {
+        const frame = await original(params);
+        await gate.promise;
+        return frame;
+      });
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(210);
+      click("advance");
+      await vi.advanceTimersByTimeAsync(40);
+      expect(capture).toHaveBeenCalledOnce();
+      ipc.frameSeq++;
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(capture).toHaveBeenCalledTimes(2);
+      expect(rt.frames.map((frame) => frame.anchor?.frameSeq)).toEqual([100, 102]);
+    });
+
+    it("keeps the delivery ceiling on moving screens and never advances video under backpressure", async () => {
+      const { coordinator, ipc, id, rt, click } = await startActing();
+      const capture = vi.spyOn(ipc, "aiVisionFrame");
+      await vi.advanceTimersByTimeAsync(10);
+      click("first");
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(189);
+      expect(capture).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rt.frames).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(210);
+      Object.defineProperty(rt.session, "videoBackpressured", { value: true });
+      click("second");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(rt.toolResults).toMatchObject([{ isError: false }, { isError: false }]);
+      expect(capture).toHaveBeenCalledTimes(2);
+      expect(coordinator.liveRunner.getStatus(id).framesSent).toBe(2);
+    });
+
+    it("does not accelerate observations for denied input or after a physical takeover", async () => {
+      const { coordinator, ipc, id, rt, click } = await startActing();
+      await vi.advanceTimersByTimeAsync(210);
+      const capture = vi.spyOn(ipc, "aiVisionFrame");
+      vi.spyOn(coordinator, "dispatchInput").mockRejectedValueOnce(new Error("denied"));
+      click("denied");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(capture).not.toHaveBeenCalled();
+      click("accepted");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rt.toolResults).toMatchObject([{ isError: true }, { isError: false }]);
+      await coordinator.liveRunner.interrupt(id, "physical_preempt");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    it("backs off static high-rate capture and wakes only for matching damage, keeping cursor-only motion", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, open, handles } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const original = ipc.aiVisionFrame.bind(ipc);
+      let nx = 0.5;
+      const read = vi.spyOn(ipc, "aiVisionFrame").mockImplementation(async (params) => {
+        const f = await original(params);
+        return { ...f, anchor: { ...f.anchor, cursorNx: nx } };
+      });
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(290);
+      expect(read).toHaveBeenCalledTimes(4);
+      const damage = (targetId: string, geometryEpoch: number) => ipc.emit("damage.event", { targetId, geometryEpoch });
+      damage("unshared", 4);
+      damage(SAMPLE_TARGET.id, 3);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(read).toHaveBeenCalledTimes(4);
+      nx = 0.7;
+      for (let i = 0; i < 20; i++) damage(SAMPLE_TARGET.id, 4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(5);
+      expect(handles[0]!.frames.at(-1)).toMatchObject({ anchor: { cursorNx: 0.7 }, context: { view: "unchanged" } });
+      nx = 0.701;
+      await vi.advanceTimersByTimeAsync(70);
+      expect(handles[0]!.frames).toHaveLength(2);
+      await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+      damage(SAMPLE_TARGET.id, 4);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read).toHaveBeenCalledTimes(6);
+    });
+
+    it("recovers full cadence on a missed notification while keeping the damage-free safety poll", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, handles, open } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(50);
+      ipc.emit("damage.event", { targetId: SAMPLE_TARGET.id, geometryEpoch: 4 });
+      await vi.advanceTimersByTimeAsync(620);
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(handles[0]!.frames).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(205);
+      ipc.frameSeq++;
+      await vi.advanceTimersByTimeAsync(68);
+      expect(handles[0]!.frames).toHaveLength(3);
+    });
+
     it("spends capture and send time inside the period, skipping missed ticks after a stall", async () => {
       vi.useFakeTimers();
       const { coordinator, ipc, handles, open } = liveHarness();
@@ -1000,13 +2106,14 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       expect(rt.audioChunks).toHaveLength(1);
       expect(rt.frames.map((f) => f.anchor?.frameSeq)).toEqual([101]);
       expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+        framesCaptured: 1,
         framesDropped: 2,
         framesSent: 1,
         lastFrameSeq: 101,
       });
       congested = false;
       await vi.advanceTimersByTimeAsync(200);
-      expect(rt.frames.map((f) => f.anchor?.frameSeq)).toEqual([101, 104]);
+      expect(rt.frames.map((f) => f.anchor?.frameSeq)).toEqual([101, 102]);
     });
 
     it("ignores a retired socket error, preserves the static heartbeat and stays idle in standard mode", async () => {

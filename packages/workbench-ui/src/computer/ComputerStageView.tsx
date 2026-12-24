@@ -1763,7 +1763,7 @@ export function ComputerStageView({
           sessionIdRef.current === sessionId
         ) {
           const next = await computer.startLiveLoop(sessionId, {
-            ...liveStartOptions(api, updated.workspaceId),
+            ...liveStartOptions(api, updated.workspaceId, liveSettings),
             provider: liveLoop.effectiveProvider,
             ...(liveLoop.model ? { model: liveLoop.model } : {}),
           });
@@ -1785,6 +1785,7 @@ export function ComputerStageView({
       canControl,
       computer,
       liveLoop,
+      liveSettings,
       sessionId,
       stopTracker,
       stopped,
@@ -1875,9 +1876,9 @@ export function ComputerStageView({
     setBusyLiveLoop(true);
     try {
       const next = await liveClient.startLiveLoop(sessionId, {
-        ...liveStartOptions(api, session?.workspaceId),
         maxFps: liveSettings.aiVisionMaxFps,
         maxEdge: liveSettings.aiVisionMaxEdge,
+        ...liveStartOptions(api, session?.workspaceId, liveSettings),
       });
       if (activeViewRef.current !== viewKey || next.sessionId !== sessionId || stopTracker.current) return;
       setLiveLoop(next);
@@ -1900,8 +1901,7 @@ export function ComputerStageView({
     canControl,
     liveClient,
     liveLoop?.running,
-    liveSettings.aiVisionMaxEdge,
-    liveSettings.aiVisionMaxFps,
+    liveSettings,
     task.canStart,
     stopTracker,
     viewKey,

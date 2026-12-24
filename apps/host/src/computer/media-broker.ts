@@ -2431,9 +2431,16 @@ export class MediaBroker {
     if (!fanout.streamId) return;
     const needsUdsPipe = [...fanout.subscribers].some((sub) => !sub.usesRustMediaPlane);
     if (needsUdsPipe && !fanout.unsubscribeMedia) {
-      fanout.unsubscribeMedia = this.ipc.subscribeMedia(fanout.streamId, (frame) =>
-        this.pushFrame(fanout.sessionId, frame),
-      );
+      const streamId = fanout.streamId;
+      fanout.unsubscribeMedia = this.ipc.subscribeMedia(streamId, (frame) => {
+        if (this.fanouts.get(fanout.sessionId) !== fanout || fanout.streamId !== streamId) return;
+        // The media pipe can outlive the control notification path. Signal
+        // activity only. Viewer bytes never become model input.
+        if (fanout.targetId && frame.meta.codec !== "audio_pcm16" && frame.meta.codec !== "audio_opus") {
+          this.coordinator.liveRunner.notifyViewerFrame(fanout.sessionId, fanout.targetId, frame.meta.geometryEpoch);
+        }
+        this.pushFrame(fanout.sessionId, frame);
+      });
     } else if (!needsUdsPipe && fanout.unsubscribeMedia) {
       fanout.unsubscribeMedia();
       fanout.unsubscribeMedia = null;

@@ -2,7 +2,13 @@
 import { readComposerMemory } from "../model/host-composer-memory.ts";
 import "./computer.css";
 import type { ComputerStatus } from "@ramulus/client";
-import type { CommandInput, ComputerLiveSubMode, ComputerSession, ComputerTarget } from "@ramulus/core";
+import type {
+  CommandInput,
+  ComputerLiveSettings,
+  ComputerLiveSubMode,
+  ComputerSession,
+  ComputerTarget,
+} from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computerSnapshotScope, useComputerDestStore } from "../destinations/computer/store.ts";
@@ -572,7 +578,7 @@ export function ComputerWizard({
     if (!canStart || !selection || submitting.current) return;
     submitting.current = true;
     let enabledHere = false;
-    let allowDirect = false;
+    let liveSettings: ComputerLiveSettings | undefined;
     const stillCurrent = () => {
       if (!mountedRef.current) return false;
       if (!isLiveEntryCurrent || isLiveEntryCurrent()) return true;
@@ -612,7 +618,7 @@ export function ComputerWizard({
         if (!stillCurrent()) return;
         const settings = await computer.getSettings();
         if (!stillCurrent()) return;
-        allowDirect = settings.live.allowRealtimeModelDirect;
+        liveSettings = settings.live;
         if (!settings.live.enabled) {
           if (isRemoteHost) {
             setError(t("computer.liveEntry.remoteDisabled"));
@@ -620,7 +626,7 @@ export function ComputerWizard({
           }
           const updated = await computer.updateSettings({ ...settings, live: { ...settings.live, enabled: true } });
           enabledHere = updated.live.enabled;
-          allowDirect = updated.live.allowRealtimeModelDirect;
+          liveSettings = updated.live;
           if (!stillCurrent()) return;
           if (!enabledHere) {
             setError(t("computer.liveEntry.remoteDisabled"));
@@ -666,13 +672,16 @@ export function ComputerWizard({
           : currentHost.executors;
         const executor = executors.find((item) => item.id === recipient?.executor);
         // Leave the viewer in preview when no model has been selected.
-        if (!liveModelSelected(executor, recipient?.model) && !(allowDirect && (await hasLiveProvider(computer))))
+        if (
+          !liveModelSelected(executor, recipient?.model) &&
+          !(liveSettings?.allowRealtimeModelDirect && (await hasLiveProvider(computer)))
+        )
           return;
         // Keep the selected session available for a retry if the engine
         // cannot start. The visible stage owns the single Desktop capsule.
         try {
-          const opts = liveStartOptions(api, session.workspaceId);
-          const loop = await (opts.instructions
+          const opts = liveStartOptions(api, session.workspaceId, liveSettings);
+          const loop = await (opts.instructions || opts.maxFps
             ? computer.startLiveLoop?.(session.id, opts)
             : computer.startLiveLoop?.(session.id));
           if (!loop?.running || loop.state === "error") {

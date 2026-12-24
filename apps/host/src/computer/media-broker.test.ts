@@ -461,6 +461,26 @@ describe("Emergency stop media revocation", () => {
 });
 
 describe("Computer Live status invalidation", () => {
+  it("uses only current viewer image headers as Live wake hints without opening another stream", async () => {
+    const setup = await setupBroker();
+    const { coordinator, ipc, session } = setup;
+    const hint = vi.spyOn(coordinator.liveRunner, "notifyViewerFrame");
+    const viewer = await (await listenForViewers(setup))();
+    await vi.waitFor(() => expect(ipc.subscribeMediaCalls).toEqual(["stream-1"]));
+    const frame = makeMediaFrame(1, true);
+    ipc.emitMedia("stream-1", { ...frame, meta: { ...frame.meta, codec: "audio_pcm16" } });
+    ipc.emitMedia("stream-1", { ...frame, meta: { ...frame.meta, codec: "audio_opus" } });
+    expect(hint).not.toHaveBeenCalled();
+    ipc.emitMedia("stream-1", frame);
+    expect(hint).toHaveBeenCalledExactlyOnceWith(session.id, TARGET.id, frame.meta.geometryEpoch);
+    viewer.close();
+    await once(viewer, "close");
+    await setup.broker.closeSession(session.id);
+    ipc.emitMedia("stream-1", makeMediaFrame(2, false));
+    expect(hint).toHaveBeenCalledOnce();
+    expect(ipc.subscribeMediaCalls).toHaveLength(1);
+  });
+
   it("sends only coalesced Host hints on the authorized session, never transcripts or viewer echoes", async () => {
     const setup = await setupBroker();
     const { coordinator, actor, session, ipc } = setup;
