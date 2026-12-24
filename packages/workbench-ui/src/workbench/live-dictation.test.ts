@@ -82,3 +82,161 @@ it("uses whole-recording recovery on failed finalization and suppresses cancelle
   expect(await b.session.finish()).toBeNull();
   expect(b.show).not.toHaveBeenCalled();
 });
+
+const whisper = { modelId: "whisper-base", engine: "sherpa_onnx", durationMs: 100, language: "en" } as const;
+
+// Let both serialized queues drain their already-resolved mock requests.
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+it("keeps previewing and finalizing through noise in a multi-minute recording", async () => {
+  const { session, send, transcribe, append, show } = setup(whisper.modelId);
+  const words = ["One", "", "two", "three", "  ", "four", "five", "six", ""];
+  const expected: string[] = [];
+  for (const word of words) {
+    transcribe.mockResolvedValueOnce({ ...whisper, text: word, durationMs: word.trim() ? 100 : 10 });
+    append(1);
+    await flush();
+    expect(show).toHaveBeenLastCalledWith([...expected, "draft"].join(" "));
+    if (word.trim()) {
+      append(1, 20_000);
+      expected.push(word);
+    }
+    append(0, 560);
+    await flush();
+    expect(show).toHaveBeenLastCalledWith(expected.join(" "));
+  }
+  expect(new Set(send.mock.calls.map(([chunk]) => chunk.session)).size).toBe(words.length);
+  expect(await session.finish()).toEqual({ ...whisper, text: "One two three four five six" });
+});
+
+it("clears empty X-ASR finals without discarding earlier speech or blocking the next phrase", async () => {
+  const { session, send, append, show } = setup();
+  send.mockResolvedValueOnce("First").mockResolvedValueOnce("noise").mockResolvedValueOnce("  ");
+  append(1, 120);
+  append(0, 560);
+  await flush();
+  append(1);
+  await flush();
+  expect(show).toHaveBeenLastCalledWith("First noise");
+  append(0, 560);
+  await flush();
+  expect(show).toHaveBeenLastCalledWith("First");
+  send.mockResolvedValueOnce("next").mockResolvedValueOnce("second");
+  append(2);
+  await flush();
+  expect(show).toHaveBeenLastCalledWith("First next");
+  expect((await session.finish())?.text).toBe("First second");
+});
+
+it("returns null when all X-ASR finals are empty despite a non-empty preview", async () => {
+  const { session, send, append } = setup();
+  send.mockResolvedValueOnce("noise").mockResolvedValueOnce("");
+  append(1);
+  await flush();
+  expect(await session.finish()).toBeNull();
+});
+
+it.each(["", "final"])("ignores delayed deltas after Whisper finalizes a phrase as %j", async (text) => {
+  const { session, send, transcribe, append, show } = setup(whisper.modelId);
+  let release!: (value: string) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  transcribe.mockResolvedValueOnce({ ...whisper, text }).mockResolvedValueOnce({ ...whisper, text: "next" });
+  append(1);
+  append(0, 560);
+  await flush();
+  expect(show).toHaveBeenLastCalledWith(text);
+  release("stale");
+  await flush();
+  expect(show).toHaveBeenCalledOnce();
+  append(2);
+  expect((await session.finish())?.text).toBe(text ? "final next" : "next");
+});
+
+it("retires an expired preview including its queued seal and starts the next stream at index zero", async () => {
+  const { session, send, transcribe, append, show } = setup(whisper.modelId);
+  send.mockRejectedValueOnce({ status: 409, code: "preview_expired" });
+  transcribe.mockResolvedValueOnce({ ...whisper, text: "First" }).mockResolvedValueOnce({ ...whisper, text: "second" });
+  append(1);
+  append(0, 560);
+  await flush();
+  expect(send).toHaveBeenCalledOnce();
+  append(2);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]?.[0]).toMatchObject({ index: 0, final: false });
+  expect(send.mock.calls[1]?.[0].session).not.toBe(send.mock.calls[0]?.[0].session);
+  expect(show).toHaveBeenLastCalledWith("First draft");
+  expect((await session.finish())?.text).toBe("First second");
+});
+
+it.each([{ code: "preview_unavailable" }, { status: 403 }, { status: 404 }, { status: 503 }])(
+  "stops preview immediately on %j while retaining selected-model finals",
+  async (error) => {
+    const { session, send, transcribe, append } = setup(whisper.modelId);
+    send.mockRejectedValueOnce(error);
+    transcribe.mockResolvedValue({ ...whisper, text: "ok" });
+    append(1);
+    await flush();
+    append(0, 560);
+    append(2);
+    await flush();
+    expect(send).toHaveBeenCalledOnce();
+    expect((await session.finish())?.text).toBe("ok ok");
+  },
+);
+
+it("counts failures once per phrase, resets on success and cuts off after three consecutive failures", async () => {
+  const { session, send, transcribe, append } = setup(whisper.modelId);
+  const offline = new Error("offline");
+  send
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline)
+    .mockResolvedValueOnce("")
+    .mockRejectedValue(offline);
+  transcribe.mockResolvedValue({ ...whisper, text: "ok" });
+  for (let i = 0; i < 7; i++) {
+    append(1, 120);
+    append(0, 560);
+  }
+  await flush();
+  expect(send).toHaveBeenCalledTimes(6);
+  expect(new Set(send.mock.calls.map(([chunk]) => chunk.session)).size).toBe(6);
+  expect((await session.finish())?.text).toBe("ok ok ok ok ok ok ok");
+});
+
+it.each(["rejection", "model change"])(
+  "keeps live captions after a final %s and falls back on Done",
+  async (failure) => {
+    const { session, send, transcribe, append, show } = setup(whisper.modelId);
+    if (failure === "rejection") transcribe.mockRejectedValueOnce(new Error("offline"));
+    else transcribe.mockResolvedValueOnce({ ...whisper, modelId: "sensevoice-small-int8", text: "wrong model" });
+    append(1);
+    append(0, 560);
+    await flush();
+    send.mockResolvedValueOnce("still live");
+    append(2);
+    await flush();
+    expect(show).toHaveBeenLastCalledWith("draft still live");
+    expect(await session.finish()).toBeNull();
+    expect(transcribe).toHaveBeenCalledOnce();
+  },
+);
+
+it("rotates continuous speech at 25 s across non-aligned callbacks and keeps emitting past 75 s", async () => {
+  const { session, transcribe, append, show } = setup(whisper.modelId);
+  transcribe.mockResolvedValue({ ...whisper, text: "word" });
+  for (let i = 0; i < 80; i++) {
+    append(1, 970);
+    if (i % 10 === 9) await flush();
+  }
+  expect(show).toHaveBeenLastCalledWith("word word word draft");
+  expect((await session.finish())?.text).toBe("word word word word");
+  expect(transcribe.mock.calls.map(([request]) => (request.audioBlob!.size - 44) / 32)).toEqual([
+    25_000, 25_000, 25_000, 2600,
+  ]);
+});

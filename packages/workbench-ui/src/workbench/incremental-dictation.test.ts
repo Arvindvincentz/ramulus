@@ -138,3 +138,71 @@ it("keeps an identifier together across a short Relay opening", () => {
   expect(chunks[0]).toBe("正在检查TypeScript");
   expect(chunks.join("")).toBe(text);
 });
+
+it("skips empty sealed noise and keeps the last non-empty result when the tail is also empty", async () => {
+  const { session, transcribeVoiceAudio, show, append } = begin();
+  transcribeVoiceAudio
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce(result("  "))
+    .mockResolvedValueOnce(result("draft"))
+    .mockResolvedValueOnce(result("second"))
+    .mockResolvedValueOnce({ ...result(""), durationMs: 1 });
+  append(500);
+  append(560, 0);
+  append(150);
+  append(560, 0);
+  append(800);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("First draft"));
+  append(560, 0);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("First second"));
+  append(150);
+  expect(await session.finish()).toEqual(result("First second"));
+  expect(transcribeVoiceAudio).toHaveBeenCalledTimes(5);
+});
+
+it("rotates continuous speech every 25 s without losing the remainder of a callback", async () => {
+  const { session, transcribeVoiceAudio, show, append } = begin();
+  transcribeVoiceAudio.mockResolvedValue(result("word"));
+  for (let i = 0; i < 80; i++) append(970);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("word word word word"));
+  expect(transcribeVoiceAudio.mock.calls.map(([request]) => (request.audioBlob!.size - 44) / 32)).toEqual([
+    25_000, 25_000, 25_000, 2600,
+  ]);
+  expect((await session.finish())?.text).toBe("word word word word");
+});
+
+it("drains all bounded phrases on Done even when an earlier preview is still in flight", async () => {
+  const { session, transcribeVoiceAudio, append } = begin();
+  let release!: (value: ReturnType<typeof result>) => void;
+  transcribeVoiceAudio
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce(result(""))
+    .mockResolvedValueOnce(result("second"))
+    .mockResolvedValueOnce(result("last"));
+  append(800);
+  await vi.waitFor(() => expect(transcribeVoiceAudio).toHaveBeenCalledOnce());
+  append(75_000);
+  const done = session.finish();
+  release(result("draft"));
+  expect((await done)?.text).toBe("First second last");
+  expect(transcribeVoiceAudio.mock.calls.map(([request]) => (request.audioBlob!.size - 44) / 32)).toEqual([
+    800, 25_000, 25_000, 25_000, 800,
+  ]);
+});
+
+it("falls back on a model mismatch even when the tail is empty", async () => {
+  const { session, transcribeVoiceAudio, append } = begin();
+  transcribeVoiceAudio
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce({ ...result(""), modelId: "whisper-base" });
+  append(500);
+  append(560, 0);
+  append(150);
+  expect(await session.finish()).toBeNull();
+});
