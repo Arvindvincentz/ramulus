@@ -303,18 +303,15 @@ fn win32_edit_set_value_result(
         Some("foreground") => RequestedDelivery::Foreground,
         _ => RequestedDelivery::Background,
     };
-    let record = ActionExecutionRecordBuilder::new(
-        ActionEffect::Confirmed,
-        ActionTransport::WindowsPostMessage,
-        requested,
-    )
-    // Window messages reach the control without focusing or raising it.
-    .actual_delivery(ActualDelivery::Background)
-    .detail(text.clone())
-    .evidence(ActionEvidence {
-        kind: EvidenceKind::ValueReadback,
-        detail: format!("edit control reads back '{seen}'"),
-    });
+    let record =
+        ActionExecutionRecordBuilder::new(ActionEffect::Confirmed, ActionTransport::WindowsPostMessage, requested)
+            // Window messages reach the control without focusing or raising it.
+            .actual_delivery(ActualDelivery::Background)
+            .detail(text.clone())
+            .evidence(ActionEvidence {
+                kind: EvidenceKind::ValueReadback,
+                detail: format!("edit control reads back '{seen}'"),
+            });
     match record.build() {
         Ok(record) => ToolResult::text(text).with_action_record(record),
         Err(error) => ToolResult::error(format!("set_value: invalid action record: {error:?}")),
@@ -387,9 +384,9 @@ fn win32_combo_set_value_result(
         ActionEffect::Unverifiable
     };
     let mut record = ActionExecutionRecordBuilder::new(effect, ActionTransport::WindowsPostMessage, requested)
-            // Window messages reach the control without focusing or raising it.
-            .actual_delivery(ActualDelivery::Background)
-            .detail(text.clone());
+        // Window messages reach the control without focusing or raising it.
+        .actual_delivery(ActualDelivery::Background)
+        .detail(text.clone());
     if verified {
         record = record.evidence(ActionEvidence {
             kind: EvidenceKind::ValueReadback,

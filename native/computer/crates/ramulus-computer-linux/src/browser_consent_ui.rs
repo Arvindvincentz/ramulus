@@ -129,11 +129,7 @@ fn native_prompt_surface_present(nodes: &[AtspiNode]) -> bool {
 fn redacted_native_prompt_snapshot(nodes: &[AtspiNode], bounds: &[(usize, i32, i32, u32, u32)]) -> serde_json::Value {
     serde_json::Value::Array(
         trusted_prompt_nodes(nodes)
-            .filter(|node| {
-                has_nonempty_accessible_text(node)
-                    || !node.actions.is_empty()
-                    || node.focused == Some(true)
-            })
+            .filter(|node| has_nonempty_accessible_text(node) || !node.actions.is_empty() || node.focused == Some(true))
             // Chromium appends browser-owned transient UI after its persistent
             // toolbar controls in the AT-SPI tree. Prefer that end when the
             // redacted diagnostic must stay bounded, otherwise the first 64

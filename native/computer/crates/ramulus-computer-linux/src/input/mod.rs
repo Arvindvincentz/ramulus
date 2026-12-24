@@ -2592,7 +2592,10 @@ pub(crate) fn region_diff_pct(before: &(Vec<u8>, usize, usize), after: &(Vec<u8>
             }
         }
     }
-    (counted > 0).then(|| 100.0 * changed as f64 / counted as f64)
+    if counted == 0 {
+        return None;
+    }
+    Some(100.0 * changed as f64 / counted as f64)
 }
 
 /// Best-effort `_NET_WM_NAME` / `WM_NAME` of a window (or of a child, for a
