@@ -129,17 +129,31 @@ interface ActiveTabRenderEntry extends TabInstanceEntry {
   animateOnMount: boolean;
 }
 
-function attachPreservingState(parent: HTMLElement, child: HTMLElement, before: ChildNode | null = null): void {
-  if (child.parentNode === parent && child.nextSibling === before) return;
-  if (child.isConnected && typeof parent.moveBefore === "function") {
+function attachPreservingState(parent: HTMLElement, child: HTMLElement): void {
+  if (child.parentNode === parent) return;
+  // Moving a live layout box between size containers can crash Blink during
+  // style recalc. Ordinary insertion rebuilds the box and keeps the React portal.
+  // Only an embedded document, media or keyboard focus needs an atomic move.
+  if (
+    child.isConnected &&
+    typeof parent.moveBefore === "function" &&
+    (child.contains(document.activeElement) || child.querySelector("iframe, webview, video, audio"))
+  ) {
+    const display = child.style.display;
     try {
-      parent.moveBefore(child, before);
+      // Resolve display before reparenting so the old box is gone, while the
+      // document stays connected. Restore it in the same commit before paint.
+      child.style.display = "none";
+      void window.getComputedStyle(child).display;
+      parent.moveBefore(child, null);
       return;
     } catch {
       // Fall back to standard insertion if cross-root or platform rejects moveBefore.
+    } finally {
+      child.style.display = display;
     }
   }
-  parent.insertBefore(child, before);
+  parent.appendChild(child);
 }
 
 function applyTabHostAttrs(hostEl: HTMLDivElement, tabKey: string, isActive: boolean, isFlex: boolean): void {
@@ -280,6 +294,9 @@ const KEEP_ALIVE_PREFIXES = [
 ];
 const TAB_TOUCH_ARM_MS = 45;
 const TAB_TOUCH_DRAG_PX = 4;
+// CodeMirror fills the pane. Its editable surface is a split target, unlike
+// a composer (which accepts references) or a standalone text field.
+const TAB_DROP_INPUT = "textarea, input, [contenteditable=true]:not(.cm-content), .composer";
 const EMPTY_VISIBLE_IDS: ReadonlySet<string> = new Set();
 
 function isKeepAlivePoolTab(key: string): boolean {
@@ -935,7 +952,7 @@ export const Stage = memo(function Stage({
       const element = point ? document.elementFromPoint(point.x, point.y) : null;
       previewTabMention(element);
       if (!point) return setHint(null);
-      if (element?.closest("textarea,input,[contenteditable=true],.composer")) return setHint(null);
+      if (element?.closest(TAB_DROP_INPUT)) return setHint(null);
       const hint = resolveDrop(element, point.x, point.y, splitCapRef.current, grpRef.current);
       setHint(hint);
       if (hint)
@@ -975,10 +992,11 @@ export const Stage = memo(function Stage({
         // Ignore capture release errors on detached elements
       }
     };
-    const resolveDragPos = (x: number, y: number): { hint: Hint | null; strip: HTMLElement | null } => {
-      const el = document.elementFromPoint(x, y);
-      previewTabMention(el);
-      if (el?.closest("textarea,input,[contenteditable=true],.composer")) return { hint: null, strip: null };
+    const resolveDragPos = (
+      el: Element | null,
+      x: number,
+      y: number,
+    ): { hint: Hint | null; strip: HTMLElement | null } => {
       const snaps = dragSnapshotRef.current;
       if (snaps && snaps.length > 0) {
         return resolveDropFromSnapshot(snaps, x, y, splitCapRef.current);
@@ -1001,15 +1019,18 @@ export const Stage = memo(function Stage({
       event.clientY >= window.innerHeight;
     let onDesktop = false;
     const finishPointerDrag = (d: NonNullable<typeof drag.current>, cancel: boolean, release?: PointerEvent) => {
-      const pendingPos = dragMovePending.current;
+      // A queued move (or the last painted hint) can still point at an edge
+      // when the pointer has already reached the center of the other pane.
+      const pos = release ? { x: release.clientX, y: release.clientY } : dragMovePending.current;
       cancelMoveRaf();
       releaseDragCapture(d);
       drag.current = null;
       // Hit-test while embedded views are still shielded, before changing
       // the root drag styles would force a document-wide style update.
-      const element =
-        d.moving && !cancel && release ? document.elementFromPoint(release.clientX, release.clientY) : null;
-      const h = d.moving && !cancel && pendingPos ? resolveDragPos(pendingPos.x, pendingPos.y).hint : hintRef.current;
+      const hit = d.moving && !cancel ? pos : null;
+      const element = hit ? document.elementFromPoint(hit.x, hit.y) : null;
+      const input = element?.closest(TAB_DROP_INPUT);
+      const h = hit && !input ? resolveDragPos(element, hit.x, hit.y).hint : hintRef.current;
       document.documentElement.classList.remove("tab-dragging");
       setGhostMeta(null);
       if (d.moving) previewTabMention(null);
@@ -1024,8 +1045,8 @@ export const Stage = memo(function Stage({
           point: { x: release.screenX, y: release.screenY },
         });
       } else if (d.moving && !cancel) {
-        if (element?.closest("textarea,input,[contenteditable=true],.composer")) {
-          if (!release?.shiftKey) dropTabMention(element, d.key, api.host.getState());
+        if (input) {
+          if (release && !release.shiftKey) dropTabMention(element, d.key, api.host.getState());
         } else if (h) land(d.key, d.from, h);
       }
       suppressDragClick = d.moving && !cancel;
@@ -1036,7 +1057,11 @@ export const Stage = memo(function Stage({
       const pos = dragMovePending.current;
       dragMovePending.current = null;
       if (!d || !pos) return;
-      const { hint: h, strip } = resolveDragPos(pos.x, pos.y);
+      const element = document.elementFromPoint(pos.x, pos.y);
+      previewTabMention(element);
+      const { hint: h, strip } = element?.closest(TAB_DROP_INPUT)
+        ? { hint: null, strip: null }
+        : resolveDragPos(element, pos.x, pos.y);
       if (strip && scrollTabStripAt(strip, pos.x, pos.y)) {
         dragMovePending.current = pos;
         dragMoveRaf.current = requestAnimationFrame(flushMove);
@@ -1052,7 +1077,7 @@ export const Stage = memo(function Stage({
     const move = (e: PointerEvent) => {
       const d = drag.current;
       if (!d || e.pointerId !== d.id) return;
-      if (d.moving && e.isTrusted && e.pointerType === "mouse" && e.buttons === 0) {
+      if (e.isTrusted && e.pointerType === "mouse" && e.buttons === 0) {
         finishPointerDrag(d, false);
         return;
       }
@@ -1093,11 +1118,11 @@ export const Stage = memo(function Stage({
     };
     const onWindowBlur = () => {
       const d = drag.current;
-      if (d?.moving) finishPointerDrag(d, true);
+      if (d) finishPointerDrag(d, true);
     };
     const onVisibilityChange = () => {
       const d = drag.current;
-      if (document.hidden && d?.moving) finishPointerDrag(d, true);
+      if (document.hidden && d) finishPointerDrag(d, true);
     };
     const onKey = (e: KeyboardEvent) => {
       const d = drag.current;
@@ -1720,12 +1745,12 @@ const PaneSlot = memo(function PaneSlot({ host }: { host: HTMLElement }) {
   const attach = useCallback(
     (slot: HTMLDivElement | null) => {
       if (!slot) return;
-      attachPreservingState(slot, host, null);
+      attachPreservingState(slot, host);
       // Park the connected subtree before React removes the old grid. A state-preserving
       // DOM move also keeps embedded browsing contexts alive on supporting platforms.
       return () => {
         const group = slot.closest<HTMLElement>(".grp");
-        if (group?.isConnected && host.parentElement === slot) attachPreservingState(group, host, null);
+        if (group?.isConnected && host.parentElement === slot) attachPreservingState(group, host);
       };
     },
     [host],
@@ -1920,7 +1945,7 @@ const Divider = memo(function Divider({
   const [vertical, setVertical] = useState(fallbackVertical);
   const [snapClose, setSnapClose] = useState<"a" | "b" | null>(null);
   const snapCloseRef = useRef<"a" | "b" | null>(null);
-  const drag = useRef<{
+  type DividerDrag = {
     id: number;
     bounds: DOMRect;
     vertical: boolean;
@@ -1932,7 +1957,8 @@ const Divider = memo(function Divider({
     rafId: number | null;
     endShellResize: () => void;
     cleanupListeners: () => void;
-  } | null>(null);
+  };
+  const drag = useRef<DividerDrag | null>(null);
   const alongX = useCallback(() => {
     const r = ref.current?.getBoundingClientRect();
     if (r && (r.width > 0 || r.height > 0)) return r.height > r.width;
@@ -2066,13 +2092,7 @@ const Divider = memo(function Divider({
           current.paintedRatio = next;
           current.paint(next);
         };
-        const onWindowMove = (ev: PointerEvent) => {
-          const current = drag.current;
-          if (!current || current.id !== ev.pointerId) return;
-          if (ev.isTrusted && ev.pointerType === "mouse" && ev.buttons === 0) {
-            finishDrag(true, false);
-            return;
-          }
+        const updateDrag = (current: DividerDrag, ev: PointerEvent) => {
           const { bounds, vertical: isV } = current;
           const span = isV ? bounds.width : bounds.height;
           const raw = span > 0 ? (isV ? (ev.clientX - bounds.left) / span : (ev.clientY - bounds.top) / span) : 0.5;
@@ -2099,6 +2119,15 @@ const Divider = memo(function Divider({
             limits,
           );
           current.ratio = next;
+        };
+        const onWindowMove = (ev: PointerEvent) => {
+          const current = drag.current;
+          if (!current || current.id !== ev.pointerId) return;
+          if (ev.isTrusted && ev.pointerType === "mouse" && ev.buttons === 0) {
+            finishDrag(true, false);
+            return;
+          }
+          updateDrag(current, ev);
           if (typeof requestAnimationFrame !== "function") {
             paintRatio();
           } else if (current.rafId === null) {
@@ -2107,6 +2136,9 @@ const Divider = memo(function Divider({
         };
         const onWindowUp = (ev: PointerEvent) => {
           if (drag.current?.id !== ev.pointerId) return;
+          // Resample only an actual drag. Clicking a divider near an edge must
+          // never join the panes.
+          if (drag.current.ratio !== null) updateDrag(drag.current, ev);
           finishDrag(true, true);
         };
         const onWindowCancel = (ev: PointerEvent) => {
@@ -2304,6 +2336,10 @@ const Pane = memo(function Pane(p: {
     (node: HTMLDivElement | null) => {
       paneBodyRef.current = node;
       if (!node) return;
+      // A ref can reconnect without a change to the tab list. Reclaim parked
+      // panels immediately so they never occupy separate flex tracks in .grp.
+      const owner = node.parentElement?.dataset.pane;
+      if (owner) for (const host of paneSlotsByPaneRef.current.get(owner) ?? []) attachPreservingState(node, host);
       return () => {
         const grp = stageGrpRef.current;
         if (!grp?.isConnected) return;
@@ -2316,7 +2352,7 @@ const Pane = memo(function Pane(p: {
         }
         for (const child of Array.from(node.children)) {
           if (child instanceof HTMLDivElement && activeHosts.has(child)) {
-            attachPreservingState(destinations.get(child) ?? grp, child, null);
+            attachPreservingState(destinations.get(child) ?? grp, child);
           }
         }
       };
@@ -2324,8 +2360,7 @@ const Pane = memo(function Pane(p: {
     [activeTabHostSetRef, paneSlotsByPaneRef, stageGrpRef],
   );
 
-  // Attach Stage-owned `[data-tab-panel]` hosts directly inside `.pane-body` using `moveBefore`,
-  // preserving `.pane-body > [data-tab-panel]` CSS geometry and zero-reload cross-pane moves.
+  // Keep Stage-owned hosts directly inside the pane for .pane-body > [data-tab-panel] geometry.
   // biome-ignore lint/correctness/useExhaustiveDependencies: slotsSig & pane.id & key trigger re-attachment whenever this pane's hosted tabs change
   useLayoutEffect(() => {
     const body = paneBodyRef.current;
@@ -2342,10 +2377,7 @@ const Pane = memo(function Pane(p: {
     // Append-only attachment: inactive `[data-tab-panel]` siblings are `position: absolute; inset: 0`,
     // so DOM sibling order has zero visual effect while skipping already-attached hosts guarantees
     // reordering tabs never triggers unnecessary same-parent DOM moves.
-    for (const hostEl of desired) {
-      if (hostEl.parentNode === body) continue;
-      attachPreservingState(body, hostEl, null);
-    }
+    for (const hostEl of desired) attachPreservingState(body, hostEl);
   }, [activeTabHostSetRef, key, pane.id, paneSlotsByPaneRef, slotsSig]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure and FLIP-animate tab strip whenever tabOrderSig, pane.id, or tabRows changes
