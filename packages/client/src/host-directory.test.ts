@@ -98,6 +98,45 @@ it("keeps local workspace availability stable during a silent Host reconnect", a
   expect(store.getState().workspaces[0]).toBe(workspace);
 });
 
+it("reports a sustained local stream outage once without turning every workspace into an error", async () => {
+  const { tree } = source("local-outage").cached;
+  const client = createHostClient({ baseUrl: "http://127.0.0.1" });
+  const ws = tree.workspaces[0]!;
+  client.snapshot = async () => ({
+    ...tree,
+    library: [],
+    seq: 1,
+    workspaces: [ws, { ...ws, id: "missing", unavailable: "Directory missing" }],
+  });
+  let drop!: () => void;
+  const dropped = new Promise<void>((resolve) => {
+    drop = resolve;
+  });
+  client.observe = async function* (_since, _signal, open) {
+    open?.();
+    await dropped;
+    yield* [];
+    throw new TypeError("Failed to fetch");
+  };
+  const store = createHostDirectoryStore(client, () => fetch);
+  try {
+    store.start();
+    await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+    const workspaces = store.getState().workspaces;
+    vi.useFakeTimers();
+    drop();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(store.getState().connection).toBe("reconnecting");
+    expect(store.getState().disconnectNoticeVisible).toBe(true);
+    expect(store.getState().workspaces[0]).toBe(workspaces[0]);
+    expect(store.getState().workspaces[1]?.unavailable).toBe("Directory missing");
+    expect(store.connectionForWorkspace?.(workspaces[0]!.id)).toBe("reconnecting");
+  } finally {
+    store.dispose?.();
+    vi.useRealTimers();
+  }
+});
+
 it("reports the local Host probe latency separately from slow application responses", async () => {
   const local = source("local-latency-host");
   let now = 0;
@@ -2518,6 +2557,11 @@ it("keeps other Hosts responsive and resumes the live cursor when manually switc
   const states: string[] = [];
   const stop = store.subscribe(() => states.push(first()?.connection ?? "absent"));
   cleanup.push(stop);
+  // Mobile scopes its periodic check to a single Host. A keyed check should
+  // still reuse recent activity and respect the user's LAN-only preference.
+  const count = records.length;
+  await store.directory.recheck("switch-b", { reason: "periodic" });
+  expect(records).toHaveLength(count);
   const switching = store.directory.setMode("switch-a", "tailscale");
   await vi.waitFor(() => expect(records).toContain("switch-a:proof:tailscale"));
   await store.directory.setAlias("switch-b", "Other");

@@ -1,6 +1,8 @@
-import type { HostClient } from "@ramulus/client";
+import { type HostClient, HostRequestError, isTransientHostReadError } from "@ramulus/client";
 import type { ITheme } from "@xterm/xterm";
 import { useCallback, useSyncExternalStore } from "react";
+import { formatUserError } from "../../errors.ts";
+import type { T } from "../../i18n.tsx";
 import { defaultTypographyPrefs, resolveTerminalFontStack } from "../../state/typography.ts";
 import type { TerminalTab, UiStore } from "../../state/ui-store.ts";
 
@@ -8,9 +10,27 @@ export type TerminalStatus =
   | { kind: "starting" }
   | { kind: "running" }
   | { kind: "exited"; code: number | null }
-  | { kind: "disconnected"; message: string }
+  | { kind: "disconnected"; message: string | null }
   | { kind: "error"; message: string }
   | { kind: "gone" };
+
+// Only an established output stream can resume safely from its cursor.
+// Creation and input failures must keep their own outcome and feedback.
+export function terminalDisconnectStatus(id: string | null, error: unknown, t: T): TerminalStatus {
+  if (id && error instanceof HostRequestError && error.status === 404) return { kind: "gone" };
+  // A gateway may provide its own code on the fallback stream. An actual
+  // workspace or PTY failure also uses 503 and needs specific guidance.
+  const gatewayFailure =
+    error instanceof HostRequestError &&
+    [502, 503, 504].includes(error.status) &&
+    error.code !== "terminal_unavailable" &&
+    error.code !== "workspace_unavailable";
+  const needsAction = error instanceof HostRequestError && Boolean(error.nextAction);
+  if (id && !needsAction && (error == null || gatewayFailure || isTransientHostReadError(error))) {
+    return { kind: "disconnected", message: null };
+  }
+  return { kind: id ? "disconnected" : "error", message: formatUserError(error, t) };
+}
 
 interface TerminalController {
   giveToAgent: () => void;

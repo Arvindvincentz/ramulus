@@ -6,6 +6,8 @@
 
 以远程 Host 优先模式通过 `createHostDirectoryStore` 挂载 `@ramulus/workbench-ui`，并经由 `WorkbenchPlatform` 及模块化生命周期桥接接入原生 Capacitor 插件。
 
+应用进入后台 25 秒后会暂停空闲的 Host 事件流。系统允许后台运行时，正在查看的会话每次有进展都会将连接再保留两分钟。回到前台后，客户端从已应用的游标恢复订阅并刷新活跃会话。SDK 负责发现可用路由。应用只为超过心跳窗口仍无活动的在线 Host 安排定时检查。
+
 ## 架构与源码模块
 
 - `src/main.ts`：入口运行时（`startMobileWorkbench`、`createMobilePlatform`、`createMobileDeviceAdapter`、`installMobileLifecycleHooks`、`createMobileBindingsStorage`、`createMobileRemoteHosts`）。

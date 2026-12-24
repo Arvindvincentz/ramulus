@@ -50,6 +50,31 @@ describe("desktop window activity lifecycle", () => {
     expect(onWindowInactive).toHaveBeenLastCalledWith(false);
   });
 
+  it.each(["idle", "return", "sleep", "dispose"])("keeps an updating hidden conversation warm until %s", (end) => {
+    const suspend = vi.fn();
+    const resume = vi.fn(() => true);
+    let progress = Date.now();
+    const activity = createDesktopActivityLifecycle({ suspend, resume, activeConversationProgressAt: () => progress });
+    activity.setWindowInactive(true);
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(90_000);
+      expect(suspend).not.toHaveBeenCalled();
+      progress = Date.now();
+    }
+    if (end === "sleep") {
+      activity.setPowerSuspended(true);
+      expect(suspend).toHaveBeenCalledOnce();
+      activity.setWindowInactive(false);
+      expect(resume).not.toHaveBeenCalled();
+      activity.setPowerSuspended(false);
+    } else if (end === "return") activity.setWindowInactive(false);
+    else if (end === "dispose") activity.dispose();
+    vi.advanceTimersByTime(120_000);
+    expect(suspend).toHaveBeenCalledTimes(end === "idle" || end === "sleep" ? 1 : 0);
+    expect(resume).toHaveBeenCalledTimes(end === "sleep" ? 1 : 0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("does not resume while power suspension still holds the lifecycle", () => {
     const suspend = vi.fn();
     const resume = vi.fn(() => true);

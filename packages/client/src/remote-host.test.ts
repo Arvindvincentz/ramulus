@@ -1319,7 +1319,7 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     expect(probes).toBe(2);
   });
 
-  it.each(["burst", "offline", "hidden", "background", "stopped", "disconnected", "superseded"] as const)(
+  it.each(["burst", "offline", "hidden", "background", "stopped", "disconnected", "superseded", "fresh data"] as const)(
     "bounds a standby Relay wake probe across network changes (%s)",
     async (scenario) => {
       const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
@@ -1328,7 +1328,7 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
       vi.stubGlobal("document", page);
       const pending = deferred<void>();
       const probe = vi.fn(async (ms: number) => {
-        if (scenario === "superseded") {
+        if (scenario === "superseded" || scenario === "fresh data") {
           await pending.promise;
           throw new Error("Old network");
         }
@@ -1365,11 +1365,12 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
       await vi.advanceTimersByTimeAsync(149);
       expect(probe).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      if (scenario === "burst" || scenario === "superseded") {
+      if (scenario === "burst" || scenario === "superseded" || scenario === "fresh data") {
         expect(probe).toHaveBeenCalledExactlyOnceWith(1200);
       } else expect(probe).not.toHaveBeenCalled();
-      if (scenario === "superseded") {
-        conn.setNetworkType("cellular");
+      if (scenario === "superseded" || scenario === "fresh data") {
+        if (scenario === "fresh data") conn.noteActivity();
+        else conn.setNetworkType("cellular");
         pending.resolve();
         await vi.advanceTimersByTimeAsync(10);
         expect(conn.activeRouteKind()).toBe("relay");
@@ -1797,6 +1798,159 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     expect(paths).toEqual(["lan", "lan", "tailscale", "lan", "lan"]);
   });
 
+  it("moves pending reads off an unreachable private HTTP address on cellular without losing the active path", async () => {
+    const lan = { kind: "lan", origin: "http://studio.local:4317" } as const;
+    const { binding, signProof } = await makeKeyAndBinding([lan, ROUTES[1]]);
+    let moved = false;
+    const headers: boolean[] = [];
+    const data: string[] = [];
+    const transitions: (RouteKind | null)[] = [];
+    const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+      const url = new URL(String(input));
+      if (moved && route === lan) {
+        headers.push(new Headers(init?.headers).has("authorization"));
+        const signal = init!.signal!;
+        return new Promise<Response>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      }
+      if (url.pathname === HostAccessRoutes.proof) {
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      }
+      data.push(route.kind);
+      return Response.json([]);
+    });
+    cleanup.push(() => conn.stop());
+    vi.useFakeTimers();
+    conn.start();
+    await conn.client.prepareRoute();
+    expect(conn.path()).toBe("lan");
+    conn.subscribe(() => transitions.push(conn.path()));
+    moved = true;
+    conn.setNetworkType("cellular");
+    const reads = Promise.all(["a", "b"].map((dir) => conn.client.listFiles("w1", dir)));
+    void reads.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(conn.path()).toBe("tailscale"));
+    await expect(reads).resolves.toEqual([[], []]);
+    expect(headers).toEqual([false]);
+    expect(data).toEqual(["tailscale", "tailscale"]);
+    expect(transitions).not.toContain(null);
+  });
+
+  it.each(["slow", "spike", "Host work", "recovered", "marginal", "manual", "hidden"] as const)(
+    "only hands off a slow LAN after two measured wins by the VPN (%s)",
+    async (scenario) => {
+      const { binding, signProof } = await makeKeyAndBinding(
+        [ROUTES[0], ROUTES[1]],
+        scenario === "manual" ? "lan" : "auto",
+      );
+      const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("document", page);
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      let lanMs = 10;
+      let readMs = 420;
+      const vpnMs = scenario === "marginal" ? 360 : 55;
+      const proofs: RouteKind[] = [];
+      const timings = new WeakMap<Response, number>();
+      const conn = createRemoteHostConnection(
+        binding,
+        Object.assign(
+          (route: HostRoute) => async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === HostAccessRoutes.proof) {
+              proofs.push(route.kind);
+              const proof = Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+              timings.set(proof, route.kind === "lan" ? lanMs : vpnMs);
+              return proof;
+            }
+            const data = Response.json([], {
+              headers: { "server-timing": scenario === "Host work" ? "app;dur=401" : "app;dur=0" },
+            });
+            timings.set(data, readMs);
+            return data;
+          },
+          { relayResponseTime: (response: Response) => timings.get(response) },
+        ),
+      );
+      cleanup.push(() => conn.stop());
+      conn.setNetworkType("wifi");
+      conn.start();
+      await conn.client.prepareRoute();
+      expect(conn.path()).toBe("lan");
+      proofs.length = 0;
+      lanMs = 420;
+      if (scenario === "hidden") page.visibilityState = "hidden";
+      for (let i = 0; i < 3; i++) {
+        if (i === 1 && scenario === "spike") readMs = 25;
+        await conn.client.listFiles("w1", String(i));
+      }
+      if (["manual", "hidden", "spike", "Host work"].includes(scenario)) {
+        expect(proofs).toEqual([]);
+        return;
+      }
+      await vi.waitFor(() => expect(conn.observations().find((x) => x.kind === "tailscale")?.status).toBe("reachable"));
+      expect(conn.path()).toBe("lan");
+      if (scenario === "recovered") lanMs = 12;
+      await vi.advanceTimersByTimeAsync(1_500);
+      await conn.recheck(false, { skipCurrentIfActiveWithinMs: 25_000 });
+      if (scenario === "slow") {
+        expect(conn.path()).toBe("tailscale");
+        expect(proofs.filter((k) => k === "tailscale")).toHaveLength(2);
+        // A slow LAN must not reclaim the connection on path rank alone.
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(conn.path()).toBe("tailscale");
+      } else expect(conn.path()).toBe("lan");
+    },
+  );
+
+  it("coalesces a shell network recheck with the Wi-Fi probe and discards the previous network's stalled check", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[2]]);
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", page);
+    const paths: RouteKind[] = [];
+    const blocked = deferred<AbortSignal>();
+    let phase = "down";
+    const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname !== HostAccessRoutes.proof) return Response.json([]);
+      paths.push(route.kind);
+      if (route.kind === "lan") {
+        if (phase === "down") throw new TypeError("Network unreachable");
+        if (phase === "stalled") {
+          const signal = init!.signal!;
+          blocked.resolve(signal);
+          return new Promise<Response>((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+          );
+        }
+      }
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    });
+    cleanup.push(() => conn.stop());
+    vi.useFakeTimers();
+    conn.start();
+    await conn.client.prepareRoute();
+    phase = "stalled";
+    const checking = conn.recheck(false, { resetCooldowns: true, skipCurrentIfActiveWithinMs: 25_000 });
+    const old = await blocked.promise;
+    phase = "ready";
+    paths.length = 0;
+    conn.setNetworkType("wifi");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(old.aborted).toBe(true);
+    await checking;
+    await vi.waitFor(() => expect(conn.observations().find((o) => o.kind === "lan")?.status).toBe("reachable"));
+    await vi.advanceTimersByTimeAsync(100);
+    await conn.recheck(false, { resetCooldowns: true, skipCurrentIfActiveWithinMs: 8_000 });
+    expect(paths).toEqual(["lan"]);
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.waitFor(() => expect(conn.path()).toBe("lan"));
+    expect(paths).toEqual(["lan", "lan"]);
+    conn.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("discards a LAN challenge from a superseded network without cancelling the Relay candidate", async () => {
     const lan = { kind: "lan", origin: "http://studio.local:4317" } as const;
     const { binding, signProof } = await makeKeyAndBinding([lan, ROUTES[2]]);
@@ -2049,6 +2203,136 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
       expect(probes.relay).toBe(1);
     },
   );
+
+  it.each([ROUTES[2], { kind: "lan", origin: "https://proxy.example.com" } as const])(
+    "rediscovers Tailscale after its cooldown on a busy $kind fallback without a manual recheck",
+    async (fallback) => {
+      const { binding, signProof } = await makeKeyAndBinding([ROUTES[1], fallback]);
+      const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("document", page);
+      vi.useFakeTimers();
+      const paths: RouteKind[] = [];
+      let online = false;
+      const conn = createRemoteHostConnection(binding, (route) => async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname !== HostAccessRoutes.proof) return Response.json([]);
+        paths.push(route.kind);
+        if (route.kind === "tailscale" && !online) throw new TypeError("VPN warming up");
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      });
+      cleanup.push(() => conn.stop());
+      conn.start();
+      await conn.client.listFiles("w1", "");
+      expect(conn.path()).toBe(fallback.kind);
+      online = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await conn.client.listFiles("w1", "");
+      expect(paths.filter((kind) => kind === "tailscale")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.waitFor(() => expect(conn.observations().find((o) => o.kind === "tailscale")?.status).toBe("reachable"));
+      expect(conn.path()).toBe(fallback.kind);
+      await vi.advanceTimersByTimeAsync(1_500);
+      await vi.waitFor(() => expect(conn.path()).toBe("tailscale"));
+      expect(paths.filter((kind) => kind === "tailscale")).toHaveLength(3);
+      if (fallback.kind === "relay") expect(paths.filter((kind) => kind === "relay")).toHaveLength(1);
+      conn.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each([ROUTES[1], { kind: "lan", origin: "https://proxy.example.org" } as const, ROUTES[2]])(
+    "recovers simultaneous stalled $kind reads through a verified alternative before the HTTP timeout",
+    async (primary) => {
+      const alternate = primary.kind === "relay" ? ROUTES[1] : ROUTES[2];
+      const { binding, signProof } = await makeKeyAndBinding([primary, alternate]);
+      const pending: AbortSignal[] = [];
+      let blocked = false;
+      let proofs = 0;
+      const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+        const url = new URL(String(input));
+        if (route === alternate && !blocked) throw new TypeError("Network unavailable");
+        if (route === primary && blocked) {
+          const signal = init!.signal!;
+          pending.push(signal);
+          return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+        }
+        if (url.pathname === HostAccessRoutes.proof) {
+          if (route === alternate) proofs++;
+          return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+        }
+        return Response.json([]);
+      });
+      cleanup.push(() => conn.stop());
+      conn.start();
+      await conn.client.prepareRoute();
+      expect(conn.path()).toBe(primary.kind);
+      vi.useFakeTimers();
+      blocked = true;
+      const both = Promise.all(["one", "two"].map((p) => conn.client.listFiles("w1", p)));
+      void both.catch(() => {});
+      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.waitFor(() => expect(conn.path()).toBe(alternate.kind));
+      expect(proofs).toBe(1);
+      expect(pending).toHaveLength(3);
+      expect(pending.every((s) => s.aborted)).toBe(true);
+      await expect(both).resolves.toEqual([[], []]);
+    },
+  );
+
+  it("shares a second recovery check when the backup was also down during a read", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[1], ROUTES[2]]);
+    let blocked = false;
+    let backupAttempts = 0;
+    const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === HostAccessRoutes.proof) {
+        if (blocked && (route.kind === "tailscale" || ++backupAttempts === 1))
+          throw new TypeError("Network unavailable");
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      }
+      if (route.kind === "relay") return Response.json([]);
+      const signal = init!.signal!;
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    });
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.prepareRoute();
+    vi.useFakeTimers();
+    blocked = true;
+    const reads = Promise.all(["a", "b"].map((dir) => conn.client.listFiles("w1", dir)));
+    void reads.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(backupAttempts).toBe(1);
+    expect(conn.path()).toBe("tailscale");
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(conn.path()).toBe("relay"));
+    await expect(reads).resolves.toEqual([[], []]);
+    expect(backupAttempts).toBe(2);
+    conn.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("checks a recently active VPN on roam and moves to Relay without waiting for a read", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[1], ROUTES[2]]);
+    const paths: RouteKind[] = [];
+    let moved = false;
+    const conn = createRemoteHostConnection(binding, (route) => async (input) => {
+      const url = new URL(String(input));
+      paths.push(route.kind);
+      if (moved && route.kind === "tailscale") throw new TypeError("Network unreachable");
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    });
+    cleanup.push(() => conn.stop());
+    vi.useFakeTimers();
+    conn.start();
+    await conn.client.prepareRoute();
+    expect(conn.path()).toBe("tailscale");
+    moved = true;
+    conn.setNetworkType("cellular");
+    await vi.advanceTimersByTimeAsync(150);
+    await vi.waitFor(() => expect(conn.path()).toBe("relay"));
+    expect(paths).toEqual(["tailscale", "tailscale", "relay"]);
+  });
 
   it("confirms preferred routes across background and manual rechecks and honors an explicit route mode", async () => {
     const { binding, signProof } = await makeKeyAndBinding(ROUTES);
@@ -2637,36 +2921,71 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     expect(conn.activeDirectOrigin()).toBe("http://192.168.1.10:4317");
   });
 
-  it("rescues a dropped LAN read once per burst on a live stream without replaying a write", async () => {
-    const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[2]]);
-    const stream = new TransformStream<Uint8Array>();
+  it.each([ROUTES[0], ROUTES[1]])(
+    "rescues a dropped $kind read once between heartbeats without replaying a write",
+    async (primary) => {
+      const { binding, signProof } = await makeKeyAndBinding([primary, ROUTES[2]]);
+      const stream = new TransformStream<Uint8Array>();
+      const opened = deferred<void>();
+      let reads = 0;
+      let writes = 0;
+      const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+        const url = new URL(String(input));
+        expect(route.kind).toBe(primary.kind);
+        if (url.pathname === HostAccessRoutes.proof)
+          return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+        if (url.pathname === Routes.events)
+          return new Response(stream.readable, { headers: { "content-type": "text/event-stream" } });
+        if (init?.method === "POST") writes++;
+        else if (++reads === 2) return Response.json([]);
+        throw new TypeError("fetch failed");
+      });
+      cleanup.push(() => conn.stop());
+      const events = conn.client.observe(7, new AbortController().signal, () => opened.resolve());
+      const event = events.next();
+      await opened.promise;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.now() + 14_000);
+      await expect(conn.client.listFiles("w1", "a")).resolves.toEqual([]);
+      await expect(conn.client.listFiles("w1", "b")).rejects.toThrow();
+      await expect(conn.client.terminalResize("t1", { cols: 80, rows: 24 })).rejects.toThrow();
+      expect({ reads, writes, path: conn.path() }).toEqual({ reads: 3, writes: 1, path: primary.kind });
+      const writer = stream.writable.getWriter();
+      await writer.write(new TextEncoder().encode('event: host\ndata: {"type":"host.cursor","seq":8}\n\n'));
+      await expect(event).resolves.toMatchObject({ value: { seq: 8 } });
+      await events.return(undefined);
+      writer.releaseLock();
+    },
+  );
+
+  it("preserves an idle Relay stream across one resource failure but retires a sustained outage", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
     const opened = deferred<void>();
-    let reads = 0;
-    let writes = 0;
-    const conn = createRemoteHostConnection(binding, (route) => async (input, init) => {
+    const stream = new TransformStream<Uint8Array>();
+    const conn = createRemoteHostConnection(binding, () => async (input) => {
       const url = new URL(String(input));
-      expect(route.kind).toBe("lan");
       if (url.pathname === HostAccessRoutes.proof)
         return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
       if (url.pathname === Routes.events)
         return new Response(stream.readable, { headers: { "content-type": "text/event-stream" } });
-      if (init?.method === "POST") writes++;
-      else if (++reads === 2) return Response.json([]);
-      throw new TypeError("fetch failed");
+      throw new TypeError("Failed to fetch");
     });
     cleanup.push(() => conn.stop());
-    const events = conn.client.observe(7, new AbortController().signal, () => opened.resolve());
+    const caller = new AbortController();
+    const events = conn.client.observe(7, caller.signal, () => opened.resolve());
     const event = events.next();
     await opened.promise;
-    await expect(conn.client.listFiles("w1", "a")).resolves.toEqual([]);
-    await expect(conn.client.listFiles("w1", "b")).rejects.toThrow();
-    await expect(conn.client.terminalResize("t1", { cols: 80, rows: 24 })).rejects.toThrow();
-    expect({ reads, writes, path: conn.path() }).toEqual({ reads: 3, writes: 1, path: "lan" });
-    const writer = stream.writable.getWriter();
-    await writer.write(new TextEncoder().encode('event: host\ndata: {"type":"host.cursor","seq":8}\n\n'));
-    await expect(event).resolves.toMatchObject({ value: { seq: 8 } });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 90_000);
+    const write = () => conn.client.terminalResize("t1", { cols: 80, rows: 24 });
+    for (let i = 0; i < 3; i++) await expect(write()).rejects.toThrow();
+    expect(conn.path()).toBe("relay");
+    vi.setSystemTime(Date.now() + 3_001);
+    await expect(write()).rejects.toThrow();
+    expect(conn.path()).toBeNull();
+    caller.abort();
+    await event;
     await events.return(undefined);
-    writer.releaseLock();
   });
 
   it("does not abort a healthy SSE stream during a burst of concurrent resource failures", async () => {
@@ -2980,7 +3299,80 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     conn.stop();
   });
 
-  it("rechecks better direct routes after a healthy Relay latency refresh", async () => {
+  it.each(["wifi", "cellular", "hidden", "locked"] as const)(
+    "backs off unsuccessful LAN discovery without extra Relay proofs (%s)",
+    async (scenario) => {
+      const { binding, signProof } = await makeKeyAndBinding(
+        [ROUTES[0], ROUTES[2]],
+        scenario === "locked" ? "relay" : "auto",
+      );
+      const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("document", page);
+      vi.useFakeTimers();
+      const calls: RouteKind[] = [];
+      const conn = createRemoteHostConnection(binding, (route) => async (input) => {
+        const url = new URL(String(input));
+        calls.push(route.kind);
+        if (route.kind === "lan") throw new TypeError("offline");
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      });
+      cleanup.push(() => conn.stop());
+      conn.start();
+      await conn.client.prepareRoute();
+      expect(conn.path()).toBe("relay");
+      if (scenario === "hidden") {
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      if (scenario === "cellular") conn.setNetworkType("cellular");
+      calls.length = 0;
+      await vi.advanceTimersByTimeAsync(110_000);
+      expect(calls.filter((k) => k === "lan")).toHaveLength(scenario === "wifi" ? 4 : 0);
+      if (scenario !== "cellular") expect(calls).not.toContain("relay");
+      conn.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("checks a recently used LAN again within five seconds after the initial hold even without an interface event", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[1]]);
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+    vi.useFakeTimers();
+    let available = true;
+    let lan = 0;
+    const conn = createRemoteHostConnection(binding, (route) => async (input) => {
+      const url = new URL(String(input));
+      if (route.kind === "lan") {
+        lan++;
+        if (!available) throw new TypeError("LAN unreachable");
+      }
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    });
+    cleanup.push(() => conn.stop());
+    conn.setNetworkType("wifi");
+    conn.start();
+    await conn.client.prepareRoute();
+    expect(conn.path()).toBe("lan");
+    available = false;
+    await conn.recheck(true);
+    expect(conn.path()).toBe("tailscale");
+    lan = 0;
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(lan).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lan).toBe(1);
+    available = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(conn.observations().find((x) => x.kind === "lan")?.status).toBe("reachable"));
+    expect(lan).toBe(2);
+    await vi.advanceTimersByTimeAsync(350);
+    await vi.waitFor(() => expect(conn.path()).toBe("lan"));
+    expect(lan).toBe(3);
+    conn.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rediscovers LAN independently of a healthy Relay latency refresh", async () => {
     const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[2]]);
     let lanUp = false;
     const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
@@ -3006,7 +3398,9 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     expect(conn.path()).toBe("relay");
 
     lanUp = true;
-    await vi.advanceTimersByTimeAsync(180_000);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(probes.lan).toBe(1);
+    await vi.advanceTimersByTimeAsync(101);
     await vi.waitFor(() => expect(probes.lan).toBe(2));
     // Confirmation starts after the asynchronous proof succeeds. Advancing
     // from request dispatch can consume its delay before the timer exists.
@@ -3015,7 +3409,7 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     await vi.advanceTimersByTimeAsync(1_500);
     await vi.waitFor(() => expect(conn.path()).toBe("lan"));
 
-    expect(probes.lan).toBeGreaterThanOrEqual(2);
+    expect(probes).toEqual({ lan: 3, tailscale: 0, relay: 1 });
   });
 });
 

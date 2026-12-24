@@ -18,6 +18,7 @@ import {
   type RouteFetch,
   redeemHostInvitation,
   rotateHostToken,
+  scheduleBackgroundSuspend,
 } from "@ramulus/client";
 import {
   type CachedHostTree,
@@ -39,18 +40,15 @@ import { extractInviteFromLocation } from "./web-launch.ts";
 
 const DEFAULT_WEB_REMOTE_BINDINGS_KEY = "ramulus.web.remoteBindings.v1";
 const MAX_BINDINGS_BYTES = 384 * 1024;
-const BACKGROUND_SUSPEND_MS = 25_000;
 
-function detectBrowserNetworkType(): "wifi" | "cellular" | "none" | "unknown" {
+export function detectBrowserNetworkType(): "wifi" | "cellular" | "none" | "unknown" {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return "none";
-  const conn = (navigator as { connection?: { type?: string; effectiveType?: string } } | undefined)?.connection;
+  // effectiveType estimates throughput. A slow Wi-Fi link can report "3g".
+  const conn = (navigator as { connection?: { type?: string } } | undefined)?.connection;
   const rawType = conn?.type?.toLowerCase();
   if (rawType === "cellular") return "cellular";
   if (rawType === "wifi" || rawType === "ethernet") return "wifi";
   if (rawType === "none") return "none";
-  if (conn?.effectiveType && ["slow-2g", "2g", "3g"].includes(conn.effectiveType.toLowerCase())) {
-    return "cellular";
-  }
   return "unknown";
 }
 
@@ -409,7 +407,8 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
   }
 
   const resolvedStorageKey = options.storageKey === undefined ? "ramulus.workbench.remote.v1" : options.storageKey;
-  store.directory.setNetworkType?.(detectBrowserNetworkType());
+  let networkType = detectBrowserNetworkType();
+  store.directory.setNetworkType?.(networkType);
   if (!initialInvite) {
     const priorityHost = readSavedPriorityHostKey(resolvedStorageKey);
     if (priorityHost) store.directory.setPriorityHostKey?.(priorityHost);
@@ -521,7 +520,7 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     window.dispatchEvent(new CustomEvent("ramulus:deep-link", { detail: { url: invite, invite } }));
   };
   let onlineCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
-  let backgroundSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelSuspend: (() => void) | undefined;
   let lastRecheckAt = Date.now();
   const triggerNetworkRecheck = () => {
     const sources = store.getState().hostSources ?? [];
@@ -530,7 +529,8 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     void store.directory.recheck(undefined, { reason: "network" }).catch(() => {});
   };
   const onOnline = () => {
-    store.directory.setNetworkType?.(detectBrowserNetworkType());
+    networkType = detectBrowserNetworkType();
+    store.directory.setNetworkType?.(networkType);
     if (onlineCoalesceTimer !== null) return;
     onlineCoalesceTimer = setTimeout(() => {
       onlineCoalesceTimer = null;
@@ -539,26 +539,28 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
   };
   const onConnectionChange = () => {
     const nextType = detectBrowserNetworkType();
+    // The SDK rate-limits quality hints. Do not reset its candidate proof
+    // and route cooldowns when only the estimated RTT/downlink moved.
+    if (nextType === networkType) return;
+    if (nextType !== "none") return onOnline();
+    networkType = nextType;
     store.directory.setNetworkType?.(nextType);
-    if (nextType !== "none") onOnline();
   };
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
       manager?.flushTrees();
-      if (backgroundSuspendTimer !== null) clearTimeout(backgroundSuspendTimer);
-      backgroundSuspendTimer = setTimeout(() => {
-        backgroundSuspendTimer = null;
+      cancelSuspend?.();
+      cancelSuspend = scheduleBackgroundSuspend(store, () => {
+        cancelSuspend = undefined;
         if (!disposed && document.visibilityState === "hidden") {
           store.directory.suspend?.();
         }
-      }, BACKGROUND_SUSPEND_MS);
+      });
       return;
     }
     if (document.visibilityState !== "visible") return;
-    if (backgroundSuspendTimer !== null) {
-      clearTimeout(backgroundSuspendTimer);
-      backgroundSuspendTimer = null;
-    }
+    cancelSuspend?.();
+    cancelSuspend = undefined;
     const resumed = store.directory.resume?.() === true;
     if (resumed) {
       lastRecheckAt = Date.now();
@@ -583,10 +585,8 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
   };
   const onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted) {
-      if (backgroundSuspendTimer !== null) {
-        clearTimeout(backgroundSuspendTimer);
-        backgroundSuspendTimer = null;
-      }
+      cancelSuspend?.();
+      cancelSuspend = undefined;
       store.directory.resume?.();
       lastRecheckAt = Date.now();
     }
@@ -608,10 +608,8 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
       clearTimeout(onlineCoalesceTimer);
       onlineCoalesceTimer = null;
     }
-    if (backgroundSuspendTimer !== null) {
-      clearTimeout(backgroundSuspendTimer);
-      backgroundSuspendTimer = null;
-    }
+    cancelSuspend?.();
+    cancelSuspend = undefined;
     window.removeEventListener("hashchange", onHashChange);
     window.removeEventListener("online", onOnline);
     window.removeEventListener("pagehide", onPageHide);

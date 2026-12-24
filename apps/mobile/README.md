@@ -6,6 +6,8 @@ Capacitor 9 iOS, iPadOS, and Android shell for Ramulus.
 
 Mounts `@ramulus/workbench-ui` in remote-Host-first mode over `createHostDirectoryStore`, bridging native Capacitor plugins through `WorkbenchPlatform` and modular lifecycle bridges.
 
+The app suspends idle Host streams after 25 seconds in the background. While the system allows background execution, each update to an observed running conversation extends its stream for another two minutes. Returning to the foreground resumes observation from the applied cursor and refreshes active conversations. The SDK owns route discovery. The app only schedules periodic checks for quiet live Hosts after their heartbeat window.
+
 ## Architecture & Source Modules
 
 - `src/main.ts`: Entry runtime (`startMobileWorkbench`, `createMobilePlatform`, `createMobileDeviceAdapter`, `installMobileLifecycleHooks`, `createMobileBindingsStorage`, `createMobileRemoteHosts`).

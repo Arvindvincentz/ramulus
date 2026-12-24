@@ -1,3 +1,4 @@
+import { HostRequestError } from "@ramulus/client";
 import { describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import { createUiStore } from "../../state/ui-store.ts";
@@ -10,8 +11,32 @@ import {
   getTerminalRuntime,
   resolveXtermColor,
   TERMINAL_FONT_FAMILY,
+  terminalDisconnectStatus,
   updateTerminalRuntime,
 } from "./terminal.ts";
+
+it("recovers a dropped output stream quietly but preserves creation, permission and closed-session outcomes", () => {
+  const t = (key: string) => key;
+  const network = new TypeError("Failed to fetch");
+  for (const error of [
+    undefined,
+    network,
+    new DOMException("Terminal stream timed out", "TimeoutError"),
+    new HostRequestError(503, "gateway_unavailable", "Gateway is restarting"),
+  ]) {
+    expect(terminalDisconnectStatus("term", error, t)).toEqual({ kind: "disconnected", message: null });
+  }
+  expect(terminalDisconnectStatus(null, network, t)).toEqual({ kind: "error", message: expect.any(String) });
+  for (const error of [
+    new HostRequestError(403, "forbidden", "Forbidden"),
+    new HostRequestError(503, "terminal_unavailable", "Terminal unavailable"),
+    new HostRequestError(503, "workspace_unavailable", "Workspace unavailable"),
+    new HostRequestError(503, "http_error", "Host needs attention", undefined, undefined, "check_settings"),
+  ]) {
+    expect(terminalDisconnectStatus("term", error, t)).toEqual({ kind: "disconnected", message: expect.any(String) });
+  }
+  expect(terminalDisconnectStatus("term", new HostRequestError(404, "not_found", "Gone"), t)).toEqual({ kind: "gone" });
+});
 
 it("shares an in-flight terminal between panes and reuses the saved session after remount", async () => {
   const ui = createUiStore(null);

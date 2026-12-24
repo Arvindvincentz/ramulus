@@ -294,7 +294,7 @@ export function useAgentNotifications(
   const hostSources = useHostTree((s) => s.hostSources);
   const host = useHostTree((s) => s.host);
   const connection = useHostTree((s) => s.connection);
-  const silentPause = useHostTree((s) => Boolean(s.silentReconnectGrace && !s.connectionError));
+  const silentPause = useHostTree((s) => Boolean(s.silentReconnectGrace));
   const localePref = useUi((s) => s.prefs.locale);
   const locale = useResolvedLocale(localePref);
   const notifPrefs = useUi((s) => s.prefs.notifications);
@@ -598,7 +598,7 @@ export function useAgentNotifications(
               key: s.key,
               name: s.name || s.key,
               status: s.connection,
-              silentPause: s.silentReconnectGrace && !s.error,
+              silentPause: s.silentReconnectGrace,
             }))
         : host
           ? [{ key: host.id, name: host.name || "Ramulus", status: connection, silentPause }]
@@ -670,12 +670,15 @@ export function useAgentNotifications(
         continue;
       }
       if (!notifPrefs.enabled || !notifPrefs.onHostAlert) continue;
-      if (oldStatus !== "live") continue;
+      if (!oldStatus || oldStatus === "unauthorized") continue;
 
-      // A deliberate pause is not an outage. Keep watching for the actual
-      // result of resume, including a rejected grant on the first attempt.
+      // A hidden socket can close with a transport error before the OS
+      // suspends the app. Wait for the SDK's visible recovery window.
       if (entry.silentPause && entry.status !== "unauthorized") {
-        next.set(entry.key, oldStatus);
+        const pending = timers.get(entry.key);
+        if (pending) clearTimeout(pending);
+        timers.delete(entry.key);
+        if (oldStatus === "live" || pending) next.set(entry.key, "live");
         continue;
       }
 
@@ -689,7 +692,7 @@ export function useAgentNotifications(
         continue;
       }
 
-      if (entry.status === "reconnecting" && !timers.has(entry.key)) {
+      if (oldStatus === "live" && entry.status === "reconnecting" && !timers.has(entry.key)) {
         const entrySnapshot = { ...entry };
         const timer = setTimeout(() => {
           timers.delete(entrySnapshot.key);

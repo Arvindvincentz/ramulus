@@ -981,6 +981,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   );
   const hasSendablePayload = draft.trim().length > 0 || materials.some((m) => m.kind !== "context_bundle");
   const preparing = !submission.live && !hardBlocked && armedCommand?.execution !== "ui_control";
+  // Keep empty composers stable during recovery. The original send or stop
+  // control stays disabled until the Host is live again.
+  const showPreparing = preparing && (storageIssue || hasSendablePayload || armedCommand);
   const goalToolsUnavailable = perm === "read-only" && goalDraft?.command.goalRequiresTools;
   const canSend =
     !preparingWorkspace &&
@@ -3646,7 +3649,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       </>
                     ) : null}
                     {voiceNode}
-                    {preparing ? (
+                    {showPreparing ? (
                       <button
                         type="button"
                         className="send queue-send is-preparing"
@@ -3701,9 +3704,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                           data-tip={
                             stopping
                               ? t("composer.stopping")
-                              : gates.stop.enabled
-                                ? t("composer.stop")
-                                : t(gates.stop.reason ?? "composer.stop.unsupported")
+                              : preparing
+                                ? t("composer.preparing")
+                                : gates.stop.enabled
+                                  ? t("composer.stop")
+                                  : t(gates.stop.reason ?? "composer.stop.unsupported")
                           }
                           aria-label={stopping ? t("composer.stopping") : t("composer.stop")}
                           onClick={() => {
@@ -3729,14 +3734,18 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                         className="send morph"
                         disabled={!canSend}
                         aria-label={
-                          armedCommand
-                            ? t("composer.slash.runCmd", { cmd: `/${armedCommand.name}` })
-                            : (p.startLabel ?? t("composer.send"))
+                          preparing
+                            ? t("composer.preparing")
+                            : armedCommand
+                              ? t("composer.slash.runCmd", { cmd: `/${armedCommand.name}` })
+                              : (p.startLabel ?? t("composer.send"))
                         }
                         data-tip={
-                          armedCommand
-                            ? t("composer.slash.runCmd", { cmd: `/${armedCommand.name}` })
-                            : (p.startLabel ?? t("composer.send"))
+                          preparing
+                            ? t("composer.preparing")
+                            : armedCommand
+                              ? t("composer.slash.runCmd", { cmd: `/${armedCommand.name}` })
+                              : (p.startLabel ?? t("composer.send"))
                         }
                         data-kbd={isVirtualKb ? undefined : primaryKbd}
                         onClick={() => void send()}

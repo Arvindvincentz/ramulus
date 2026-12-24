@@ -1,5 +1,5 @@
 import "@xterm/xterm/css/xterm.css";
-import { HostRequestError, type TerminalConnection } from "@ramulus/client";
+import { SILENT_RECONNECT_GRACE_MS, type TerminalConnection } from "@ramulus/client";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -25,6 +25,7 @@ import { CoachHint } from "../ui/CoachHint.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
+import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { useLongPress } from "../ui/use-long-press.ts";
 import { killTerminalTab, openAgentDraftWithContext, restartTerminalTab, terminalMenuItems } from "./actions.tsx";
 import {
@@ -36,6 +37,7 @@ import {
   searchDecorations,
   TERMINAL_FONT_FAMILY,
   type TerminalStatus,
+  terminalDisconnectStatus,
   updateTerminalRuntime,
 } from "./model/terminal.ts";
 import { terminalBacklog } from "./model/terminal-backlog.ts";
@@ -54,6 +56,7 @@ import {
 // Closing the tab does not end the process; 终止进程 does.
 import { openWebLink } from "./model/web-links.ts";
 import { TerminalAccessoryBar } from "./TerminalAccessoryBar.tsx";
+import { useStreamHidden } from "./use-now.ts";
 
 function cssVar(name: string, fallback: string): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -252,9 +255,11 @@ function TerminalSession({
   const updateScrollStateRef = useRef<() => void>(() => {});
   const hasOutputRef = useRef(false);
   const backoffAttemptRef = useRef(0);
-  const prevConnRef = useRef(hostConnection);
-
   const [status, setStatus] = useState<TerminalStatus>({ kind: "starting" });
+  const autoRecovering = status.kind === "disconnected" && status.message === null;
+  const streamHidden = useStreamHidden(status.kind === "disconnected");
+  const prevConnRef = useRef({ hostConnection, streamHidden });
+  const offerReconnect = useDelayedPending(autoRecovering && !streamHidden, SILENT_RECONNECT_GRACE_MS);
   const [streamEpoch, setStreamEpoch] = useState(0);
   const [inputError, setInputError] = useState<string | null>(null);
   const [hasOutput, setHasOutput] = useState(false);
@@ -1152,9 +1157,7 @@ function TerminalSession({
       await backlog.drain();
       if (cancelled) return;
       if (connRef.current === activeConn) connRef.current = null;
-      if (id && err instanceof HostRequestError && err.status === 404) setStatus({ kind: "gone" });
-      else if (err) setStatus({ kind: id ? "disconnected" : "error", message: formatUserError(err, tRef.current) });
-      else setStatus({ kind: "disconnected", message: api.t("term.disconnected") });
+      setStatus(terminalDisconnectStatus(id, err, tRef.current));
     };
 
     const connect = async () => {
@@ -1258,26 +1261,25 @@ function TerminalSession({
     };
   }, [api, localId, streamEpoch]);
 
-  // Exponential-backoff auto-reconnect while the terminal tab stays open.
+  // A live stream can keep its scrollback up to date in the background.
+  // Once disconnected, resume immediately on return or Host recovery,
+  // cancelling any outstanding backoff before creating the next reader.
   useEffect(() => {
-    if (status.kind !== "disconnected") return;
+    const prev = prevConnRef.current;
+    prevConnRef.current = { hostConnection, streamHidden };
+    if (status.kind !== "disconnected" || streamHidden) return;
+    if (prev.streamHidden || (prev.hostConnection !== "live" && hostConnection === "live")) {
+      backoffAttemptRef.current = 0;
+      setStreamEpoch((n) => n + 1);
+      return;
+    }
     const delayMs = Math.min(15_000, 1000 * 2 ** Math.min(backoffAttemptRef.current, 4));
     const timer = setTimeout(() => {
       backoffAttemptRef.current += 1;
       setStreamEpoch((n) => n + 1);
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [status]);
-
-  // Immediately reconnect when the workspace Host connection recovers.
-  useEffect(() => {
-    const prev = prevConnRef.current;
-    prevConnRef.current = hostConnection;
-    if (prev !== "live" && hostConnection === "live" && status.kind === "disconnected") {
-      backoffAttemptRef.current = 0;
-      setStreamEpoch((n) => n + 1);
-    }
-  }, [hostConnection, status.kind]);
+  }, [hostConnection, status, streamHidden]);
 
   // Rebuild xterm's rasterized background when the palette or glass mode changes.
   // Root inline styles also carry viewport, zoom, font and keyboard-inset updates.
@@ -1606,29 +1608,37 @@ function TerminalSession({
         </div>
       ) : null}
 
-      {status.kind !== "starting" && status.kind !== "running" ? (
+      {status.kind !== "starting" && status.kind !== "running" && (!autoRecovering || offerReconnect) ? (
         <div className="term-in term-recovery" role="status">
-          <span
-            className={`tag${
-              status.kind === "exited" ? (status.code ? " err" : "") : status.kind === "disconnected" ? " att" : " err"
-            }`}
-          >
-            {status.kind === "exited"
-              ? t("term.exited", { code: status.code ?? "—" })
-              : t(
-                  status.kind === "disconnected"
-                    ? "term.offline"
-                    : status.kind === "gone"
-                      ? "term.closed"
-                      : "term.error",
-                )}
-          </span>
+          {autoRecovering ? null : (
+            <span
+              className={`tag${
+                status.kind === "exited"
+                  ? status.code
+                    ? " err"
+                    : ""
+                  : status.kind === "disconnected"
+                    ? " att"
+                    : " err"
+              }`}
+            >
+              {status.kind === "exited"
+                ? t("term.exited", { code: status.code ?? "—" })
+                : t(
+                    status.kind === "disconnected"
+                      ? "term.offline"
+                      : status.kind === "gone"
+                        ? "term.closed"
+                        : "term.error",
+                  )}
+            </span>
+          )}
           <span className="dim">
             {status.kind === "exited"
               ? t("term.exitedNote")
               : status.kind === "gone"
                 ? t("term.goneBody")
-                : status.message}
+                : (status.message ?? t("term.reconnecting"))}
           </span>
           <div className="term-recovery-acts">
             {canGive ? (

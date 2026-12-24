@@ -726,7 +726,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           replyTurnId={activeTurnId}
           mobileHeader={mobileHeader}
           outbox={stream.outbox}
-          disconnectNoticeVisible={stream.disconnectNoticeVisible}
+          disconnectNoticeVisible={!deviceOffline && !stream.error && stream.disconnectNoticeVisible}
           voice={voice}
           onAnswerChoice={stream.answerChoice}
           onAnswerPermission={answerPermission}

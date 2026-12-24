@@ -136,6 +136,7 @@ function terminalMarkState(runtime: TerminalRuntime): TerminalMarkState {
     case "exited":
       return runtime.status.code ? "error" : "exited";
     case "disconnected":
+      return runtime.status.message ? "attention" : "starting";
     case "gone":
       return "attention";
     case "error":
@@ -487,7 +488,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
             : !termRuntime.controller && hostTerm && !hostTerm.running
               ? t("term.exited", { code: hostTerm.exitCode ?? "—" })
               : termRuntime.status.kind === "disconnected"
-                ? t("term.offline")
+                ? t(termRuntime.status.message ? "term.offline" : "term.reconnecting")
                 : termRuntime.status.kind === "gone"
                   ? t("term.closed")
                   : termRuntime.status.kind === "error"

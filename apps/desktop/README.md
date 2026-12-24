@@ -81,7 +81,7 @@ An installed build must provide the Node-compatible Host entry through `RAMULUS_
 
 The packaged CLI keeps its `cli/main.mjs` entry together with its `cli/chunks/` modules under Desktop resources. The Host-managed shim points to the entry.
 
-Hiding or minimizing a window pauses its animations immediately. Desktop keeps the Host event stream open for five seconds so a quick return can reuse it. A longer absence suspends the stream until the window returns. System sleep suspends it immediately.
+Hiding or minimizing a window pauses its animations immediately. Desktop keeps an idle Host event stream open for five seconds. If the open conversation is running, each update extends its stream for another two minutes. Heartbeats alone cannot keep it open. System sleep suspends observation immediately. The SDK handles route discovery and changes in estimated network quality. Desktop refreshes the Host directory on interface changes and checks quiet connections after their heartbeat window.
 
 ## Multiple windows
 

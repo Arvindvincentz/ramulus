@@ -1071,6 +1071,20 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     }
   });
 
+  it("keeps an empty idle composer compact while reconnecting", async () => {
+    const store = createHostStore(createFixtureClient({ script: false, latencyMs: 0 }));
+    render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    fireEvent.click(await screen.findByText("复核主题预设对比度", { selector: ".row-pill .t" }));
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    const selector = '.composer[data-target="agent:a-theme"]';
+    await waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+    act(() => store.stop());
+    await waitFor(() => expect(store.getState().connection).not.toBe("live"));
+    const composer = document.querySelector(selector)!;
+    expect(composer.querySelector(".send.is-preparing")).toBeNull();
+    expect(composer.querySelector<HTMLButtonElement>(".send.morph")?.disabled).toBe(true);
+  });
+
   it("keeps the same draft and editor across a pause without queueing or replaying Enter", async () => {
     outboxStore.getState().clearAll();
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -1089,6 +1103,8 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
 
     const composer = document.querySelector<HTMLElement>('.composer[data-target="agent:a-wiki"]')!;
     const input = composer.querySelector<HTMLElement>(".composer-editor")!;
+    expect(composer.querySelector(".send.is-preparing")).toBeNull();
+    expect(composer.querySelector<HTMLButtonElement>(".stopb")?.disabled).toBe(true);
     input.focus();
     fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "等恢复后再发" }));
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });

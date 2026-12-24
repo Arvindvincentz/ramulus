@@ -24,15 +24,16 @@ import {
   inspectHostInvitation,
   prepareDeviceRedemption,
   prepareHostTokenRotation,
+  RELAY_STALE_IDLE_MS,
   type RouteFetch,
   redeemHostInvitation,
   rotateHostToken,
+  scheduleBackgroundSuspend,
   withLocalNetworkAccess,
 } from "@ramulus/client";
 import {
   type CachedHostTree,
   HostBindingsDocument,
-  isPrivateOrLocalHostname,
   normalizePersistedHostBindingsDocument,
   parseRamulusUri,
   type RemoteHostBinding,
@@ -450,7 +451,6 @@ const MAX_BINDINGS_BYTES = 384 * 1024;
 const MAX_PENDING_DEEP_LINKS = 16;
 const RESUME_RECHECK_COOLDOWN_MS = 10_000;
 const PERIODIC_HEARTBEAT_STALE_MS = 25_000;
-const ROUTE_PRIORITY = { lan: 0, tailscale: 1, relay: 2 } as const;
 
 const IMPACT_MS: Record<"light" | "medium" | "heavy", number> = {
   light: 10,
@@ -2551,7 +2551,7 @@ export async function startMobileWorkbench(
   let lastConnectionType: string | null = null;
   let lastNetworkConnected: boolean | null = null;
   let onlineCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
-  let backgroundSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelSuspend: (() => void) | undefined;
   let isAppActive = true;
   const recheck = (reason: "periodic" | "network" = "periodic") => {
     lastRecheckAt = Date.now();
@@ -2560,10 +2560,8 @@ export async function startMobileWorkbench(
 
   const onResume = () => {
     isAppActive = true;
-    if (backgroundSuspendTimer !== null) {
-      clearTimeout(backgroundSuspendTimer);
-      backgroundSuspendTimer = null;
-    }
+    cancelSuspend?.();
+    cancelSuspend = undefined;
     const resumedFromSuspend = store.directory.resume?.() === true;
     schedulePushSync();
     if (resumedFromSuspend) {
@@ -2698,17 +2696,15 @@ export async function startMobileWorkbench(
     onBackground: () => {
       isAppActive = false;
       manager?.flushTrees();
-      if (backgroundSuspendTimer !== null) clearTimeout(backgroundSuspendTimer);
-      // Grace period (25s) preserves live SSE across normal app switches (notifications/2FA/share/camera)
-      // while still releasing radio/CPU on sustained backgrounding without wiping warm caches.
+      cancelSuspend?.();
       // Guard against iOS WKWebView frozen timers firing synchronously upon foreground return!
-      backgroundSuspendTimer = setTimeout(() => {
-        backgroundSuspendTimer = null;
+      cancelSuspend = scheduleBackgroundSuspend(store, () => {
+        cancelSuspend = undefined;
         if (disposed || isAppActive || (typeof document !== "undefined" && document.visibilityState === "visible")) {
           return;
         }
         store.directory.suspend?.();
-      }, 25_000);
+      });
     },
     onNetworkChange: (status) => {
       const prevConnected = lastNetworkConnected;
@@ -2738,79 +2734,22 @@ export async function startMobileWorkbench(
     },
   });
 
-  const isPrivateLanOrigin = (origin: string): boolean => {
-    try {
-      return isPrivateOrLocalHostname(new URL(origin).hostname);
-    } catch {
-      return true;
-    }
-  };
-
-  const routeRankFor = (kind: "lan" | "tailscale" | "relay", origin: string | null, onCellular: boolean): number => {
-    if (!onCellular) return ROUTE_PRIORITY[kind];
-    if (kind === "tailscale") return 0;
-    if (kind === "lan") return origin && !isPrivateLanOrigin(origin) ? 1 : 3;
-    return 2;
-  };
-
-  const periodicRecheckKeys = (): string[] => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return [];
-    const onCellular = lastConnectionType === "cellular";
-    const sources = store.getState().hostSources ?? [];
-    const now = Date.now();
-    const keys: string[] = [];
-    for (const source of sources) {
-      if (!source.enabled || source.connection !== "live") continue;
-      let needs = false;
-      if (source.mode === "auto" && source.path) {
-        const endpoints = source.routeEndpoints;
-        if (endpoints && endpoints.length > 0) {
-          const currentMatching = endpoints.filter((ep) => ep.kind === source.path);
-          const currentRank =
-            currentMatching.length > 0
-              ? Math.min(...currentMatching.map((ep) => routeRankFor(ep.kind, ep.origin, onCellular)))
-              : routeRankFor(source.path, null, onCellular);
-          if (
-            endpoints.some(
-              (ep) =>
-                !(onCellular && ep.kind === "lan" && isPrivateLanOrigin(ep.origin)) &&
-                routeRankFor(ep.kind, ep.origin, onCellular) < currentRank,
-            )
-          ) {
-            needs = true;
-          }
-        } else {
-          const currentRank = ROUTE_PRIORITY[source.path];
-          if (
-            source.paths.some(
-              (candidate) => (!onCellular || candidate !== "lan") && ROUTE_PRIORITY[candidate] < currentRank,
-            )
-          ) {
-            needs = true;
-          }
-        }
-      }
-      if (!needs) {
-        const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
-        if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
-          needs = true;
-        }
-      }
-      if (needs) keys.push(source.key);
-    }
-    return keys;
-  };
-
   if (typeof window !== "undefined") {
     window.addEventListener("online", onOnline);
   }
+  // The SDK owns discovery and route ranking. Only wake a quiet live Host
+  // after its own transport's heartbeat window has elapsed.
   const timer = setInterval(() => {
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-    const keys = periodicRecheckKeys();
-    if (keys.length === 0) return;
-    lastRecheckAt = Date.now();
-    for (const key of keys) {
-      void store.directory.recheck(key, { reason: "periodic" }).catch(() => {});
+    if (!isAppActive || globalThis.document?.visibilityState !== "visible" || globalThis.navigator?.onLine === false)
+      return;
+    const now = Date.now();
+    for (const source of store.getState().hostSources ?? []) {
+      if (!source.enabled || source.connection !== "live") continue;
+      const last = store.directory.lastActivityAt?.(source.key);
+      const stale = source.path === "relay" ? RELAY_STALE_IDLE_MS : PERIODIC_HEARTBEAT_STALE_MS;
+      if (last != null && now - last < stale) continue;
+      lastRecheckAt = now;
+      void store.directory.recheck(source.key, { reason: "periodic" }).catch(() => {});
     }
   }, 30_000);
 
@@ -2842,10 +2781,8 @@ export async function startMobileWorkbench(
       clearTimeout(onlineCoalesceTimer);
       onlineCoalesceTimer = null;
     }
-    if (backgroundSuspendTimer !== null) {
-      clearTimeout(backgroundSuspendTimer);
-      backgroundSuspendTimer = null;
-    }
+    cancelSuspend?.();
+    cancelSuspend = undefined;
     if (typeof window !== "undefined") {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pagehide", onPageHide);

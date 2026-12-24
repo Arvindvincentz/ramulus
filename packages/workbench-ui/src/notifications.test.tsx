@@ -609,6 +609,50 @@ describe("useAgentNotifications foreground routing, coalescing & host.alert quie
     ctx.unmount();
   });
 
+  it.each([true, false])(
+    "keeps a dropped stream quiet during background grace, even with a transport error (directory %s)",
+    (directory) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(100_000);
+      const ctx = mountNotificationHarness({ platformKind: "desktop", sound: false });
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      const update = (connection: HostState["connection"], silentReconnectGrace: boolean) => {
+        const source = {
+          key: "h-1",
+          name: "Host",
+          connection,
+          enabled: true,
+          silentReconnectGrace,
+          error: "Failed to fetch",
+        };
+        act(() =>
+          ctx.mockHost.update({
+            connection,
+            silentReconnectGrace,
+            connectionError: source.error,
+            hostSources: directory ? ([source] as NonNullable<HostState["hostSources"]>) : [],
+          }),
+        );
+      };
+      update("reconnecting", true);
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(ctx.notify).not.toHaveBeenCalled();
+      update("reconnecting", false);
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      update("unauthorized", false);
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(ctx.notify).toHaveBeenCalledTimes(1);
+      expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ priority: "urgent", hostId: "h-1" }));
+      ctx.unmount();
+    },
+  );
+
   it.each([true, false])("does not report intentional suspension as a Host outage (directory %s)", (directory) => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);

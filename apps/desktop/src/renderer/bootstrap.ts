@@ -9,6 +9,7 @@ import {
   inspectHostInvitation,
   prepareDeviceRedemption,
   prepareHostTokenRotation,
+  RELAY_STALE_IDLE_MS,
   redeemHostInvitation,
   rotateHostToken,
 } from "@ramulus/client";
@@ -31,7 +32,6 @@ import "@ramulus/workbench-ui/styles.css";
 
 const FOCUS_RECHECK_COOLDOWN_MS = 15_000;
 const PERIODIC_HEARTBEAT_STALE_MS = 25_000;
-const ROUTE_PRIORITY = { lan: 0, tailscale: 1, relay: 2 } as const;
 const MAX_PENDING_EVENTS = 32;
 
 function readBuildFlag(value: unknown): string | undefined {
@@ -655,6 +655,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
   };
   const activityConnection = connectDesktopActivityLifecycle({
     bridge,
+    activeConversationProgressAt: () => store.activeConversationProgressAt?.() ?? null,
     suspend: () => store.directory.suspend?.(),
     resume: () => store.directory.resume?.(),
     onWindowInactive: setWindowInactive,
@@ -671,20 +672,9 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
     const keys: string[] = [];
     for (const source of sources) {
       if (!source.enabled || source.connection !== "live") continue;
-      let needs = false;
-      if (!source.local && source.mode === "auto" && source.path) {
-        const currentRank = ROUTE_PRIORITY[source.path];
-        if (source.paths.some((candidate) => ROUTE_PRIORITY[candidate] < currentRank)) {
-          needs = true;
-        }
-      }
-      if (!needs) {
-        const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
-        if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
-          needs = true;
-        }
-      }
-      if (needs) keys.push(source.key);
+      const last = store.directory.lastActivityAt?.(source.key);
+      const stale = source.path === "relay" ? RELAY_STALE_IDLE_MS : PERIODIC_HEARTBEAT_STALE_MS;
+      if (last == null || now - last >= stale) keys.push(source.key);
     }
     return keys;
   };
@@ -695,8 +685,16 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
   };
   if (identity) window.addEventListener("storage", onBindingsChanged);
   window.addEventListener("focus", onFocus);
-  const network = (navigator as Navigator & { connection?: EventTarget }).connection;
-  network?.addEventListener("change", onNetworkChange);
+  // The SDK already handles RTT/downlink estimates. Only a change of
+  // interface warrants refreshing the local bridge and the Host directory.
+  const network = (navigator as Navigator & { connection?: EventTarget & { type?: string } }).connection;
+  let networkType = network?.type;
+  const onInterfaceChange = () => {
+    if (networkType === network?.type) return;
+    networkType = network?.type;
+    onNetworkChange();
+  };
+  network?.addEventListener("change", onInterfaceChange);
   const timer = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     const keys = periodicRecheckKeys();
@@ -725,7 +723,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       window.removeEventListener("online", onNetworkChange);
       window.removeEventListener("storage", onBindingsChanged);
       window.removeEventListener("focus", onFocus);
-      network?.removeEventListener("change", onNetworkChange);
+      network?.removeEventListener("change", onInterfaceChange);
       if (networkChangeTimer !== null) {
         clearTimeout(networkChangeTimer);
         networkChangeTimer = null;

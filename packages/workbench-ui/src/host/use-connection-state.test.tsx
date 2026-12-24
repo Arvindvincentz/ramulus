@@ -340,7 +340,7 @@ describe("classifyConnectionPhase & buildConnectionGuidance", () => {
 });
 
 describe("Mobile & Tablet connection guidance UI", () => {
-  it("keeps healthy local A selected when remote B fails and remote C is live", async () => {
+  it("keeps healthy local A selected and remote B quiet during a brief outage while C is live", async () => {
     const base = createHostStore(createFixtureClient({ script: false, latencyMs: 0 }));
     const sources = ["A", "B", "C"].map(
       (key): HostSourceSummary => ({
@@ -358,7 +358,8 @@ describe("Mobile & Tablet connection guidance UI", () => {
         paths: ["lan"],
         mode: "auto",
         connection: key === "B" ? "reconnecting" : "live",
-        error: null,
+        silentReconnectGrace: key === "B",
+        error: key === "B" ? "Failed to fetch" : null,
         rttMs: null,
       }),
     );
@@ -377,6 +378,10 @@ describe("Mobile & Tablet connection guidance UI", () => {
     expect(tag?.textContent).toContain("Machine A");
     expect(tag?.getAttribute("data-tip")).toContain(createI18n("zh-CN").t("conn.live"));
     expect(tag?.textContent).not.toContain("2/3");
+    const sibling = document.querySelector('[data-host-key="B"].sb-host-group');
+    expect(sibling).toBeTruthy();
+    expect(sibling?.querySelector(".sb-host-state, [aria-label*='重试']")).toBeNull();
+    expect(sibling?.textContent).not.toContain("Failed to fetch");
     fireEvent.click(tag!);
     expect((await screen.findAllByText("Machine B")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Machine C").length).toBeGreaterThan(0);
@@ -996,16 +1001,18 @@ describe("Mobile & Tablet connection guidance UI", () => {
     }
   });
 
-  it("keeps a hidden Desktop window quiet even before the document visibility event", async () => {
+  it("keeps a hidden Desktop window quiet even if a transport error precedes the visibility event", async () => {
     vi.useFakeTimers();
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const base = createHostStore(client);
     const store = wrapStoreState(base, () => ({
       connection: "reconnecting",
-      connectionError: null,
+      connectionError: "Failed to fetch",
       silentReconnectGrace: true,
     }));
-    const status = vi.fn();
+    const status = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
     const platform: WorkbenchPlatform = {
       ...webPlatform(),
       kind: "desktop",
@@ -1019,6 +1026,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
       });
       expect(status).not.toHaveBeenCalled();
       act(() => setWindowInactive(false));
+      expect(status).toHaveBeenCalledTimes(1);
       expect(document.querySelector(".local-host-banner, .conn-tag")).toBeNull();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(ACTIVE_RETRY_WINDOW_MS);
@@ -1027,6 +1035,61 @@ describe("Mobile & Tablet connection guidance UI", () => {
     } finally {
       setWindowInactive(false);
       vi.useRealTimers();
+      base.stop();
+      client.dispose();
+    }
+  });
+
+  it("does not infer a crash when a warm Desktop sees a closed service during automatic recovery", async () => {
+    vi.useFakeTimers();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = createHostStore(client);
+    const store = wrapStoreState(base, (cur) => ({
+      connection: "reconnecting",
+      connectionError: "Failed to fetch",
+      host: cur.host ?? { id: "h", name: "Studio", kind: "local", status: "online", version: "1" },
+    }));
+    const status = vi.fn(async () => ({
+      state: "closed" as const,
+      connection: "unreachable" as const,
+      startup: "allowed" as const,
+      home: "/test",
+      baseUrl: "http://127.0.0.1:4317",
+      observedAt: Date.now(),
+      instance: null,
+      candidate: { entry: "/app/host.mjs", revision: "rev-1" },
+      actions: ["start" as const],
+      operation: null,
+      message: null,
+    }));
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      kind: "desktop",
+      localHost: { status, review: vi.fn(), apply: vi.fn(), operation: vi.fn() },
+    };
+    try {
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard={false} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(document.querySelector(".local-host-banner,.conn-tag")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SILENT_RECONNECT_GRACE_MS);
+      });
+      const tag = document.querySelector<HTMLElement>(".conn-tag");
+      expect(tag?.dataset.phase).toBe("reconnecting");
+      expect(tag?.dataset.tip).not.toMatch(/异常|中断|失败|Failed to fetch/);
+      expect(status).toHaveBeenCalledTimes(2);
+      expect(document.querySelector(".local-host-banner")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACTIVE_RETRY_WINDOW_MS);
+      });
+      expect(tag?.dataset.phase).toBe("local_stopped");
+      expect(document.querySelector(".local-host-banner")).toBeNull();
+      fireEvent.click(tag!);
+      expect(document.querySelector(".conn-pop")?.textContent).toContain("一键启动");
+      expect(document.querySelector(".conn-pop")?.textContent).not.toMatch(/异常中断|意外退出/);
+    } finally {
       base.stop();
       client.dispose();
     }
@@ -1495,11 +1558,12 @@ describe("Mobile & Tablet connection guidance UI", () => {
       outcome: "complete" as const,
       steps: [{ action: "start" as const, state: "ready" as const, instanceId: "inst-3", message: "Authenticated" }],
     }));
+    const serviceStatus = vi.fn(async () => crashedStatus);
     const desktopMock: WorkbenchPlatform = {
       ...webPlatform(),
       kind: "desktop",
       localHost: {
-        status: async () => crashedStatus,
+        status: serviceStatus,
         diagnose: diagnoseSpy,
         revealLog: revealLogSpy,
         review: async (action) => ({
@@ -1542,7 +1606,9 @@ describe("Mobile & Tablet connection guidance UI", () => {
 
     try {
       setViewport(1440, 900);
-      render(<Workbench store={wrappedStore} platform={desktopMock} storageKey={null} autoOnboard={false} />);
+      const view = render(
+        <Workbench store={wrappedStore} platform={desktopMock} storageKey={null} autoOnboard={false} />,
+      );
 
       const tag = await waitFor(() => {
         const btn = document.querySelector<HTMLButtonElement>(".conn-tag");
@@ -1578,6 +1644,16 @@ describe("Mobile & Tablet connection guidance UI", () => {
       });
       fireEvent.click(within(currentBanner).getByRole("button", { name: /关闭|Close/ }));
       await waitFor(() => expect(document.querySelector(".local-host-banner")).toBeNull());
+
+      // A later blip must not inherit the failed operation from this outage,
+      // even if the supervisor cannot answer the new status request.
+      serviceStatus.mockRejectedValue(new TypeError("Failed to fetch"));
+      view.rerender(<Workbench store={baseStore} platform={desktopMock} storageKey={null} autoOnboard={false} />);
+      await waitFor(() => expect(document.querySelector(".conn-tag")).toBeNull());
+      serviceStatus.mockClear();
+      view.rerender(<Workbench store={wrappedStore} platform={desktopMock} storageKey={null} autoOnboard={false} />);
+      await waitFor(() => expect(serviceStatus).toHaveBeenCalled());
+      expect(document.querySelector(".local-host-banner,.conn-tag")).toBeNull();
     } finally {
       setViewport(prevW, prevH);
       baseStore.stop();

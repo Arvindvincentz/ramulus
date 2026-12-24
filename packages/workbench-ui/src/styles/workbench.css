@@ -82,6 +82,9 @@
 .host-chip-dot[data-phase="local_failed"] {
   background: var(--status-error);
 }
+.host-chip-dot[data-phase="local_blocked"] {
+  background: var(--status-attention);
+}
 .host-chip-dot[data-conn="live"][data-quality="poor"] {
   background: var(--status-attention);
 }
@@ -210,7 +213,7 @@
 }
 .conn-pop-row[data-conn="connecting"] .conn-pop-copy > small,
 .conn-pop-row[data-conn="reconnecting"] .conn-pop-copy > small {
-  color: var(--status-attention);
+  color: var(--secondary);
 }
 .conn-pop-routes {
   display: flex;

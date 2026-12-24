@@ -509,6 +509,17 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
     }
   });
 
+  it("keeps the first LAN burst responsive while sustained jitter reduces concurrency", () => {
+    const tracker = createLinkQualityTracker();
+    tracker.recordRtt(5);
+    tracker.recordRtt(110);
+    expect(computeAdaptiveReadLimit("lan", tracker.snapshot())).toBe(4);
+    tracker.recordRtt(510);
+    tracker.recordRtt(680);
+    expect(tracker.snapshot().grade).toBe("poor");
+    expect(computeAdaptiveReadLimit("lan", tracker.snapshot())).toBe(2);
+  });
+
   it("reserves one of two poor-link slots for an interactive request", async () => {
     const startedPaths: string[] = [];
     const resolvers: Array<() => void> = [];

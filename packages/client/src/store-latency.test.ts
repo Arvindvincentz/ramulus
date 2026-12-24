@@ -1,4 +1,5 @@
 import {
+  CompanionTurn,
   type Conversation,
   type HostEvent,
   type Item,
@@ -9,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHostClient, type HostClient, HostRequestError, SILENT_RECONNECT_GRACE_MS } from "./host-client.ts";
 import { type CachedTreeRecord, createClientCacheStorage } from "./local-cache.ts";
-import { createHostStore, type HostStore, type HostStoreOptions } from "./store.ts";
+import { createHostStore, type HostStore, type HostStoreOptions, scheduleBackgroundSuspend } from "./store.ts";
 
 const snapshot: Snapshot = {
   seq: 3,
@@ -163,6 +164,381 @@ it("shows a focused remote reply before the foreground snapshot and keeps the Ho
   await advance();
   expect(store.getState()).toMatchObject({ seq: 5, projects: [project] });
   expect(conversation).toHaveBeenCalledTimes(1);
+});
+
+const running = {
+  id: "turn",
+  index: 1,
+  agentId: "a",
+  status: "running",
+  startedAt: 1,
+  endedAt: null,
+  message: null,
+} as const;
+
+it("keeps reading a running tail after a brief return when HTTP works but the Relay stream went silent", async () => {
+  const cursors: number[] = [];
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [running],
+    items: [reply("working", true)],
+  }));
+  const { store, doc } = await start(
+    {
+      conversation,
+      getRouteKind: () => "relay",
+      probeLiveness: async () => true,
+      async *observe(since, signal, open) {
+        cursors.push(since);
+        open?.();
+        yield* [];
+        await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+      },
+    },
+    { getProfile: () => "constrained" },
+  );
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await advance(1_000);
+  doc.visibilityState = "visible";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(2);
+  conversation.mockResolvedValue({
+    agentId: "a",
+    seq: 5,
+    incremental: true,
+    items: [reply("done")],
+    turns: [{ ...running, status: "completed", endedAt: 2 }],
+  });
+  await advance(8_000);
+  expect(conversation).toHaveBeenLastCalledWith("a", expect.objectContaining({ sinceSeq: 3, incremental: true }));
+  expect(store.getConversation?.("a")?.items).toEqual([reply("done")]);
+  expect(cursors).toEqual([3, 3]);
+  expect(store.getState().connection).toBe("live");
+  await advance(60_000);
+  expect(conversation).toHaveBeenCalledTimes(3);
+});
+
+it("refreshes only the focused running tail while the event stream cannot reconnect", async () => {
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [running],
+    items: [],
+    hasNewer: agentId === "history",
+  }));
+  const { store, doc } = await start(
+    {
+      conversation,
+      async *observe() {
+        yield* [];
+        throw new TypeError("SSE blocked");
+      },
+    },
+    { getProfile: () => "lan", reconnectDelayMs: 20_000 },
+  );
+  for (const id of ["a", "other", "history"]) await store.loadConversation(id);
+  store.setObservedAgents?.(["a", "history"]);
+  conversation.mockClear();
+  await advance(1_500);
+  expect(conversation).toHaveBeenCalledTimes(1);
+  expect(conversation.mock.calls[0]?.[0]).toBe("a");
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await advance(30_000);
+  expect(conversation).toHaveBeenCalledTimes(1);
+  store.suspend?.();
+  await advance(60_000);
+  expect(conversation).toHaveBeenCalledTimes(1);
+});
+
+it.each(["reading", "hidden", "idle"] as const)(
+  "bounds reconnect backoff during a same-interface outage only for an active reader (%s)",
+  async (scenario) => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const attempts: number[] = [];
+    let restored = false;
+    const { store, doc } = await start(
+      {
+        async conversation(agentId) {
+          return { agentId, seq: 3, turns: [running], items: [] };
+        },
+        async *observe(_since, signal, open) {
+          attempts.push(Date.now());
+          if (!restored) throw new TypeError("Failed to fetch");
+          open?.();
+          yield* [];
+          await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+        },
+      },
+      { getProfile: () => "lan" },
+    );
+    store.setObservedAgents?.(scenario === "idle" ? [] : ["a"]);
+    await store.loadConversation("a");
+    if (scenario === "hidden") {
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    }
+    await advance(25_000);
+    const gaps = attempts.slice(1).map((at, i) => at - attempts[i]!);
+    if (scenario === "reading") {
+      expect(Math.max(...gaps)).toBe(5_000);
+      restored = true;
+      await advance(5_200);
+      expect(store.getState().connection).toBe("live");
+      const count = attempts.length;
+      await advance(30_000);
+      expect(attempts).toHaveLength(count);
+    } else expect(Math.max(...gaps)).toBeGreaterThan(5_000);
+  },
+);
+
+it("follows new text promptly through a prolonged stream outage and backs off once progress stops", async () => {
+  let seq = 3;
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq,
+    turns: [running],
+    items: [reply(`part ${seq}`, true)],
+  }));
+  const { store } = await start(
+    {
+      conversation,
+      async *observe() {
+        yield* [];
+        throw new TypeError("SSE unavailable");
+      },
+    },
+    { getProfile: () => "lan", reconnectDelayMs: 60_000 },
+  );
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  for (seq = 4; seq <= 8; seq++) {
+    await advance(1_500);
+    expect(store.getConversation?.("a")?.items).toEqual([reply(`part ${seq}`, true)]);
+    expect(store.getState().seq).toBe(3);
+  }
+  seq = 8;
+  await advance(1_500);
+  expect(conversation).toHaveBeenCalledTimes(7);
+  await advance(4_000);
+  expect(conversation).toHaveBeenCalledTimes(7);
+  store.setObservedAgents?.([]);
+  await advance(30_000);
+  expect(conversation).toHaveBeenCalledTimes(7);
+});
+
+it.each(["focused", "unrelated", "heartbeat"] as const)(
+  "extends background observation beyond two minutes only for actual turn progress (%s)",
+  async (source) => {
+    let ping: (() => void) | undefined;
+    const closed = vi.fn();
+    const suspend = vi.fn();
+    const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+      agentId,
+      seq: 3,
+      turns: [running],
+      items: [reply("start", true)],
+    }));
+    const { store, doc } = await start({
+      conversation,
+      getRouteKind: () => "relay",
+      async *observe(_since, signal, open, opts) {
+        signal.addEventListener("abort", closed, { once: true });
+        ping = opts?.onHeartbeat;
+        open?.();
+        for (let seq = 4; seq <= 7; seq++) {
+          await new Promise<void>((done) => setTimeout(done, 90_000));
+          if (signal.aborted) return;
+          if (source === "heartbeat") ping?.();
+          else
+            yield {
+              seq,
+              type: "item.upserted",
+              item: { ...reply(`update ${seq}`, true), agentId: source === "focused" ? "a" : "b" },
+            };
+        }
+        await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+      },
+    });
+    store.setObservedAgents?.(["a"]);
+    await store.loadConversation("a");
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    scheduleBackgroundSuspend(store, suspend);
+    await advance(360_001);
+    expect(suspend).toHaveBeenCalledTimes(source === "focused" ? 0 : 1);
+    expect(closed).toHaveBeenCalledTimes(source === "focused" ? 0 : 1);
+    if (source === "focused") expect(store.getConversation?.("a")?.items).toEqual([reply("update 7", true)]);
+    await advance(120_000);
+    expect(suspend).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(conversation).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["idle", "active", "return", "unfocus"])(
+  "bounds the hidden stream grace for an observed turn (%s)",
+  async (scenario) => {
+    const suspend = vi.fn();
+    const streamClosed = vi.fn();
+    const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+      agentId,
+      seq: 3,
+      turns: [running],
+      items: [],
+    }));
+    const { store, doc } = await start({
+      conversation,
+      getRouteKind: () => "relay",
+      probeLiveness: async () => true,
+      async *observe(_since, signal, open) {
+        open?.();
+        signal.addEventListener("abort", streamClosed, { once: true });
+        yield* [];
+        await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+      },
+    });
+    store.setObservedAgents?.(scenario === "idle" ? [] : ["a"]);
+    await store.loadConversation("a");
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    const cancel = scheduleBackgroundSuspend(store, suspend);
+    await advance(25_000);
+    expect(suspend).toHaveBeenCalledTimes(scenario === "idle" ? 1 : 0);
+    await advance(5_000);
+    expect(streamClosed).toHaveBeenCalledTimes(scenario === "idle" ? 1 : 0);
+    expect(conversation).toHaveBeenCalledTimes(1);
+    if (scenario === "return") {
+      cancel();
+      doc.visibilityState = "visible";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    }
+    if (scenario === "unfocus") store.setObservedAgents?.([]);
+    await advance(89_999);
+    expect(suspend).toHaveBeenCalledTimes(scenario === "idle" || scenario === "unfocus" ? 1 : 0);
+    await advance(1);
+    expect(suspend).toHaveBeenCalledTimes(scenario === "return" ? 0 : 1);
+    expect(streamClosed).toHaveBeenCalledTimes(scenario === "return" ? 0 : 1);
+  },
+);
+
+it("keeps a healthy stream when a heartbeat races a newer tail in the same millisecond", async () => {
+  let heartbeat: (() => void) | undefined;
+  const closed = vi.fn();
+  const conversation = vi.fn<HostClient["conversation"]>(async () => ({
+    agentId: "a",
+    seq: 4,
+    turns: [running],
+    items: [],
+  }));
+  const { store, doc } = await start(
+    {
+      conversation,
+      probeLiveness: async () => true,
+      async *observe(_since, signal, open, opts) {
+        open?.();
+        heartbeat = opts?.onHeartbeat;
+        signal.addEventListener("abort", closed, { once: true });
+        yield* [];
+        await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+      },
+    },
+    { getProfile: () => "lan" },
+  );
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  doc.visibilityState = "visible";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await advance();
+  for (let i = 0; i < 5; i++) {
+    heartbeat?.();
+    await advance(2_000);
+  }
+  expect(closed).not.toHaveBeenCalled();
+  expect(conversation).toHaveBeenCalledTimes(2);
+});
+
+it("reopens from the current cursor when the route changes during a foreground snapshot", async () => {
+  const pending = deferred<Snapshot>();
+  const cursors: number[] = [];
+  const { store, resume } = await start(
+    {
+      snapshot: vi
+        .fn(async () => snapshot)
+        .mockResolvedValueOnce(snapshot)
+        .mockReturnValueOnce(pending.promise),
+      probeLiveness: async () => true,
+      async *observe(since, signal, open) {
+        cursors.push(since);
+        open?.();
+        yield* [];
+        await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+      },
+    },
+    { getProfile: () => "lan" },
+  );
+  await resume();
+  await store.recheck?.({ routeChanged: true });
+  await advance();
+  expect(cursors).toEqual([3, 3]);
+  expect(store.getState().connection).toBe("live");
+  pending.resolve(snapshot);
+  await advance();
+  expect(cursors).toHaveLength(2);
+});
+
+it("backs off incremental Companion reads on a quiet stream and stops when the reader leaves", async () => {
+  const client = createHostClient({ baseUrl: "https://host.local" });
+  const messages = vi.spyOn(client.companion!, "messages").mockResolvedValue({
+    messages: [],
+    hasMore: false,
+    hasNewer: false,
+    oldestSeq: null,
+    newestSeq: null,
+    seq: 4,
+  });
+  const { store, send } = await start({ companion: client.companion! }, { getProfile: () => "lan" });
+  const leave = store.subscribeCompanion!("c", () => {});
+  await store.loadCompanionMessages!("c");
+  const turn = CompanionTurn.parse({
+    turnId: "ct",
+    companionId: "c",
+    priority: "P1",
+    sourceKind: "chat",
+    status: "running",
+    triggerId: null,
+    triggerRunId: null,
+    publicDelivery: null,
+    silenceReason: null,
+    executor: null,
+    model: null,
+    nativeSessionId: null,
+    sessionResetReason: null,
+    runtimeRevision: null,
+    inputPreview: "",
+    traceRelPath: null,
+    queuedAt: 1,
+    startedAt: 2,
+    endedAt: null,
+  });
+  await send({ type: "companion.turn.upserted", seq: 4, turn });
+  expect(store.activeConversationProgressAt?.()).toBe(Date.now() - 10);
+  await advance(5_000);
+  expect(messages).toHaveBeenLastCalledWith("c", expect.objectContaining({ sinceSeq: 4, incremental: true }));
+  await advance(8_000);
+  expect(messages).toHaveBeenCalledTimes(2);
+  await advance(2_000);
+  expect(messages).toHaveBeenCalledTimes(3);
+  leave();
+  await advance(60_000);
+  expect(messages).toHaveBeenCalledTimes(3);
 });
 
 it("catches up once if the snapshot moves past an in-flight conversation response", async () => {
@@ -665,6 +1041,67 @@ it.each([false, true])("retries a cold Companion read after the initial handshak
   expect(messages).toHaveBeenCalledTimes(2);
   unsubscribe();
 });
+
+it("retries transient first reads of the observed Agent and Companion without flashing errors", async () => {
+  const transient = new TypeError("Failed to fetch");
+  const conversation = vi
+    .fn<HostClient["conversation"]>()
+    .mockRejectedValueOnce(transient)
+    .mockRejectedValueOnce(transient)
+    .mockResolvedValue({ agentId: "a", seq: 3, turns: [], items: [reply("caught up")] });
+  const client = createHostClient({ baseUrl: "https://host.local" });
+  const messages = vi
+    .spyOn(client.companion!, "messages")
+    .mockRejectedValueOnce(transient)
+    .mockResolvedValue({ messages: [], hasMore: false, hasNewer: false, oldestSeq: null, newestSeq: null, seq: 3 });
+  const { store } = await start({ conversation, companion: client.companion! }, { getProfile: () => "lan" });
+  store.setObservedAgents?.(["a"]);
+  const leave = store.subscribeCompanion!("c", () => {});
+  const errors: string[] = [];
+  store.subscribe(() => {
+    const current = store.getConversation?.("a")?.error ?? store.getCompanionConversation?.("c")?.error;
+    if (current) errors.push(current);
+  });
+  await store.loadConversation("a", { silent: true, reuseCurrent: true });
+  await store.loadCompanionMessages!("c");
+  expect(store.getConversation?.("a")?.status).toBe("loading");
+  expect(store.getCompanionConversation!("c")?.status).toBe("loading");
+  await advance(1_500);
+  expect(store.getConversation?.("a")?.items).toEqual([reply("caught up")]);
+  expect(store.getCompanionConversation!("c")?.status).toBe("ready");
+  await advance(60_000);
+  expect(errors).toEqual([]);
+  expect(conversation).toHaveBeenCalledTimes(3);
+  expect(messages).toHaveBeenCalledTimes(2);
+  leave();
+});
+
+it.each(["permanent", "unfocus", "suspend", "hidden", "domain", "denied"] as const)(
+  "bounds foreground retries and preserves actionable failures (%s)",
+  async (scenario) => {
+    const failure =
+      scenario === "domain"
+        ? new HostRequestError(503, "workspace_unavailable", "missing")
+        : scenario === "denied"
+          ? new HostRequestError(401, "device_unauthorized", "denied")
+          : new TypeError("Failed to fetch");
+    const conversation = vi.fn<HostClient["conversation"]>().mockRejectedValue(failure);
+    const { store, doc } = await start({ conversation }, { getProfile: () => "lan" });
+    store.setObservedAgents?.(["a"]);
+    await store.loadConversation("a", { silent: true });
+    if (scenario === "unfocus") store.setObservedAgents?.([]);
+    if (scenario === "suspend") store.suspend?.();
+    if (scenario === "hidden") {
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    }
+    if (scenario === "domain") expect(store.getConversation?.("a")?.error).toContain("missing");
+    if (scenario === "denied") expect(store.getState().connection).toBe("unauthorized");
+    await advance(60_000);
+    if (scenario === "permanent") expect(store.getConversation?.("a")?.status).toBe("error");
+    expect(conversation).toHaveBeenCalledTimes(scenario === "permanent" ? 4 : 1);
+  },
+);
 
 it("preserves the active Companion on transient refresh failure and revalidates when observed again", async () => {
   const client = createHostClient({ baseUrl: "http://127.0.0.1" });

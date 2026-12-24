@@ -3,7 +3,12 @@ import { encodeHostInvitation, encodeHostInvitationWebLink, parseHostInviteInput
 import type { HostBindingsDocument, HostInvitation } from "@ramulus/core";
 import { preloadSavedConversation } from "@ramulus/workbench-ui";
 import { describe, expect, it, vi } from "vitest";
-import { createWebBindingsStorage, resumePairedApp, watchLocalPairing } from "./remote-shell.ts";
+import {
+  createWebBindingsStorage,
+  detectBrowserNetworkType,
+  resumePairedApp,
+  watchLocalPairing,
+} from "./remote-shell.ts";
 import { detectWebRemoteMode } from "./web-launch.ts";
 
 function sampleInvitation(): HostInvitation {
@@ -26,6 +31,22 @@ function sampleInvitation(): HostInvitation {
 }
 
 describe("Web/H5 zero-install Remote Relay shell", () => {
+  it("distinguishes a connectivity change from a new bandwidth estimate", () => {
+    const connection = { effectiveType: "3g", type: "" };
+    vi.stubGlobal("navigator", { onLine: true, connection });
+    try {
+      expect(detectBrowserNetworkType()).toBe("unknown");
+      connection.effectiveType = "4g";
+      expect(detectBrowserNetworkType()).toBe("unknown");
+      connection.type = "cellular";
+      expect(detectBrowserNetworkType()).toBe("cellular");
+      connection.type = "wifi";
+      expect(detectBrowserNetworkType()).toBe("wifi");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   function sampleBinding(source: HostInvitation) {
     return {
       ...source,

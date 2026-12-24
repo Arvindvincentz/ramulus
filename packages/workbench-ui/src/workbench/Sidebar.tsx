@@ -28,7 +28,12 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { assignmentCompanion } from "../companion/companion-ref.ts";
 import { formatUserError } from "../errors.ts";
-import { sourceDisplayName, useConnectionOverview } from "../host/use-connection-state.ts";
+import {
+  connectionIssue,
+  isQuietReconnect,
+  sourceDisplayName,
+  useConnectionOverview,
+} from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useHostTree, useVisibleHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
@@ -1179,7 +1184,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
 
   const renderHostHeader = (src: HostSourceSummary) => {
     const name = sourceDisplayName(src) || src.key;
-    const offline = src.connection !== "live";
+    const offline = src.connection !== "live" && !isQuietReconnect(src);
     const needsPairing = !src.local && src.connection === "unauthorized";
     const retrying = recheckingHosts.has(src.key);
     return (
@@ -1218,10 +1223,12 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     );
   };
 
-  const renderHostError = (src: HostSourceSummary) =>
-    !src.local && src.connection !== "live" && src.connection !== "unauthorized" && src.error ? (
-      <SidebarInlineEmpty d={1} text={formatUserError(src.error, t)} />
-    ) : null;
+  const renderHostError = (src: HostSourceSummary) => {
+    if (src.local || src.connection === "live" || src.connection === "unauthorized" || isQuietReconnect(src))
+      return null;
+    const detail = connectionIssue(src.error, t, "sidebar");
+    return detail ? <SidebarInlineEmpty d={1} text={detail} /> : null;
+  };
 
   // Agent activity can change row order and badges, but never the worktree
   // forest or which workspace families can be moved.
@@ -3171,7 +3178,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
             }
             return (
               <div key={src.key} className="sb-host-group" data-host-key={src.key} data-conn={src.connection}>
-                {multiHost || src.connection !== "live" ? renderHostHeader(src) : null}
+                {multiHost || (src.connection !== "live" && !isQuietReconnect(src)) ? renderHostHeader(src) : null}
                 {groupProjects.length > 0 ? (
                   <FlipList orderKey={groupProjects.map((entry) => entry.project.id).join("|")}>
                     {groupProjects.map((entry, idx) =>

@@ -428,7 +428,7 @@ export function connectTerminalSession(
           } catch {
             /* ignore */
           }
-          notifyClose(new Error("Terminal stream timed out"));
+          notifyClose(new DOMException("Terminal stream timed out", "TimeoutError"));
           return;
         }
         if (silentMs >= WS_IDLE_PING_MS) {

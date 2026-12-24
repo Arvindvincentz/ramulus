@@ -1360,12 +1360,10 @@ export function createHostDirectoryStore(
     const oldProjection = projections.get(entry);
     const previous = oldProjection?.source === source ? oldProjection : undefined;
     const ready = entry.enabled && raw.connection === "live";
-    // Keep a warm workspace stable while its local stream recovers. Remote
-    // connectivity is always projected separately from workspace availability.
+    // A transport outage says nothing about individual workspace directories.
+    // Retain their reported availability and gate writes on the source connection.
     const workspaceUnavailable =
-      ready || (entry.enabled && (entry.binding || raw.silentReconnectGrace))
-        ? null
-        : (raw.connectionError ?? (entry.enabled ? "Connecting to Host" : "Disconnected from Host"));
+      entry.enabled && raw.connection !== "unauthorized" ? null : (raw.connectionError ?? "Disconnected from Host");
     if (previous && previous.state === raw && previous.enabled === entry.enabled) return previous.projected;
 
     const id = (value: string) => scoped(source, value);
@@ -3971,7 +3969,8 @@ export function createHostDirectoryStore(
       if (reason === "periodic" && typeof navigator !== "undefined" && navigator.onLine === false) {
         return;
       }
-      const force = Boolean(key) || reason === "manual";
+      // A key scopes the check. Mobile also supplies one for its periodic timer.
+      const force = reason === "manual";
       const resetCooldowns = force || reason === "network";
       const resetBackoff = reason !== "periodic";
       const skipCurrentIfActiveWithinMs = reason === "periodic" ? 25_000 : reason === "network" ? 8_000 : undefined;
@@ -9033,6 +9032,15 @@ export function createHostDirectoryStore(
     async clearCompanionDraft(companionId) {
       const { entry, value } = resolve(companionId);
       await entry.store.clearCompanionDraft?.(value);
+    },
+    activeConversationProgressAt() {
+      let latest: number | null = null;
+      for (const entry of entries.values()) {
+        if (!entry.enabled) continue;
+        const at = entry.store.activeConversationProgressAt?.();
+        if (at != null) latest = Math.max(latest ?? 0, at);
+      }
+      return latest;
     },
     setObservedAgents(agentIds) {
       hasDirectoryFocus = true;

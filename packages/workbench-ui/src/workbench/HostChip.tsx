@@ -2,7 +2,7 @@
 // measured RTT, and optional one-tap connection retry when offline or reconnecting.
 import type { HostSourceSummary } from "@ramulus/client";
 import type { RouteKind } from "@ramulus/core";
-import { connectionPath, rttQuality, sourceDisplayName } from "../host/use-connection-state.ts";
+import { connectionPath, isQuietReconnect, rttQuality, sourceDisplayName } from "../host/use-connection-state.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
@@ -56,6 +56,7 @@ export function HostChip({
   const rtt = connection === "live" ? formatRttMs(source?.rttMs) : null;
   const rttState = rtt && typeof source?.rttMs === "number" ? rttQuality(source.rttMs) : undefined;
   const offline = connection !== "live";
+  const quiet = !retrying && isQuietReconnect(source);
   const showRoute = !compact && route;
   const showRtt = !compact && rtt;
 
@@ -80,8 +81,8 @@ export function HostChip({
           {rtt}
         </span>
       ) : null}
-      {offline ? <span className="host-chip-state">{t(`conn.${connection}`)}</span> : null}
-      {offline && onRetry ? (
+      {offline && !quiet ? <span className="host-chip-state">{t(`conn.${connection}`)}</span> : null}
+      {offline && !quiet && onRetry ? (
         <button
           type="button"
           className="btn xs ghost"

@@ -6637,9 +6637,9 @@ fieldset {
 }
 .host-chip[data-conn="connecting"],
 .host-chip[data-conn="reconnecting"] {
-  background: color-mix(in oklab, var(--status-attention) 11%, var(--raised));
-  border-color: color-mix(in oklab, var(--status-attention) 30%, var(--border));
-  color: var(--status-attention);
+  background: var(--raised);
+  border-color: var(--border);
+  color: var(--secondary);
 }
 .host-chip[data-conn="unauthorized"],
 .host-chip[data-conn="offline"] {
@@ -6675,7 +6675,7 @@ fieldset {
 }
 .host-chip-dot[data-conn="connecting"],
 .host-chip-dot[data-conn="reconnecting"] {
-  background: var(--status-attention);
+  background: var(--secondary);
 }
 .host-chip-dot[data-conn="unauthorized"] {
   background: var(--status-error);

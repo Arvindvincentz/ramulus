@@ -7,6 +7,7 @@ import {
   createHostStore,
   inferDirectRouteKind,
   saveStoredCloudSession,
+  scheduleBackgroundSuspend,
 } from "@ramulus/client";
 import { loadCatalog, resolveSavedLocale } from "@ramulus/i18n/runtime";
 import {
@@ -22,8 +23,6 @@ import { createWebAppInstallation } from "./install.ts";
 import { pairedCache } from "./paired-cache.ts";
 import { createWebUpdates, documentRelease } from "./updates.ts";
 import { detectWebRemoteMode } from "./web-launch.ts";
-
-const BACKGROUND_SUSPEND_MS = 25_000;
 
 const webUpdates =
   import.meta.env.PROD && window.isSecureContext && "serviceWorker" in navigator
@@ -312,27 +311,24 @@ function startWebWorkbench(
     };
     window.addEventListener("online", onOnline);
 
-    // On non-loopback Web/H5 (e.g. Tailscale / LAN / custom HTTPS on mobile browsers), softly suspend idle
-    // background SSE streams after 25s and resume cleanly from the last durable cursor on foreground return.
+    // Keep a running conversation connected longer than an idle tab.
     const isRemoteOrigin = inferDirectRouteKind("") !== null;
-    let suspendTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelSuspend: (() => void) | undefined;
     let suspended = false;
     const onVisibilityChange = () => {
       if (!isRemoteOrigin || pairCodeFromLocation(location)) return;
       if (document.visibilityState === "hidden") {
-        if (suspendTimer !== null) clearTimeout(suspendTimer);
-        suspendTimer = setTimeout(() => {
-          suspendTimer = null;
+        cancelSuspend?.();
+        cancelSuspend = scheduleBackgroundSuspend(store, () => {
+          cancelSuspend = undefined;
           if (!disposed && document.visibilityState === "hidden") {
             suspended = true;
             store.suspend?.();
           }
-        }, BACKGROUND_SUSPEND_MS);
+        });
       } else if (document.visibilityState === "visible") {
-        if (suspendTimer !== null) {
-          clearTimeout(suspendTimer);
-          suspendTimer = null;
-        }
+        cancelSuspend?.();
+        cancelSuspend = undefined;
         if (suspended) {
           suspended = false;
           store.resume?.();
@@ -356,10 +352,8 @@ function startWebWorkbench(
         return;
       }
       disposed = true;
-      if (suspendTimer !== null) {
-        clearTimeout(suspendTimer);
-        suspendTimer = null;
-      }
+      cancelSuspend?.();
+      cancelSuspend = undefined;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);

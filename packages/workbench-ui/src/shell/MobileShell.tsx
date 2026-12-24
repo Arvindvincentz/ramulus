@@ -37,6 +37,7 @@ import { RemoteStartSurface } from "../host/RemoteStartSurface.tsx";
 import {
   buildConnectionGuidance,
   connectionPath,
+  isQuietReconnect,
   routeLabelKey,
   useConnectionOverview,
   useOnlineStatus,
@@ -210,7 +211,7 @@ function MobileRemoteHostChip({
   const t = useT();
   const status = !source.enabled ? "offline" : connection;
   const offline = status !== "live";
-  if (interactive && offline && api.host.directory) {
+  if (interactive && offline && api.host.directory && !isQuietReconnect(source)) {
     return (
       <button
         type="button"
@@ -1038,6 +1039,8 @@ function MobileHostButton({
 }) {
   const api = useShell();
   const t = useT();
+  const pending = conn.phase === "connecting" || conn.phase === "reconnecting";
+  const quiet = pending && !conn.graceElapsed && !conn.manualRetrying;
   return (
     <button
       type="button"
@@ -1045,9 +1048,9 @@ function MobileHostButton({
       data-act="host-connection"
       data-conn={conn.dotState}
       data-phase={conn.phase}
-      data-degraded={conn.isDegraded ? "true" : undefined}
+      data-degraded={conn.isDegraded && !pending ? "true" : undefined}
       aria-haspopup="dialog"
-      aria-live="polite"
+      aria-live={quiet ? "off" : "polite"}
       aria-label={`${t("mob.hostConnection")} · ${conn.statusText}`}
       onClick={(e) => {
         triggerHaptic(api.platform, api.ui, "selection");
@@ -1056,10 +1059,14 @@ function MobileHostButton({
     >
       {fleet ? (
         <>
-          {conn.isBusy ? (
+          {conn.isBusy && !quiet ? (
             <span className="spin" aria-hidden="true" />
           ) : (
-            <span className={`mob-host-btn-dot ${dotTone}`} data-conn={conn.dotState} aria-hidden="true" />
+            <span
+              className={`mob-host-btn-dot ${pending ? "off" : dotTone}`}
+              data-conn={conn.dotState}
+              aria-hidden="true"
+            />
           )}
           <span className="mob-host-btn-meta num">
             {fleet.online}/{fleet.total}
@@ -1069,7 +1076,7 @@ function MobileHostButton({
         <>
           <Icon name="server" cls="sm" />
           <span
-            className={`mob-conn-dot ${dotTone}`}
+            className={`mob-conn-dot ${pending ? "off" : dotTone}`}
             data-conn={conn.dotState}
             data-phase={conn.phase}
             aria-hidden="true"

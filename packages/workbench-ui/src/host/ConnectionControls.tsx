@@ -32,6 +32,7 @@ import {
   buildConnectionGuidance,
   type ConnectionGuidance,
   type ConnectionPhase,
+  connectionIssue,
   connectionPath,
   type HostDotState,
   isLoopbackUrl,
@@ -128,19 +129,13 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
   if (compact && !isDegraded) return null;
   const inlineStorageIssue =
     phase === "local_failed" && overview.localCtrl.status?.operation?.steps.some((step) => step.failure);
-  const inSilentGrace = Boolean(displaySource?.silentReconnectGrace);
-  const preparing =
-    phase === "local_starting" ||
-    inlineStorageIssue ||
-    (phase === "connecting" && !knownHost) ||
-    ((phase === "connecting" || phase === "reconnecting") && overview.hasCachedContent && inSilentGrace);
+  const pending = phase === "connecting" || phase === "reconnecting";
+  const quiet = pending && !overview.manualRetrying && !graceElapsed;
+  const preparing = phase === "local_starting" || inlineStorageIssue || (phase === "connecting" && !knownHost) || quiet;
   // Keep an existing machine selector stable and usable throughout remote recovery.
   if (preparing && (compact || (!isMultiHost && !isRemoteActive))) return null;
 
-  const needsGrace =
-    (compact || !isRemoteActive) && (phase === "connecting" || phase === "reconnecting") && !overview.manualRetrying;
-  const shouldShow =
-    (!compact && (isRemoteActive || isMultiHost || hasSyncWarnings)) || (isDegraded && (!needsGrace || graceElapsed));
+  const shouldShow = (!compact && (isRemoteActive || isMultiHost || hasSyncWarnings)) || (isDegraded && !quiet);
   if (!shouldShow) return null;
 
   const isLocalDisplay = Boolean(displaySource?.local);
@@ -170,7 +165,7 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
       aria-label={
         phase === "no_host"
           ? statusText
-          : showSeparateState
+          : showSeparateState || quiet || (!displaySource && isDegraded)
             ? [displayName, statusText].join(" · ")
             : calmSuffix
               ? [displayName, calmSuffix].join(" · ")
@@ -594,21 +589,11 @@ function ConnectionPopover({ close }: { close: () => void }) {
                           ? t("conn.reconnecting")
                           : t("host.disconnected");
           const subtitle =
-            status === "live"
+            status === "live" || !src.enabled || status === "unauthorized" || rowOfflineNet
               ? statusLabel
-              : !src.enabled
-                ? t("conn.paused")
-                : src.local && localCtrl.supported
-                  ? phase === "local_failed" || phase === "local_blocked" || phase === "local_stopped"
-                    ? overview.statusText
-                    : localCtrl.describeStatus(src.error)
-                  : status === "unauthorized"
-                    ? t("conn.authExpired")
-                    : rowOfflineNet
-                      ? t("conn.deviceOffline")
-                      : src.error
-                        ? formatUserError(src.error, t)
-                        : statusLabel;
+              : src.local && !overview.isRemoteDisplay && phase.startsWith("local_")
+                ? overview.statusText
+                : (connectionIssue(src.error, t, "popover") ?? statusLabel);
           return {
             key: src.key,
             local: src.local,
@@ -645,19 +630,9 @@ function ConnectionPopover({ close }: { close: () => void }) {
               path: null,
               rttMs: null,
               subtitle:
-                connection === "live"
-                  ? t("conn.live")
-                  : localCtrl.supported
-                    ? phase === "local_failed" || phase === "local_blocked" || phase === "local_stopped"
-                      ? overview.statusText
-                      : localCtrl.describeStatus(connectionError)
-                    : !online && !isLoopback
-                      ? t("conn.deviceOffline")
-                      : connectionError
-                        ? formatUserError(connectionError, t)
-                        : phase === "unreachable"
-                          ? t("conn.unreachable")
-                          : t(`conn.${connection}`),
+                phase === "connecting" || phase === "reconnecting" || phase === "unreachable"
+                  ? (connectionIssue(connectionError, t, "popover") ?? overview.statusText)
+                  : overview.statusText,
               canRetry: connection !== "unauthorized",
               capacityMeta:
                 localCapacity && connection === "live"
@@ -674,7 +649,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
             },
           ];
 
-  const canQuickStart = localCtrl.canStart;
+  const canQuickStart = localCtrl.canStart && phase !== "connecting" && phase !== "reconnecting";
   const startingLocal = localCtrl.starting || localCtrl.recovering;
   const startError = localCtrl.startError;
   const diagnostics = localCtrl.diagnostics;
@@ -1379,9 +1354,8 @@ function ConnectionPopover({ close }: { close: () => void }) {
 }
 
 /**
- * Floating Tier-4 frosted glass recovery banner anchored inside the desktop/tablet Stage whenever
- * the local Host crashes, fails to start, is blocked by a port/lock conflict, becomes unreachable,
- * or is explicitly stopped while tabs/content remain open.
+ * Reserve the floating recovery banner for confirmed service issues. An
+ * inconclusive observation belongs in the Host control while reading.
  */
 export function LocalHostRecoveryBanner() {
   const api = useShell();
@@ -1411,10 +1385,14 @@ export function LocalHostRecoveryBanner() {
     !localCtrl.localLive &&
     (hasStageContent || overview.fleetSummary.online > 0);
 
+  const issue = localCtrl.diagnostics?.issue;
+  const uncertain =
+    localCtrl.status?.state === "unconfirmed" &&
+    (!issue || issue === "none" || issue === "unresponsive" || issue === "stale_lock");
   const phaseShouldShow =
     phase === "local_failed" ||
-    phase === "local_blocked" ||
-    phase === "unreachable" ||
+    (phase === "local_blocked" && !(uncertain && hasCachedContent && !localCtrl.hasFailure)) ||
+    (phase === "unreachable" && !hasCachedContent) ||
     (phase === "local_stopped" && localCtrl.status?.startup === "suppressed");
   const storageIssue = localCtrl.status?.operation?.steps.some((step) => step.failure);
   const visible = applicable && phaseShouldShow && dismissedSig !== incidentSig && !(storageIssue && hasCachedContent);

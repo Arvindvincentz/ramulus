@@ -30,7 +30,7 @@ The account page uses the connected device’s routes when cloud discovery lags.
 
 `preloadSavedConversation(store, storageKey)` lets Web and Mobile start a single conversation read before the Workbench mounts. It follows the focused pane in the selected workspace (`workbench@…`) or Companion (`companion@…`), including split layouts and legacy unscoped tabs. Other destinations and non-conversation tabs skip the read.
 
-The connection indicator allows five seconds for an automatic retry. An inconclusive local observation gets a second check before recovery actions appear. A sustained outage reaches the retry prompt after 15 seconds. Confirmed conflicts and authorization failures remain actionable immediately.
+While an automatic reconnection is in progress, the Workbench keeps cached conversations and drafts visible. After five seconds the Host control shows progress. Desktop rechecks an inconclusive observation or a closed local service after a previously live connection. If the interruption lasts 15 seconds, the control offers recovery actions. A draft stays unsent until the user sends it after recovery. Confirmed conflicts, failed starts and authorization failures remain actionable immediately.
 
 If the stream closes while the page is hidden, the connection indicator starts its retry window when the page becomes visible. A connection failure that began before the page was hidden keeps its original timer. Deliberate background suspension does not trigger a Host offline notification.
 

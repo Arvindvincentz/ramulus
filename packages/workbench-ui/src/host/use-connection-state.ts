@@ -254,7 +254,6 @@ function useConnectionTracker(
   store: HostStore,
   sourceKey: string,
   tryingKind: "connecting" | "reconnecting" | null,
-  displaySource: HostSourceSummary | undefined,
 ): ConnectionTrackerSnapshot {
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -278,12 +277,9 @@ function useConnectionTracker(
   useEffect(() => {
     // Native hide and document visibility can arrive in either order. Keep
     // existing outage timers running, but start a new one only on return.
-    if (tryingKind && (pageHidden || windowInactive)) {
-      const source = displaySource ?? store.getState();
-      if (source.silentReconnectGrace) return;
-    }
+    if (tryingKind && (pageHidden || windowInactive)) return;
     syncTrackerDegraded(store, sourceKey, tryingKind);
-  }, [displaySource, sourceKey, store, tryingKind, pageHidden, windowInactive]);
+  }, [sourceKey, store, tryingKind, pageHidden, windowInactive]);
 
   return snapshot;
 }
@@ -345,6 +341,34 @@ export function sourceDotState(source: HostSourceSummary | undefined, fallback: 
   if (!source) return fallback;
   if (!source.enabled) return "offline";
   return source.connection;
+}
+
+/** Keep the Host selector available without adding a retry action to every row. */
+export function isQuietReconnect(source?: HostSourceSummary | null): boolean {
+  return Boolean(
+    source?.enabled &&
+      (source.connection === "connecting" || source.connection === "reconnecting") &&
+      (source.silentReconnectGrace || (source.connection === "connecting" && !source.error)),
+  );
+}
+
+/** Keep timeouts out of the sidebar. Users can inspect the cause in the Host popover. */
+export function connectionIssue(error: string | null, t: T, surface: "sidebar" | "popover"): string | null {
+  if (!error) return null;
+  const issue = classifyUserError(error, t);
+  if (issue.kind === "timeout") return surface === "popover" ? issue.message : null;
+  if (
+    issue.retryable &&
+    ["network", "relay_unavailable", "local_host_unavailable", "host_disconnected"].includes(issue.kind)
+  )
+    return null;
+  if (
+    /^(?:local_host_unavailable|host_disconnected|Host responded 50[0234]|SSE stream received no heartbeat)/i.test(
+      error,
+    )
+  )
+    return null;
+  return issue.message;
 }
 
 export function isLoopbackUrl(url: string | undefined): boolean {
@@ -689,7 +713,11 @@ export function useConnectionOverview(): ConnectionOverview {
   const displayConn = sourceDotState(activeSource, connection);
   const isRemoteDisplay = isRemoteOnly || (!!displaySource && !displaySource.local);
 
-  const localStoppedOrDown = !isRemoteDisplay && displayConn !== "live" && (!displaySource || displaySource.local);
+  const localStoppedOrDown =
+    !isRemoteDisplay &&
+    displayConn !== "live" &&
+    displayConn !== "unauthorized" &&
+    (!displaySource || displaySource.local);
   const localCtrl = useLocalHostControl({ enabled: localStoppedOrDown });
   // A single missed local observation can be reported as a stale lock when a
   // managed process exists. Keep checking while the SDK establishes the stream.
@@ -703,7 +731,7 @@ export function useConnectionOverview(): ConnectionOverview {
   const localFailed = Boolean(
     localStoppedOrDown && localCtrl.supported && !localCtrl.starting && !localBlocked && localCtrl.hasFailure,
   );
-  const localStoppedCleanly = Boolean(
+  const stopped = Boolean(
     localStoppedOrDown &&
       localCtrl.supported &&
       !localCtrl.starting &&
@@ -712,6 +740,10 @@ export function useConnectionOverview(): ConnectionOverview {
       localCtrl.status &&
       (localCtrl.status.state === "closed" || localCtrl.status.state === "absent"),
   );
+  // A warm window can observe the short gap between two Host processes.
+  // Keep the normal reconnect window unless the user explicitly stopped it.
+  const verifyingStop =
+    stopped && localCtrl.status?.startup === "allowed" && Boolean(displaySource ? displaySource.host : hostName);
 
   // Only count as an active reconnect episode when a real Host is actually being retried.
   const isNoHost = isRemoteOnly && Array.isArray(hostSources) && hostSources.length === 0;
@@ -725,7 +757,7 @@ export function useConnectionOverview(): ConnectionOverview {
     !isNoHost &&
     !isAllPaused &&
     !isDeviceOffline &&
-    !localStoppedCleanly &&
+    (!stopped || verifyingStop) &&
     !localFailed &&
     !localBlocked &&
     !localCtrl.starting &&
@@ -735,10 +767,10 @@ export function useConnectionOverview(): ConnectionOverview {
       : null;
 
   const trackerKey = displaySource?.key ?? DEFAULT_TRACKER_KEY;
-  const tracker = useConnectionTracker(api.host, trackerKey, tryingKind, displaySource);
+  const tracker = useConnectionTracker(api.host, trackerKey, tryingKind);
 
   const { refreshStatus } = localCtrl;
-  const recheckLocalStatus = unconfirmed && tracker.graceElapsed && !tracker.stalled;
+  const recheckLocalStatus = (unconfirmed || verifyingStop) && tracker.graceElapsed && !tracker.stalled;
   useEffect(() => {
     if (!recheckLocalStatus) return;
     // The same Host can be displayed by multiple views during a single outage.
@@ -784,7 +816,7 @@ export function useConnectionOverview(): ConnectionOverview {
     localStarting: localCtrl.starting || localCtrl.recovering,
     localBlocked: localBlocked || (unconfirmed && tracker.stalled && !tracker.manualRetrying),
     localFailed,
-    localStoppedCleanly,
+    localStoppedCleanly: stopped && (!verifyingStop || (tracker.stalled && !tracker.manualRetrying)),
     stalled: tracker.stalled,
     manualRetrying: tracker.manualRetrying,
   });
@@ -904,7 +936,7 @@ export function useConnectionOverview(): ConnectionOverview {
   const tipText =
     phase === "no_host"
       ? t("conn.guide.noHostTitle")
-      : unconfirmed && isBusy
+      : phase === "connecting" || phase === "reconnecting" || phase === "unreachable"
         ? `${displayName} · ${statusText}`
         : localStoppedOrDown && localCtrl.supported
           ? `${displayName} · ${localCtrl.describeStatus(rawError)}`

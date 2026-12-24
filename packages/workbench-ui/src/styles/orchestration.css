@@ -1340,7 +1340,7 @@
 .sb-host-state {
   margin-inline-start: auto;
   font-weight: var(--weight-medium);
-  color: var(--status-attention);
+  color: var(--secondary);
 }
 .sb-host-head[data-conn="unauthorized"] .sb-host-state {
   color: var(--status-error);

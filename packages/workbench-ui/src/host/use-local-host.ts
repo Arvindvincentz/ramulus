@@ -16,6 +16,7 @@ import { useT } from "../i18n.tsx";
 import type { WorkbenchPlatform } from "../platform.ts";
 import { copyClientText } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
+import { usePageHidden, useWindowInactive } from "../workbench/use-now.ts";
 
 type LocalManager = NonNullable<WorkbenchPlatform["localHost"]>;
 
@@ -141,7 +142,7 @@ export interface LocalHostControlView {
   canRevealLog: boolean;
   /** True when local Host cannot connect due to a port conflict, stale lock, cleanup_failed, or hung op. */
   isBlocked: boolean;
-  /** True when local Host exited unexpectedly, failed to start/restart, or is missing its runtime entry. */
+  /** A reported failure or missing runtime. A closed socket alone cannot establish a crash. */
   hasFailure: boolean;
   /** Live progress message during startup or database migration, if reported by the supervisor. */
   startingDetail: string | null;
@@ -169,13 +170,15 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
   const api = useShell();
   const t = useT();
   const manager = api.platform.localHost;
+  const pageHidden = usePageHidden();
+  const windowInactive = useWindowInactive();
   const localState = useHostTree((s) => {
     if (!manager) return "live";
     const local = s.hostSources?.find((source) => source.local);
     const source = local ?? s;
     if (source.connection === "live") return "live";
     const error = local ? local.error : s.connectionError;
-    return source.silentReconnectGrace && !error ? "paused" : "down";
+    return source.silentReconnectGrace && (!error || pageHidden || windowInactive) ? "paused" : "down";
   });
   const localLive = localState === "live";
   const enabled = Boolean(manager) && localState !== "paused" && (options?.enabled ?? true);
@@ -207,16 +210,19 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
   // Force-refresh local service status whenever local Host connection transitions (live <-> offline).
   const prevLiveRef = useRef(localLive);
   useEffect(() => {
-    if (!enabled || !manager) return;
-    if (prevLiveRef.current !== localLive) {
-      prevLiveRef.current = localLive;
-      fetchBusStatus(manager, { force: true });
-    }
+    if (!manager) return;
+    if (enabled && prevLiveRef.current !== localLive) fetchBusStatus(manager, { force: true });
+    if (enabled || localLive) prevLiveRef.current = localLive;
   }, [enabled, localLive, manager]);
 
-  // Clear stale start error once local Host recovers.
+  // A working stream supersedes the previous outage. Never present an old
+  // failed start or conflict while waiting for the next supervisor sample.
   useEffect(() => {
-    if (manager && localLive && getBus(manager).state.error) {
+    if (!manager || !localLive) return;
+    const { status, error } = getBus(manager).state;
+    if (status && status.state !== "running" && status.state !== "starting" && status.operation?.settled !== false) {
+      setBusState(manager, { status: null, statusUpdatedAt: 0, statusError: null, error: null });
+    } else if (error) {
       setBusState(manager, { error: null });
     }
   }, [localLive, manager]);
@@ -257,8 +263,7 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
         Boolean(shared.error) ||
         status.operation?.outcome === "failed" ||
         (status.operation?.settled && status.operation.outcome === "unknown") ||
-        Boolean(status.autoUpgrade?.failedRevision) ||
-        (status.state === "closed" && status.startup !== "suppressed")),
+        Boolean(status.autoUpgrade?.failedRevision)),
   );
   const activeOperation =
     status?.operation && (!shared.operation || status.operation.updatedAt >= shared.operation.updatedAt)
@@ -585,9 +590,6 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
         return formatUserError(status.autoUpgrade.failedMessage, t);
       }
       if (isRuntimeMissing) return t("host.runtimeMissingHint");
-      if (status?.state === "closed" && status.startup !== "suppressed") {
-        return t("host.diag.crashedHint");
-      }
       if (canStart) return t("host.stoppedHint");
       if (status?.state === "unconfirmed") {
         return status.message ? formatUserError(status.message, t) : t("host.unconfirmedHint");

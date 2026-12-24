@@ -1051,6 +1051,8 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(chip).toBeTruthy();
       expect(chip?.dataset.conn).toBe("reconnecting");
       expect(chip?.textContent).toContain("Studio Mac");
+      expect(chip?.dataset.tip).not.toContain("请求超时");
+      expect(document.body.textContent).not.toContain("请求超时");
       expect(chip?.querySelector(".host-chip-route")).toBeNull();
       expect(chip?.querySelector(".host-chip-rtt")).toBeNull();
 
@@ -1059,6 +1061,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       const pop = document.querySelector<HTMLElement>(".pop.conn-pop");
       expect(pop).toBeTruthy();
       expect(pop?.textContent).toContain("请求超时");
+      expect(pop?.textContent).not.toContain("Relay heartbeat timeout");
       expect(pop?.querySelector(".host-chip-route")?.getAttribute("data-route")).toBe("relay");
       expect(pop?.querySelector(".host-chip-rtt")).toBeNull();
       const retryBtn = pop?.querySelector<HTMLButtonElement>(".conn-pop-head button");
