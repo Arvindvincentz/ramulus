@@ -17,12 +17,13 @@ import { createPortal } from "react-dom";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon } from "../../icons.tsx";
+import { useComposerMemory } from "../../model/host-composer-memory.ts";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { copyClientText, saveClientFile } from "../../platform-io.ts";
 import { draftKey } from "../../shell/api.ts";
 import { useFormTier, useShell } from "../../shell/context.ts";
 import { rawExecutorKey } from "../../state/permissions.ts";
-import { composerOf, useUi } from "../../state/ui-store.ts";
+import { composerOf } from "../../state/ui-store.ts";
 import { BottomSheet } from "../../ui/BottomSheet.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -447,7 +448,6 @@ export function SuiteDetailSheet({
   const isMobile = useFormTier() === "mobile";
   const settings = useLibrarySettings();
   const executors = useHostTree((s) => s.executors);
-  const composerMemory = useUi((s) => s.prefs.composer);
   const mutation = useLibraryMutation(null);
   const [selectedRole, setSelectedRole] = useState<string | null>(suite.orchestration.entryProfile);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -464,6 +464,7 @@ export function SuiteDetailSheet({
 
   const routingHash = useMemo(() => JSON.stringify(settings.capabilityRouting), [settings.capabilityRouting]);
   const activeWs = currentWs(api);
+  const composerMemory = useComposerMemory(activeWs);
   const parentExecutor = useMemo<ExecutorId | null>(
     () => resolvePreviewParentExecutor({ executors, composerMemory, workspaceId: activeWs }),
     [activeWs, composerMemory, executors],

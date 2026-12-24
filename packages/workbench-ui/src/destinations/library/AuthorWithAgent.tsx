@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
+import { useComposerMemory } from "../../model/host-composer-memory.ts";
 import {
   confirmHostFullAccess,
   permissionHostKey,
@@ -94,7 +95,7 @@ function RequestForm({
   const host = useHostStore();
   const t = useT();
   const prompt = useUi((s) => s.drafts[target] ?? "");
-  const prefs = useUi((s) => s.prefs.composer);
+  const prefs = useComposerMemory(workspaceId);
   const permissionPrefs = useHostPermissionPrefs(workspaceId);
   const executors = useHostTree((s) => host.executorsForWorkspace?.(workspaceId) ?? s.executors);
   const source = useHostTree(() => host.directory?.sourceForWorkspace(workspaceId));

@@ -19,11 +19,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { createStore, type StoreApi, useStore } from "zustand";
 import { useHostStore, useOptionalHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { ExecMark, Icon } from "../icons.tsx";
 import { useDeviceEnvironment } from "../shell/environment.ts";
-import { type Overlays, useOverlays } from "../ui/overlays.tsx";
+import { useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
 import {
@@ -146,28 +147,44 @@ function modelSubId(m: ModelOption, displayName: string): string {
   return m.id !== displayName ? m.id : "";
 }
 
-export interface ModelChipHandle {
-  open: (options?: { view?: "browse" | "effort"; query?: string }) => void;
+interface OpenModelOptions {
+  view?: "browse" | "effort";
+  query?: string;
+  anchor?: HTMLElement;
+  align?: ModelChipProps["align"];
 }
 
-export function openModelPicker(overlays: Overlays, anchor: HTMLElement, props: Omit<ModelPopoverProps, "close">) {
-  return overlays.popover(anchor, (close) => <ModelPopover {...props} close={close} />, {
-    side: props.side ?? "top",
-    align: props.align ?? "center",
-    cls: "model-pop",
-    focus: false,
-    lockX: (props.align ?? "center") === "center",
-  });
+export interface ModelChipHandle {
+  open: (options?: OpenModelOptions) => void;
 }
+
+// The overlay lives outside the chip's React subtree. Publish just the changing
+// selection so the open menu keeps its own search, focus and scroll position.
+type PickerSelection = Pick<ModelChipProps, "modelId" | "effort" | "pinnedDefault"> & { fast: ModelChipProps["fast"] };
 
 export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function ModelChip(p, ref) {
   const overlays = useOverlays();
   const t = useT();
   const btnRef = useRef<HTMLButtonElement>(null);
-  const latestPropsRef = useRef(p);
-  latestPropsRef.current = p;
+  const { modelId, effort, fast, pinnedDefault } = p;
   const latestOnPickRef = useRef(p.onPick);
   latestOnPickRef.current = p.onPick;
+  const menu = useRef<{
+    workspace: string;
+    executor: string;
+    close: () => void;
+    selection: StoreApi<PickerSelection>;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const open = menu.current;
+    if (!open) return;
+    if (open.workspace !== p.workspaceId || open.executor !== p.exec.id) {
+      open.close();
+      return;
+    }
+    open.selection.setState({ modelId, effort, fast, pinnedDefault });
+  }, [p.workspaceId, p.exec.id, modelId, effort, fast, pinnedDefault]);
+  useLayoutEffect(() => () => menu.current?.close(), []);
   const resolved = resolveModel(p.exec, p.modelId, p.effort);
   const m = resolved.model ?? undefined;
   // A compact snapshot can omit the catalog during reconnect. Retain only the
@@ -205,23 +222,38 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
       ].join(" · ")
     : selectionTip;
 
-  const openWith = (opts?: { view?: "browse" | "effort"; query?: string }) => {
-    const anchor = btnRef.current;
+  const openWith = (opts?: OpenModelOptions) => {
+    const anchor = opts?.anchor ?? btnRef.current;
     if (!anchor) return;
-    const latest = latestPropsRef.current;
-    const view = opts?.view ?? latest.initialView;
-    openModelPicker(overlays, anchor, {
-      ...latest,
-      onPreview: setPreview,
-      ...(view ? { initialView: view } : {}),
-      ...(opts?.query !== undefined ? { initialQuery: opts.query } : {}),
-      onPick: (c) => latestOnPickRef.current(c),
-    });
+    const align = opts?.align ?? p.align ?? "center";
+    const selection = createStore<PickerSelection>(() => ({ modelId, effort, fast, pinnedDefault }));
+    const closeMenu = overlays.popover(
+      anchor,
+      (close) => (
+        <ModelPopover
+          {...p}
+          selection={selection}
+          close={close}
+          onPreview={setPreview}
+          initialView={opts?.view ?? p.initialView}
+          initialQuery={opts?.query}
+          onPick={(c) => latestOnPickRef.current(c)}
+        />
+      ),
+      {
+        side: p.side ?? "top",
+        align,
+        cls: "model-pop",
+        focus: false,
+        lockX: align === "center",
+        onClose: () => {
+          if (menu.current?.selection === selection) menu.current = null;
+        },
+      },
+    );
+    menu.current = { workspace: p.workspaceId, executor: p.exec.id, selection, close: closeMenu };
   };
-
-  const openWithRef = useRef(openWith);
-  openWithRef.current = openWith;
-  useImperativeHandle(ref, () => ({ open: (opts) => openWithRef.current(opts) }), []);
+  useImperativeHandle(ref, () => ({ open: openWith }));
 
   return (
     <button
@@ -249,13 +281,15 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
 });
 
 interface ModelPopoverProps extends ModelChipProps {
+  selection: StoreApi<PickerSelection>;
   onPreview?: (effort: string | null) => void;
   close: () => void;
   initialView?: "effort" | "browse" | undefined;
   initialQuery?: string | undefined;
 }
 
-function ModelPopover(p: ModelPopoverProps) {
+function ModelPopover(props: ModelPopoverProps) {
+  const p = { ...props, ...useStore(props.selection) };
   const t = useT();
   const env = useDeviceEnvironment();
   const isVirtualKb = env.input.keyboardMode === "virtual";
@@ -369,6 +403,15 @@ function ModelPopover(p: ModelPopoverProps) {
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
+
+  useLayoutEffect(() => {
+    // A Host change invalidates any unfinished drag on the previous model.
+    dragCleanupRef.current?.();
+    setDragging(false);
+    setModel(p.modelId);
+    setEffort(p.effort);
+    setFast(p.fast);
+  }, [p.modelId, p.effort, p.fast]);
 
   const effectiveEffort = resolveCatalogEffort(options, effort) ?? "";
   const activeIndex = Math.max(0, efforts.indexOf(effectiveEffort));
@@ -720,9 +763,7 @@ function ModelPopover(p: ModelPopoverProps) {
               <span aria-hidden="true">·</span> {t("model.switch")}
             </span>
           ) : null}
-          {choice === null || m?.isDefault ? (
-            <span className="mv-def-pill">{t(choice === null ? "model.native" : "model.defaultBadge")}</span>
-          ) : null}
+          {choice !== null && m?.isDefault ? <span className="mv-def-pill">{t("model.defaultBadge")}</span> : null}
         </span>
       </span>
     </>
@@ -1069,7 +1110,7 @@ function ModelPopover(p: ModelPopoverProps) {
         {rows.length ? null : (
           <div className="mv-empty">
             <span role="status">{t(emptyMessage)}</span>
-            {canUseDefault && (choice || effort || fastActive) ? nativeButton : null}
+            {p.allowNativeDefault && canUseDefault && (choice || effort || fastActive) ? nativeButton : null}
             {canRetryEmpty ? (
               <button type="button" className="link-btn" onClick={refreshModels}>
                 {t("common.retry")}

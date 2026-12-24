@@ -375,10 +375,14 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     },
     [activeMatterId, api, setDraft],
   );
+  const pendingExec = useRef(Promise.resolve<unknown>(undefined));
   const handleConfigureExec = useCallback(
     (mainExec: NonNullable<CompanionConfigurePatch["mainExec"]>) => {
       if (!resolvedCompanionId) return Promise.resolve();
-      return configure(resolvedCompanionId, { mainExec });
+      // Keep a model pick and subsequent tier edits in order even on a slow connection.
+      const save = () => configure(resolvedCompanionId, { mainExec });
+      pendingExec.current = pendingExec.current.then(save, save);
+      return pendingExec.current;
     },
     [configure, resolvedCompanionId],
   );

@@ -2,6 +2,7 @@
 // capability summary, and Files (reused Workbench `FilesPanel`).
 
 import { resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
+import { useCompanionModelPreferences } from "../model/host-composer-memory.ts";
 import { RevealFileButton } from "../workbench/rich/FileActions.tsx";
 import "./companion-dest-styles.ts";
 import { resolveCompanionPalette } from "@ramulus/companion";
@@ -434,8 +435,9 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary, turn: Co
     () => (source && api.host.directory ? api.host.directory.executors(source.key) : rawExecutors),
     [api.host.directory, rawExecutors, source],
   );
+  const { preferences } = useCompanionModelPreferences(companion.hostId);
   return useMemo(() => {
-    const effective = companionExecutorSettings(hostDefaults, config, "main");
+    const effective = companionExecutorSettings(hostDefaults, config, "main", { executors, preferences });
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
@@ -448,7 +450,7 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary, turn: Co
         ? t("model.nextTurn", { name: modelOpt?.label ?? effective.model })
         : t("model.defaultBadge");
     return [execLabel, modelLabel].filter(Boolean).join(" · ");
-  }, [config, executors, hostDefaults, t, turn?.runtimeModel]);
+  }, [config, executors, hostDefaults, preferences, t, turn?.runtimeModel]);
 }
 
 // ── Activity (Companion Overview) ─────────────────────────────────────────────

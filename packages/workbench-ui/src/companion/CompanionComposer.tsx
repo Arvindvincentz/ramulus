@@ -37,7 +37,8 @@ import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
-import { useFormTier, useShell } from "../shell/context.ts";
+import { useCompanionModelPreferences } from "../model/host-composer-memory.ts";
+import { useFormTier, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import type { DraftMaterial } from "../state/draft-store.ts";
@@ -48,12 +49,13 @@ import { type AttachMenuAction, openComposerAttachMenu } from "../workbench/Comp
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "../workbench/ComposerEditor.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "../workbench/ComposerModeBar.tsx";
 import { ComposerTriggerPop } from "../workbench/ComposerTriggerPop.tsx";
-import { ModelChip, type ModelChipProps, modelDisplayName, openModelPicker } from "../workbench/ModelPicker.tsx";
-import { defaultModel, modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
+import { ModelChip, type ModelChipHandle, type ModelChipProps, modelDisplayName } from "../workbench/ModelPicker.tsx";
+import { modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "../workbench/model/composer-snippet.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
 import { fuzzyScore } from "../workbench/model/mentions.ts";
 import { isDraftMaterialPulsed, useDraftMaterialPulseVersion } from "../workbench/model/selection-handoff.ts";
+import { modelPickerPreferences } from "../workbench/model-picker-preferences.ts";
 import { dataUrlToFile } from "../workbench/rich/data-url.ts";
 import { useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import {
@@ -73,6 +75,7 @@ import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useCompactComposer, useFoldedDraftCaretLock } from "../workbench/use-compact-composer.ts";
 import type { TriggerCandidate, TriggerSection } from "../workbench/use-composer-triggers.ts";
 import { useEffortShortcut } from "../workbench/use-effort-shortcut.ts";
+import { useActiveExecutorCatalog } from "../workbench/use-executor-catalog.ts";
 import { useVoiceDictation } from "../workbench/use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "../workbench/VoiceDictationBar.tsx";
 import { useCompanionCapsuleMotion } from "./companion-capsule-motion.ts";
@@ -100,14 +103,6 @@ interface CompanionDraftAttachment {
   file?: File;
   ref?: AttachmentRef;
   error?: string;
-}
-
-function shortenComposerLabel(value: string, maxCharacters: number): string {
-  const trimmed = value.trim();
-  if (!trimmed) return value;
-  const characters = Array.from(trimmed);
-  if (characters.length <= maxCharacters) return trimmed;
-  return `${characters.slice(0, Math.max(1, maxCharacters - 1)).join("")}…`;
 }
 
 export interface CompanionComposerProps {
@@ -216,6 +211,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   // when they use a coarse pointer or a short H5 viewport.
   const isCompactSurface = tier === "mobile";
   const editorRef = useRef<ComposerEditorHandle>(null);
+  const modelChipRef = useRef<ModelChipHandle>(null);
   const capsuleExpandStateRef = useRef<{
     mobileVisuallyCompact: boolean;
     restingCapsule: boolean;
@@ -426,21 +422,26 @@ export const CompanionComposer = memo(function CompanionComposer({
     }
   }, [draft?.text, companion.companionId, revokeAttachmentUrls]);
 
-  const effective = companionExecutorSettings(hostDefaults ?? null, config ?? null, "main");
+  const { target, memory, preferences } = useCompanionModelPreferences(companion.hostId);
+  const context = { executors, preferences };
+  const effective = companionExecutorSettings(hostDefaults ?? null, config ?? null, "main", context);
   const activeExec = effective.executor
     ? findExecutorByRawKey(executors, effective.executor)
     : defaultCompanionExecutor(executors);
   const activeExecId = activeExec?.id ?? effective.executor;
+  const hidden = useTabHidden();
+  const catalog = useActiveExecutorCatalog(activeExec, !hidden && !!onConfigureExec, { hydrate: true });
   const resolvedModel = resolveModel(activeExec, effective.model, effective.effort);
   const currentModelOption = resolvedModel.model ?? undefined;
   const fastActive = modelSupportsFast(activeExec, currentModelOption) && effective.fast;
   const uploadWorkspaceId = useMemo(
     () =>
+      workspaces.find(
+        (w) => w.hostId === companion.hostId && w.path === config?.workspacePath && !w.archived && !w.unavailable,
+      )?.id ??
       workspaces.find((w) => w.hostId === companion.hostId && !w.archived && !w.unavailable)?.id ??
-      workspaces.find((w) => !w.archived && !w.unavailable)?.id ??
-      workspaces[0]?.id ??
       "",
-    [companion.hostId, workspaces],
+    [companion.hostId, config?.workspacePath, workspaces],
   );
 
   // Build grouped `@` trigger candidates for shared ComposerTriggerPop (Matters, Workspaces, sibling Companions)
@@ -1201,7 +1202,7 @@ export const CompanionComposer = memo(function CompanionComposer({
         detail: modelName,
         icon: "spark",
         hasPopup: "dialog",
-        run: () => openModelPicker(api.overlays, anchor, { ...modelPicker, align: "start" }),
+        run: () => modelChipRef.current?.open({ anchor, align: "start" }),
       });
     }
 
@@ -1287,16 +1288,15 @@ export const CompanionComposer = memo(function CompanionComposer({
     onConfigureExec && executors.length > 0
       ? {
           executors,
+          workspaceId: uploadWorkspaceId,
           exec: activeExec,
           execId: activeExecId,
           onPick: (nextExec) => {
-            const d = defaultModel(nextExec);
             void onConfigureExec({
               mode: "override",
               executor: rawExecutorKey(nextExec.id),
-              model: d.model,
-              effort: d.effort,
-              fast: false,
+              model: null,
+              effort: null,
             });
             if (!isCompactSurface) focusEditor();
           },
@@ -1324,9 +1324,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     t(resolvedModel.modelId ? "model.unknown" : "model.defaultBadge"),
   );
   const modelPicker: ModelChipProps | null =
-    onConfigureExec &&
-    activeExec &&
-    (activeExec.readiness.models.length > 0 || (isCompactSurface && activeExec.capabilities.modelCatalog))
+    onConfigureExec && activeExec && activeExec.capabilities.modelCatalog
       ? {
           exec: activeExec,
           workspaceId: uploadWorkspaceId,
@@ -1335,7 +1333,8 @@ export const CompanionComposer = memo(function CompanionComposer({
           effort: effective.effort,
           effortShortcut: effortShortcut.hint,
           fast: fastActive,
-          initialView: isCompactSurface ? "browse" : undefined,
+          loading: catalog.loading,
+          ...modelPickerPreferences(api, target, activeExec, memory),
           onPick: (c) => {
             void onConfigureExec({
               mode: "override",
@@ -1377,7 +1376,6 @@ export const CompanionComposer = memo(function CompanionComposer({
     };
   }, [composerRef, disabled, companion.companionId]);
 
-  const compactModelName = currentModelOption ? shortenComposerLabel(modelName, 12) : undefined;
   const voiceNode = voice.sttEnabled ? (
     <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
   ) : null;
@@ -2033,7 +2031,7 @@ export const CompanionComposer = memo(function CompanionComposer({
                 <div className="cbar-strip">
                   {execPicker ? <ExecChip {...execPicker} className="chip prof companion-exec-chip" /> : null}
                   {modelPicker ? (
-                    <ModelChip {...modelPicker} className="companion-model-chip" compactLabel={compactModelName} />
+                    <ModelChip ref={modelChipRef} {...modelPicker} className="companion-model-chip" />
                   ) : null}
                   {expandNode}
                 </div>
@@ -2049,7 +2047,9 @@ export const CompanionComposer = memo(function CompanionComposer({
               {!isCompactSurface ? (
                 <>
                   {execPicker ? <ExecChip {...execPicker} className="chip prof companion-exec-chip" /> : null}
-                  {modelPicker ? <ModelChip {...modelPicker} className="companion-model-chip" /> : null}
+                  {modelPicker ? (
+                    <ModelChip ref={modelChipRef} {...modelPicker} className="companion-model-chip" />
+                  ) : null}
                 </>
               ) : null}
               {voiceNode}

@@ -1818,10 +1818,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "perm.appliedNextTurn": "Saved as {label}; takes effect after the current turn",
   "model.label": "Model",
   "model.none": "No model",
-  "model.tip": "Model · {model} · reasoning {effort} · {src} native",
-  "model.tipNoEffort": "Model · {model} · {src} native",
-  "model.tipFast": "Model · {model} · Fast · reasoning {effort} · {src} native",
-  "model.tipNoEffortFast": "Model · {model} · Fast · {src} native",
+  "model.tip": "Model · {model} · reasoning {effort} · {src}",
+  "model.tipNoEffort": "Model · {model} · {src}",
+  "model.tipFast": "Model · {model} · Fast · reasoning {effort} · {src}",
+  "model.tipNoEffortFast": "Model · {model} · Fast · {src}",
   "model.switch": "Switch model",
   "model.selectTitle": "Select model",
   "model.runtime": "Runtime · {name}",
@@ -6752,7 +6752,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.sync.reviewChanges": "Sync paused. Review changes on {host} before sharing again.",
   "set.sync.enable": "Sync preferences via Host",
   "set.sync.enableSub":
-    "Sync color themes, built-in font families, workflow and Agent defaults via a pinned Host; layout, light/dark, language, notifications, DND, sizes, zoom and shortcuts stay per-device",
+    "Sync themes, built-in fonts and workflow settings through the selected Host. Agent and model preferences follow each workspace’s Host independently. Layout, appearance, language, notifications, Do Not Disturb, sizes, zoom and shortcuts stay on this device.",
   "set.sync.host": "Sync Host",
   "set.sync.hostSub":
     "Pinned Host for portable preference sync. Pauses cleanly while offline instead of writing to another Host.",
@@ -9455,7 +9455,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.companion.quietHoursWindow": "Quiet hours window",
   "set.companion.scopeHostShared": "Host-shared",
   "set.companion.scopePerCompanion": "Per-Companion",
-  "set.companion.inheritHost": "Inherit Host default",
+  "set.companion.inheritHost": "Use defaults",
 
   "companion.action.refresh": "Refresh",
   "companion.composer.mobilePlaceholder": "Message {name}",

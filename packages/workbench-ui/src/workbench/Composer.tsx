@@ -45,6 +45,11 @@ import { useT } from "../i18n.tsx";
 import { FileIcon, Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import {
+  readComposerMemory,
+  updateComposerMemory as saveComposerMemory,
+  useComposerMemory,
+} from "../model/host-composer-memory.ts";
+import {
   confirmHostFullAccess,
   notifyPermissionChange,
   permissionHostKey,
@@ -58,9 +63,7 @@ import { TAB_DRAG_TYPE } from "../shell/TreeRow.tsx";
 import { parseTabKeyMention, registerComposerDropSink, useTouchDragSession } from "../shell/touch-drag.ts";
 import {
   type ComposerMemoryPrefs,
-  clearExecutorModelDefault,
   pinDefaultExecutor,
-  pinExecutorModelDefault,
   recordExecutorChoice,
   recordModelChoice,
   resolveModelSwitchTier,
@@ -134,6 +137,7 @@ import {
   parseReviewTarget,
   resolveLeadingSlashInvocation,
 } from "./model/slash-router.ts";
+import { modelPickerPreferences } from "./model-picker-preferences.ts";
 import { PermChip } from "./PermPicker.tsx";
 import { PlanDock } from "./PlanDock.tsx";
 import { attachmentTransfers, reserveImageProcessing } from "./rich/attachment-queue.ts";
@@ -547,7 +551,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const prefs = useUi((s) => composerOf(s, p.target));
   const permPrefs = useHostPermissionPrefs(p.workspaceId);
   const permissionWorkspaceId = unscopeIdentifier(p.workspaceId);
-  const composerMemory = useUi((s) => s.prefs.composer);
+  const composerMemory = useComposerMemory(p.workspaceId);
   const busyPref = useUi((s) => s.prefs.sendBusy);
   const sendKeyPref = useUi((s) => s.prefs.sendKey);
   // Narrow to a primitive string of open file paths for the active workspace only while
@@ -806,11 +810,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     rememberHostPermission(api, t, permissionHostKey(api.host, { workspaceId: p.workspaceId }), fn);
 
   const updateComposerMemory = (fn: (cur: ComposerMemoryPrefs) => ComposerMemoryPrefs) =>
-    ui.getState().set((s) => {
-      const next = fn(s.prefs.composer);
-      if (next === s.prefs.composer) return {};
-      return { prefs: { ...s.prefs, composer: next } };
-    });
+    saveComposerMemory(api, p.workspaceId, fn);
 
   const confirmFullAccessIfNeeded = () =>
     confirmHostFullAccess(api, t, permissionHostKey(api.host, { workspaceId: p.workspaceId }), permissionWorkspaceId);
@@ -1727,7 +1727,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const matchedOpt = exec?.readiness.models.find((m) => m.id === hit.modelId);
             if (exec && matchedOpt) {
               const tier = resolveModelSwitchTier({
-                prefs: ui.getState().prefs.composer,
+                prefs: readComposerMemory(api, p.workspaceId),
                 exec,
                 nextModel: matchedOpt,
                 currentModelId: selection.model,
@@ -2222,7 +2222,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         });
       }
       if (!err && !c.executor && touchedModelOrTier && execId && permSurface !== "companion") {
-        updateComposerMemory((prev) =>
+        void updateComposerMemory((prev) =>
           recordModelChoice(prev, {
             executorId: execId,
             modelId: next.model,
@@ -2250,6 +2250,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       const nextFast = Boolean(c.fast !== undefined ? c.fast : prefs.fast);
       setPrefs({
         ...(c.executor ? { executor: c.executor, executorTouched: true } : {}),
+        ...(touchedModelOrTier ? { modelTouched: true } : {}),
         model: next.model,
         effort: next.effort,
         ...(c.perm !== undefined ? { perm: c.perm } : {}),
@@ -2257,7 +2258,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       });
       if (permSurface !== "companion") {
         if (touchedModelOrTier && (c.executor ?? execId)) {
-          updateComposerMemory((prev) =>
+          void updateComposerMemory((prev) =>
             recordModelChoice(prev, {
               executorId: c.executor ?? execId,
               modelId: next.model,
@@ -2268,7 +2269,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             }),
           );
         } else if (c.executor) {
-          updateComposerMemory((prev) =>
+          void updateComposerMemory((prev) =>
             recordExecutorChoice(prev, {
               executorId: c.executor,
               workspaceId: p.workspaceId,
@@ -2298,7 +2299,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
   const handlePickExecutor = (e: ExecutorInfo) => {
     const preferred = resolvePreferredModelConfig({
-      prefs: ui.getState().prefs.composer,
+      prefs: readComposerMemory(api, p.workspaceId),
       exec: e,
       workspaceId: p.workspaceId,
     });
@@ -2353,7 +2354,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       executorTouched: true,
     });
     if (permSurface !== "companion") {
-      updateComposerMemory((prev) =>
+      void updateComposerMemory((prev) =>
         recordExecutorChoice(prev, {
           executorId: e.id,
           workspaceId: p.workspaceId,
@@ -3498,7 +3499,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 <Icon name={editorExpanded ? "down" : "up"} cls="xs" />
               </button>
             ) : null;
-            const rawExec = rawExecutorKey(execId);
             const execNode = (
               <ExecChip
                 buttonRef={execChipRef}
@@ -3516,8 +3516,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 pinnedDefaultExecutor={permSurface !== "companion" ? composerMemory.defaultExecutor : undefined}
                 onPinDefaultExecutor={
                   !p.fixedExecutor && !p.onSwitchExecutor && permSurface !== "companion"
-                    ? (nextExecId) => {
-                        updateComposerMemory((prev) => pinDefaultExecutor(prev, nextExecId));
+                    ? async (nextExecId) => {
+                        if (!(await updateComposerMemory((prev) => pinDefaultExecutor(prev, nextExecId)))) return;
                         if (nextExecId) {
                           const name = executors.find((x) => x.id === nextExecId)?.name ?? nextExecId;
                           api.overlays.toast(t("composer.exec.pinnedToast", { name }), { kind: "ok" });
@@ -3542,47 +3542,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 observed={p.current?.observed}
                 effort={pending ? pending.effort : selection.effort}
                 fast={(pending ? pending.fast : selection.fast) ?? null}
-                resolveTierForModel={
-                  permSurface !== "companion"
-                    ? (nextModelOpt, curModelId, curEffort, curFast) =>
-                        resolveModelSwitchTier({
-                          prefs: ui.getState().prefs.composer,
-                          exec: exec as ExecutorInfo,
-                          nextModel: nextModelOpt,
-                          currentModelId: curModelId,
-                          currentEffort: curEffort,
-                          currentFast: curFast,
-                          workspaceId: p.workspaceId,
-                        })
-                    : undefined
-                }
-                pinnedDefault={
-                  permSurface !== "companion" && rawExec ? (composerMemory.executorDefaults[rawExec] ?? null) : null
-                }
-                onPinDefault={
-                  permSurface !== "companion" && exec
-                    ? (sel) => {
-                        updateComposerMemory((prev) =>
-                          pinExecutorModelDefault(prev, {
-                            executorId: exec.id,
-                            modelId: sel.model,
-                            effort: sel.effort,
-                            fast: sel.fast,
-                          }),
-                        );
-                        const mLabel = exec.readiness.models.find((x) => x.id === sel.model)?.label ?? exec.name;
-                        api.overlays.toast(t("model.pinnedToast", { exec: exec.name, model: mLabel }), { kind: "ok" });
-                      }
-                    : undefined
-                }
-                onClearPinnedDefault={
-                  permSurface !== "companion" && exec
-                    ? () => {
-                        updateComposerMemory((prev) => clearExecutorModelDefault(prev, exec.id));
-                        api.overlays.toast(t("model.clearedPinnedToast", { exec: exec.name }), { kind: "ok" });
-                      }
-                    : undefined
-                }
+                {...(exec ? modelPickerPreferences(api, p.workspaceId, exec, composerMemory) : {})}
                 onPick={(c) => void configure(c)}
               />
             ) : null;

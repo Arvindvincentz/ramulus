@@ -70,6 +70,8 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 
 `model-selection.ts` 统一解析无歧义的模型别名、可用推理档位和不同范围的模型偏好。匹配的固定配置优先于工作区和全局记录。档位只属于对应的执行器与模型。
 
+`companionExecutorSettings` 先解析角色和显式配置，再按最终执行器查找固定模型。切换执行器时清除旧模型，切换模型时清除旧的推理强度和加速设置，调用方显式提供的字段除外。可选的 `mainFast` 和 `workerFast` 区分明确指定的加速设置和未设置的偏好。
+
 `ModelOption.nativeDefaultEffort` 是跟随原生默认时使用的可选配置档位。显式选择模型时仍使用目录推荐档位。
 
 可选的 `AgentSession.updateTurnEffort` 只针对指定原生回合 ID。更新成功仅影响后续步骤，不代表已经发起新的推理，也不改变后续回合的默认配置。

@@ -7,7 +7,12 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { isCloudE2eePreferencesActive, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { isNightlyDistribution } from "../model/use-cloud-e2ee-sync.ts";
-import { pauseForReview, resolvePreferencesSyncTarget, syncPreferencesNow } from "../model/use-prefs-sync.ts";
+import {
+  applyPortablePrefs,
+  pauseForReview,
+  resolvePreferencesSyncTarget,
+  syncPreferencesNow,
+} from "../model/use-prefs-sync.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { saveClientFile } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
@@ -86,7 +91,7 @@ export function DataPage() {
       const before = api.ui.getState().prefs;
       const read = () => getPreferences(undefined, { hostId });
       const remote = await read();
-      const incoming = remote ? applySyncedPrefs(before, remote, syncTarget.scope) : before;
+      const incoming = remote ? applyPortablePrefs(before, remote, syncTarget.scope) : before;
       const changed = previewPreferences(api.ui, syncHostLabel, incoming, null);
       const selected = new Intl.ListFormat(locale).format(changed.selected.map((key) => t(groupTitles[key])));
       const accepted = await api.overlays.confirm({

@@ -13,6 +13,7 @@ import { type Ref, useContext, useEffect, useMemo, useRef, useState } from "reac
 import { runCommand, useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
+import { readComposerMemory } from "../model/host-composer-memory.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext, useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
@@ -195,7 +196,7 @@ export function triggerSwitchAgentForConversation(api: ShellApi, agent: Agent): 
         revertExecutor={revertExecutor}
         close={close}
         onPick={(picked) => {
-          const prefs = api.ui.getState().prefs.composer;
+          const prefs = readComposerMemory(api, agent.workspaceId);
           const preferred = resolvePreferredModelConfig({
             prefs,
             exec: picked,

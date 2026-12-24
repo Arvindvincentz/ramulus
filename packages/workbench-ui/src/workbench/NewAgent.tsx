@@ -29,6 +29,7 @@ import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
+import { updateComposerMemory, useComposerMemory } from "../model/host-composer-memory.ts";
 import { permissionHostKey, useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import { isRemote } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
@@ -223,7 +224,6 @@ export function NewAgentDraft({
   const keyWs = tabKey.includes(":") ? wsAndRest(tabKey).ws : "";
   const fallbackWs = defaultWorkspaceId ?? (keyWs || null);
   const prefs = useUi((s) => composerOf(s, tabKey));
-  const composerMemory = useUi((s) => s.prefs.composer);
   const pending = useAuthorizedSubmission(tabKey);
   const wsId = prefs.workspaceId ?? fallbackWs;
   const stashedDraft = useUi((s) => (wsId ? s.newDraftStash[wsId] : undefined));
@@ -236,6 +236,7 @@ export function NewAgentDraft({
     }
     return exact;
   });
+  const composerMemory = useComposerMemory(ws?.id ?? wsId);
   const project = useHostTree((s) => s.projects.find((p) => p.id === ws?.projectId));
   const host = useHostTree((s) => s.host);
   const executors = useHostTree((s) => (ws ? api.host.executorsForWorkspace?.(ws.id) : null) ?? s.executors);
@@ -422,28 +423,35 @@ export function NewAgentDraft({
         ? dispatchPeers.map((peer) => peer.hostId)
         : [];
 
-  // Resolve initial executor, model, effort & Fast from scoped memory / pinned defaults once the snapshot is known.
-  // Never writes back into user memory on automatic initialization or cross-Host degradation.
+  // Untouched, empty drafts follow Host updates. Never replace an explicit pick or a prompt in progress.
   useEffect(() => {
     if (!executors.length) return;
     const current = executors.find((e) => e.id === prefs.executor);
+    const state = api.ui.getState();
+    const untouched =
+      !prefs.executorTouched &&
+      !prefs.modelTouched &&
+      !state.drafts[tabKey] &&
+      !state.draftMaterials[tabKey]?.length &&
+      !state.submissions[tabKey];
     if (
       current &&
+      !untouched &&
       (prefs.executorTouched || current.readiness.status === "ready" || current.readiness.status === "partial")
     )
       return;
-    const memory = api.ui.getState().prefs.composer;
     const targetWs = ws?.id ?? wsId;
     const resolvedExec = resolveInitialExecutor({
-      prefs: memory,
+      prefs: composerMemory,
       executors,
       workspaceId: targetWs,
       explicitExecutorId: prefs.executorTouched ? prefs.executor : null,
     });
     const e = resolvedExec.executor;
-    if (!e || e === current) return;
+    if (!e || (!untouched && e === current)) return;
     const sameRaw = Boolean(prefs.executor && rawExecutorKey(prefs.executor) === rawExecutorKey(e.id));
     const canCarryModel =
+      !untouched &&
       sameRaw &&
       prefs.model !== null &&
       (e.readiness.models.length === 0 ||
@@ -451,7 +459,14 @@ export function NewAgentDraft({
         matchModelOption(prefs.model, e.readiness.models));
     const preferred = canCarryModel
       ? { model: prefs.model, effort: prefs.effort, fast: Boolean(prefs.fast) }
-      : resolvePreferredModelConfig({ prefs: memory, exec: e, workspaceId: targetWs });
+      : resolvePreferredModelConfig({ prefs: composerMemory, exec: e, workspaceId: targetWs });
+    if (
+      e === current &&
+      prefs.model === preferred.model &&
+      prefs.effort === preferred.effort &&
+      Boolean(prefs.fast) === preferred.fast
+    )
+      return;
     api.ui.getState().set((s) => ({
       comp: {
         ...s.comp,
@@ -465,8 +480,10 @@ export function NewAgentDraft({
       },
     }));
   }, [
+    composerMemory,
     prefs.executor,
     prefs.executorTouched,
+    prefs.modelTouched,
     prefs.model,
     prefs.effort,
     prefs.fast,
@@ -641,6 +658,7 @@ export function NewAgentDraft({
           [tabKey]: {
             ...cur,
             workspaceId: nextWsId,
+            modelTouched: false,
             executor: null,
             model: null,
             effort: null,
@@ -902,18 +920,16 @@ export function NewAgentDraft({
     </div>
   ) : null;
 
-  const pinOrch = (sel?: { suite: string | null; profile: string | null }) => {
+  const pinOrch = async (sel?: { suite: string | null; profile: string | null }) => {
     const nextSuite = sel ? sel.suite : suite;
     const nextProfile = sel ? sel.profile : profile;
+    if (
+      !(await updateComposerMemory(api, ws.id, (cur) =>
+        pinWorkspaceOrchDefault(cur, { workspaceId: ws.id, suite: nextSuite, profile: nextProfile }),
+      ))
+    )
+      return;
     api.ui.getState().set((s) => ({
-      prefs: {
-        ...s.prefs,
-        composer: pinWorkspaceOrchDefault(s.prefs.composer, {
-          workspaceId: ws.id,
-          suite: nextSuite,
-          profile: nextProfile,
-        }),
-      },
       comp: {
         ...s.comp,
         [tabKey]: {
@@ -927,12 +943,9 @@ export function NewAgentDraft({
     api.overlays.toast(t("draft.orch.pinnedToast"), { kind: "ok" });
   };
 
-  const clearOrchPin = () => {
+  const clearOrchPin = async () => {
+    if (!(await updateComposerMemory(api, ws.id, (cur) => forgetWorkspaceOrchDefault(cur, ws.id)))) return;
     api.ui.getState().set((s) => ({
-      prefs: {
-        ...s.prefs,
-        composer: forgetWorkspaceOrchDefault(s.prefs.composer, ws.id),
-      },
       comp: {
         ...s.comp,
         [tabKey]: {

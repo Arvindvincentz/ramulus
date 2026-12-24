@@ -20,10 +20,11 @@ import { useMemo, useState } from "react";
 import { useEnsureExecutorModels, useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../../icons.tsx";
+import { useComposerMemory } from "../../model/host-composer-memory.ts";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { draftKey } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
-import { composerOf, useUi } from "../../state/ui-store.ts";
+import { composerOf } from "../../state/ui-store.ts";
 import { useOverlays } from "../../ui/overlays.tsx";
 import {
   WizardDone,
@@ -184,7 +185,6 @@ export function SuiteWizard({
   const settings = useLibrarySettings();
   const executorsRaw = useHostTree((s) => s.executors);
   useEnsureExecutorModels(true);
-  const composerMemory = useUi((s) => s.prefs.composer);
   const library = useHostTree((s) => s.library);
   const mutation = useLibraryMutation(null);
   const existing = entry?.resource.kind === "suite" ? entry.resource : null;
@@ -552,6 +552,7 @@ export function SuiteWizard({
   ]);
 
   const activeWs = currentWs(api);
+  const composerMemory = useComposerMemory(activeWs);
   const parentExecutor = useMemo<ExecutorId | null>(
     () => resolvePreviewParentExecutor({ executors: executorsRaw, composerMemory, workspaceId: activeWs }),
     [activeWs, composerMemory, executorsRaw],

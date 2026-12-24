@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon } from "../../icons.tsx";
+import { useComposerMemory } from "../../model/host-composer-memory.ts";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { saveClientFile } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
@@ -206,8 +207,8 @@ function SuiteCard({
   const api = useShell();
   const settings = useLibrarySettings();
   const executors = useHostTree((s) => s.executors);
-  const composerMemory = useUi((s) => s.prefs.composer);
   const activeWs = currentWs(api);
+  const composerMemory = useComposerMemory(activeWs);
 
   const parentExecutor = useMemo<ExecutorId | null>(
     () => resolvePreviewParentExecutor({ executors, composerMemory, workspaceId: activeWs }),

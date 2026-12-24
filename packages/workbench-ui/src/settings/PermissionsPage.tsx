@@ -783,7 +783,7 @@ function HostPermissions({
       </fieldset>
 
       {/* 4. New Agent & Model Defaults */}
-      <ComposerMemorySection />
+      <ComposerMemorySection hostId={source?.host?.id} executors={executors} />
 
       {/* 5. Auto-Resume after Disconnect (Host-authoritative) */}
       <AutoResumeSettingsSection connected={connected && canManage} {...(hostKey ? { hostKey } : {})} />

@@ -2206,43 +2206,6 @@ div.companion-worker-card .companion-worker-name {
   display: none;
 }
 
-.composer.companion-composer .companion-model-chip {
-  min-width: 0;
-  padding-inline: 7px 6px;
-}
-
-/* Bound the name alone so the effort mark and chevron do not consume its budget. */
-.composer.companion-composer .companion-model-chip .mn {
-  max-width: clamp(12ch, 22cqi, 22ch);
-}
-
-@container composer (max-width: 520px) {
-  .composer.companion-composer .cbar[data-mobile="true"] .companion-model-chip .mn {
-    max-width: 10ch;
-  }
-}
-
-.composer.companion-composer .companion-model-chip .ef {
-  width: 7px;
-  padding: 0;
-  gap: 0;
-  background: transparent;
-}
-
-.composer.companion-composer .companion-model-chip .ef-txt {
-  display: none;
-}
-
-.composer.companion-composer .companion-model-chip .ef::after {
-  content: none;
-  display: none;
-}
-
-.composer.companion-composer .companion-model-chip .ef-dot {
-  width: 6px;
-  height: 6px;
-}
-
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"] {
   max-width: 100%;
   padding: 10px 12px 8px 14px;
@@ -2467,11 +2430,11 @@ div.companion-worker-card .companion-worker-name {
   .composer.companion-composer .companion-exec-chip {
     width: 44px;
     min-width: 44px;
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .composer.companion-composer .companion-model-chip {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 

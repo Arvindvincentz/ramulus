@@ -19,6 +19,7 @@ import {
   createDefaultCompanionInstanceConfig,
   DEFAULT_COMPANION_PERMISSION_MODE,
   type HostCompanionDefaults,
+  patchCompanionExecutor,
 } from "@ramulus/core";
 import { newId } from "../../util/ids.ts";
 import { CommandError } from "../command-error.ts";
@@ -419,24 +420,8 @@ export class CompanionRegistryService {
         greeting: cmd.persona?.greeting ?? base.persona.greeting,
         rules: cmd.persona?.rules ? [...cmd.persona.rules] : base.persona.rules,
       },
-      mainExec: cmd.mainExec
-        ? {
-            mode: cmd.mainExec.mode ?? base.mainExec.mode,
-            executor: cmd.mainExec.executor !== undefined ? cmd.mainExec.executor : base.mainExec.executor,
-            model: cmd.mainExec.model !== undefined ? cmd.mainExec.model : base.mainExec.model,
-            effort: cmd.mainExec.effort !== undefined ? cmd.mainExec.effort : base.mainExec.effort,
-            ...(cmd.mainExec.fast !== undefined ? { fast: cmd.mainExec.fast } : {}),
-          }
-        : base.mainExec,
-      workerExec: cmd.workerExec
-        ? {
-            mode: cmd.workerExec.mode ?? base.workerExec.mode,
-            executor: cmd.workerExec.executor !== undefined ? cmd.workerExec.executor : base.workerExec.executor,
-            model: cmd.workerExec.model !== undefined ? cmd.workerExec.model : base.workerExec.model,
-            effort: cmd.workerExec.effort !== undefined ? cmd.workerExec.effort : base.workerExec.effort,
-            ...(cmd.workerExec.fast !== undefined ? { fast: cmd.workerExec.fast } : {}),
-          }
-        : base.workerExec,
+      mainExec: patchCompanionExecutor(base.mainExec, cmd.mainExec),
+      workerExec: patchCompanionExecutor(base.workerExec, cmd.workerExec),
       permissionMode: cmd.permissionMode ?? null,
       quiet: cmd.quiet ?? false,
       paceOverride: cmd.paceOverride ?? null,
@@ -547,32 +532,8 @@ export class CompanionRegistryService {
       pinned: patch.pinned !== undefined ? patch.pinned : (current.pinned ?? false),
       appearance: nextAppearance,
       persona: nextPersona,
-      mainExec: patch.mainExec
-        ? {
-            mode: patch.mainExec.mode ?? current.mainExec.mode,
-            executor: patch.mainExec.executor !== undefined ? patch.mainExec.executor : current.mainExec.executor,
-            model: patch.mainExec.model !== undefined ? patch.mainExec.model : current.mainExec.model,
-            effort: patch.mainExec.effort !== undefined ? patch.mainExec.effort : current.mainExec.effort,
-            ...(patch.mainExec.fast !== undefined
-              ? { fast: patch.mainExec.fast }
-              : current.mainExec.fast !== undefined
-                ? { fast: current.mainExec.fast }
-                : {}),
-          }
-        : current.mainExec,
-      workerExec: patch.workerExec
-        ? {
-            mode: patch.workerExec.mode ?? current.workerExec.mode,
-            executor: patch.workerExec.executor !== undefined ? patch.workerExec.executor : current.workerExec.executor,
-            model: patch.workerExec.model !== undefined ? patch.workerExec.model : current.workerExec.model,
-            effort: patch.workerExec.effort !== undefined ? patch.workerExec.effort : current.workerExec.effort,
-            ...(patch.workerExec.fast !== undefined
-              ? { fast: patch.workerExec.fast }
-              : current.workerExec.fast !== undefined
-                ? { fast: current.workerExec.fast }
-                : {}),
-          }
-        : current.workerExec,
+      mainExec: patchCompanionExecutor(current.mainExec, patch.mainExec),
+      workerExec: patchCompanionExecutor(current.workerExec, patch.workerExec),
       permissionMode: patch.permissionMode !== undefined ? patch.permissionMode : current.permissionMode,
       quiet: patch.quiet !== undefined ? patch.quiet : current.quiet,
       paceOverride: patch.paceOverride !== undefined ? patch.paceOverride : current.paceOverride,

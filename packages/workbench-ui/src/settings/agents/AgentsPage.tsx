@@ -2,6 +2,7 @@
 // Multi-Host switcher, single-row search & actions toolbar, interactive status filter + Update All strip,
 // unified Installed & Available-to-Install list with 7-state Morphing Action Pill, More Agents (ACP Registry + Custom ACP),
 // and Tier 3 slide-over sheets for Agent Detail & Official ACP Registry.
+import { readComposerMemory } from "../../model/host-composer-memory.ts";
 import "./agent-store.css";
 import {
   type AgentSoftwareRequest,
@@ -391,7 +392,7 @@ export function AgentsPage({
       const wsExecutors = api.host.executorsForWorkspace?.(targetWs) ?? api.host.getState().executors;
       const targetExec = findExecutorByRawKey(wsExecutors, e.id) ?? e;
       const preferred = resolvePreferredModelConfig({
-        prefs: api.ui.getState().prefs.composer,
+        prefs: readComposerMemory(api, targetWs),
         exec: targetExec,
         workspaceId: targetWs,
       });

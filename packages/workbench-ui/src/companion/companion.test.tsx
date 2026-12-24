@@ -284,12 +284,50 @@ describe("Companion note ownership", () => {
 });
 
 describe("Companion executor settings", () => {
+  it("uses a Host pin for inherited roles without materializing a Companion override", async () => {
+    const { host } = mountWithShell(
+      () => <CompanionSettingsView />,
+      "en",
+      (fixture) => {
+        const snapshot = fixture.snapshot;
+        fixture.snapshot = async (...args) => {
+          const snap = await snapshot(...args);
+          snap.host.compatibility = {
+            protocol: 1,
+            minClientProtocol: 1,
+            features: ["preferences-v1", "companion-model-pins-v1"],
+          };
+          return snap;
+        };
+      },
+    );
+    const worker = await screen.findByRole("group", { name: "New matters executor" });
+    await within(worker).findByRole("button", { name: /GPT-5-Codex/ });
+    await act(async () => {
+      await host.client.patchPreferences?.({
+        version: 1,
+        updatedAt: 1,
+        data: {
+          composer: { executorDefaults: { codex: { model: "gpt-5", effort: "high", fast: false, updatedAt: 1 } } },
+        },
+      });
+    });
+    await waitFor(() => expect(worker.querySelector(".chip.model .mn")?.textContent).toBe("GPT-5"));
+    expect(within(worker).queryByRole("button", { name: "Use defaults" })).toBeNull();
+    expect(host.getState().companionConfigs?.["companion-ramulus"]?.workerExec.mode).toBe("inherit");
+    await act(async () => {
+      await host.client.patchPreferences?.({ version: 1, updatedAt: 2, data: { composer: { executorDefaults: {} } } });
+    });
+    await waitFor(() => expect(worker.querySelector(".chip.model .mn")?.textContent).toBe("GPT-5-Codex"));
+  });
+
   it("saves a worker model independently and restores its inherited selection", async () => {
     const { host } = mountWithShell(() => <CompanionSettingsView />, "en");
     const worker = await screen.findByRole("group", { name: "New matters executor" });
     const model = await within(worker).findByRole("button", { name: /GPT-5-Codex/ });
     await waitFor(() => expect(model.matches(":disabled")).toBe(false));
     fireEvent.click(model);
+    fireEvent.click(await screen.findByRole("button", { name: /^Switch model/ }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT-5 gpt-5$/i }));
     const config = () => host.getState().companionConfigs?.["companion-ramulus"];
     await waitFor(() =>
@@ -298,7 +336,7 @@ describe("Companion executor settings", () => {
     expect(config()?.mainExec.mode).toBe("inherit");
     expect(host.getState().companionDefaults?.workerModel).toBeNull();
     fireEvent.keyDown(window, { key: "Escape" });
-    const reset = within(worker).getByRole("button", { name: "Inherit Host default" });
+    const reset = within(worker).getByRole("button", { name: "Use defaults" });
     await waitFor(() => expect(reset.matches(":disabled")).toBe(false));
     fireEvent.click(reset);
     await waitFor(() =>
@@ -1478,12 +1516,19 @@ describe("CompanionStream virtualizer, published progress & Outbox / silent reco
     expect(stop).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(model);
+    await waitFor(() => expect(document.querySelector(".model-pop .mv-trigger")).toBeTruthy());
+    expect(document.querySelector(".model-pop .mv-pin")).toBeTruthy();
+    fireEvent.click(document.querySelector(".model-pop .mv-trigger")!);
     await waitFor(() => expect(document.querySelector('.model-pop .mv-row[aria-checked="true"]')).toBeTruthy());
     expect(document.querySelector(".model-pop .mv-search")).toBeTruthy();
+    expect(document.querySelector(".model-pop .mv-native, .model-pop .mv-restore")).toBeNull();
+    expect(document.querySelector(".model-pop .mv-exec-count")).toBeTruthy();
     fireEvent.click(add);
     expect(await screen.findByRole("menuitem", { name: "选择执行器" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "执行权限" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "模型" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "模型" }));
+    await waitFor(() => expect(document.querySelector(".model-pop .mv-trigger")).toBeTruthy());
+    expect(document.querySelector(".model-pop .mv-trigger-sub")?.textContent).not.toContain("原生");
   });
 
   it("starts the empty tablet Companion composer in regular multiline mode", async () => {

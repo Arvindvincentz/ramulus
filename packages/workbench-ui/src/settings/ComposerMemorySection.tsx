@@ -6,6 +6,7 @@ import { useCallback, useMemo } from "react";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, Icon } from "../icons.tsx";
+import { updateComposerMemory, useComposerMemory } from "../model/host-composer-memory.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import {
@@ -19,34 +20,34 @@ import {
   pinDefaultExecutor,
 } from "../state/composer-memory.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
-import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { effortLabel, modelDisplayName } from "../workbench/ModelPicker.tsx";
 import { Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
 
-export function ComposerMemorySection() {
+export function ComposerMemorySection({
+  hostId,
+  executors,
+}: {
+  hostId: string | undefined;
+  executors: readonly ExecutorInfo[];
+}) {
   const api = useShell();
   const t = useT();
-  const mem = useUi((s) => s.prefs.composer);
-  const executors = useHostTree((s) => s.executors);
+  const mem = useComposerMemory(hostId ? { hostId } : undefined);
   const workspaces = useHostTree((s) => s.workspaces);
   const projects = useHostTree((s) => s.projects);
   const [saved, markSaved] = useSavedFlash();
 
   const update = useCallback(
-    (fn: (cur: ComposerMemoryPrefs) => ComposerMemoryPrefs, flashKey?: string) => {
-      api.ui.getState().set((s) => {
-        const next = fn(s.prefs.composer);
-        if (next === s.prefs.composer) return {};
-        return { prefs: { ...s.prefs, composer: next } };
-      });
+    async (fn: (cur: ComposerMemoryPrefs) => ComposerMemoryPrefs, flashKey?: string) => {
+      if (!(await updateComposerMemory(api, hostId ? { hostId } : undefined, fn))) return false;
       triggerHaptic(api.platform, api.ui, "selection");
       if (flashKey) markSaved(flashKey);
+      return true;
     },
-    [api.platform, api.ui, markSaved],
+    [api, hostId, markSaved],
   );
 
-  // Deduplicate executors across Hosts by raw executor ID in canonical order.
   const executorList = useMemo(() => {
     const byKey = new Map<string, ExecutorInfo>();
     for (const exec of sortByExecutorOrder(executors)) {
@@ -174,8 +175,8 @@ export function ComposerMemorySection() {
           <button
             type="button"
             className="btn xs ghost"
-            onClick={() => {
-              update((cur) => clearComposerMemory(cur), "composerMemoryList");
+            onClick={async () => {
+              if (!(await update(clearComposerMemory, "composerMemoryList"))) return;
               api.overlays.toast(t("set.composer.clearedAll"), { kind: "ok" });
             }}
           >
@@ -217,7 +218,7 @@ export function ComposerMemorySection() {
             aria-label={t("set.composer.rememberConv")}
             onClick={() =>
               update(
-                (cur) => ({ ...cur, rememberFromConversations: !cur.rememberFromConversations }),
+                (cur) => ({ ...cur, rememberFromConversations: !mem.rememberFromConversations }),
                 "composerRememberConv",
               )
             }

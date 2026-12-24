@@ -251,6 +251,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
 
   const executorSettings = (
     <CompanionExecutorSettings
+      hostId={companion.hostId}
       key={`${companion.companionId}:${scope}`}
       defaults={hostDefaults}
       config={scope === "companion" ? config : null}
@@ -270,11 +271,12 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
           );
         }
         const { executor, model, effort } = spec;
+        const fast = spec.fast ?? null;
         return saveOutcome(
           updateHostDefaults(
             role === "main"
-              ? { mainExecutor: executor, mainModel: model, mainEffort: effort }
-              : { workerExecutor: executor, workerModel: model, workerEffort: effort },
+              ? { mainExecutor: executor, mainModel: model, mainEffort: effort, mainFast: fast }
+              : { workerExecutor: executor, workerModel: model, workerEffort: effort, workerFast: fast },
             companion.hostId,
           ),
         );

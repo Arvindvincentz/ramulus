@@ -207,6 +207,8 @@ Encrypted backups save Agent permission settings, Host preferences, usage settin
 
 ## Companion conversations
 
+Hosts advertising `companion-model-pins-v1` resolve an unassigned Companion model from the executor’s explicit pin in `user_preferences` at dispatch. Individual and role settings and explicit worker requests take precedence. Removing the pin restores the executor default without rewriting Companion records. The optional `mainFast` and `workerFast` fields on `companion.defaults.update` accept a boolean or `null` to clear the override.
+
 When Main starts a Worker in chat or CLI, the Host uses the turn bound to the token to identify its latest public message. Follow-ups and status changes preserve the link. Private wakes pair each follow-up with the report from that Worker turn so Main can verify the answer without repeating the original result. If the turn ends with only a checkpoint, `latestProgress` retains it and `reportSummary` stays empty.
 
 Queued and running Workers occupy concurrency slots. A partial report keeps the slot until a final report or the end of the turn. Idle Workers can receive follow-ups subject to the same limit. Stopping a Worker settles its queued turns. A late checkpoint cannot reclaim a released slot. Reports that arrive while a private wake is queued travel together in arrival order. Main receives the evidence and current capacity when it starts processing the wake. Turn previews omit private report bodies. Main verifies new findings and explicitly publishes user-facing updates. A later silence cannot undo an explicit publication. Background text stays private.

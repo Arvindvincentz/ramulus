@@ -2649,7 +2649,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     kind: "local",
     status: "online",
     version: HOST_VERSION,
-    compatibility: { protocol: 1, minClientProtocol: 1, features: ["preferences-v1"] },
+    compatibility: { protocol: 1, minClientProtocol: 1, features: ["preferences-v1", "companion-model-pins-v1"] },
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
   };
 

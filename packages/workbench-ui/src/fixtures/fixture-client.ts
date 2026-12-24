@@ -104,6 +104,7 @@ import {
   classifyDiscoveredWorktrees,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
+  companionExecutorSettings,
   companionMessagePreview,
   createDefaultCompanionInstanceConfig,
   DEFAULT_AUTO_RESUME_SETTINGS,
@@ -188,6 +189,7 @@ import {
   type McpHealthReport,
   type McpMarketView,
   type McpOAuthStreamEvent,
+  type ModelPreferences,
   matchingTimeBuckets,
   NativeSyncStatus,
   type NotificationClearInput,
@@ -204,6 +206,8 @@ import {
   parseHistoryQuery,
   parseSpecFsWorkspaceId,
   parseTimeSpec,
+  patchCompanionExecutor,
+  patchCompanionRoleDefaults,
   pendingFollowUps,
   permissionModeAvailable,
   presetCompanionDefaultsPatch,
@@ -3894,12 +3898,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         const patch = cmd.patch;
         state.companionDefaults = HostCompanionDefaults.parse({
           ...state.companionDefaults,
-          ...(patch.mainExecutor !== undefined ? { mainExecutor: patch.mainExecutor } : {}),
-          ...(patch.mainModel !== undefined ? { mainModel: patch.mainModel } : {}),
-          ...(patch.mainEffort !== undefined ? { mainEffort: patch.mainEffort } : {}),
-          ...(patch.workerExecutor !== undefined ? { workerExecutor: patch.workerExecutor } : {}),
-          ...(patch.workerModel !== undefined ? { workerModel: patch.workerModel } : {}),
-          ...(patch.workerEffort !== undefined ? { workerEffort: patch.workerEffort } : {}),
+          ...patchCompanionRoleDefaults(state.companionDefaults, patch),
           ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
           ...(patch.defaultWorkspacePolicy !== undefined
             ? { defaultWorkspacePolicy: patch.defaultWorkspacePolicy }
@@ -4001,20 +4000,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             greeting: cmd.persona?.greeting ?? base.persona.greeting,
             rules: cmd.persona?.rules ? [...cmd.persona.rules] : base.persona.rules,
           },
-          mainExec: {
-            mode: cmd.mainExec?.mode ?? base.mainExec.mode,
-            executor: cmd.mainExec?.executor !== undefined ? cmd.mainExec.executor : base.mainExec.executor,
-            model: cmd.mainExec?.model !== undefined ? cmd.mainExec.model : base.mainExec.model,
-            effort: cmd.mainExec?.effort !== undefined ? cmd.mainExec.effort : base.mainExec.effort,
-            ...(cmd.mainExec?.fast !== undefined ? { fast: cmd.mainExec.fast } : {}),
-          },
-          workerExec: {
-            mode: cmd.workerExec?.mode ?? base.workerExec.mode,
-            executor: cmd.workerExec?.executor !== undefined ? cmd.workerExec.executor : base.workerExec.executor,
-            model: cmd.workerExec?.model !== undefined ? cmd.workerExec.model : base.workerExec.model,
-            effort: cmd.workerExec?.effort !== undefined ? cmd.workerExec.effort : base.workerExec.effort,
-            ...(cmd.workerExec?.fast !== undefined ? { fast: cmd.workerExec.fast } : {}),
-          },
+          mainExec: patchCompanionExecutor(base.mainExec, cmd.mainExec),
+          workerExec: patchCompanionExecutor(base.workerExec, cmd.workerExec),
           permissionMode: cmd.permissionMode !== undefined ? cmd.permissionMode : base.permissionMode,
           quiet: cmd.quiet ?? base.quiet,
           paceOverride: cmd.paceOverride !== undefined ? cmd.paceOverride : base.paceOverride,
@@ -4158,28 +4145,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             greeting: p.persona?.greeting ?? cur.persona.greeting,
             rules: p.persona?.rules ? [...p.persona.rules] : cur.persona.rules,
           },
-          mainExec: {
-            mode: p.mainExec?.mode ?? cur.mainExec.mode,
-            executor: p.mainExec?.executor !== undefined ? p.mainExec.executor : cur.mainExec.executor,
-            model: p.mainExec?.model !== undefined ? p.mainExec.model : cur.mainExec.model,
-            effort: p.mainExec?.effort !== undefined ? p.mainExec.effort : cur.mainExec.effort,
-            ...(p.mainExec?.fast !== undefined
-              ? { fast: p.mainExec.fast }
-              : cur.mainExec.fast !== undefined
-                ? { fast: cur.mainExec.fast }
-                : {}),
-          },
-          workerExec: {
-            mode: p.workerExec?.mode ?? cur.workerExec.mode,
-            executor: p.workerExec?.executor !== undefined ? p.workerExec.executor : cur.workerExec.executor,
-            model: p.workerExec?.model !== undefined ? p.workerExec.model : cur.workerExec.model,
-            effort: p.workerExec?.effort !== undefined ? p.workerExec.effort : cur.workerExec.effort,
-            ...(p.workerExec?.fast !== undefined
-              ? { fast: p.workerExec.fast }
-              : cur.workerExec.fast !== undefined
-                ? { fast: cur.workerExec.fast }
-                : {}),
-          },
+          mainExec: patchCompanionExecutor(cur.mainExec, p.mainExec),
+          workerExec: patchCompanionExecutor(cur.workerExec, p.workerExec),
           permissionMode: p.permissionMode !== undefined ? p.permissionMode : cur.permissionMode,
           quiet: p.quiet ?? cur.quiet,
           paceOverride: p.paceOverride !== undefined ? p.paceOverride : cur.paceOverride,
@@ -4393,6 +4360,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         msgs.push(userMsg);
         emit({ type: "companion.message.upserted", message: clone(userMsg) });
 
+        const selection = companionExecutorSettings(state.companionDefaults, companion, "main", {
+          executors: state.executors,
+          preferences: (userPreferences?.data.composer as ModelPreferences | undefined) ?? null,
+        });
         const turn: CompanionTurn = {
           turnId,
           companionId: companion.companionId,
@@ -4405,9 +4376,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           status: "running",
           publicDelivery: null,
           silenceReason: null,
-          executor:
-            companion.mainExec.mode === "override" ? companion.mainExec.executor : state.companionDefaults.mainExecutor,
-          model: companion.mainExec.mode === "override" ? companion.mainExec.model : state.companionDefaults.mainModel,
+          executor: selection.executor,
+          model: selection.model,
           nativeSessionId: `sess-${companion.slug}`,
           sessionResetReason: null,
           runtimeRevision: companion.runtimeRevision,

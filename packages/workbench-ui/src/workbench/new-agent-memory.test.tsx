@@ -1,5 +1,5 @@
 import { createHostStore } from "@ramulus/client";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
@@ -135,6 +135,63 @@ describe("New Agent memory, draft persistence, and recovery", () => {
 
     store2.stop();
     client.dispose();
+  });
+
+  it("follows Host pins in an untouched draft but preserves an explicit model selection", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = client.snapshot;
+    client.snapshot = async (...args) => {
+      const snap = await snapshot(...args);
+      snap.host.compatibility = { protocol: 1, minClientProtocol: 1, features: ["preferences-v1"] };
+      return snap;
+    };
+    const store = createHostStore(client, { reconnectDelayMs: 25 });
+    render(<Workbench store={store} platform={webPlatform()} storageKey="ramulus.test.host-model" synthetic />);
+    const pin = (model: string) =>
+      act(async () => {
+        await client.patchPreferences?.({
+          version: 1,
+          updatedAt: Date.now(),
+          data: {
+            composer: {
+              defaultExecutor: "codex",
+              executorDefaults: { codex: { model, effort: "high", fast: false, updatedAt: 100 } },
+            },
+          },
+        });
+      });
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      await openNewAgentTab();
+      const chip = () => activeNewWrap()!.querySelector<HTMLButtonElement>(".chip.model")!;
+      await waitFor(() => expect(chip()?.querySelector(".mn")?.textContent).toBe("GPT-5-Codex"));
+      fireEvent.click(chip());
+      const menu = document.querySelector<HTMLElement>(".pop.model-pop")!;
+      fireEvent.click(menu.querySelector(".mv-trigger")!);
+      const search = within(menu).getByRole("textbox");
+      fireEvent.change(search, { target: { value: "gpt" } });
+      await pin("gpt-5");
+      await waitFor(() => expect(chip().querySelector(".mn")?.textContent).toBe("GPT-5"));
+      await waitFor(() => expect(menu.querySelector('[aria-checked="true"] b')?.textContent).toBe("GPT-5"));
+      expect(menu.querySelector('[aria-checked="true"] .is-pinned')).toBeTruthy();
+      expect((search as HTMLInputElement).value).toBe("gpt");
+      fireEvent.click(within(menu).getByRole("button", { name: "推理强度" }));
+      expect(menu.querySelector(".mv-trigger-name")?.textContent).toBe("GPT-5");
+      expect(menu.querySelector(".mv-pin")?.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(document.querySelector(".pop.model-pop .effort-stop")!);
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() =>
+        expect(store.getState().userPreferences?.data.composer).toMatchObject({
+          byExecutor: { codex: { model: "gpt-5", effort: "minimal" } },
+        }),
+      );
+      await pin("gpt-5-codex");
+      await waitFor(() => expect(store.getState().userPreferences?.revision).toBe(3));
+      expect(chip().querySelector(".mn")?.textContent).toBe("GPT-5");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
   });
 
   it("remembers independent models per Agent when switching back and forth", async () => {

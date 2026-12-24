@@ -9,13 +9,16 @@ import {
 } from "@ramulus/core";
 import { useRef } from "react";
 import { useT } from "../i18n.tsx";
+import { useCompanionModelPreferences } from "../model/host-composer-memory.ts";
+import { useShell } from "../shell/context.ts";
 import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
 import { ExecChip } from "../workbench/AgentPicker.tsx";
 import { ModelChip } from "../workbench/ModelPicker.tsx";
-import { defaultModel } from "../workbench/model/composer.ts";
+import { modelPickerPreferences } from "../workbench/model-picker-preferences.ts";
 
 export function CompanionExecutorSettings({
+  hostId,
   defaults,
   config,
   executors,
@@ -23,6 +26,7 @@ export function CompanionExecutorSettings({
   disabled,
   onSave,
 }: {
+  hostId: string;
   defaults: HostCompanionDefaults | null;
   config: CompanionInstanceConfig | null;
   executors: readonly ExecutorInfo[];
@@ -31,6 +35,8 @@ export function CompanionExecutorSettings({
   onSave: (role: "main" | "worker", spec: CompanionExecutorSpec) => Promise<void>;
 }) {
   const t = useT();
+  const api = useShell();
+  const { target, memory, preferences, supported } = useCompanionModelPreferences(hostId);
   // A model pick can be followed by several effort changes in the same open popover.
   const pending = useRef(Promise.resolve());
   return (["main", "worker"] as const).map((role) => {
@@ -40,7 +46,7 @@ export function CompanionExecutorSettings({
     const inheritLabel = t(
       !main && config?.mainExec.mode === "override" ? "companion.cfg.inheritMain" : "set.companion.inheritHost",
     );
-    const effective = companionExecutorSettings(defaults, config, role);
+    const effective = companionExecutorSettings(defaults, config, role, { executors, preferences });
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
@@ -49,8 +55,8 @@ export function CompanionExecutorSettings({
       pending.current = pending.current.then(() => onSave(role, next));
     };
     const hasHostSelection = main
-      ? defaults?.mainExecutor || defaults?.mainModel || defaults?.mainEffort
-      : defaults?.workerExecutor || defaults?.workerModel || defaults?.workerEffort;
+      ? defaults?.mainExecutor || defaults?.mainModel || defaults?.mainEffort || defaults?.mainFast != null
+      : defaults?.workerExecutor || defaults?.workerModel || defaults?.workerEffort || defaults?.workerFast != null;
     return (
       <fieldset
         key={role}
@@ -74,6 +80,7 @@ export function CompanionExecutorSettings({
             className="btn sm"
             side="bottom"
             align="start"
+            workspaceId={workspaceId}
             executors={executors}
             exec={exec}
             execId={exec?.id ?? effective.executor}
@@ -81,27 +88,27 @@ export function CompanionExecutorSettings({
             allowReselect={
               config ? !spec?.executor || !overridden : !(main ? defaults?.mainExecutor : defaults?.workerExecutor)
             }
-            onPick={(picked) =>
+            onPick={(picked) => {
               save({
                 mode: "override",
                 executor: rawExecutorKey(picked.id),
                 ...(picked.id === exec?.id
                   ? { model: effective.model, effort: effective.effort, fast: effective.fast }
-                  : { ...defaultModel(picked), fast: false }),
-              })
-            }
+                  : { model: null, effort: null }),
+              });
+            }}
           />
-          {exec && (exec.readiness.models.length > 0 || effective.model) ? (
+          {exec && (exec.capabilities.modelCatalog || effective.model) ? (
             <ModelChip
               className="btn sm"
               side="bottom"
               align="start"
-              initialView="browse"
+              {...modelPickerPreferences(api, target, exec, memory)}
               workspaceId={workspaceId}
               exec={exec}
               modelId={effective.model}
               effort={effective.effort}
-              {...(config ? { fast: effective.fast } : {})}
+              {...(config || supported ? { fast: effective.fast } : {})}
               onPick={(choice) =>
                 save({
                   mode: "override",
@@ -114,11 +121,7 @@ export function CompanionExecutorSettings({
             />
           ) : null}
           {(config ? overridden : hasHostSelection) ? (
-            <button
-              type="button"
-              className="btn xs ghost"
-              onClick={() => save({ ...DEFAULT_COMPANION_EXECUTOR_SPEC, fast: false })}
-            >
+            <button type="button" className="btn xs ghost" onClick={() => save(DEFAULT_COMPANION_EXECUTOR_SPEC)}>
               {config ? inheritLabel : t("model.resetShort")}
             </button>
           ) : null}

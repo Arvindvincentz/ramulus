@@ -1,4 +1,5 @@
 // Unified Accounts, Providers, Local Services Discovery, Model Gateways / SecretVault & Isolated Multi-Account Profiles page.
+import { readComposerMemory } from "../../model/host-composer-memory.ts";
 import "../agents/agent-store.css";
 import { type HostClient, HostRequestError } from "@ramulus/client";
 import {
@@ -741,7 +742,7 @@ export function AccountsPage({
     const exec =
       findExecutorByRawKey(api.host.executorsForWorkspace?.(ws) ?? api.host.getState().executors, executor.id) ??
       executor;
-    const preferred = resolvePreferredModelConfig({ prefs: api.ui.getState().prefs.composer, exec, workspaceId: ws });
+    const preferred = resolvePreferredModelConfig({ prefs: readComposerMemory(api, ws), exec, workspaceId: ws });
     api.ui.getState().set((s) => ({
       settings: null,
       settingsTarget: null,

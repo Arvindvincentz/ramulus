@@ -1,3 +1,4 @@
+import { readComposerMemory } from "../model/host-composer-memory.ts";
 import "./live-model.css";
 import { type ComputerClient, HostRequestError, newCommandId } from "@ramulus/client";
 import {
@@ -181,7 +182,7 @@ export function useLiveTask({
     const liveDraft = defaultLiveDraft({
       workspaceId,
       executors: executorCatalog ?? [],
-      prefs: api.ui.getState().prefs.composer,
+      prefs: readComposerMemory(api, workspaceId),
       permissionPrefs,
     });
     if (!liveDraft) return;
@@ -652,7 +653,7 @@ export function useLiveTask({
       setError("");
     }
     const create = (exec: ExecutorInfo) => {
-      const prefs = api.ui.getState().prefs.composer;
+      const prefs = readComposerMemory(api, workspaceId);
       const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
       const permissionMode = resolvePermission({
         prefs: permissionPrefs,

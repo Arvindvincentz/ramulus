@@ -62,6 +62,7 @@ import { INLINE_TOOL_OUTPUT_MAX_BYTES, ToolOutputSpill } from "../../storage/too
 import { newId } from "../../util/ids.ts";
 import type { AgentAccessService } from "../agents/access.ts";
 import type { AuthResolver } from "../agents/auth-resolver.ts";
+import { readComposerMemory } from "../agents/execution-defaults.ts";
 import type { Executors } from "../agents/executors.ts";
 import { CommandError } from "../command-error.ts";
 import type { CommandStore } from "../ports.ts";
@@ -809,6 +810,7 @@ export class CompanionDispatcher {
     const messageId = newId("cmsg");
     const turnId = newId("cturn");
     const resolved = resolveCompanionExecution({
+      preferences: readComposerMemory(this.repo),
       defaults,
       companion: updatedCompanion,
       role: "main",
@@ -932,7 +934,13 @@ export class CompanionDispatcher {
     }
     const defaults = this.registry.getDefaults();
     const synced = this.sync.syncWorkspace(companion, defaults);
-    const resolved = resolveCompanionExecution({ defaults, companion, role: "main", executors: this.executors });
+    const resolved = resolveCompanionExecution({
+      preferences: readComposerMemory(this.repo),
+      defaults,
+      companion,
+      role: "main",
+      executors: this.executors,
+    });
     const ts = this.now();
     const turnId = newId("cturn");
     const untrustedSource = input.untrustedSource ?? false;
@@ -1042,7 +1050,13 @@ export class CompanionDispatcher {
     }
     const defaults = this.registry.getDefaults();
     const synced = this.sync.syncWorkspace(companion, defaults);
-    const resolved = resolveCompanionExecution({ defaults, companion, role: "delegate", executors: this.executors });
+    const resolved = resolveCompanionExecution({
+      preferences: readComposerMemory(this.repo),
+      defaults,
+      companion,
+      role: "delegate",
+      executors: this.executors,
+    });
     const ts = this.now();
     const turnId = newId("cturn");
 
@@ -1201,6 +1215,7 @@ export class CompanionDispatcher {
       memoryRevision: synced.memoryRevision,
     };
     const resolved = resolveCompanionExecution({
+      preferences: readComposerMemory(this.repo),
       defaults,
       companion: updatedCompanion,
       role: "main",
@@ -1353,6 +1368,7 @@ export class CompanionDispatcher {
     mkdirSync(scratchCheck.absPath, { recursive: true });
 
     const resolved = resolveCompanionExecution({
+      preferences: readComposerMemory(this.repo),
       defaults,
       companion,
       role: "worker",
@@ -1971,6 +1987,7 @@ export class CompanionDispatcher {
       }
 
       const resolved = resolveCompanionExecution({
+        preferences: readComposerMemory(this.repo),
         defaults,
         companion,
         role,

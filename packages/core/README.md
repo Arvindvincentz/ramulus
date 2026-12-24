@@ -70,6 +70,8 @@ The optional `Assignment.fromCompanionId` records the initiating Companion on th
 
 `model-selection.ts` resolves unambiguous catalog aliases, supported effort levels and scoped model preferences. A matching pin takes priority over workspace and global history. A tier belongs to one executor and model.
 
+`companionExecutorSettings` resolves the role and explicit overrides before looking up a pin for the resulting executor. Changing executors clears the previous model, and changing models clears the previous effort and Fast unless the caller supplies them. Optional `mainFast` and `workerFast` distinguish a speed override from an unset preference.
+
 `ModelOption.nativeDefaultEffort` optionally identifies the configured tier when following a native default. An explicit model pick still uses the catalog recommendation.
 
 The optional `AgentSession.updateTurnEffort` targets one native turn ID. An applied update affects later steps only. It cannot confirm a new inference or change future turn defaults.

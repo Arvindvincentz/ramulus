@@ -1,4 +1,5 @@
 // Guided Setup & Permission Wizard (.dlg.wiz) for opening a Ramulus Computer V2 session.
+import { readComposerMemory } from "../model/host-composer-memory.ts";
 import "./computer.css";
 import type { ComputerStatus } from "@ramulus/client";
 import type { CommandInput, ComputerLiveSubMode, ComputerSession, ComputerTarget } from "@ramulus/core";
@@ -633,7 +634,7 @@ export function ComputerWizard({
           ? defaultLiveDraft({
               workspaceId: resolvedWorkspaceId,
               executors: api.host.executorsForWorkspace?.(resolvedWorkspaceId) ?? currentHost.executors,
-              prefs: api.ui.getState().prefs.composer,
+              prefs: readComposerMemory(api, resolvedWorkspaceId),
               permissionPrefs,
             })
           : liveDraft;

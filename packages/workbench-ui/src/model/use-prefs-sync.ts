@@ -19,6 +19,25 @@ import { isNightlyDistribution } from "./use-cloud-e2ee-sync.ts";
 
 const PUSH_DEBOUNCE_MS = 900;
 
+// The executing Host already shares composer memory. The optional sync Host may be a
+// different machine. Keep explicit legacy file imports separate from ongoing sync.
+export function applyPortablePrefs(local: Prefs, doc: UserPreferencesDocument, scope: SyncHostScope) {
+  const { composer: _composer, ...data } = doc.data;
+  return applySyncedPrefs(local, { ...doc, data }, scope);
+}
+
+function portablePatch(prev: Record<string, unknown> | null | undefined, next: Record<string, unknown>) {
+  const patch = diffSyncedPrefsData(prev, next);
+  delete patch.composer;
+  return patch;
+}
+
+function portableDocument(doc: UserPreferencesDocument, remote: UserPreferencesDocument | null) {
+  const data = portablePatch(null, doc.data);
+  if (remote?.data.composer !== undefined) data.composer = remote.data.composer;
+  return { ...doc, data };
+}
+
 export interface ResolvedSyncTarget {
   /** Stable Host ID (or source key before first snapshot) identifying the sync anchor. */
   hostId: string | null;
@@ -188,11 +207,10 @@ function isRemoteNewer(
 // Preserve both sides whenever an unseen Host revision meets unacknowledged local edits.
 export function needsPreferenceReview(local: Prefs, remote: UserPreferencesDocument, scope: SyncHostScope): boolean {
   if (local.prefsUpdatedAt <= local.prefsSyncAcknowledgedAt) return false;
-  const incoming = applySyncedPrefs(local, remote, scope);
+  const incoming = applyPortablePrefs(local, remote, scope);
   return (
-    Object.keys(
-      diffSyncedPrefsData(extractSyncedPrefs(local, 0, scope).data, extractSyncedPrefs(incoming, 0, scope).data),
-    ).length > 0
+    Object.keys(portablePatch(extractSyncedPrefs(local, 0, scope).data, extractSyncedPrefs(incoming, 0, scope).data))
+      .length > 0
   );
 }
 
@@ -254,7 +272,7 @@ export async function syncPreferencesNow(
     }
     ui.getState().set((s) => ({
       prefs: {
-        ...applySyncedPrefs(s.prefs, remote, target.scope),
+        ...applyPortablePrefs(s.prefs, remote, target.scope),
         ...(nightly ? { prefsSyncAcknowledgedAt: Math.max(s.prefs.prefsUpdatedAt, remote.updatedAt) } : {}),
         ...(target.shouldPinHostId && !s.prefs.syncHostId ? { syncHostId: target.shouldPinHostId } : {}),
         prefsSyncRevision: remote.revision ?? localRev,
@@ -266,7 +284,7 @@ export async function syncPreferencesNow(
 
   const stamp = local.prefsUpdatedAt || Date.now();
   const doc = extractSyncedPrefs(local, stamp, target.scope);
-  const changed = diffSyncedPrefsData(remote?.data, doc.data);
+  const changed = portablePatch(remote?.data, doc.data);
   if (!remote || Object.keys(changed).length > 0) {
     const saved = patchPrefs
       ? await patchPrefs(
@@ -274,7 +292,7 @@ export async function syncPreferencesNow(
           undefined,
           reqOpts,
         )
-      : await updatePrefs?.(doc, undefined, reqOpts);
+      : await updatePrefs?.(portableDocument(doc, remote), undefined, reqOpts);
     if (!saved || (nightly && (!target.hostId || !canStillShare(host, ui, target.hostId)))) return "up_to_date";
     ui.getState().set((s) => ({
       prefs: {
@@ -350,6 +368,7 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
     updatedAt: 0,
   });
   const baselineDataRef = useRef<{ hostId: string | null; data: Record<string, unknown> } | null>(null);
+  const previousRemote = useRef<UserPreferencesDocument | null>(null);
   const pushBlockedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -377,7 +396,9 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
   // 1. Pull newer remote portable preferences from the pinned sync Host.
   useEffect(() => {
     if (!syncEnabled || !targetLive || !targetRemotePrefs) return;
+    const previous = previousRemote.current;
     const remote = targetRemotePrefs;
+    previousRemote.current = remote;
     const scope: SyncHostScope = { hostPrefix: targetHostPrefix };
     const local = ui.getState().prefs;
     const sameHost = Boolean(targetHostId && local.prefsSyncHostId === targetHostId);
@@ -400,6 +421,11 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
       return;
     }
 
+    // A model-only SSE revision must not overwrite or pause a pending portable edit.
+    if (sameHost && previous?.revision === localRev && !Object.keys(portablePatch(previous.data, remote.data)).length) {
+      ui.getState().set((s) => ({ prefs: { ...s.prefs, prefsSyncRevision: remote.revision ?? localRev } }));
+      return;
+    }
     if (nightly && needsPreferenceReview(local, remote, scope)) {
       pauseForReview(ui);
       return;
@@ -409,14 +435,14 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
       revision: remote.revision ?? 0,
       updatedAt: remote.updatedAt,
     };
-    const applied = applySyncedPrefs(local, remote, scope);
+    const applied = applyPortablePrefs(local, remote, scope);
     baselineDataRef.current = {
       hostId: targetHostId,
       data: extractSyncedPrefs(applied, remote.updatedAt, scope).data,
     };
     ui.getState().set((s) => ({
       prefs: {
-        ...applySyncedPrefs(s.prefs, remote, scope),
+        ...applyPortablePrefs(s.prefs, remote, scope),
         ...(nightly ? { prefsSyncAcknowledgedAt: Math.max(s.prefs.prefsUpdatedAt, remote.updatedAt) } : {}),
         prefsSyncRevision: remote.revision ?? localRev,
         prefsSyncHostId: targetHostId,
@@ -445,7 +471,7 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
         ? baselineDataRef.current.data
         : (targetRemotePrefs?.data ?? null);
     const curDoc = extractSyncedPrefs(ui.getState().prefs, prefsUpdatedAt, scope);
-    const pendingDiff = diffSyncedPrefsData(baseData, curDoc.data);
+    const pendingDiff = portablePatch(baseData, curDoc.data);
     if (Object.keys(pendingDiff).length === 0) return;
 
     timerRef.current = setTimeout(() => {
@@ -460,7 +486,7 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
         baselineDataRef.current?.hostId === liveTarget.hostId
           ? baselineDataRef.current.data
           : (liveTarget.remotePrefs?.data ?? null);
-      const patchData = diffSyncedPrefsData(effectiveBase, latestDoc.data);
+      const patchData = portablePatch(effectiveBase, latestDoc.data);
       if (Object.keys(patchData).length === 0) return;
 
       const reqOpts = liveTarget.hostId ? { hostId: liveTarget.hostId } : undefined;
@@ -475,7 +501,7 @@ export function usePreferencesSync(host: HostStore, ui: UiStore, platform?: { di
             undefined,
             reqOpts,
           )
-        : updatePrefs?.(latestDoc, undefined, reqOpts);
+        : updatePrefs?.(portableDocument(latestDoc, liveTarget.remotePrefs), undefined, reqOpts);
       if (!op) return;
 
       void op

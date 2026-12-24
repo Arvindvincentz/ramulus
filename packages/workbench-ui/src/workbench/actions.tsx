@@ -29,6 +29,7 @@ import { formatUserError } from "../errors.ts";
 import { runCommand } from "../host.tsx";
 import type { T } from "../i18n.tsx";
 import { agentCopyItems, agentNativeCopyItem, entityCopyItems, entityUri } from "../model/entity-copy.ts";
+import { readComposerMemory } from "../model/host-composer-memory.ts";
 import { findWorktreeParent, resolveLatestCoordinationId, resolveParentAgentId } from "../model/tree.ts";
 import { copyClientText } from "../platform-io.ts";
 import {
@@ -221,7 +222,7 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
         }
         const key = draftKey(target);
         const { model, effort, fast } = resolvePreferredModelConfig({
-          prefs: uiState.prefs.composer,
+          prefs: readComposerMemory(api, target),
           exec,
           workspaceId: target,
         });

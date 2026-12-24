@@ -299,6 +299,17 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("Medium");
   });
 
+  it("keeps the model and tier controls without a native badge on an implicit selection", () => {
+    render(<Harness modelId={null} effort={null} />);
+    const chip = document.querySelector(".chip.model")!;
+    expect(chip.getAttribute("aria-label")).not.toContain("原生");
+    fireEvent.click(chip);
+    expect(document.querySelector(".mv-trigger-sub")?.textContent).toContain("Codex");
+    expect(document.querySelector(".mv-trigger-sub .mv-def-pill")).toBeNull();
+    expect(screen.getByText("切换模型")).toBeTruthy();
+    expect(screen.getByText("默认档位")).toBeTruthy();
+  });
+
   it("returns to native even with a populated catalog and keeps raw defaults for Fast", () => {
     const onPick = vi.fn();
     const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };

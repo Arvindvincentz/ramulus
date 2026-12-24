@@ -622,6 +622,8 @@ export interface ComposerPrefs {
   graphLaunchMode?: "direct" | "confirm";
   /** True once the user explicitly picked an executor in this draft (switching workspace maps across Hosts instead of overriding). */
   executorTouched?: boolean;
+  /** Preserve explicit draft choices, including a manual return to the native default. */
+  modelTouched?: boolean;
   /** True once the user explicitly changed Suite/Profile in this draft (prevents workspace defaults from clobbering manual resets). */
   orchTouched?: boolean;
   /** Optional per-draft built-in capability skills override (`null`/omitted follows live Host global default). */
@@ -1209,7 +1211,7 @@ function containerKeyBelongsToSyncScope(key: string, scope?: SyncHostScope): boo
   return belongsToSyncScope(key, scope);
 }
 
-function filterRecordForSyncScope<T>(map: Record<string, T>, scope?: SyncHostScope): Record<string, T> {
+export function filterRecordForSyncScope<T>(map: Record<string, T>, scope?: SyncHostScope): Record<string, T> {
   const out: Record<string, T> = {};
   for (const [key, value] of Object.entries(map)) {
     const rawKey = stripIdForSyncScope(key, scope);
@@ -1218,7 +1220,7 @@ function filterRecordForSyncScope<T>(map: Record<string, T>, scope?: SyncHostSco
   return out;
 }
 
-function mergeScopedRecord<T>(
+export function mergeScopedRecord<T>(
   localMap: Record<string, T>,
   incomingMap: Record<string, T>,
   scope?: SyncHostScope,
@@ -2032,6 +2034,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
       profile: typeof row.profile === "string" && row.profile.trim() ? row.profile.trim() : null,
       graphLaunchMode: row.graphLaunchMode === "confirm" ? "confirm" : "direct",
       executorTouched: Boolean(row.executorTouched),
+      modelTouched: Boolean(row.modelTouched),
       orchTouched: Boolean(row.orchTouched),
       builtinSkills: (() => {
         if (!row.builtinSkills || typeof row.builtinSkills !== "object") return null;
