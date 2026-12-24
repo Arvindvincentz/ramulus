@@ -20,6 +20,7 @@ import {
   UsageRoutes,
   VOICE_CATALOG_ACCEPT,
   VOICE_KOKORO_ACCEPT,
+  VOICE_TERMS_MAX,
   VoiceRoutes,
   VoiceTranscribeResult,
 } from "@ramulus/core";
@@ -533,6 +534,30 @@ describe("Wave 5 Host Backend", () => {
       });
       await expect(badShaMgr.downloadModel(resumeSpec.id)).rejects.toThrow(/SHA-256/i);
     });
+  });
+
+  it("persists aliases through the operator HTTP config route and rejects more than 500 terms", async () => {
+    const h = await startHarness();
+    const headers = { ...h.operator, accept: VOICE_CATALOG_ACCEPT, "content-type": "application/json" };
+    const terms = [{ term: "Magpie", aliases: ["Mac泰", "Megpie"] }];
+    const update = await fetch(h.origin + VoiceRoutes.config, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ terms }),
+    });
+    expect(update.status).toBe(200);
+    expect((await update.json()).terms).toEqual(terms);
+    expect(h.host.voice.getConfig().terms).toEqual(terms);
+
+    const tooMany = await fetch(h.origin + VoiceRoutes.config, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        terms: Array.from({ length: VOICE_TERMS_MAX + 1 }, (_, index) => ({ term: `Term-${index}` })),
+      }),
+    });
+    expect(tooMany.status).toBe(400);
+    expect(h.host.voice.getConfig().terms).toEqual(terms);
   });
 
   describe("4. Usage Analytics & Monthly Budget Alerts", () => {

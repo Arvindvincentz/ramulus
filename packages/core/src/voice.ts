@@ -157,24 +157,52 @@ export function extendedSttModel(id: string | null) {
   return id === "x-asr-160ms" || id === "qwen3-asr-0.6b";
 }
 
-export const VoiceTerm = z.object({
-  term: z
-    .string()
-    .trim()
-    .min(1)
-    .max(48)
-    .regex(/^[\p{L}\p{N}._+# /-]+$/u),
-  pronunciation: z
-    .string()
-    .trim()
-    .max(64)
-    .regex(/^[\p{L}\p{N}\p{M}._+# /-]*$/u)
-    .optional(),
-});
+export const VOICE_TERMS_MAX = 500;
+export const VOICE_TERM_MAX_CHARS = 64;
+export const VOICE_TERM_MAX_ALIASES = 10;
+export const VOICE_ASR_HOTWORDS_MAX = 64;
+
+const VoiceAlias = z
+  .string()
+  .trim()
+  .min(1)
+  .max(VOICE_TERM_MAX_CHARS)
+  .regex(/^[\p{L}\p{N}\p{M}._+# /-]+$/u);
+
+export const VoiceTerm = z
+  .object({
+    term: z
+      .string()
+      .trim()
+      .min(1)
+      .max(VOICE_TERM_MAX_CHARS)
+      .regex(/^[\p{L}\p{N}._+# /-]+$/u),
+    aliases: z.array(VoiceAlias).max(VOICE_TERM_MAX_ALIASES).optional(),
+    pronunciation: z
+      .string()
+      .trim()
+      .max(64)
+      .regex(/^[\p{L}\p{N}\p{M}._+# /-]*$/u)
+      .optional(),
+  })
+  .transform((value) => {
+    if (!value.aliases) return value;
+    const seen = new Set<string>();
+    const aliases = value.aliases.filter((alias) => {
+      const folded = alias.toLowerCase();
+      if (folded === value.term.toLowerCase() || seen.has(folded)) return false;
+      seen.add(folded);
+      return true;
+    });
+    const normalized = { ...value };
+    if (aliases.length) normalized.aliases = aliases;
+    else delete normalized.aliases;
+    return normalized;
+  });
 export type VoiceTerm = z.infer<typeof VoiceTerm>;
 export const VoiceTerms = z
   .array(VoiceTerm)
-  .max(48)
+  .max(VOICE_TERMS_MAX)
   .refine((items) => new Set(items.map((i) => i.term.toLowerCase())).size === items.length);
 
 // Curated baseline for Ramulus and the Agent ecosystem. Users can replace or clear it per Host.

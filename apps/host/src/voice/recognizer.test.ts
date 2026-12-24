@@ -1,4 +1,4 @@
-import { DEFAULT_VOICE_TERMS, LOCAL_STT_MODELS, VoiceTerms } from "@ramulus/core";
+import { DEFAULT_VOICE_TERMS, LOCAL_STT_MODELS, VOICE_ASR_HOTWORDS_MAX, VoiceTerms } from "@ramulus/core";
 import { expect, it } from "vitest";
 import { recognizerFor } from "./recognizer.ts";
 import { compressSpeech } from "./speech-encoding.ts";
@@ -18,6 +18,7 @@ it("normalizes Agent ecosystem names and developer terms", () => {
     "不要用 pnpm，检查 TypeScript 和 apiKey。",
   );
   expect(applyVoiceTerms("API and pnpm vs PNPM2", DEFAULT_VOICE_TERMS, "speech")).toBe("A P I and P N P M vs PNPM2");
+  expect(applyVoiceTerms("A P I", [{ term: "API", pronunciation: "A P I" }], "speech")).toBe("A P I");
   expect(applyVoiceTerms("Node.js nodexjs", [{ term: "Node.js", pronunciation: "Node JS" }], "speech")).toBe(
     "Node JS nodexjs",
   );
@@ -32,6 +33,61 @@ it("normalizes Agent ecosystem names and developer terms", () => {
     ),
   ).toBe("SDK");
   expect(VoiceTerms.safeParse([{ term: "a,b" }]).success).toBe(false);
+});
+it("replaces CJK, mixed-script, spaced Latin aliases in one indexed pass", () => {
+  const terms = [
+    { term: "token", aliases: ["偷坑"] },
+    { term: "会话", aliases: ["绘画"] },
+    { term: "FFmpeg", aliases: ["F FM一Pak"] },
+    { term: "Live2D", aliases: ["Live二D"] },
+    { term: "Magpie", aliases: ["Mac泰"] },
+    { term: "AGENTS.md", aliases: ["Agents点Markdown"] },
+    { term: "DeepSeek", aliases: ["deep sick"] },
+    { term: "OAuth", aliases: ["O Auth"] },
+  ];
+  expect(applyVoiceTerms("帮我省一点偷坑", terms, "dictation")).toBe("帮我省一点token");
+  expect(applyVoiceTerms("新开一个绘画", terms, "dictation")).toBe("新开一个会话");
+  expect(applyVoiceTerms("用F FM一Pak转码，看Live二D效果，试试Mac泰，读一下Agents点Markdown", terms, "dictation")).toBe(
+    "用FFmpeg转码，看Live2D效果，试试Magpie，读一下AGENTS.md",
+  );
+  expect(applyVoiceTerms("use deep sick and O Auth", terms, "dictation")).toBe("use DeepSeek and OAuth");
+});
+it("keeps Latin boundaries, protects canonical terms, and never recurses", () => {
+  const terms = [
+    { term: "AI", aliases: ["爱"] },
+    { term: "API Key", aliases: ["Key"] },
+    { term: "token", aliases: ["偷坑"] },
+    { term: "tokenized", aliases: ["token"] },
+  ];
+  expect(applyVoiceTerms("railway AI AIs API Key", terms, "dictation")).toBe("railway AI AIs API Key");
+  expect(applyVoiceTerms("偷坑", terms, "dictation")).toBe("token");
+  expect(applyVoiceTerms("😀AI", [{ term: "Artificial Intelligence", aliases: ["AI"] }], "dictation")).toBe(
+    "😀Artificial Intelligence",
+  );
+});
+it("caps canonical ASR hotwords without leaking aliases", () => {
+  const terms = Array.from({ length: VOICE_ASR_HOTWORDS_MAX + 8 }, (_, index) => ({
+    term: `Term${index}`,
+    aliases: [`别名${index}`],
+  }));
+  const model = LOCAL_STT_MODELS.find((item) => item.modelKind === "qwen_asr");
+  if (!model) throw new Error("Expected Qwen ASR model");
+  const { args, config } = recognizerFor(model, "model", "auto", terms);
+  const options = (config.modelConfig as unknown as { qwen3Asr: { hotwords: string } }).qwen3Asr;
+  expect(options.hotwords.split(",")).toHaveLength(VOICE_ASR_HOTWORDS_MAX);
+  expect(options.hotwords).toContain("Term0");
+  expect(options.hotwords).not.toContain("别名0");
+  expect(args.join(" ")).not.toContain("Term0");
+});
+it("keeps a 500-term dictionary within a single fast matching pass", () => {
+  const terms = Array.from({ length: 500 }, (_, index) => ({
+    term: `Canonical${index}`,
+    aliases: [`spoken-${index}`],
+  }));
+  const started = performance.now();
+  const output = applyVoiceTerms("prefix spoken-499 suffix", terms, "dictation");
+  expect(output).toBe("prefix Canonical499 suffix");
+  expect(performance.now() - started).toBeLessThan(250);
 });
 it("retains playable WAV on missing encoder and honors cancellation", async () => {
   const clip = { bytes: Buffer.alloc(20000), mime: "audio/wav", provider: "local_neural", voice: "test" } as const;

@@ -417,6 +417,7 @@ const MAX_STREAMS = 64;
 const MAX_PENDING_FRAMES = 256;
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 const CONTROL_BODY_BYTES = 4 * 1024;
+const VOICE_CONFIG_BODY_BYTES = 512 * 1024;
 const VAULT_BODY_BYTES = 64 * 1024;
 const COMMAND_BODY_BYTES = 1024 * 1024;
 const FILE_WRITE_BODY_BYTES = MAX_TEXT_BYTES * 2 + 64 * 1024;
@@ -9470,7 +9471,7 @@ export function createApp(
     c.header("cache-control", "no-store");
     return c.json(voiceStatusFor(c, host.voice.getStatus()));
   });
-  app.put(VoiceRoutes.config, limitBody(CONTROL_BODY_BYTES), async (c) => {
+  app.put(VoiceRoutes.config, limitBody(VOICE_CONFIG_BODY_BYTES), async (c) => {
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
     const parsed = VoiceConfigUpdate.safeParse(await c.req.json().catch(() => null));
