@@ -157,29 +157,30 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(cnMirrorBtn.getAttribute("aria-pressed")).toBe("true");
       });
 
-      // Download whisper-tiny using China mirror (background remote-safe mode), then set active
-      const tinyCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-tiny"]');
-      if (!tinyCard) throw new Error("Expected whisper-tiny card");
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "下载" }));
+      expect(dlg.querySelector('[data-voice-model="whisper-tiny"]')).toBeNull();
+      // Download whisper-base using China mirror (background remote-safe mode), then set active
+      const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
+      if (!baseCard) throw new Error("Expected whisper-base card");
+      fireEvent.click(within(baseCard).getByRole("button", { name: "下载" }));
       await waitFor(() =>
-        expect(downloadSpy).toHaveBeenCalledWith("whisper-tiny", "cn_mirror", undefined, { background: true }),
+        expect(downloadSpy).toHaveBeenCalledWith("whisper-base", "cn_mirror", undefined, { background: true }),
       );
 
-      const setActiveBtn = await within(tinyCard).findByRole("button", { name: "设为默认" });
+      const setActiveBtn = await within(baseCard).findByRole("button", { name: "设为默认" });
       updateSpy.mockRejectedValueOnce(new HostRequestError(409, "stt_model_not_installed", "Model removed on Host"));
       fireEvent.click(setActiveBtn);
       await screen.findByText("请先在「语音与朗读」中下载要使用的模型。");
-      expect(screen.queryByText("已将 Whisper Tiny 设为当前模型")).toBeNull();
-      expect(within(tinyCard).queryByText("当前使用")).toBeNull();
+      expect(screen.queryByText("已将 Whisper Base 设为当前模型")).toBeNull();
+      expect(within(baseCard).queryByText("当前使用")).toBeNull();
       fireEvent.click(setActiveBtn);
-      await within(tinyCard).findByText("当前使用");
-      await screen.findByText("已将 Whisper Tiny 设为当前模型");
+      await within(baseCard).findByText("当前使用");
+      await screen.findByText("已将 Whisper Base 设为当前模型");
 
-      // Delete whisper-tiny via confirm modal
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "删除" }));
-      const confirm = await screen.findByRole("dialog", { name: "删除「Whisper Tiny」？" });
+      // Delete whisper-base via confirm modal
+      fireEvent.click(within(baseCard).getByRole("button", { name: "删除" }));
+      const confirm = await screen.findByRole("dialog", { name: "删除「Whisper Base」？" });
       fireEvent.click(within(confirm).getByRole("button", { name: "删除" }));
-      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("whisper-tiny"));
+      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("whisper-base"));
     } finally {
       app.dispose();
       fixture.dispose();
@@ -204,27 +205,27 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       const dlg = await openSettingsPage("语音与朗读");
       await within(dlg).findByText(/离线语音引擎就绪/);
 
-      const tinyCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-tiny"]');
       const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
-      if (!tinyCard || !baseCard) throw new Error("Expected Whisper model cards");
+      const turboCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-turbo"]');
+      if (!baseCard || !turboCard) throw new Error("Expected Whisper model cards");
 
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "下载" }));
+      fireEvent.click(within(baseCard).getByRole("button", { name: "下载" }));
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(1));
 
-      const baseDownload = within(baseCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
-      expect(baseDownload.disabled).toBe(false);
-      fireEvent.click(baseDownload);
+      const turboDownload = within(turboCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
+      expect(turboDownload.disabled).toBe(false);
+      fireEvent.click(turboDownload);
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(2));
 
-      const tinyDownloading = within(tinyCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
       const baseDownloading = within(baseCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
-      expect(tinyDownloading.disabled).toBe(true);
+      const turboDownloading = within(turboCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
       expect(baseDownloading.disabled).toBe(true);
-      fireEvent.click(tinyDownloading);
-      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["whisper-tiny", "whisper-base"]);
+      expect(turboDownloading.disabled).toBe(true);
+      fireEvent.click(baseDownloading);
+      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["whisper-base", "whisper-turbo"]);
       releaseDownloads();
-      await within(tinyCard).findByRole("button", { name: "设为默认" });
       await within(baseCard).findByRole("button", { name: "设为默认" });
+      await within(turboCard).findByRole("button", { name: "设为默认" });
     } finally {
       releaseDownloads();
       app.dispose();

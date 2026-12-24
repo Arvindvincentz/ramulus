@@ -7744,8 +7744,6 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "voice.termsEdit": "編輯詞彙表",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc": "極速支援華語、英語、粵語、日語及韓語語音辨識，並提供自動標點符號。",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "輕量多語種模型，適合在基本硬體上快速聽寫。",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc": "精巧的日常模型，兼顧快速啟動與穩定的多語種清晰度。",
   "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",

@@ -223,7 +223,7 @@ flowchart TB
    - 在 Host 侧提供统一本地语音转录与朗读抽象端口（`apps/host/src/voice/` + `Settings › Voice & Models`）：
      - **STT（本地离线语音转文字，零云端 API 依赖）**：
        - **即时零体积基线**：支持各端系统原生听写（macOS / iOS / Android Native Speech Recognition）。
-       - **内置本地离线 ASR 引擎 + 多模型选择与一键下载管理**：内置轻量推理后端（`whisper.cpp` 与可选 ONNX/Sherpa-ONNX 后端，自动利用 Apple Silicon Metal/CoreML、Windows Vulkan/DirectML、Linux Vulkan/CPU 加速），在设置页提供多档模型选项供用户按设备性能与语言自由下载、切换与清理（例如：**极速轻量** `Whisper Tiny / Base` ~75–145 MB、**均衡推荐** `Whisper Small` ~460 MB、**高精度多语** `Whisper Large-v3-Turbo (q5_0)` ~550 MB、**中文/中英混合优化** `SenseVoice-Small (INT8)` ~230 MB）；模型权重存放在 `<RAMULUS_HOME>/models/stt/`，下载支持断点续传、SHA-256 校验、镜像源切换与进度条展示。
+       - **内置本地离线 ASR 引擎 + 多模型选择与一键下载管理**：内置轻量推理后端（`whisper.cpp` 与可选 ONNX/Sherpa-ONNX 后端，自动利用 Apple Silicon Metal/CoreML、Windows Vulkan/DirectML、Linux Vulkan/CPU 加速），在设置页提供多档模型选项供用户按设备性能与语言自由下载、切换与清理（例如：**均衡** `Whisper Base` 198 MB、**高精度多语** `Whisper Turbo` 538 MB、**中文/中英混合优化** `SenseVoice Small INT8` 158 MB）；模型权重存放在 `<RAMULUS_HOME>/models/stt/`，下载支持断点续传、SHA-256 校验、镜像源切换与进度条展示。
      - **TTS（本地优先消息朗读）**：默认使用系统高质量本地语音（OS Native / Web Speech）支持倍速与逐段播放，可选按需下载轻量本地 TTS 音色模型（如 Kokoro / Piper）。
 
 #### D2. 端到端文件与文档解析管线 (`apps/host/src/storage/attachments.ts`)

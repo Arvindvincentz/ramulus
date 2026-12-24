@@ -10,7 +10,6 @@ export type LocalSttModelKind = z.infer<typeof LocalSttModelKind>;
 
 export const LocalSttModelId = z.enum([
   "sensevoice-small-int8",
-  "whisper-tiny",
   "whisper-base",
   "whisper-turbo",
   "x-asr-160ms",
@@ -416,20 +415,6 @@ export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
     cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_ASR_BASE}/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2`,
     sha256: null,
     recommended: true,
-  },
-  {
-    id: "whisper-tiny",
-    engine: "sherpa_onnx",
-    modelKind: "whisper",
-    tier: "fast",
-    fileName: "sherpa-onnx-whisper-tiny.tar.bz2",
-    dirName: "sherpa-onnx-whisper-tiny",
-    sizeMb: 111,
-    languages: ["multi", "en", "zh"],
-    officialUrl: `${SHERPA_ASR_BASE}/sherpa-onnx-whisper-tiny.tar.bz2`,
-    cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_ASR_BASE}/sherpa-onnx-whisper-tiny.tar.bz2`,
-    sha256: null,
-    recommended: false,
   },
   {
     id: "whisper-base",

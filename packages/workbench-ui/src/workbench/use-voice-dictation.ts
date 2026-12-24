@@ -300,7 +300,6 @@ function shortModelName(modelId: string | null | undefined): string | null {
   if (modelId === "qwen3-asr-0.6b") return "Qwen3-ASR";
   if (modelId === "fun-asr-nano") return "Fun-ASR Nano";
   if (modelId === "sensevoice-small-int8") return "SenseVoice";
-  if (modelId === "whisper-tiny") return "Whisper Tiny";
   if (modelId === "whisper-base") return "Whisper Base";
   if (modelId === "whisper-turbo") return "Whisper Turbo";
   return modelId;

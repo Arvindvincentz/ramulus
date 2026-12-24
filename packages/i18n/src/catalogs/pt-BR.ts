@@ -8225,8 +8225,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Fala ultrarrápida em chinês, inglês, cantonês, japonês e coreano com pontuação automática.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "Modelo multilíngue leve para ditado rápido em hardware modesto.",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc":
     "Modelo compacto para o dia a dia que equilibra inicialização rápida com boa clareza multilíngue.",

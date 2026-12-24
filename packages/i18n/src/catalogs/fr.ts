@@ -8358,8 +8358,6 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Reconnaissance ultra-rapide du chinois, de l’anglais, du cantonais, du japonais et du coréen avec ponctuation automatique.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "Modèle multilingue léger pour une dictée rapide sur matériel modeste.",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc": "Modèle quotidien compact alliant démarrage rapide et solide clarté multilingue.",
   "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",

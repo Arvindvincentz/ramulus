@@ -8015,8 +8015,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "중국어, 영어, 광둥어, 일본어, 한국어를 초고속으로 인식하고 문장부호를 자동으로 추가합니다.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "저사양 기기에서도 빠르게 받아쓸 수 있는 경량 다국어 모델입니다.",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc": "빠른 실행과 안정적인 다국어 인식 정확도의 균형을 갖춘 실용적인 모델입니다.",
   "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",

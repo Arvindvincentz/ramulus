@@ -8134,8 +8134,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "中国語・英語・広東語・日本語・韓国語の混在発話と自動句読点に対応した超高速モデルです。",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "控えめなスペックの端末でも軽快に音声入力できる軽量多言語モデルです。",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc": "起動の速さと多言語の明瞭さを両立した、日常使い向けのコンパクトなモデルです。",
   "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",

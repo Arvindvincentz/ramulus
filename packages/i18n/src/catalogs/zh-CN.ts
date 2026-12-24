@@ -7851,8 +7851,6 @@ export const zhCN = {
   "voice.termsEdit": "编辑词表",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc": "极速低延迟，中、英、粤、日、韩混说与标点表现最佳（首推）。",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "极致轻量，适合快速口述与低配设备。",
   "voice.model.whisper-base.name": "Whisper Base",
   "voice.model.whisper-base.desc": "体积与识别清晰度均衡，适合日常多语种转写。",
   "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
