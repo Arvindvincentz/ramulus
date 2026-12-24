@@ -141,6 +141,7 @@ import {
   RuntimeInstallInput,
   RuntimeSessionLifecycle,
   requiredDeviceManagementCapability,
+  requiresExtendedVocabulary,
   resolveCompanionWorkspaceAccess,
   resumableBinarySuffix,
   ScheduleForecastInput,
@@ -163,6 +164,7 @@ import {
   UserPreferencesPatch,
   VOICE_CATALOG_ACCEPT,
   VOICE_KOKORO_ACCEPT,
+  VOICE_VOCABULARY_ACCEPT,
   type VoiceConfig,
   VoiceConfigUpdate,
   VoiceDownloadMirror,
@@ -417,6 +419,8 @@ const MAX_STREAMS = 64;
 const MAX_PENDING_FRAMES = 256;
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 const CONTROL_BODY_BYTES = 4 * 1024;
+// 500 rows × (term, 10 aliases, pronunciation) × 64 UTF-16 units, plus JSON framing.
+const VOICE_CONFIG_BODY_BYTES = 2 * 1024 * 1024;
 const VAULT_BODY_BYTES = 64 * 1024;
 const COMMAND_BODY_BYTES = 1024 * 1024;
 const FILE_WRITE_BODY_BYTES = MAX_TEXT_BYTES * 2 + 64 * 1024;
@@ -9443,7 +9447,9 @@ export function createApp(
     };
   };
   // Older SDKs validate model IDs with a closed enum. Keep their response shape usable.
-  const supportsKokoroPair = (c: Context<HostEnv>) => c.req.header("accept")?.includes(VOICE_KOKORO_ACCEPT);
+  const supportsVocabulary = (c: Context<HostEnv>) => c.req.header("accept")?.includes(VOICE_VOCABULARY_ACCEPT);
+  const supportsKokoroPair = (c: Context<HostEnv>) =>
+    supportsVocabulary(c) || c.req.header("accept")?.includes(VOICE_KOKORO_ACCEPT);
   const extendedVoice = (c: Context<HostEnv>) =>
     supportsKokoroPair(c) || c.req.header("accept")?.includes(VOICE_CATALOG_ACCEPT);
   const voiceConfigFor = (c: Context<HostEnv>, config: VoiceConfig) => {
@@ -9452,12 +9458,18 @@ export function createApp(
       ...rest,
       ttsLocalModelId:
         !supportsKokoroPair(c) && config.ttsLocalModelId === KOKORO_EN_TTS_MODEL_ID ? null : config.ttsLocalModelId,
-      ...(extendedVoice(c) && !requireVoiceAdmin(c) ? { terms } : {}),
+      ...(terms &&
+      extendedVoice(c) &&
+      !requireVoiceAdmin(c) &&
+      (supportsVocabulary(c) || !requiresExtendedVocabulary(terms))
+        ? { terms }
+        : {}),
       activeModelId: !extendedVoice(c) && extendedSttModel(config.activeModelId) ? null : config.activeModelId,
     };
   };
   const voiceStatusFor = (c: Context<HostEnv>, status: LocalVoiceStatus) => ({
     ...status,
+    extendedVocabulary: true,
     config: voiceConfigFor(c, status.config),
     ttsModels: supportsKokoroPair(c)
       ? status.ttsModels
@@ -9470,11 +9482,18 @@ export function createApp(
     c.header("cache-control", "no-store");
     return c.json(voiceStatusFor(c, host.voice.getStatus()));
   });
-  app.put(VoiceRoutes.config, limitBody(CONTROL_BODY_BYTES), async (c) => {
+  app.put(VoiceRoutes.config, limitBody(VOICE_CONFIG_BODY_BYTES), async (c) => {
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
     const parsed = VoiceConfigUpdate.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "invalid", formatZodIssue(parsed.error, "Invalid voice config"));
+    if (
+      parsed.data.terms &&
+      !supportsVocabulary(c) &&
+      (requiresExtendedVocabulary(parsed.data.terms) || requiresExtendedVocabulary(host.voice.getConfig().terms ?? []))
+    ) {
+      return fail(c, 409, "voice_vocabulary_upgrade_required", "Update the client before editing this vocabulary");
+    }
     return c.json(voiceConfigFor(c, host.voice.updateConfig(parsed.data)));
   });
   app.post(VoiceRoutes.installRuntime, limitBody(CONTROL_BODY_BYTES), async (c) => {

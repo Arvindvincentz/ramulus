@@ -1,6 +1,6 @@
 // Local-first Voice Manager:
 // - Auto-managed Sherpa-ONNX offline runtime (ASR + neural TTS)
-// - Offline STT multi-model manager (SenseVoice Small INT8 + Whisper Tiny/Base/Turbo + optional whisper-cli)
+// - Offline STT multi-model manager (SenseVoice, X-ASR and Qwen3-ASR)
 // - Multi-engine TTS (offline Kokoro by default, with optional VITS, Qwen and Edge voices)
 // - Persists VoiceConfig in SQLite `host_kv`.
 import { execFile } from "node:child_process";
@@ -37,6 +37,7 @@ import {
   type LocalTtsModelStatus,
   type LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
+  RetiredSttModelId,
   type SherpaRuntimeStatus,
   usesKokoroDefaults,
   VoiceConfig,
@@ -68,7 +69,7 @@ import {
   synthesizeWithSherpaLocal,
 } from "./tts-service.ts";
 import type { VadMode } from "./vad.ts";
-import { applyVoiceTerms } from "./voice-terms.ts";
+import { applyVoiceTerms, createDictationMatcher } from "./voice-terms.ts";
 
 const execFileAsync = promisify(execFile);
 const VOICE_CONFIG_KV_KEY = "voice_config";
@@ -263,8 +264,8 @@ function directoryByteSize(dir: string): { hasOnnx: boolean; bytes: number } {
 function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
   if (!raw || typeof raw !== "object") return VoiceConfig.parse({});
   const record = { ...(raw as Record<string, unknown>) };
-  // Migrate superseded model IDs from earlier development builds cleanly.
-  if (record.activeModelId === "whisper-small" || record.activeModelId === "whisper-large-v3-turbo-q5") {
+  // Migrate superseded model IDs before validating the rest of the stored settings.
+  if (RetiredSttModelId.safeParse(record.activeModelId).success) {
     record.activeModelId = "sensevoice-small-int8";
   }
   const parsed = VoiceConfig.safeParse(record);
@@ -290,6 +291,7 @@ export class LocalVoiceManager {
   readonly #inFlight = new Map<string, Promise<LocalSttModelStatus>>();
   readonly #ttsInFlight = new Map<string, Promise<LocalTtsModelStatus>>();
   readonly #onlineWorker = new SherpaWorker();
+  readonly #normalizeDictation = createDictationMatcher();
   readonly #asrWorker = new SherpaWorker();
   readonly #ttsWorker = new SherpaWorker();
   readonly #addonInfo: SherpaAddonInfo | null;
@@ -1240,7 +1242,7 @@ export class LocalVoiceManager {
       signal,
     );
     if (!result) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
-    return applyVoiceTerms(parseSherpaAsrOutput(result).text, config.terms, "dictation");
+    return this.#normalizeDictation(parseSherpaAsrOutput(result).text, config.terms);
   }
 
   discardPreview(owner: string, session: string): void {
@@ -1327,7 +1329,7 @@ export class LocalVoiceManager {
           .trim();
 
         return {
-          text: applyVoiceTerms(text, config.terms, "dictation"),
+          text: this.#normalizeDictation(text, config.terms),
           language: language === "auto" ? null : language,
           durationMs: Math.max(0, this.#now() - startedAt),
           engine: "whisper_cpp",
@@ -1394,7 +1396,7 @@ export class LocalVoiceManager {
             });
       const parsed = parseSherpaAsrOutput(stdout, stderr);
       return {
-        text: applyVoiceTerms(parsed.text, config.terms, "dictation"),
+        text: this.#normalizeDictation(parsed.text, config.terms),
         language: parsed.language ?? (language === "auto" ? null : language),
         durationMs: Math.max(0, this.#now() - startedAt),
         engine: "sherpa_onnx",

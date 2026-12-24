@@ -74,7 +74,7 @@ An `agent.commands.updated` event primes only its own session or draft. Command 
 
 The live store keeps the latest Agent reports and explicit assignment references as a projection. Use `listReports({ reportId })` for a historical handoff, the report list filters for history, or `snapshot(signal, { reports: "all" })` to read complete visible history at one Host sequence. The default snapshot and the full snapshot use separate conditional cache entries. The live store reconciles new handoffs that reference older reports with the current authorized Host snapshot.
 
-The Voice client advertises both `VOICE_KOKORO_ACCEPT` and `VOICE_CATALOG_ACCEPT` to read the two Kokoro packs while retaining earlier Host support. Leave `modelId` and `speakerId` unset in a synthesis request to use the Host’s language defaults.
+The Voice client advertises `VOICE_VOCABULARY_ACCEPT`, `VOICE_KOKORO_ACCEPT` and `VOICE_CATALOG_ACCEPT`. It reuses the Host’s advertised vocabulary support and checks status before a first extended write if needed. Older Hosts can still edit up to 48 terms of up to 48 characters each without aliases. Leave `modelId` and `speakerId` unset in a synthesis request to use the Host’s language defaults.
 
 The Voice API manages Host models for local offline speech-to-text (`transcribeVoiceAudio`), audio attachment extraction, and read-aloud synthesis. For Qwen playback, `streamQwenSpeech` resolves at the first audio packet and supports cancellation while the body is being read. File consumers can use `synthesizeVoiceSpeech` for a complete WAV.
 

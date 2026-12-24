@@ -5,7 +5,7 @@ import { useUi } from "../state/ui-store.ts";
 import { resolveEffectiveStageGlass, resolveFollowedStageGlass } from "../theme-chrome.ts";
 import { RangeSlider } from "./RangeSlider.tsx";
 
-export function StageTranslucencySlider({ label, onChange }: { label?: string; onChange?: () => void }) {
+export function StageTranslucencySlider({ label }: { label?: string }) {
   const t = useT();
   const { ui } = useShell();
   const { appearance } = useResolvedTheme();
@@ -31,7 +31,6 @@ export function StageTranslucencySlider({ label, onChange }: { label?: string; o
         ui.getState().set((s) => ({
           prefs: isDark ? { ...s.prefs, darkStageGlass: next } : { ...s.prefs, stageGlass: next },
         }));
-        onChange?.();
       }}
     />
   );

@@ -2,14 +2,15 @@
 import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
 import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
-import type { T } from "../i18n.tsx";
+import { I18nProvider, type T } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { defaultShortcutPrefs } from "../state/shortcuts.ts";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
 import { searchSettings } from "./registry.ts";
+import { VoiceVocabulary } from "./VoiceVocabulary.tsx";
 
 // Load the same lazy surfaces before timed interaction assertions, even on a cold disk.
 beforeAll(async () => {
@@ -51,13 +52,22 @@ async function openSettingsPage(navLabel: string, headingLabel = navLabel) {
   return dlg;
 }
 
+async function editVocabulary() {
+  const dlg = await openSettingsPage("语音与朗读");
+  const edit = await within(dlg).findByText("编辑词表");
+  const group = edit.closest<HTMLElement>('[data-setting="voice.terms"]')!;
+  fireEvent.click(group.querySelector("summary")!);
+  fireEvent.click(edit);
+  return within(group);
+}
+
 describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () => {
   it("indexes Voice, Usage, Data Portability and About in Settings search", () => {
     const i18n = createI18n("zh-CN");
     const t: T = (key, values) => translate(i18n, key, values);
     const ctx = { t, isVirtualKb: false, isTouch: false, executors: [], shortcuts: defaultShortcutPrefs() };
 
-    expect(searchSettings("whisper", ctx).some((h) => h.page === "voice")).toBe(true);
+    expect(searchSettings("x-asr", ctx).some((h) => h.page === "voice")).toBe(true);
     expect(searchSettings("朗读", ctx).some((h) => h.target === "voice.ttsSection")).toBe(true);
     expect(searchSettings("个性化", ctx)).toHaveLength(0);
     expect(searchSettings("预算", ctx).some((h) => h.page === "usage")).toBe(true);
@@ -69,6 +79,86 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     for (const platform of ["desktop", "web", "mobile"] as const) {
       const hits = searchSettings("软件更新", { ...ctx, platform, isTouch: platform === "web" });
       expect(hits.some((h) => h.page === "about" && h.target === "set.desktop.updates")).toBe(true);
+    }
+  });
+
+  it("keeps a failed vocabulary draft editable and returns to the updated table on retry", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const update = vi.fn(fixture.updateVoiceConfig!.bind(fixture)).mockRejectedValueOnce(new Error("Save failed"));
+    const app = mountWithClient({ ...fixture, updateVoiceConfig: update });
+    try {
+      const vocab = await editVocabulary();
+      const draft = "拉姆";
+      fireEvent.change(vocab.getByRole("textbox", { name: "读音 1" }), { target: { value: draft } });
+      const save = vocab.getByRole("button", { name: "保存" });
+      fireEvent.click(save);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+      expect((vocab.getByRole("textbox", { name: "读音 1" }) as HTMLInputElement).value).toBe(draft);
+      expect(vocab.queryByRole("table")).toBeNull();
+      fireEvent.click(save);
+      const table = await vocab.findByRole("table");
+      expect(within(table).getByRole("cell", { name: "Ramulus" })).toBeTruthy();
+      expect(table.textContent).toContain("拉姆");
+      expect(vocab.queryByRole("textbox")).toBeNull();
+      expect(vocab.queryByText("已保存")).toBeNull();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("preserves edits made while an earlier vocabulary save is in flight", async () => {
+    let finishSave!: (success: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      finishSave = resolve;
+    });
+    const save = vi.fn(() => pending);
+    const i18n = createI18n("zh-CN");
+    const view = (term: string) => (
+      <I18nProvider i18n={i18n}>
+        <VoiceVocabulary terms={[{ term }]} disabled={false} extended browserOnly={false} save={save} />
+      </I18nProvider>
+    );
+    const { container, rerender } = render(view("Original"));
+    fireEvent.click(container.querySelector("summary")!);
+    fireEvent.click(screen.getByRole("button", { name: "编辑词表" }));
+    const input = screen.getByRole("textbox", { name: "词条 1" });
+    fireEvent.change(input, { target: { value: "Submitted" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(save).toHaveBeenCalledWith([{ term: "Submitted" }]);
+    fireEvent.change(input, { target: { value: "New draft" } });
+    rerender(view("Submitted"));
+    await act(async () => finishSave(true));
+    expect((screen.getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).value).toBe("New draft");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("keeps the vocabulary input available after saving an empty list", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus!();
+    const update = vi.fn(fixture.updateVoiceConfig!.bind(fixture));
+    const app = mountWithClient({
+      ...fixture,
+      getVoiceStatus: async () => ({ ...status, config: { ...status.config, terms: [{ term: "Only" }] } }),
+      updateVoiceConfig: update,
+    });
+    try {
+      const vocab = await editVocabulary();
+      fireEvent.click(vocab.getByRole("button", { name: "移除词条 1" }));
+      fireEvent.click(vocab.getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(update).toHaveBeenCalledWith({ terms: [] }));
+      await vocab.findByText("0");
+      fireEvent.click(vocab.getByRole("button", { name: "添加词条" }));
+      const input = vocab.getByRole("textbox", { name: "词条 1" }) as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(input.disabled).toBe(false);
+      expect(vocab.queryByRole("table")).toBeNull();
+      fireEvent.change(input, { target: { value: "New term" } });
+      expect(vocab.getByRole("button", { name: "保存" }).hasAttribute("disabled")).toBe(false);
+    } finally {
+      app.dispose();
+      fixture.dispose();
     }
   });
 
@@ -105,9 +195,13 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       }
 
       const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      // Vocabulary summary renders inline helper copy right beside the title even while collapsed, with no callout box
+      expect(within(group).getByText("让听写识别常用人名、缩写和专业术语。")).toBeTruthy();
       fireEvent.click(group.querySelector("summary")!);
+      expect(group.querySelector(".voice-vocab-hint")).toBeNull();
       expect(within(group).getByText("TypeScript")).toBeTruthy();
       expect(within(group).getByRole("columnheader", { name: "词条" })).toBeTruthy();
+      expect(within(group).getByRole("columnheader", { name: "听写别名" })).toBeTruthy();
       expect(within(group).getByRole("columnheader", { name: "读音" })).toBeTruthy();
       expect(group.querySelectorAll(".voice-term-table tbody tr").length).toBeGreaterThan(1);
       const terms = group.querySelector<HTMLElement>(".voice-term-table-wrap")!;
@@ -115,19 +209,43 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.scroll(terms);
       expect(terms.querySelector("tbody")!.style.clipPath).toBe("inset(17px 0 0)");
       fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
-      const input = within(group).getByRole("textbox");
-      fireEvent.change(input, { target: { value: "API\napi" } });
-      expect(input.getAttribute("aria-invalid")).toBe("true");
-      fireEvent.change(input, { target: { value: "Pi = P I\nOMP = O M P" } });
+      const firstTerm = within(group).getByRole("textbox", { name: "词条 1" });
+      const secondTerm = within(group).getByRole("textbox", { name: "词条 2" });
+      const saveButton = within(group).getByRole("button", { name: "保存" });
+      expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+      const firstPronunciation = within(group).getByRole("textbox", { name: "读音 1" });
+      fireEvent.change(firstPronunciation, { target: { value: "x".repeat(65) } });
+      await waitFor(() => {
+        expect(firstPronunciation.getAttribute("aria-invalid")).toBe("true");
+        expect(within(group).getByText("读法最多可包含 64 个字符。")).toBeTruthy();
+        expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+      });
+      fireEvent.change(firstPronunciation, { target: { value: "Voice term" } });
+      fireEvent.change(firstTerm, { target: { value: "VoiceTermA" } });
+      fireEvent.change(secondTerm, { target: { value: "voiceterma" } });
+      await waitFor(() => {
+        expect(firstTerm.getAttribute("aria-invalid")).toBe("false");
+        expect(secondTerm.getAttribute("aria-invalid")).toBe("true");
+        expect(within(group).getByText("词条不能重复。")).toBeTruthy();
+      });
+      fireEvent.change(firstTerm, { target: { value: "VoiceTermTest" } });
+      fireEvent.change(secondTerm, { target: { value: "Workbench2" } });
+      fireEvent.change(within(group).getByRole("textbox", { name: "听写别名 1" }), {
+        target: { value: "偷坑, deep sick" },
+      });
+      fireEvent.change(within(group).getByRole("textbox", { name: "读音 1" }), { target: { value: "Voice term" } });
       fireEvent.click(within(group).getByRole("button", { name: "保存" }));
       await waitFor(() =>
-        expect(updateSpy).toHaveBeenCalledWith({
-          terms: [
-            { term: "Pi", pronunciation: "P I" },
-            { term: "OMP", pronunciation: "O M P" },
-          ],
-        }),
+        expect(updateSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            terms: expect.arrayContaining([
+              { term: "VoiceTermTest", aliases: ["偷坑", "deep sick"], pronunciation: "Voice term" },
+            ]),
+          }),
+        ),
       );
+      expect((await within(group).findByRole("table")).textContent).toContain("OMP");
+      expect(within(group).queryByRole("textbox")).toBeNull();
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
       expect(localProvider.getAttribute("aria-pressed")).toBe("true");
       await waitFor(() => {
@@ -157,29 +275,32 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(cnMirrorBtn.getAttribute("aria-pressed")).toBe("true");
       });
 
-      // Download whisper-tiny using China mirror (background remote-safe mode), then set active
-      const tinyCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-tiny"]');
-      if (!tinyCard) throw new Error("Expected whisper-tiny card");
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "下载" }));
+      expect(
+        [...dlg.querySelectorAll<HTMLElement>("[data-voice-model]")].map((card) => card.dataset.voiceModel),
+      ).toEqual(["sensevoice-small-int8", "x-asr-160ms", "qwen3-asr-0.6b"]);
+      // Download x-asr-160ms using China mirror (background remote-safe mode), then set active
+      const xAsrCard = dlg.querySelector<HTMLElement>('[data-voice-model="x-asr-160ms"]');
+      if (!xAsrCard) throw new Error("Expected x-asr-160ms card");
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "下载" }));
       await waitFor(() =>
-        expect(downloadSpy).toHaveBeenCalledWith("whisper-tiny", "cn_mirror", undefined, { background: true }),
+        expect(downloadSpy).toHaveBeenCalledWith("x-asr-160ms", "cn_mirror", undefined, { background: true }),
       );
 
-      const setActiveBtn = await within(tinyCard).findByRole("button", { name: "设为默认" });
+      const setActiveBtn = await within(xAsrCard).findByRole("button", { name: "设为默认" });
       updateSpy.mockRejectedValueOnce(new HostRequestError(409, "stt_model_not_installed", "Model removed on Host"));
       fireEvent.click(setActiveBtn);
       await screen.findByText("请先在「语音与朗读」中下载要使用的模型。");
-      expect(screen.queryByText("已将 Whisper Tiny 设为当前模型")).toBeNull();
-      expect(within(tinyCard).queryByText("当前使用")).toBeNull();
+      expect(screen.queryByText("已将 X-ASR · 160 ms 设为当前模型")).toBeNull();
+      expect(within(xAsrCard).queryByText("当前使用")).toBeNull();
       fireEvent.click(setActiveBtn);
-      await within(tinyCard).findByText("当前使用");
-      await screen.findByText("已将 Whisper Tiny 设为当前模型");
+      await within(xAsrCard).findByText("当前使用");
+      await screen.findByText("已将 X-ASR · 160 ms 设为当前模型");
 
-      // Delete whisper-tiny via confirm modal
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "删除" }));
-      const confirm = await screen.findByRole("dialog", { name: "删除「Whisper Tiny」？" });
+      // Delete x-asr-160ms via confirm modal
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "删除" }));
+      const confirm = await screen.findByRole("dialog", { name: "删除「X-ASR · 160 ms」？" });
       fireEvent.click(within(confirm).getByRole("button", { name: "删除" }));
-      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("whisper-tiny"));
+      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("x-asr-160ms"));
     } finally {
       app.dispose();
       fixture.dispose();
@@ -204,27 +325,27 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       const dlg = await openSettingsPage("语音与朗读");
       await within(dlg).findByText(/离线语音引擎就绪/);
 
-      const tinyCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-tiny"]');
-      const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
-      if (!tinyCard || !baseCard) throw new Error("Expected Whisper model cards");
+      const xAsrCard = dlg.querySelector<HTMLElement>('[data-voice-model="x-asr-160ms"]');
+      const qwenCard = dlg.querySelector<HTMLElement>('[data-voice-model="qwen3-asr-0.6b"]');
+      if (!xAsrCard || !qwenCard) throw new Error("Expected X-ASR and Qwen3-ASR model cards");
 
-      fireEvent.click(within(tinyCard).getByRole("button", { name: "下载" }));
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "下载" }));
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(1));
 
-      const baseDownload = within(baseCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
-      expect(baseDownload.disabled).toBe(false);
-      fireEvent.click(baseDownload);
+      const qwenDownload = within(qwenCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
+      expect(qwenDownload.disabled).toBe(false);
+      fireEvent.click(qwenDownload);
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(2));
 
-      const tinyDownloading = within(tinyCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
-      const baseDownloading = within(baseCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
-      expect(tinyDownloading.disabled).toBe(true);
-      expect(baseDownloading.disabled).toBe(true);
-      fireEvent.click(tinyDownloading);
-      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["whisper-tiny", "whisper-base"]);
+      const xAsrDownloading = within(xAsrCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      const qwenDownloading = within(qwenCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      expect(xAsrDownloading.disabled).toBe(true);
+      expect(qwenDownloading.disabled).toBe(true);
+      fireEvent.click(xAsrDownloading);
+      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["x-asr-160ms", "qwen3-asr-0.6b"]);
       releaseDownloads();
-      await within(tinyCard).findByRole("button", { name: "设为默认" });
-      await within(baseCard).findByRole("button", { name: "设为默认" });
+      await within(xAsrCard).findByRole("button", { name: "设为默认" });
+      await within(qwenCard).findByRole("button", { name: "设为默认" });
     } finally {
       releaseDownloads();
       app.dispose();
@@ -281,6 +402,55 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       englishRunning = false;
       await within(english).findByRole("button", { name: "删除" }, { timeout: 3000 });
       expect(within(dlg).getAllByText(/Kokoro · 按语言自动选择/).length).toBeGreaterThan(0);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps an empty vocabulary clean until the user adds a row", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus?.();
+    if (!status) throw new Error("Expected fixture voice status");
+    const client: HostClient = {
+      ...fixture,
+      getVoiceStatus: async () => ({ ...status, config: { ...status.config, terms: [] } }),
+    };
+    const app = mountWithClient(client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      fireEvent.click(group.querySelector("summary")!);
+      expect(within(group).queryByText("请输入词条。")).toBeNull();
+      expect(within(group).getByRole("button", { name: "添加词条" })).toBeTruthy();
+      expect((within(group).getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(within(group).getByRole("button", { name: "添加词条" }));
+      const term = within(group).getByRole("textbox", { name: "词条 1" });
+      expect(document.activeElement).toBe(term);
+      fireEvent.change(term, { target: { value: "issue" } });
+      fireEvent.change(within(group).getByRole("textbox", { name: "听写别名 1" }), { target: { value: "衣袖" } });
+      fireEvent.click(within(group).getByRole("button", { name: "保存" }));
+      expect(await within(group).findByRole("cell", { name: "衣袖" })).toBeTruthy();
+      fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
+      expect((within(group).getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).value).toBe("issue");
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps basic editing available without offering aliases on pre-v4 Hosts", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = await fixture.getVoiceStatus!();
+    const app = mountWithClient({ ...fixture, getVoiceStatus: async () => ({ ...status, extendedVocabulary: false }) });
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      fireEvent.click(group.querySelector("summary")!);
+      fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
+      expect((within(group).getByRole("textbox", { name: "听写别名 1" }) as HTMLInputElement).disabled).toBe(true);
+      expect((within(group).getByRole("textbox", { name: "词条 1" }) as HTMLInputElement).maxLength).toBe(48);
+      expect(within(group).getByText(/升级 Host 后可用别名/)).toBeTruthy();
     } finally {
       app.dispose();
       fixture.dispose();

@@ -40,7 +40,6 @@ interface CustomThemesSectionProps {
   dualPalette: boolean;
   activeEditingSlot: "light" | "dark";
   selectedBuiltInPalette: Palette;
-  onSaved: (key: string) => void;
 }
 
 function slotDerivedHex(tokens: ReturnType<typeof deriveCustomThemeTokens>, key: CustomThemeSlotKey): string {
@@ -125,7 +124,6 @@ export function CustomThemesSection({
   dualPalette,
   activeEditingSlot,
   selectedBuiltInPalette,
-  onSaved,
 }: CustomThemesSectionProps) {
   const api = useShell();
   const t = useT();
@@ -167,7 +165,6 @@ export function CustomThemesSection({
   const activateCustomTheme = (id: string, origin?: { x: number; y: number } | HTMLElement | null) => {
     const patch = dualPalette && activeEditingSlot === "dark" ? { darkCustomThemeId: id } : { customThemeId: id };
     transitionThemePrefs(api.ui, patch, origin);
-    onSaved("theme");
   };
 
   const upsertAndActivate = (nextPreset: CustomThemePreset, openEditor: boolean) => {
@@ -186,7 +183,6 @@ export function CustomThemesSection({
       setStudioMode(previewAppearance);
       setEditingId(nextPreset.id);
     }
-    onSaved("theme");
   };
 
   const handleCreateNew = () => {
@@ -231,7 +227,6 @@ export function CustomThemesSection({
       darkCustomThemeId: cur.darkCustomThemeId === target.id ? null : cur.darkCustomThemeId,
     });
     if (editingId === target.id) setEditingId(null);
-    onSaved("theme");
   };
 
   const handleImportSubmit = () => {
@@ -249,7 +244,6 @@ export function CustomThemesSection({
       ct.id === editingTheme.id ? { ...updater(ct), updatedAt: Date.now() } : ct,
     );
     setPrefs({ customThemes: nextThemes });
-    onSaved("theme");
   };
 
   const updateEditingVariant = (patch: Partial<CustomThemeVariant>) => {

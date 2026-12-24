@@ -147,7 +147,6 @@ export function Row({
   sub,
   extra,
   leading,
-  saved,
   children,
   setting,
   cls,
@@ -156,12 +155,10 @@ export function Row({
   sub?: ReactNode;
   extra?: ReactNode;
   leading?: ReactNode;
-  saved?: boolean;
   children?: ReactNode;
   setting?: string;
   cls?: string;
 }) {
-  const t = useT();
   const copy = (
     <div className="rt">
       {title ? <b>{title}</b> : null}
@@ -179,16 +176,7 @@ export function Row({
       ) : (
         copy
       )}
-      {saved || children ? (
-        <div className="ctl">
-          {saved ? (
-            <span className="set-save" role="status" aria-live="polite">
-              {t("set.saved")}
-            </span>
-          ) : null}
-          {children}
-        </div>
-      ) : null}
+      {children ? <div className="ctl">{children}</div> : null}
     </div>
   );
 }

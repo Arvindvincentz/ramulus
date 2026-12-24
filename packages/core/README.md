@@ -108,7 +108,9 @@ Voice contracts cover Host models for local offline speech-to-text (`VoiceSttPro
 
 Hosts can advertise `LocalVoiceStatus.incrementalDictation`. Clients that see this flag can call `VoiceRoutes.prepare` before sending speech segments. A missing flag keeps single-upload dictation available with older Hosts.
 
-`VoiceConfig.terms` is a Host vocabulary of up to 48 unique terms with optional pronunciations. A missing value uses developer presets. An explicit empty list stays empty. `LocalVoiceStatus.livePreviewReady` advertises the managed X-ASR bridge. Clients negotiate the extended model catalog with `VOICE_CATALOG_ACCEPT` so older SDKs can still parse status and results.
+`VoiceConfig.terms` is a Host vocabulary of up to 500 unique terms, each with up to 10 dictation aliases and an optional pronunciation. Each field accepts up to 64 UTF-16 code units. `VOICE_VOCABULARY_ACCEPT` negotiates these limits and `LocalVoiceStatus.extendedVocabulary` signals Host support. A missing value uses developer presets. An explicit empty list stays empty. `LocalVoiceStatus.livePreviewReady` advertises the managed X-ASR bridge. Clients negotiate the extended model catalog with `VOICE_CATALOG_ACCEPT` so older SDKs can still parse status and results.
+
+New model selections must use IDs from the current catalog. When reading older Host responses, `LocalVoiceStatus` filters retired models and `VoiceConfig` and `VoiceTranscribeResult` map their IDs to `null`, preserving the transcript.
 
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.
 

@@ -390,7 +390,11 @@ export function AuthCallbackRelay({ authClient, sessionId }: { authClient: Agent
           {t("auth.relaySubmit")}
         </button>
       </div>
-      {relayNote ? <small className="set-save">{relayNote}</small> : null}
+      {relayNote ? (
+        <small className="auth-relay-note" role="status">
+          {relayNote}
+        </small>
+      ) : null}
       {relayErr ? (
         <div className="notice err" role="alert">
           <Icon name="info" cls="sm" />

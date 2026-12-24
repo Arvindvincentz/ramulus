@@ -8,16 +8,19 @@ export type LocalSttEngine = z.infer<typeof LocalSttEngine>;
 export const LocalSttModelKind = z.enum(["sense_voice", "whisper", "whisper_ggml", "x_asr", "qwen_asr", "fun_asr"]);
 export type LocalSttModelKind = z.infer<typeof LocalSttModelKind>;
 
-export const LocalSttModelId = z.enum([
-  "sensevoice-small-int8",
+export const LocalSttModelId = z.enum(["sensevoice-small-int8", "x-asr-160ms", "qwen3-asr-0.6b"]);
+export type LocalSttModelId = z.infer<typeof LocalSttModelId>;
+
+// Accept known retired IDs only when reading older Hosts or migrating stored preferences.
+export const RetiredSttModelId = z.enum([
+  "whisper-small",
+  "whisper-large-v3-turbo-q5",
   "whisper-tiny",
   "whisper-base",
   "whisper-turbo",
-  "x-asr-160ms",
-  "qwen3-asr-0.6b",
   "fun-asr-nano",
 ]);
-export type LocalSttModelId = z.infer<typeof LocalSttModelId>;
+const responseSttModelId = LocalSttModelId.nullable().or(RetiredSttModelId.transform(() => null));
 
 export const LocalSttModelTier = z.enum(["zh_en", "fast", "balanced", "high_accuracy"]);
 export type LocalSttModelTier = z.infer<typeof LocalSttModelTier>;
@@ -148,30 +151,69 @@ export const SherpaRuntimeStatus = z.object({
 });
 export type SherpaRuntimeStatus = z.infer<typeof SherpaRuntimeStatus>;
 
+export const VOICE_VOCABULARY_ACCEPT = "application/vnd.ramulus.voice.v4+json";
 export const VOICE_KOKORO_ACCEPT = "application/vnd.ramulus.voice.v3+json";
 export const VOICE_CATALOG_ACCEPT = "application/vnd.ramulus.voice.v2+json";
 export function extendedSttModel(id: string | null) {
-  return id === "x-asr-160ms" || id === "qwen3-asr-0.6b" || id === "fun-asr-nano";
+  return id === "x-asr-160ms" || id === "qwen3-asr-0.6b";
 }
 
-export const VoiceTerm = z.object({
-  term: z
-    .string()
-    .trim()
-    .min(1)
-    .max(48)
-    .regex(/^[\p{L}\p{N}._+# /-]+$/u),
-  pronunciation: z
-    .string()
-    .trim()
-    .max(64)
-    .regex(/^[\p{L}\p{N}\p{M}._+# /-]*$/u)
-    .optional(),
-});
+export const VOICE_TERMS_MAX = 500;
+export const VOICE_TERM_MAX_CHARS = 64;
+export const VOICE_TERM_MAX_ALIASES = 10;
+export const VOICE_ASR_HOTWORDS_MAX = 64;
+export const LEGACY_VOICE_TERMS_MAX = 48;
+export const LEGACY_VOICE_TERM_MAX_CHARS = 48;
+
+const VoiceAlias = z
+  .string()
+  .trim()
+  .min(1)
+  .max(VOICE_TERM_MAX_CHARS)
+  .regex(/^[\p{L}\p{N}\p{M}._+# /-]+$/u);
+
+export const VoiceTerm = z
+  .object({
+    term: z
+      .string()
+      .trim()
+      .min(1)
+      .max(VOICE_TERM_MAX_CHARS)
+      .regex(/^[\p{L}\p{N}._+# /-]+$/u),
+    aliases: z.array(VoiceAlias).max(VOICE_TERM_MAX_ALIASES).optional(),
+    pronunciation: z
+      .string()
+      .trim()
+      .max(64)
+      .regex(/^[\p{L}\p{N}\p{M}._+# /-]*$/u)
+      .optional(),
+  })
+  .transform((value) => {
+    if (!value.aliases) return value;
+    const seen = new Set<string>();
+    const aliases = value.aliases.filter((alias) => {
+      const folded = alias.toLowerCase();
+      if (folded === value.term.toLowerCase() || seen.has(folded)) return false;
+      seen.add(folded);
+      return true;
+    });
+    const normalized = { ...value };
+    if (aliases.length) normalized.aliases = aliases;
+    else delete normalized.aliases;
+    return normalized;
+  });
 export type VoiceTerm = z.infer<typeof VoiceTerm>;
+/** Only send a complete vocabulary to a client that can round-trip it. */
+export function requiresExtendedVocabulary(terms: readonly VoiceTerm[]): boolean {
+  return (
+    terms.length > LEGACY_VOICE_TERMS_MAX ||
+    terms.some((entry) => entry.term.length > LEGACY_VOICE_TERM_MAX_CHARS || entry.aliases?.length)
+  );
+}
+
 export const VoiceTerms = z
   .array(VoiceTerm)
-  .max(48)
+  .max(VOICE_TERMS_MAX)
   .refine((items) => new Set(items.map((i) => i.term.toLowerCase())).size === items.length);
 
 // Curated baseline for Ramulus and the Agent ecosystem. Users can replace or clear it per Host.
@@ -257,7 +299,7 @@ const voiceConfigFields = z.object({
 
 export const VoiceConfig = voiceConfigFields.extend({
   sttProvider: voiceConfigFields.shape.sttProvider.default("auto"),
-  activeModelId: voiceConfigFields.shape.activeModelId.default("sensevoice-small-int8"),
+  activeModelId: responseSttModelId.default("sensevoice-small-int8"),
   language: voiceConfigFields.shape.language.default("auto"),
   mirror: voiceConfigFields.shape.mirror.default("official"),
   ttsEnabled: voiceConfigFields.shape.ttsEnabled.default(true),
@@ -294,11 +336,15 @@ export function isLocalTtsActive(config: VoiceConfig, id: LocalTtsModelId): bool
 }
 
 export const LocalVoiceStatus = z.object({
+  /** Host supports aliases and 500 entries. Absent on pre-v4 Hosts. */
+  extendedVocabulary: z.boolean().optional(),
   /** Host supports preparing a reusable recognizer before local PCM dictation. */
   livePreviewReady: z.boolean().optional(),
   incrementalDictation: z.boolean().optional(),
   config: VoiceConfig,
-  models: z.array(LocalSttModelStatus),
+  models: z
+    .array(LocalSttModelStatus.or(z.object({ id: RetiredSttModelId }).transform(() => null)))
+    .transform((models) => models.filter((model) => model !== null)),
   ttsModels: z.array(LocalTtsModelStatus).default([]),
   sherpaRuntime: SherpaRuntimeStatus,
   whisperCliAvailable: z.boolean(),
@@ -314,7 +360,7 @@ export const VoiceTranscribeResult = z.object({
   language: z.string().nullable(),
   durationMs: z.number().int().nonnegative(),
   engine: LocalSttEngine,
-  modelId: LocalSttModelId.nullable(),
+  modelId: responseSttModelId,
 });
 export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResult>;
 
@@ -417,48 +463,6 @@ export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
     sha256: null,
     recommended: true,
   },
-  {
-    id: "whisper-tiny",
-    engine: "sherpa_onnx",
-    modelKind: "whisper",
-    tier: "fast",
-    fileName: "sherpa-onnx-whisper-tiny.tar.bz2",
-    dirName: "sherpa-onnx-whisper-tiny",
-    sizeMb: 111,
-    languages: ["multi", "en", "zh"],
-    officialUrl: `${SHERPA_ASR_BASE}/sherpa-onnx-whisper-tiny.tar.bz2`,
-    cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_ASR_BASE}/sherpa-onnx-whisper-tiny.tar.bz2`,
-    sha256: null,
-    recommended: false,
-  },
-  {
-    id: "whisper-base",
-    engine: "sherpa_onnx",
-    modelKind: "whisper",
-    tier: "balanced",
-    fileName: "sherpa-onnx-whisper-base.tar.bz2",
-    dirName: "sherpa-onnx-whisper-base",
-    sizeMb: 198,
-    languages: ["multi", "en", "zh", "ja", "ko", "es", "fr", "de"],
-    officialUrl: `${SHERPA_ASR_BASE}/sherpa-onnx-whisper-base.tar.bz2`,
-    cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_ASR_BASE}/sherpa-onnx-whisper-base.tar.bz2`,
-    sha256: null,
-    recommended: false,
-  },
-  {
-    id: "whisper-turbo",
-    engine: "sherpa_onnx",
-    modelKind: "whisper",
-    tier: "high_accuracy",
-    fileName: "sherpa-onnx-whisper-turbo.tar.bz2",
-    dirName: "sherpa-onnx-whisper-turbo",
-    sizeMb: 538,
-    languages: ["multi", "en", "zh", "ja", "ko", "es", "fr", "de"],
-    officialUrl: `${SHERPA_ASR_BASE}/sherpa-onnx-whisper-turbo.tar.bz2`,
-    cnMirrorUrl: `${CN_GH_PROXY}${SHERPA_ASR_BASE}/sherpa-onnx-whisper-turbo.tar.bz2`,
-    sha256: null,
-    recommended: false,
-  },
   sherpaModel(
     "x-asr-160ms",
     "x_asr",
@@ -474,14 +478,6 @@ export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
     838,
     "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
     ["multi", "zh", "en", "yue", "ja", "ko"],
-  ),
-  sherpaModel(
-    "fun-asr-nano",
-    "fun_asr",
-    "sherpa-onnx-funasr-nano-int8-2025-12-30",
-    803,
-    "eb43d7ccc2e86b243f6a03b7df361033dda66db9523d1a92bf6aca2b50c9476b",
-    ["zh", "en", "yue", "ja"],
   ),
 ];
 

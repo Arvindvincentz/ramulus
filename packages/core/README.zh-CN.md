@@ -108,7 +108,9 @@ Companion 设置与 Host 调度共享 `companion.ts` 中的执行器选择规则
 
 Host 可通过 `LocalVoiceStatus.incrementalDictation` 声明支持增量听写。客户端在此标志开启时可先调用 `VoiceRoutes.prepare`，再分段发送语音。旧版 Host 缺少该标志时仍可整段上传。
 
-`VoiceConfig.terms` 是主机词表，最多包含 48 个不重复的词，可指定读音。缺省时使用开发术语预设，显式清空后保留空列表。`LocalVoiceStatus.livePreviewReady` 表示托管的 X-ASR 桥接能力。客户端通过 `VOICE_CATALOG_ACCEPT` 协商扩展模型目录，旧版 SDK 仍可读取状态和结果。
+`VoiceConfig.terms` 是主机词表，最多包含 500 个不重复的词，每词可指定最多 10 个听写别名和一个朗读读音。各字段上限为 64 个 UTF-16 代码单元。客户端通过 `VOICE_VOCABULARY_ACCEPT` 协商扩展词表，Host 通过 `LocalVoiceStatus.extendedVocabulary` 声明支持。缺省时使用开发术语预设，显式清空后保留空列表。`LocalVoiceStatus.livePreviewReady` 表示托管的 X-ASR 桥接能力。客户端通过 `VOICE_CATALOG_ACCEPT` 协商扩展模型目录，旧版 SDK 仍可读取状态和结果。
+
+新写入的模型 ID 必须来自当前目录。读取旧版 Host 的响应时，`LocalVoiceStatus` 会过滤已下架的模型，`VoiceConfig` 与 `VoiceTranscribeResult` 将对应 ID 映射为 `null`，保留转写文本。
 
 加载配置时由 `VoiceConfig` 提供默认值。`VoiceConfigUpdate` 仅携带发生变更的字段，因此调整播放偏好不会覆盖当前启用的转写模型。
 

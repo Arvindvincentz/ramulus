@@ -1,4 +1,10 @@
-import { type InviteRequest, type Receipt, VOICE_CATALOG_ACCEPT, VOICE_KOKORO_ACCEPT } from "@ramulus/core";
+import {
+  type InviteRequest,
+  type Receipt,
+  VOICE_CATALOG_ACCEPT,
+  VOICE_KOKORO_ACCEPT,
+  VOICE_VOCABULARY_ACCEPT,
+} from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandOutcomeUnknownError, createHostClient, HostRequestError } from "./host-client.ts";
 import { createHostStore } from "./store.ts";
@@ -1211,6 +1217,30 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     expect(new Headers(calls[1]?.headers).get("accept")).toContain("audio/mpeg");
     await client.synthesizeVoiceSpeech!({ text: "Hello", provider: "local_neural" });
     expect(new Headers(calls[2]?.headers).get("accept")).not.toBe("audio/mpeg, audio/wav;q=0.8");
+  });
+
+  it("avoids lossy vocabulary writes to older Hosts and reuses advertised support", async () => {
+    const terms = [{ term: "issue", aliases: ["衣袖"] }];
+    const calls: string[] = [];
+    let upgraded = false;
+    const client = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      token: "op",
+      fetch: async (_, init) => {
+        expect(new Headers(init?.headers).get("accept")).toContain(VOICE_VOCABULARY_ACCEPT);
+        calls.push(init?.method ?? "GET");
+        if (init?.method === "PUT") return Response.json({ ...sampleVoiceConfig, terms });
+        return Response.json(upgraded ? { ...sampleVoiceStatus, extendedVocabulary: true } : sampleVoiceStatus);
+      },
+    });
+    await expect(client.updateVoiceConfig!({ terms })).rejects.toMatchObject({
+      code: "voice_vocabulary_upgrade_required",
+    });
+    expect(calls).toEqual(["GET"]);
+    upgraded = true;
+    await client.getVoiceStatus!();
+    await expect(client.updateVoiceConfig!({ terms })).resolves.toMatchObject({ terms });
+    expect(calls).toEqual(["GET", "GET", "PUT"]);
   });
 
   it("calls VoiceRoutes with operator headers and parses voice schemas", async () => {

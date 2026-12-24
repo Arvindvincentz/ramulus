@@ -172,7 +172,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   const [settings, setSettings] = useState<ComputerSettings>(storeSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const [savedFlash, setSavedFlash] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const showDiagnostics = usePanelVisible() && diagnosticsOpen;
   const recommended = recommendedTuning(settings);
@@ -205,7 +204,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   }, [api.platform.computerLive]);
   const prevPreviewXRef = useRef(0.56);
   const mountedRef = useRef(true);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTiltTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -217,7 +215,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (previewClickTimerRef.current) clearTimeout(previewClickTimerRef.current);
       if (previewTiltTimerRef.current) clearTimeout(previewTiltTimerRef.current);
@@ -244,12 +241,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
       .then((persisted) => {
         if (!mountedRef.current || seq !== saveSeqRef.current) return;
         setSettings(persisted);
-        setSavedFlash(true);
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          saveTimerRef.current = null;
-          if (mountedRef.current) setSavedFlash(false);
-        }, 1600);
       })
       .catch((err) => {
         if (!mountedRef.current || seq !== saveSeqRef.current) return;
@@ -466,11 +457,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
       title={t("computer.settings.dualMode")}
       actions={
         <div className="comp-set-head-acts">
-          {savedFlash ? (
-            <span className="set-save" role="status" aria-live="polite">
-              {t("computer.settings.saved")}
-            </span>
-          ) : null}
           <button type="button" className="btn sm ghost" disabled={!connected} onClick={openLiveSetupWizard}>
             <Icon name="sliders" cls="xs" />
             <span>{t("computer.settings.mode.live.setup")}</span>

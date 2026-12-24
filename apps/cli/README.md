@@ -59,7 +59,7 @@ Nightly builds use the separate `ramulus-nightly` command, the `~/.ramulus-night
 
 ## Voice vocabulary
 
-Use `ramulus voice terms` to inspect the vocabulary used by the selected Host. Add, remove, clear, or restore terms with `ramulus voice terms add <term> [--pronunciation <text>]`, `ramulus voice terms remove <term>`, `ramulus voice terms clear`, and `ramulus voice terms reset`. These commands are operator-only. Pinned Agent Mode cannot read or modify Host voice settings. The vocabulary is consumed by Host speech recognition and normalization before the transcript is delivered to an Agent.
+Use `ramulus voice terms` to inspect the vocabulary used by the selected Host. Add, remove, clear, or restore terms with `ramulus voice terms add <term> [--alias <list>] [--pronunciation <text>]`, `ramulus voice terms remove <term>`, `ramulus voice terms clear`, and `ramulus voice terms reset`. Repeat `--alias` or separate misheard phrases with commas. For example, `ramulus voice terms add WebSocket --alias "web sock" --alias "web sockets"` maps both phrases to `WebSocket`. These commands are operator-only. Pinned Agent Mode cannot read or modify Host voice settings. The vocabulary is consumed by Host speech recognition and normalization before the transcript is delivered to an Agent.
 
 ## Scheduled Plans
 

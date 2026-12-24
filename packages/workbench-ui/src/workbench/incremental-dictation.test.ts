@@ -98,6 +98,30 @@ it("does not repeatedly decode trailing silence or re-submit the last sealed phr
   expect(transcribeVoiceAudio).toHaveBeenCalledOnce();
 });
 
+it("recovers after a failed speculative decode without losing a successful final", async () => {
+  const { session, transcribeVoiceAudio, append, show } = begin();
+  transcribeVoiceAudio
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValueOnce(result("first"))
+    .mockResolvedValueOnce(result("second"));
+  append(900);
+  await vi.waitFor(() => expect(transcribeVoiceAudio).toHaveBeenCalledOnce());
+  append(560, 0);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("first"));
+  append(500);
+  expect((await session.finish())?.text).toBe("first second");
+});
+
+it("keeps previewing after a failed sealed phrase and falls back on Done", async () => {
+  const { session, transcribeVoiceAudio, append, show } = begin();
+  transcribeVoiceAudio.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(result("resumed"));
+  append(500);
+  append(560, 0);
+  append(900);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("resumed"));
+  expect(await session.finish()).toBeNull();
+});
+
 it.each([16_000, 44_100, 48_000])(
   "resamples %i Hz across non-aligned callbacks with no accumulated drift",
   async (sampleRate) => {
@@ -137,4 +161,72 @@ it("keeps an identifier together across a short Relay opening", () => {
   const chunks = splitSpeechChunks(text, 80, 8);
   expect(chunks[0]).toBe("正在检查TypeScript");
   expect(chunks.join("")).toBe(text);
+});
+
+it("skips empty sealed noise and keeps the last non-empty result when the tail is also empty", async () => {
+  const { session, transcribeVoiceAudio, show, append } = begin();
+  transcribeVoiceAudio
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce(result("  "))
+    .mockResolvedValueOnce(result("draft"))
+    .mockResolvedValueOnce(result("second"))
+    .mockResolvedValueOnce({ ...result(""), durationMs: 1 });
+  append(500);
+  append(560, 0);
+  append(150);
+  append(560, 0);
+  append(800);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("First draft"));
+  append(560, 0);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("First second"));
+  append(150);
+  expect(await session.finish()).toEqual(result("First second"));
+  expect(transcribeVoiceAudio).toHaveBeenCalledTimes(5);
+});
+
+it("rotates continuous speech every 25 s without losing the remainder of a callback", async () => {
+  const { session, transcribeVoiceAudio, show, append } = begin();
+  transcribeVoiceAudio.mockResolvedValue(result("word"));
+  for (let i = 0; i < 80; i++) append(970);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("word word word word"));
+  expect(transcribeVoiceAudio.mock.calls.map(([request]) => (request.audioBlob!.size - 44) / 32)).toEqual([
+    25_000, 25_000, 25_000, 2600,
+  ]);
+  expect((await session.finish())?.text).toBe("word word word word");
+});
+
+it("drains all bounded phrases on Done even when an earlier preview is still in flight", async () => {
+  const { session, transcribeVoiceAudio, append } = begin();
+  let release!: (value: ReturnType<typeof result>) => void;
+  transcribeVoiceAudio
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce(result(""))
+    .mockResolvedValueOnce(result("second"))
+    .mockResolvedValueOnce(result("last"));
+  append(800);
+  await vi.waitFor(() => expect(transcribeVoiceAudio).toHaveBeenCalledOnce());
+  append(75_000);
+  const done = session.finish();
+  release(result("draft"));
+  expect((await done)?.text).toBe("First second last");
+  expect(transcribeVoiceAudio.mock.calls.map(([request]) => (request.audioBlob!.size - 44) / 32)).toEqual([
+    800, 25_000, 25_000, 25_000, 800,
+  ]);
+});
+
+it("falls back on a model mismatch even when the tail is empty", async () => {
+  const { session, transcribeVoiceAudio, append } = begin();
+  transcribeVoiceAudio
+    .mockResolvedValueOnce(result("First"))
+    .mockResolvedValueOnce({ ...result(""), modelId: "qwen3-asr-0.6b" });
+  append(500);
+  append(560, 0);
+  append(150);
+  expect(await session.finish()).toBeNull();
 });

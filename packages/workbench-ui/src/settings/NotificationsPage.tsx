@@ -18,7 +18,7 @@ import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { type Prefs, useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
-import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import { CloudPushAndEmailSection } from "./host/AccountSecurityPanel.tsx";
 import { peekRemoteAccessStatus, primeRemoteAccessStatus, useLocalHostLive } from "./host/remote-access-resource.ts";
 
@@ -29,7 +29,6 @@ export function NotificationsPage() {
   const t = useT();
   const resolvedLocale = useLocale();
   const prefs = useUi((s) => s.prefs);
-  const [saved, markSaved] = useSavedFlash();
   const [notifPerm, setNotifPerm] = useState<NotificationPermissionState>(() =>
     getNotificationPermissionState(api.platform),
   );
@@ -83,12 +82,11 @@ export function NotificationsPage() {
     };
   }, [api.host, hasRemoteAccessApi, localHostLive]);
 
-  const patchNotify = (patch: Partial<Prefs["notifications"]>, key: string) => {
+  const patchNotify = (patch: Partial<Prefs["notifications"]>) => {
     api.ui.getState().set((s) => ({
       prefs: { ...s.prefs, notifications: { ...s.prefs.notifications, ...patch } },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved(key);
   };
 
   const patchMobilePush = async (patch: { pushEnabled?: boolean; pushGatewayUrl?: string | null }) => {
@@ -101,7 +99,6 @@ export function NotificationsPage() {
       setRemoteAccess(updated);
       setPushGatewayDraft(updated.config.pushGatewayUrl ?? "");
       triggerHaptic(api.platform, api.ui, "selection");
-      markSaved("notify.mobilePush");
     } catch (err) {
       if (mountedRef.current) api.overlays.toast(formatUserError(err, t), { kind: "err" });
     } finally {
@@ -143,12 +140,7 @@ export function NotificationsPage() {
       <PageHead title={t("set.notifications")} />
 
       <SetSection setting="set.notify.section" title={t("set.notify.section")}>
-        <Row
-          setting="set.notify.enable"
-          title={t("set.notify.enable")}
-          sub={t("set.notify.enableSub")}
-          saved={saved === "notify"}
-        >
+        <Row setting="set.notify.enable" title={t("set.notify.enable")} sub={t("set.notify.enableSub")}>
           <div className="set-row-acts">
             {prefs.notifications.enabled && notifPerm === "prompt" ? (
               <button
@@ -197,7 +189,7 @@ export function NotificationsPage() {
               aria-label={t("set.notify.enable")}
               onClick={async () => {
                 const next = !prefs.notifications.enabled;
-                patchNotify({ enabled: next }, "notify");
+                patchNotify({ enabled: next });
                 if (next && notifPerm === "prompt") {
                   setNotifPerm(await requestNotificationPermission(api.platform));
                 }
@@ -208,12 +200,7 @@ export function NotificationsPage() {
 
         {prefs.notifications.enabled ? (
           <>
-            <Row
-              setting="set.notify.sound"
-              title={t("set.notify.sound")}
-              sub={t("set.notify.soundSub")}
-              saved={saved === "notify.sound"}
-            >
+            <Row setting="set.notify.sound" title={t("set.notify.sound")} sub={t("set.notify.soundSub")}>
               <button
                 type="button"
                 className="switch"
@@ -222,7 +209,7 @@ export function NotificationsPage() {
                 aria-label={t("set.notify.sound")}
                 onClick={() => {
                   const sound = !prefs.notifications.sound;
-                  patchNotify({ sound }, "notify.sound");
+                  patchNotify({ sound });
                   if (sound && api.platform.kind !== "mobile") playGentleChime();
                 }}
               />
@@ -237,7 +224,6 @@ export function NotificationsPage() {
                     ? t("set.notify.dndActiveUntil", { time: dndUntilLabel })
                     : t("set.notify.dndSub")
               }
-              saved={saved === "notify.dnd"}
             >
               <Seg<DndPreset | "">
                 label={t("set.notify.dnd")}
@@ -261,16 +247,11 @@ export function NotificationsPage() {
                   if (!preset) return;
                   const nextUntil = computeDndUntilPreset(preset, Date.now());
                   setPickedDndPreset(preset === "off" ? null : { preset, until: nextUntil });
-                  patchNotify({ dndUntil: nextUntil }, "notify.dnd");
+                  patchNotify({ dndUntil: nextUntil });
                 }}
               />
             </Row>
-            <Row
-              setting="set.notify.quietHours"
-              title={t("set.notify.quietHours")}
-              sub={t("set.notify.quietHoursSub")}
-              saved={saved === "notify.quiet"}
-            >
+            <Row setting="set.notify.quietHours" title={t("set.notify.quietHours")} sub={t("set.notify.quietHoursSub")}>
               <button
                 type="button"
                 className="switch"
@@ -278,24 +259,18 @@ export function NotificationsPage() {
                 aria-checked={prefs.notifications.quietHours.enabled}
                 aria-label={t("set.notify.quietHours")}
                 onClick={() =>
-                  patchNotify(
-                    {
-                      quietHours: {
-                        ...prefs.notifications.quietHours,
-                        enabled: !prefs.notifications.quietHours.enabled,
-                      },
+                  patchNotify({
+                    quietHours: {
+                      ...prefs.notifications.quietHours,
+                      enabled: !prefs.notifications.quietHours.enabled,
                     },
-                    "notify.quiet",
-                  )
+                  })
                 }
               />
             </Row>
             {prefs.notifications.quietHours.enabled ? (
               <>
-                <Row
-                  title={`${t("set.notify.quietStart")} – ${t("set.notify.quietEnd")}`}
-                  saved={saved === "notify.quietTime"}
-                >
+                <Row title={`${t("set.notify.quietStart")} – ${t("set.notify.quietEnd")}`}>
                   <div className="set-quiet-range">
                     <label className="set-quiet-field">
                       <span>{t("set.notify.quietStart")}</span>
@@ -304,15 +279,12 @@ export function NotificationsPage() {
                         className="set-quiet-time num"
                         value={prefs.notifications.quietHours.start}
                         onChange={(e) =>
-                          patchNotify(
-                            {
-                              quietHours: {
-                                ...prefs.notifications.quietHours,
-                                start: e.currentTarget.value || "23:00",
-                              },
+                          patchNotify({
+                            quietHours: {
+                              ...prefs.notifications.quietHours,
+                              start: e.currentTarget.value || "23:00",
                             },
-                            "notify.quietTime",
-                          )
+                          })
                         }
                       />
                     </label>
@@ -323,25 +295,18 @@ export function NotificationsPage() {
                         className="set-quiet-time num"
                         value={prefs.notifications.quietHours.end}
                         onChange={(e) =>
-                          patchNotify(
-                            {
-                              quietHours: {
-                                ...prefs.notifications.quietHours,
-                                end: e.currentTarget.value || "08:00",
-                              },
+                          patchNotify({
+                            quietHours: {
+                              ...prefs.notifications.quietHours,
+                              end: e.currentTarget.value || "08:00",
                             },
-                            "notify.quietTime",
-                          )
+                          })
                         }
                       />
                     </label>
                   </div>
                 </Row>
-                <Row
-                  title={t("set.notify.quietAllowUrgent")}
-                  sub={t("set.notify.quietAllowUrgentSub")}
-                  saved={saved === "notify.quietUrgent"}
-                >
+                <Row title={t("set.notify.quietAllowUrgent")} sub={t("set.notify.quietAllowUrgentSub")}>
                   <button
                     type="button"
                     className="switch"
@@ -349,15 +314,12 @@ export function NotificationsPage() {
                     aria-checked={prefs.notifications.quietHours.allowUrgent}
                     aria-label={t("set.notify.quietAllowUrgent")}
                     onClick={() =>
-                      patchNotify(
-                        {
-                          quietHours: {
-                            ...prefs.notifications.quietHours,
-                            allowUrgent: !prefs.notifications.quietHours.allowUrgent,
-                          },
+                      patchNotify({
+                        quietHours: {
+                          ...prefs.notifications.quietHours,
+                          allowUrgent: !prefs.notifications.quietHours.allowUrgent,
                         },
-                        "notify.quietUrgent",
-                      )
+                      })
                     }
                   />
                 </Row>
@@ -373,72 +335,64 @@ export function NotificationsPage() {
           title={t("set.notify.eventsSection")}
           actions={<span className="tag num">{`${activeNotifyEvents}/${totalNotifyEvents}`}</span>}
         >
-          <Row title={t("set.notify.onApproval")} saved={saved === "notify.att"}>
+          <Row title={t("set.notify.onApproval")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onAttention}
               aria-label={t("set.notify.onApproval")}
-              onClick={() => patchNotify({ onAttention: !prefs.notifications.onAttention }, "notify.att")}
+              onClick={() => patchNotify({ onAttention: !prefs.notifications.onAttention })}
             />
           </Row>
-          <Row title={t("set.notify.onComplete")} saved={saved === "notify.done"}>
+          <Row title={t("set.notify.onComplete")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onCompleted}
               aria-label={t("set.notify.onComplete")}
-              onClick={() => patchNotify({ onCompleted: !prefs.notifications.onCompleted }, "notify.done")}
+              onClick={() => patchNotify({ onCompleted: !prefs.notifications.onCompleted })}
             />
           </Row>
-          <Row title={t("set.notify.onError")} saved={saved === "notify.err"}>
+          <Row title={t("set.notify.onError")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onFailed}
               aria-label={t("set.notify.onError")}
-              onClick={() => patchNotify({ onFailed: !prefs.notifications.onFailed }, "notify.err")}
+              onClick={() => patchNotify({ onFailed: !prefs.notifications.onFailed })}
             />
           </Row>
-          <Row
-            title={t("set.notify.onCompanion")}
-            sub={t("set.notify.onCompanionSub")}
-            saved={saved === "notify.companion"}
-          >
+          <Row title={t("set.notify.onCompanion")} sub={t("set.notify.onCompanionSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onCompanion}
               aria-label={t("set.notify.onCompanion")}
-              onClick={() => patchNotify({ onCompanion: !prefs.notifications.onCompanion }, "notify.companion")}
+              onClick={() => patchNotify({ onCompanion: !prefs.notifications.onCompanion })}
             />
           </Row>
-          <Row
-            title={t("set.notify.onPlanFailed")}
-            sub={t("set.notify.onPlanFailedSub")}
-            saved={saved === "notify.plan"}
-          >
+          <Row title={t("set.notify.onPlanFailed")} sub={t("set.notify.onPlanFailedSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onPlanFailed}
               aria-label={t("set.notify.onPlanFailed")}
-              onClick={() => patchNotify({ onPlanFailed: !prefs.notifications.onPlanFailed }, "notify.plan")}
+              onClick={() => patchNotify({ onPlanFailed: !prefs.notifications.onPlanFailed })}
             />
           </Row>
-          <Row title={t("set.notify.onHostAlert")} sub={t("set.notify.onHostAlertSub")} saved={saved === "notify.host"}>
+          <Row title={t("set.notify.onHostAlert")} sub={t("set.notify.onHostAlertSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={prefs.notifications.onHostAlert}
               aria-label={t("set.notify.onHostAlert")}
-              onClick={() => patchNotify({ onHostAlert: !prefs.notifications.onHostAlert }, "notify.host")}
+              onClick={() => patchNotify({ onHostAlert: !prefs.notifications.onHostAlert })}
             />
           </Row>
         </SetSection>
@@ -446,7 +400,7 @@ export function NotificationsPage() {
 
       {api.platform.kind !== "desktop" ? (
         <SetSection setting="set.notify.deliverySection" title={t("set.notify.badgesSection")}>
-          <Row setting="set.notify.badgeMode" title={t("set.notify.badgeMode")} saved={saved === "notify.badge"}>
+          <Row setting="set.notify.badgeMode" title={t("set.notify.badgeMode")}>
             <Seg
               label={t("set.notify.badgeMode")}
               value={prefs.notifications.badgeMode}
@@ -455,7 +409,7 @@ export function NotificationsPage() {
                 ["all", t("set.notify.badgeAll")],
                 ["off", t("set.notify.badgeOff")],
               ]}
-              onChange={(badgeMode) => patchNotify({ badgeMode }, "notify.badge")}
+              onChange={(badgeMode) => patchNotify({ badgeMode })}
             />
           </Row>
         </SetSection>
@@ -467,7 +421,6 @@ export function NotificationsPage() {
             setting="remoteAccess.pushEnabled"
             title={t("remoteAccess.pushEnabled")}
             sub={t("remoteAccess.pushEnabledSub")}
-            saved={saved === "notify.mobilePush"}
             extra={
               remoteAccess.config.pushEnabled ? (
                 <Disclosure summary={t("remoteAccess.pushGatewayUrl")} variant="pill">

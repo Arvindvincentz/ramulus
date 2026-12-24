@@ -21,7 +21,7 @@ import {
 } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { BROWSER_ZOOMS } from "../workbench/browser/model.ts";
-import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 
 export function EditorTerminalPage() {
   const api = useShell();
@@ -31,26 +31,23 @@ export function EditorTerminalPage() {
   const browserData = useUi((s) => s.browserData);
   const browserSettings = browserData.settings;
   const library = browserLibrary(browserData, browserData.activeProfileId);
-  const [saved, markSaved] = useSavedFlash();
   const mac = isMacPlatform();
 
-  const patchEditor = (patch: Partial<EditorPrefs>, flashKey: string) => {
+  const patchEditor = (patch: Partial<EditorPrefs>) => {
     api.ui.getState().set((s) => ({
       prefs: { ...s.prefs, editor: { ...s.prefs.editor, ...patch } },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved(flashKey);
   };
 
-  const patchTerminal = (patch: Partial<TerminalPrefs>, flashKey: string) => {
+  const patchTerminal = (patch: Partial<TerminalPrefs>) => {
     api.ui.getState().set((s) => ({
       prefs: { ...s.prefs, terminal: { ...s.prefs.terminal, ...patch } },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved(flashKey);
   };
 
-  const patchBrowser = (patch: Partial<BrowserSettings>, flashKey: string) => {
+  const patchBrowser = (patch: Partial<BrowserSettings>) => {
     api.ui.getState().set((s) => ({
       browserData: {
         ...s.browserData,
@@ -58,7 +55,6 @@ export function EditorTerminalPage() {
       },
     }));
     triggerHaptic(api.platform, api.ui, "selection");
-    markSaved(flashKey);
   };
 
   const defEditor = useMemo(() => defaultEditorPrefs(), []);
@@ -93,7 +89,6 @@ export function EditorTerminalPage() {
       browserData: { ...s.browserData, settings: defBrowser },
     }));
     triggerHaptic(api.platform, api.ui, "medium");
-    api.overlays.toast(t("set.saved"), { kind: "ok" });
   };
 
   const browserZoomIdx = useMemo(() => {
@@ -147,12 +142,7 @@ export function EditorTerminalPage() {
 
       {/* 1. Code Editor & Diff Viewer */}
       <SetSection setting="set.editor.codeSection" title={t("set.editor.codeSection")}>
-        <Row
-          setting="set.editor.indent"
-          title={t("set.editor.indent")}
-          sub={t("set.editor.indentSub")}
-          saved={saved === "ed.indent"}
-        >
+        <Row setting="set.editor.indent" title={t("set.editor.indent")} sub={t("set.editor.indentSub")}>
           <Seg<EditorIndent>
             label={t("set.editor.indent")}
             value={editor.indent}
@@ -161,16 +151,11 @@ export function EditorTerminalPage() {
               [4, t("set.editor.indent4")],
               ["tab", t("set.editor.indentTab")],
             ]}
-            onChange={(indent) => patchEditor({ indent }, "ed.indent")}
+            onChange={(indent) => patchEditor({ indent })}
           />
         </Row>
 
-        <Row
-          setting="set.editor.diffLayout"
-          title={t("set.editor.diffLayout")}
-          sub={t("set.editor.diffLayoutSub")}
-          saved={saved === "ed.diff"}
-        >
+        <Row setting="set.editor.diffLayout" title={t("set.editor.diffLayout")} sub={t("set.editor.diffLayoutSub")}>
           <Seg<"split" | "unified">
             label={t("set.editor.diffLayout")}
             value={editor.diffLayout}
@@ -190,56 +175,41 @@ export function EditorTerminalPage() {
                 </>,
               ],
             ]}
-            onChange={(diffLayout) => patchEditor({ diffLayout }, "ed.diff")}
+            onChange={(diffLayout) => patchEditor({ diffLayout })}
           />
         </Row>
 
-        <Row
-          setting="set.editor.wordWrap"
-          title={t("set.editor.wordWrap")}
-          sub={t("set.editor.wordWrapSub")}
-          saved={saved === "ed.wrap"}
-        >
+        <Row setting="set.editor.wordWrap" title={t("set.editor.wordWrap")} sub={t("set.editor.wordWrapSub")}>
           <button
             type="button"
             className="switch"
             role="switch"
             aria-checked={editor.wordWrap}
             aria-label={t("set.editor.wordWrap")}
-            onClick={() => patchEditor({ wordWrap: !editor.wordWrap }, "ed.wrap")}
+            onClick={() => patchEditor({ wordWrap: !editor.wordWrap })}
           />
         </Row>
 
-        <Row
-          setting="set.editor.lineNumbers"
-          title={t("set.editor.lineNumbers")}
-          sub={t("set.editor.lineNumbersSub")}
-          saved={saved === "ed.lines"}
-        >
+        <Row setting="set.editor.lineNumbers" title={t("set.editor.lineNumbers")} sub={t("set.editor.lineNumbersSub")}>
           <button
             type="button"
             className="switch"
             role="switch"
             aria-checked={editor.lineNumbers}
             aria-label={t("set.editor.lineNumbers")}
-            onClick={() => patchEditor({ lineNumbers: !editor.lineNumbers }, "ed.lines")}
+            onClick={() => patchEditor({ lineNumbers: !editor.lineNumbers })}
           />
         </Row>
 
         <Disclosure variant="section" className="set-disc-in-group" summary={t("set.editor.moreOptions")}>
-          <Row
-            setting="set.editor.whitespace"
-            title={t("set.editor.whitespace")}
-            sub={t("set.editor.whitespaceSub")}
-            saved={saved === "ed.ws"}
-          >
+          <Row setting="set.editor.whitespace" title={t("set.editor.whitespace")} sub={t("set.editor.whitespaceSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={editor.showWhitespace}
               aria-label={t("set.editor.whitespace")}
-              onClick={() => patchEditor({ showWhitespace: !editor.showWhitespace }, "ed.ws")}
+              onClick={() => patchEditor({ showWhitespace: !editor.showWhitespace })}
             />
           </Row>
         </Disclosure>
@@ -247,12 +217,7 @@ export function EditorTerminalPage() {
 
       {/* 2. Terminal */}
       <SetSection setting="set.term.section" title={t("set.term.section")}>
-        <Row
-          setting="set.term.cursorStyle"
-          title={t("set.term.cursorStyle")}
-          sub={t("set.term.cursorStyleSub")}
-          saved={saved === "term.cursor"}
-        >
+        <Row setting="set.term.cursorStyle" title={t("set.term.cursorStyle")} sub={t("set.term.cursorStyleSub")}>
           <Seg<"bar" | "block" | "underline">
             label={t("set.term.cursorStyle")}
             value={terminal.cursorStyle}
@@ -279,17 +244,12 @@ export function EditorTerminalPage() {
                 </>,
               ],
             ]}
-            onChange={(cursorStyle) => patchTerminal({ cursorStyle }, "term.cursor")}
+            onChange={(cursorStyle) => patchTerminal({ cursorStyle })}
           />
         </Row>
 
         <Disclosure variant="section" className="set-disc-in-group" summary={t("set.term.moreOptions")}>
-          <Row
-            setting="set.term.scrollback"
-            title={t("set.term.scrollback")}
-            sub={t("set.term.scrollbackSub")}
-            saved={saved === "term.sb"}
-          >
+          <Row setting="set.term.scrollback" title={t("set.term.scrollback")} sub={t("set.term.scrollbackSub")}>
             <Seg<number>
               label={t("set.term.scrollback")}
               value={terminal.scrollback}
@@ -299,23 +259,18 @@ export function EditorTerminalPage() {
                 [10000, "10,000"],
                 [25000, "25,000"],
               ]}
-              onChange={(scrollback) => patchTerminal({ scrollback }, "term.sb")}
+              onChange={(scrollback) => patchTerminal({ scrollback })}
             />
           </Row>
 
-          <Row
-            setting="set.term.cursorBlink"
-            title={t("set.term.cursorBlink")}
-            sub={t("set.term.cursorBlinkSub")}
-            saved={saved === "term.blink"}
-          >
+          <Row setting="set.term.cursorBlink" title={t("set.term.cursorBlink")} sub={t("set.term.cursorBlinkSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={terminal.cursorBlink}
               aria-label={t("set.term.cursorBlink")}
-              onClick={() => patchTerminal({ cursorBlink: !terminal.cursorBlink }, "term.blink")}
+              onClick={() => patchTerminal({ cursorBlink: !terminal.cursorBlink })}
             />
           </Row>
 
@@ -324,7 +279,6 @@ export function EditorTerminalPage() {
               setting="set.term.macOptionIsMeta"
               title={t("set.term.macOptionIsMeta")}
               sub={t("set.term.macOptionIsMetaSub")}
-              saved={saved === "term.meta"}
             >
               <button
                 type="button"
@@ -332,40 +286,30 @@ export function EditorTerminalPage() {
                 role="switch"
                 aria-checked={terminal.macOptionIsMeta}
                 aria-label={t("set.term.macOptionIsMeta")}
-                onClick={() => patchTerminal({ macOptionIsMeta: !terminal.macOptionIsMeta }, "term.meta")}
+                onClick={() => patchTerminal({ macOptionIsMeta: !terminal.macOptionIsMeta })}
               />
             </Row>
           ) : null}
 
-          <Row
-            setting="set.term.copyOnSelect"
-            title={t("set.term.copyOnSelect")}
-            sub={t("set.term.copyOnSelectSub")}
-            saved={saved === "term.copy"}
-          >
+          <Row setting="set.term.copyOnSelect" title={t("set.term.copyOnSelect")} sub={t("set.term.copyOnSelectSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={terminal.copyOnSelect}
               aria-label={t("set.term.copyOnSelect")}
-              onClick={() => patchTerminal({ copyOnSelect: !terminal.copyOnSelect }, "term.copy")}
+              onClick={() => patchTerminal({ copyOnSelect: !terminal.copyOnSelect })}
             />
           </Row>
 
-          <Row
-            setting="set.term.confirmClose"
-            title={t("set.term.confirmClose")}
-            sub={t("set.term.confirmCloseSub")}
-            saved={saved === "term.confirmClose"}
-          >
+          <Row setting="set.term.confirmClose" title={t("set.term.confirmClose")} sub={t("set.term.confirmCloseSub")}>
             <button
               type="button"
               className="switch"
               role="switch"
               aria-checked={terminal.confirmClose}
               aria-label={t("set.term.confirmClose")}
-              onClick={() => patchTerminal({ confirmClose: !terminal.confirmClose }, "term.confirmClose")}
+              onClick={() => patchTerminal({ confirmClose: !terminal.confirmClose })}
             />
           </Row>
         </Disclosure>
@@ -377,7 +321,6 @@ export function EditorTerminalPage() {
           setting="set.browser.searchEngine"
           title={t("set.browser.searchEngine")}
           sub={t("set.browser.searchEngineSub")}
-          saved={saved === "br.engine"}
         >
           <Seg<BrowserSearchEngine>
             label={t("set.browser.searchEngine")}
@@ -388,7 +331,7 @@ export function EditorTerminalPage() {
               ["duckduckgo", "DuckDuckGo"],
               ["baidu", "Baidu"],
             ]}
-            onChange={(searchEngine) => patchBrowser({ searchEngine }, "br.engine")}
+            onChange={(searchEngine) => patchBrowser({ searchEngine })}
           />
         </Row>
 
@@ -396,7 +339,6 @@ export function EditorTerminalPage() {
           setting="set.browser.defaultZoom"
           title={t("set.browser.defaultZoom")}
           sub={t("set.browser.defaultZoomSub")}
-          saved={saved === "br.zoom"}
         >
           <span className="zrow">
             <button
@@ -405,7 +347,7 @@ export function EditorTerminalPage() {
               hidden={Math.abs(browserSettings.defaultZoom - 1) < 0.005}
               aria-label={t("set.appearance.reset")}
               data-tip={t("set.appearance.reset")}
-              onClick={() => patchBrowser({ defaultZoom: 1 }, "br.zoom")}
+              onClick={() => patchBrowser({ defaultZoom: 1 })}
             >
               <Icon name="reset" cls="sm" />
             </button>
@@ -415,7 +357,7 @@ export function EditorTerminalPage() {
                 className="nstep-b"
                 aria-label={t("appearance.zoomOut")}
                 disabled={browserZoomIdx <= 0}
-                onClick={() => patchBrowser({ defaultZoom: BROWSER_ZOOMS[browserZoomIdx - 1] ?? 1 }, "br.zoom")}
+                onClick={() => patchBrowser({ defaultZoom: BROWSER_ZOOMS[browserZoomIdx - 1] ?? 1 })}
               >
                 <Icon name="minus" cls="sm" />
               </button>
@@ -427,7 +369,7 @@ export function EditorTerminalPage() {
                 className="nstep-b"
                 aria-label={t("appearance.zoomIn")}
                 disabled={browserZoomIdx >= BROWSER_ZOOMS.length - 1}
-                onClick={() => patchBrowser({ defaultZoom: BROWSER_ZOOMS[browserZoomIdx + 1] ?? 1 }, "br.zoom")}
+                onClick={() => patchBrowser({ defaultZoom: BROWSER_ZOOMS[browserZoomIdx + 1] ?? 1 })}
               >
                 <Icon name="plus" cls="sm" />
               </button>
@@ -439,7 +381,6 @@ export function EditorTerminalPage() {
           setting="set.browser.defaultAppearance"
           title={t("set.browser.defaultAppearance")}
           sub={t("set.browser.defaultAppearanceSub")}
-          saved={saved === "br.appearance"}
         >
           <Seg<BrowserAppearancePref>
             label={t("set.browser.defaultAppearance")}
@@ -449,7 +390,7 @@ export function EditorTerminalPage() {
               ["light", t("appearance.light")],
               ["dark", t("appearance.dark")],
             ]}
-            onChange={(defaultAppearance) => patchBrowser({ defaultAppearance }, "br.appearance")}
+            onChange={(defaultAppearance) => patchBrowser({ defaultAppearance })}
           />
         </Row>
 
@@ -457,7 +398,6 @@ export function EditorTerminalPage() {
           setting="set.browser.discoverLocal"
           title={t("set.browser.discoverLocal")}
           sub={t("set.browser.discoverLocalSub")}
-          saved={saved === "br.local"}
         >
           <button
             type="button"
@@ -465,7 +405,7 @@ export function EditorTerminalPage() {
             role="switch"
             aria-checked={browserSettings.discoverLocalServers}
             aria-label={t("set.browser.discoverLocal")}
-            onClick={() => patchBrowser({ discoverLocalServers: !browserSettings.discoverLocalServers }, "br.local")}
+            onClick={() => patchBrowser({ discoverLocalServers: !browserSettings.discoverLocalServers })}
           />
         </Row>
 
@@ -473,7 +413,6 @@ export function EditorTerminalPage() {
           setting="set.browser.autoCopyOnGrab"
           title={t("set.browser.autoCopyOnGrab")}
           sub={t("set.browser.autoCopyOnGrabSub")}
-          saved={saved === "br.grabCopy"}
         >
           <button
             type="button"
@@ -481,7 +420,7 @@ export function EditorTerminalPage() {
             role="switch"
             aria-checked={browserSettings.autoCopyOnGrab}
             aria-label={t("set.browser.autoCopyOnGrab")}
-            onClick={() => patchBrowser({ autoCopyOnGrab: !browserSettings.autoCopyOnGrab }, "br.grabCopy")}
+            onClick={() => patchBrowser({ autoCopyOnGrab: !browserSettings.autoCopyOnGrab })}
           />
         </Row>
 
@@ -493,7 +432,6 @@ export function EditorTerminalPage() {
             history: library.history.length,
             bookmarks: library.bookmarks.length,
           })}
-          saved={saved === "br.profile"}
         >
           {browserData.profiles.length > 1 ? (
             <button
@@ -512,7 +450,6 @@ export function EditorTerminalPage() {
                         browserData: { ...s.browserData, activeProfileId: prof.id },
                       }));
                       triggerHaptic(api.platform, api.ui, "selection");
-                      markSaved("br.profile");
                     },
                   })),
                 )

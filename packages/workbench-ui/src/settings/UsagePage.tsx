@@ -230,11 +230,9 @@ export function UsagePage({
   const [warnDraft, setWarnDraft] = useState(() => cachedUsage?.budget.warnAtPercent ?? 80);
   const [savingBudgetAction, setSavingBudgetAction] = useState<"save" | "clear" | null>(null);
   const savingBudget = savingBudgetAction !== null;
-  const [budgetSaved, setBudgetSaved] = useState(false);
 
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const limitInputRef = useRef<HTMLInputElement | null>(null);
   const reportRef = useRef(report);
   reportRef.current = report;
@@ -246,7 +244,6 @@ export function UsagePage({
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     };
   }, []);
 
@@ -412,11 +409,6 @@ export function UsagePage({
       setLimitDraft(nextBudget.monthlyLimitUsd != null ? String(nextBudget.monthlyLimitUsd) : "");
       setWarnDraft(nextBudget.warnAtPercent);
       triggerHaptic(api.platform, api.ui, "selection");
-      setBudgetSaved(true);
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setBudgetSaved(false);
-      }, 1600);
       api.overlays.toast(clearedLimit ? t("usage.budgetCleared") : t("usage.budgetSaved"), { kind: "ok" });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1031,18 +1023,7 @@ export function UsagePage({
           </SetSection>
 
           {/* 8. Monthly Budget & Forecast */}
-          <SetSection
-            setting="usage.budgetSection"
-            title={t("usage.budgetSection")}
-            tip={t("usage.budgetTip")}
-            actions={
-              budgetSaved ? (
-                <span className="set-save" role="status" aria-live="polite">
-                  {t("set.saved")}
-                </span>
-              ) : undefined
-            }
-          >
+          <SetSection setting="usage.budgetSection" title={t("usage.budgetSection")} tip={t("usage.budgetTip")}>
             {budgetLimit != null ? (
               <div className="usage-budget-overview">
                 <div className="usage-budget-summary-row">

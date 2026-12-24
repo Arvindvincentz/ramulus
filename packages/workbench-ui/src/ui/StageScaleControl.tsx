@@ -5,7 +5,7 @@ import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { STAGE_SCALE_DEFAULT, STAGE_SCALE_MAX, STAGE_SCALE_MIN, stepStageScale, useUi } from "../state/ui-store.ts";
 
-export function StageScaleControl({ onChange }: { onChange?: () => void }) {
+export function StageScaleControl() {
   const api = useShell();
   const t = useT();
   const stageScale = useUi((s) => s.prefs.stageScale);
@@ -19,7 +19,6 @@ export function StageScaleControl({ onChange }: { onChange?: () => void }) {
     if (rounded === api.ui.getState().prefs.stageScale) return;
     api.ui.getState().set((s) => ({ prefs: { ...s.prefs, stageScale: rounded } }));
     triggerHaptic(api.platform, api.ui, "selection");
-    onChange?.();
   }
 
   function commit() {

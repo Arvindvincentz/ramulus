@@ -4962,7 +4962,6 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.settings.lead":
     "Wählen Sie ein Fenster oder einen Bildschirm und legen Sie fest, wer die Steuerung übernimmt.",
   "computer.settings.launchWizard": "Bildschirm oder Fenster öffnen…",
-  "computer.settings.saved": "Auf Host gespeichert",
   "computer.settings.isolation": "Agenteneingabe",
   "computer.settings.isolation.mode": "Ausführungsisolation",
   "computer.settings.isolation.background_only": "Nur Hintergrund",
@@ -8302,40 +8301,42 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Chinesisch und Englisch mit Satzzeichen in Echtzeit, auch als Vorschau für andere Modelle.",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "Mehrsprachige Transkription mit Hinweisen zu Fachbegriffen.",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "Chinesisch, Englisch und Japanisch mit Begriffshinweisen.",
   "voice.livePreview": "X-ASR-Livevorschau",
   "voice.livePreviewSub":
     "Bei direkter Verbindung erscheinen Chinesisch und Englisch sofort. Das gewählte Modell erstellt den endgültigen Text.",
   "voice.terms": "Sprachwortschatz",
   "voice.termColumn": "Begriff",
+  "voice.aliasColumn": "Erkannt als",
   "voice.pronunciationColumn": "Aussprache",
   "voice.termsSub":
-    "Für diesen Host. Ein Begriff pro Zeile. Nach = kann die Aussprache für das Offline-Vorlesen stehen.",
-  "voice.termsInvalid": "Bis zu 48 verschiedene Begriffe mit je 48 Zeichen. Sonderzeichen prüfen.",
+    "Auf diesem Host geteilt. Füge Begriff, durch Kommas getrennte Diktieraliasnamen und optional eine Aussprache hinzu.",
+  "voice.termsInvalid": "Bis zu 500 eindeutige Begriffe mit je 64 Zeichen. Schreibweise und Symbole prüfen.",
   "voice.defaults": "Standard wiederherstellen",
-  "voice.termsHintTitle": "So wird der Wortschatz verwendet",
-  "voice.termsHintHotwords":
-    "Das gewählte lokale Modell erhält diese Begriffe als Erkennungshinweise. Das korrigierte Transkript wird anschließend an den Agent weitergegeben.",
-  "voice.termsHintNormalize":
-    "Der Host vereinheitlicht passende Begriffe nach der Erkennung und gibt das korrigierte Transkript an den Agent weiter.",
+  "voice.termsSummarySub": "Namen, Kürzel und Fachbegriffe hinzufügen, damit die Spracherkennung sie korrekt schreibt.",
+  "voice.termsLegacy":
+    "Dieser Host unterstützt 48 Begriffe mit je 48 Zeichen. Aktualisiere ihn für Aliasse und weitere Begriffe.",
   "voice.termsHintBrowser":
     "Die Browser-Spracheingabe umgeht diesen Host-Wortschatz. Wechseln Sie zu einem lokalen Modell.",
-  "voice.termsHintAuto":
-    "Der automatische Modus bevorzugt ein lokales Host-Modell und dessen Wortschatz. Bei der Browser-Eingabe werden diese Begriffe nicht verwendet.",
   "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
+  "voice.termPlaceholder": "Zum Beispiel API oder Sitzung",
+  "voice.aliasPlaceholder": "Zum Beispiel deep sick, MacTai",
+  "voice.pronunciationPlaceholder": "Optionale Aussprache",
+  "voice.termsLimitError": "Das Wörterbuch darf höchstens 500 Zeilen enthalten.",
+  "voice.termErrorEmpty": "Begriff eingeben.",
+  "voice.termErrorDuplicate": "Dieser Begriff ist bereits vorhanden.",
+  "voice.termErrorLong": "Begriffe dürfen höchstens 64 Zeichen haben.",
+  "voice.termErrorChars": "Der Begriff enthält nicht unterstützte Zeichen.",
+  "voice.termErrorAliases": "Höchstens 10 Aliasnamen verwenden.",
+  "voice.termErrorAliasLong": "Aliasnamen dürfen höchstens 64 Zeichen haben.",
+  "voice.termErrorAliasChars": "Der Alias enthält nicht unterstützte Zeichen.",
+  "voice.termErrorPronunciationLong": "Die Aussprache darf höchstens 64 Zeichen enthalten.",
+  "voice.termErrorPronunciationChars": "Die Aussprache enthält nicht unterstützte Zeichen.",
+  "voice.addTerm": "Begriff hinzufügen",
+  "voice.removeTerm": "Begriff entfernen",
   "voice.termsEdit": "Wortschatz bearbeiten",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Ultraschnelle Erkennung für Chinesisch, Englisch, Kantonesisch, Japanisch und Koreanisch mit automatischer Zeichensetzung.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc":
-    "Leichtgewichtiges mehrsprachiges Modell für schnelles Diktieren auf einfacher Hardware.",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc":
-    "Kompaktes Alltagsmodell mit schnellem Start und solider mehrsprachiger Erkennungsqualität.",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "Höchste mehrsprachige Genauigkeit für Fachbegriffe und Akzente.",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B CustomVoice",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Ausdrucksstarke lokale Stimmen auf einem Apple-Silicon-Mac-Host. Enthält eine separate MLX-Laufzeitumgebung.",
@@ -10629,7 +10630,6 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Löst den Schutzschalter aus, wenn ein fortgesetzter Durchgang innerhalb von 30 s erneut abbricht, um Absturzschleifen zu verhindern.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Gespeichert",
   "autoResume.menu": "Bei Verbindungsabbruch automatisch fortsetzen",
   "autoResume.override.inherit": "Host-Standard folgen",
   "autoResume.override.enabled": "Immer ein",
