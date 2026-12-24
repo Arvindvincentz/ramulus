@@ -1,5 +1,5 @@
 import { DEFAULT_VOICE_TERMS, type VoiceTerm, VoiceTerms } from "@ramulus/core";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -27,14 +27,12 @@ function hintKey(mode: VoiceVocabularyMode) {
 export function VoiceVocabulary({
   terms,
   disabled,
-  saved,
   save,
   mode = "normalize",
 }: {
   terms: VoiceTerm[];
   disabled: boolean;
-  saved: boolean;
-  save: (terms: VoiceTerm[]) => void;
+  save: (terms: VoiceTerm[]) => Promise<boolean>;
   mode?: VoiceVocabularyMode;
 }) {
   const t = useT();
@@ -52,24 +50,17 @@ export function VoiceVocabulary({
       }),
   );
   const dirty = parsed.success ? formatTerms(parsed.data) !== original : true;
-  useEffect(() => {
-    if (saved && !dirty) setDraft(null);
-  }, [saved, dirty]);
+  const saveDraft = async () => {
+    if (!parsed.success || !(await save(parsed.data))) return;
+    setDraft((current) => (current === draft ? null : current));
+  };
   return (
     <div className="voice-disc-anchor" data-setting="voice.terms">
       <Disclosure
         variant="section"
         className="set-disc-in-group"
         summary={t("voice.terms")}
-        trailing={
-          saved ? (
-            <span className="set-save" role="status">
-              {t("set.saved")}
-            </span>
-          ) : (
-            <span className="tag num">{terms.length}</span>
-          )
-        }
+        trailing={<span className="tag num">{terms.length}</span>}
       >
         <div className="set-row voice-stack-row">
           <div className="voice-vocab-hint" data-vocab-mode={mode}>
@@ -153,9 +144,7 @@ export function VoiceVocabulary({
                   type="button"
                   className="btn sm primary"
                   disabled={disabled || !dirty || !parsed.success}
-                  onClick={() => {
-                    if (parsed.success) save(parsed.data);
-                  }}
+                  onClick={saveDraft}
                 >
                   {t("common.save")}
                 </button>

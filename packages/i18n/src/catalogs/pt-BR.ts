@@ -4919,7 +4919,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computador",
   "computer.settings.lead": "Escolha a janela ou tela a compartilhar e quem a controla.",
   "computer.settings.launchWizard": "Abrir tela ou janela…",
-  "computer.settings.saved": "Salvo no Host",
   "computer.settings.isolation": "Entrada do agente",
   "computer.settings.isolation.mode": "Isolamento de execução",
   "computer.settings.isolation.background_only": "Somente em segundo plano",
@@ -10504,7 +10503,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Aciona o disjuntor caso um turno retomado caia novamente em menos de 30s para evitar loops de falha.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Salvo",
   "autoResume.menu": "Retomar automaticamente ao desconectar",
   "autoResume.override.inherit": "Seguir padrão do Host",
   "autoResume.override.enabled": "Sempre ativado",

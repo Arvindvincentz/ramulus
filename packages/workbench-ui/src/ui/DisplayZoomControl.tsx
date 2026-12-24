@@ -5,7 +5,7 @@ import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { DISPLAY_ZOOM_MAX, DISPLAY_ZOOM_MIN, stepDisplayZoom, useUi } from "../state/ui-store.ts";
 
-export function DisplayZoomControl({ onChange }: { onChange?: () => void }) {
+export function DisplayZoomControl() {
   const api = useShell();
   const t = useT();
   const zoom = useUi((s) => s.prefs.zoom);
@@ -18,7 +18,6 @@ export function DisplayZoomControl({ onChange }: { onChange?: () => void }) {
     if (level === api.ui.getState().prefs.zoom) return;
     api.ui.getState().set((s) => ({ prefs: { ...s.prefs, zoom: level } }));
     triggerHaptic(api.platform, api.ui, "selection");
-    onChange?.();
   }
 
   function commit() {

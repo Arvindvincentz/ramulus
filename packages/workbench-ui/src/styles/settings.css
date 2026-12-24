@@ -596,24 +596,10 @@
   text-wrap: pretty;
 }
 .set-row .ctl {
-  position: relative;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.set-row .ctl > .set-save {
-  position: absolute;
-  inset-inline-end: calc(100% + 10px);
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--status-accepted) 12%, var(--raised));
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--status-accepted) 22%, transparent);
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 2;
 }
 .set-ent {
   padding: 0;
@@ -1232,26 +1218,11 @@
   flex: none;
   margin-top: 2px;
 }
-.set-save {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.auth-relay-note {
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--status-accepted);
   animation: fade var(--motion-feedback) var(--ease-standard);
-}
-.set-save .i {
-  width: 12px;
-  height: 12px;
-  stroke-width: 2.3;
-}
-.set-save.done {
-  color: var(--status-accepted);
-}
-.set-save.fade {
-  opacity: 0;
-  transition: opacity 0.45s var(--ease-standard);
 }
 
 /* ── rows: hit (search result) + flash deep-link ──── */
@@ -2578,10 +2549,6 @@ button.set-row.hit:focus-visible {
   .set-row > .ctl {
     align-self: stretch;
   }
-  .set-row > .ctl > .set-save {
-    top: 0;
-    transform: none;
-  }
   .set-ent .eh {
     padding: 12px 14px;
   }
@@ -2633,40 +2600,6 @@ button.set-row.hit:focus-visible {
     justify-content: space-between;
     min-height: 38px;
   }
-  .set-row:has(.brand-opts) > .ctl,
-  .set-row:has(.ctl > .sl) > .ctl,
-  .set-row:has(.ctl > .zrow) > .ctl,
-  .set-row:has(.ctl > .pstep) > .ctl,
-  .set-row:has(.ctl > .seg) > .ctl,
-  .set-row:has(.ctl > .set-quiet-range) > .ctl,
-  .set-row:has(.ctl > .set-row-acts) > .ctl,
-  .set-row:has(.ctl > .accent-swatches) > .ctl,
-  .set-row:has(.ctl > .desk-shortcut-ctl) > .ctl,
-  .set-row:has(.ctl > .web-app-https-acts) > .ctl,
-  .set-row:has(.ctl > .typo-role-trigger) > .ctl,
-  .set-row:has(.ctl > .typo-slider-with-chips) > .ctl,
-  .set-row:has(.ctl > button[aria-haspopup="menu"]:not(.ibtn)) > .ctl,
-  .set-row:has(.ctl > :not(.set-save) ~ :not(.set-save)) > .ctl {
-    position: static;
-  }
-  .set-row:has(.brand-opts) > .ctl > .set-save,
-  .set-row:has(.ctl > .sl) > .ctl > .set-save,
-  .set-row:has(.ctl > .zrow) > .ctl > .set-save,
-  .set-row:has(.ctl > .pstep) > .ctl > .set-save,
-  .set-row:has(.ctl > .seg) > .ctl > .set-save,
-  .set-row:has(.ctl > .set-quiet-range) > .ctl > .set-save,
-  .set-row:has(.ctl > .set-row-acts) > .ctl > .set-save,
-  .set-row:has(.ctl > .accent-swatches) > .ctl > .set-save,
-  .set-row:has(.ctl > .desk-shortcut-ctl) > .ctl > .set-save,
-  .set-row:has(.ctl > .web-app-https-acts) > .ctl > .set-save,
-  .set-row:has(.ctl > .typo-role-trigger) > .ctl > .set-save,
-  .set-row:has(.ctl > .typo-slider-with-chips) > .ctl > .set-save,
-  .set-row:has(.ctl > button[aria-haspopup="menu"]:not(.ibtn)) > .ctl > .set-save,
-  .set-row:has(.ctl > :not(.set-save) ~ :not(.set-save)) > .ctl > .set-save {
-    top: 12px;
-    inset-inline-end: 14px;
-    transform: none;
-  }
   .set-row:has(.ctl > .zrow) .zrow .zreset[hidden] {
     display: none;
   }
@@ -2687,46 +2620,40 @@ button.set-row.hit:focus-visible {
     width: 100%;
     justify-content: space-between;
   }
-  .set-row:not(.sysperm-row):has(.ctl > :not(.set-save) ~ :not(.set-save)):not(:has(.ctl > .sl)):not(
-    :has(.ctl > .zrow)
-  ):not(:has(.ctl > .pstep)):not(:has(.ctl > .seg)):not(:has(.ctl > button[aria-haspopup="menu"]:not(.ibtn))) {
+  .set-row:not(.sysperm-row):has(> .ctl > * ~ *):not(
+    :has(> .ctl > :is(.sl, .zrow, .pstep, .seg, button[aria-haspopup="menu"]:not(.ibtn)))
+  ) {
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 12px;
+    & > .rt {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+    & > .ctl {
+      flex: 1 0 100%;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
   }
-  .set-row:not(.sysperm-row):has(.ctl > :not(.set-save) ~ :not(.set-save)):not(:has(.ctl > .sl)):not(
-      :has(.ctl > .zrow)
-    ):not(:has(.ctl > .pstep)):not(:has(.ctl > .seg)):not(:has(.ctl > button[aria-haspopup="menu"]:not(.ibtn)))
-    > .rt {
-    flex: 1 1 180px;
-    min-width: 0;
-  }
-  .set-row:not(.sysperm-row):has(.ctl > :not(.set-save) ~ :not(.set-save)):not(:has(.ctl > .sl)):not(
-      :has(.ctl > .zrow)
-    ):not(:has(.ctl > .pstep)):not(:has(.ctl > .seg)):not(:has(.ctl > button[aria-haspopup="menu"]:not(.ibtn)))
-    > .ctl {
-    flex: 1 0 100%;
-    padding-top: 8px;
-    border-top: 1px solid var(--hairline);
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .set-row:has(.ctl > :not(.set-save) ~ :not(.set-save)) > .ctl > .switch {
+  .set-row > .ctl > .switch:not(:only-child) {
     margin-inline-start: auto;
   }
-  .set-row:has(.ctl > .btn:not([aria-haspopup="menu"])):not(:has(.ctl > :not(.set-save) ~ :not(.set-save))) {
+  .set-row:has(> .ctl > .btn:only-child:not([aria-haspopup="menu"])) {
     flex-wrap: wrap;
     row-gap: 10px;
-  }
-  .set-row:has(.ctl > .btn:not([aria-haspopup="menu"])):not(:has(.ctl > :not(.set-save) ~ :not(.set-save))) > .rt {
-    flex: 1 1 180px;
-    min-width: 0;
-  }
-  .set-row:has(.ctl > .btn:not([aria-haspopup="menu"])):not(:has(.ctl > :not(.set-save) ~ :not(.set-save))) > .ctl {
-    margin-inline-start: auto;
+    & > .rt {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+    & > .ctl {
+      margin-inline-start: auto;
+    }
   }
   .set-row:has(.ctl > .sl) .ctl,
   .set-row:has(.ctl > .zrow) .ctl,
@@ -2812,14 +2739,6 @@ button.set-row.hit:focus-visible {
   }
 }
 @container settings (max-width: 380px) {
-  .set-row:has(.ctl > input.input) > .ctl {
-    position: static;
-  }
-  .set-row:has(.ctl > input.input) > .ctl > .set-save {
-    top: 12px;
-    inset-inline-end: 14px;
-    transform: none;
-  }
   .set-row:has(.ctl > input.input),
   .set-row:has(.dens-prev) {
     flex-direction: column;

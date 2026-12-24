@@ -4948,7 +4948,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.settings.title": "Ramulus Computer",
   "computer.settings.lead": "Elige qué ventana o pantalla compartir y quién la controla.",
   "computer.settings.launchWizard": "Abrir pantalla o ventana…",
-  "computer.settings.saved": "Guardado en el Host",
   "computer.settings.isolation": "Entrada del agente",
   "computer.settings.isolation.mode": "Aislamiento de ejecución",
   "computer.settings.isolation.background_only": "Solo en segundo plano",
@@ -10596,7 +10595,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Activa el disyuntor si un turno reanudado vuelve a caer en menos de 30 s para evitar bucles de fallos.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Guardado",
   "autoResume.menu": "Reanudación automática al desconectar",
   "autoResume.override.inherit": "Seguir valor predeterminado del Host",
   "autoResume.override.enabled": "Siempre activada",

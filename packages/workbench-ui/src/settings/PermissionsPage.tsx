@@ -38,7 +38,7 @@ import { WizardOptionCard, WizardOptionGroup } from "../ui/Wizard.tsx";
 import { PERMISSION_MODES, permissionDescription } from "../workbench/model/composer.ts";
 import { PERM_ICON, PermissionModeCards } from "../workbench/PermPicker.tsx";
 import { ComposerMemorySection } from "./ComposerMemorySection.tsx";
-import { hostSourceLabel, PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { hostSourceLabel, PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import { AutoResumeSettingsSection } from "./host/AutoResumeSettingsSection.tsx";
 
 export function PermissionsPage({ selectedHostKey }: { selectedHostKey: string }) {
@@ -70,7 +70,6 @@ function HostPermissions({
   const t = useT();
   const settings = useHostTree((s) => readPermissionSettings(s, hostKey));
   const permPrefs = settings?.prefs ?? DEFAULT_PREFS;
-  const [saved, markSaved] = useSavedFlash();
   const [saving, setSaving] = useState(false);
   const connected = useHostTree((s) =>
     source ? source.connection === "live" : hostKey === undefined && s.connection === "live",
@@ -97,13 +96,12 @@ function HostPermissions({
   const [companionPermBusy, setCompanionPermBusy] = useState(false);
 
   const update = useCallback(
-    async (fn: (cur: PermissionPrefs) => PermissionPrefs, flashKey?: string, preset?: PermissionPresetId) => {
+    async (fn: (cur: PermissionPrefs) => PermissionPrefs, preset?: PermissionPresetId) => {
       if (!canEdit || saving) return false;
       setSaving(true);
       try {
         await saveHostPermissionPrefs(api.host, hostKey, fn, preset ? { preset } : undefined);
         triggerHaptic(api.platform, api.ui, "selection");
-        if (flashKey) markSaved(flashKey);
         return true;
       } catch (error) {
         api.overlays.toast(t("set.perm.saveFailed", { message: formatUserError(error, t) }), { kind: "err" });
@@ -112,7 +110,7 @@ function HostPermissions({
         setSaving(false);
       }
     },
-    [api, canEdit, hostKey, markSaved, saving, t],
+    [api, canEdit, hostKey, saving, t],
   );
 
   const customized = useMemo(() => isPermissionPrefsCustomized(permPrefs), [permPrefs]);
@@ -175,7 +173,7 @@ function HostPermissions({
       });
       if (!ok) return;
     }
-    const applied = await update((cur) => applyPermissionPreset(cur, preset), "preset", preset);
+    const applied = await update((cur) => applyPermissionPreset(cur, preset), preset);
     if (applied) {
       api.overlays.toast(
         t(
@@ -206,7 +204,6 @@ function HostPermissions({
       const res = await updateHostDefaults({ permissionMode: mode }, source?.host?.id);
       if (!res.error) {
         triggerHaptic(api.platform, api.ui, "selection");
-        markSaved("companionDefault");
       }
     } finally {
       setCompanionPermBusy(false);
@@ -224,7 +221,7 @@ function HostPermissions({
       });
       if (!ok) return;
     }
-    await update((cur) => ({ ...cur, defaultMode: mode }), "defaultMode");
+    await update((cur) => ({ ...cur, defaultMode: mode }));
   };
 
   const selectPlansDefault = async (mode: PermissionMode) => {
@@ -238,13 +235,10 @@ function HostPermissions({
       });
       if (!ok) return;
     }
-    await update(
-      (cur) => ({
-        ...cur,
-        surfaceDefaults: { ...cur.surfaceDefaults, plans: mode },
-      }),
-      "plansDefault",
-    );
+    await update((cur) => ({
+      ...cur,
+      surfaceDefaults: { ...cur.surfaceDefaults, plans: mode },
+    }));
   };
 
   const resetAll = async () => {
@@ -255,13 +249,13 @@ function HostPermissions({
       danger: true,
     });
     if (!ok) return;
-    if (await update(() => defaultPermissionPrefs(), "reset")) {
+    if (await update(() => defaultPermissionPrefs())) {
       api.overlays.toast(t("set.perm.resetDone"), { kind: "ok" });
     }
   };
 
   const clearAllMemory = async () => {
-    if (await update(clearPermissionMemory, "memoryList")) {
+    if (await update(clearPermissionMemory)) {
       api.overlays.toast(t("set.perm.memoryClearedAll"), { kind: "ok" });
     }
   };
@@ -323,17 +317,7 @@ function HostPermissions({
 
       <fieldset disabled={!canEdit || saving} aria-busy={saving}>
         {/* 0. One-Click Permission Presets */}
-        <SetSection
-          setting="set.perm.presetSection"
-          title={t("set.perm.presetSection")}
-          actions={
-            saved === "preset" ? (
-              <span className="set-save" role="status" aria-live="polite">
-                {t("set.saved")}
-              </span>
-            ) : undefined
-          }
-        >
+        <SetSection setting="set.perm.presetSection" title={t("set.perm.presetSection")}>
           <div className="perm-cards-wrap">
             <WizardOptionGroup mode="radio" layout="stack" label={t("set.perm.presetSection")}>
               <WizardOptionCard
@@ -370,17 +354,7 @@ function HostPermissions({
         </SetSection>
 
         {/* 1. Default Execution Permission & Core Toggles */}
-        <SetSection
-          setting="set.perm.defaultMode"
-          title={t("set.perm.defaultSection")}
-          actions={
-            saved === "defaultMode" ? (
-              <span className="set-save" role="status" aria-live="polite">
-                {t("set.saved")}
-              </span>
-            ) : undefined
-          }
-        >
+        <SetSection setting="set.perm.defaultMode" title={t("set.perm.defaultSection")}>
           <div className="perm-cards-wrap">
             <PermissionModeCards
               value={permPrefs.defaultMode}
@@ -390,12 +364,7 @@ function HostPermissions({
             <p className="perm-native-note">{t("set.perm.nativeNote")}</p>
           </div>
 
-          <Row
-            setting="set.perm.projectScope"
-            title={t("set.perm.projectScope")}
-            sub={projectScopeSub}
-            saved={saved === "projectScope"}
-          >
+          <Row setting="set.perm.projectScope" title={t("set.perm.projectScope")} sub={projectScopeSub}>
             <Seg<AgentProjectScope>
               label={t("set.perm.projectScope")}
               value={permPrefs.agentProjectScope}
@@ -403,7 +372,7 @@ function HostPermissions({
                 ["current_project", t("set.perm.projectScopeCurrent")],
                 ["all_projects", t("set.perm.projectScopeAll")],
               ]}
-              onChange={(agentProjectScope) => update((cur) => ({ ...cur, agentProjectScope }), "projectScope")}
+              onChange={(agentProjectScope) => update((cur) => ({ ...cur, agentProjectScope }))}
             />
           </Row>
 
@@ -411,7 +380,6 @@ function HostPermissions({
             setting="set.perm.autoDispatchPeers"
             title={t("set.perm.autoDispatchPeers")}
             sub={t("set.perm.autoDispatchPeersSub")}
-            saved={saved === "autoDispatchPeers"}
           >
             <button
               type="button"
@@ -419,18 +387,11 @@ function HostPermissions({
               role="switch"
               aria-checked={permPrefs.autoDispatchPeers}
               aria-label={t("set.perm.autoDispatchPeers")}
-              onClick={() =>
-                update((cur) => ({ ...cur, autoDispatchPeers: !cur.autoDispatchPeers }), "autoDispatchPeers")
-              }
+              onClick={() => update((cur) => ({ ...cur, autoDispatchPeers: !cur.autoDispatchPeers }))}
             />
           </Row>
 
-          <Row
-            setting="set.perm.fullConfirm"
-            title={t("set.perm.fullConfirm")}
-            sub={fullConfirmSub}
-            saved={saved === "fullConfirm"}
-          >
+          <Row setting="set.perm.fullConfirm" title={t("set.perm.fullConfirm")} sub={fullConfirmSub}>
             <Seg<FullAccessConfirmMode>
               label={t("set.perm.fullConfirm")}
               value={permPrefs.fullConfirm}
@@ -439,7 +400,7 @@ function HostPermissions({
                 ["once", t("set.perm.fullConfirmOnce")],
                 ["never", t("set.perm.fullConfirmNever")],
               ]}
-              onChange={(fullConfirm) => update((cur) => ({ ...cur, fullConfirm }), "fullConfirm")}
+              onChange={(fullConfirm) => update((cur) => ({ ...cur, fullConfirm }))}
             />
           </Row>
         </SetSection>
@@ -453,12 +414,7 @@ function HostPermissions({
             trailing={memoryTotalCount > 0 ? <span className="tag num">{memoryTotalCount}</span> : undefined}
           >
             <div className="perm-adv-stack">
-              <Row
-                setting="set.perm.memoryMode"
-                title={t("set.perm.memoryMode")}
-                sub={memoryModeSub}
-                saved={saved === "memoryMode"}
-              >
+              <Row setting="set.perm.memoryMode" title={t("set.perm.memoryMode")} sub={memoryModeSub}>
                 <Seg<PermissionMemoryMode>
                   label={t("set.perm.memoryMode")}
                   value={permPrefs.memoryMode}
@@ -467,7 +423,7 @@ function HostPermissions({
                     ["global", t("set.perm.memoryGlobal")],
                     ["off", t("set.perm.memoryOff")],
                   ]}
-                  onChange={(memoryMode) => update((cur) => ({ ...cur, memoryMode }), "memoryMode")}
+                  onChange={(memoryMode) => update((cur) => ({ ...cur, memoryMode }))}
                 />
               </Row>
 
@@ -477,7 +433,6 @@ function HostPermissions({
                     setting="set.perm.rememberFull"
                     title={t("set.perm.rememberFull")}
                     sub={t("set.perm.rememberFullSub")}
-                    saved={saved === "rememberFull"}
                   >
                     <button
                       type="button"
@@ -485,7 +440,7 @@ function HostPermissions({
                       role="switch"
                       aria-checked={permPrefs.rememberFull}
                       aria-label={t("set.perm.rememberFull")}
-                      onClick={() => update((cur) => ({ ...cur, rememberFull: !cur.rememberFull }), "rememberFull")}
+                      onClick={() => update((cur) => ({ ...cur, rememberFull: !cur.rememberFull }))}
                     />
                   </Row>
 
@@ -493,7 +448,6 @@ function HostPermissions({
                     setting="set.perm.rememberConv"
                     title={t("set.perm.rememberConv")}
                     sub={t("set.perm.rememberConvSub")}
-                    saved={saved === "rememberConv"}
                   >
                     <button
                       type="button"
@@ -502,10 +456,7 @@ function HostPermissions({
                       aria-checked={permPrefs.rememberFromConversations}
                       aria-label={t("set.perm.rememberConv")}
                       onClick={() =>
-                        update(
-                          (cur) => ({ ...cur, rememberFromConversations: !cur.rememberFromConversations }),
-                          "rememberConv",
-                        )
+                        update((cur) => ({ ...cur, rememberFromConversations: !cur.rememberFromConversations }))
                       }
                     />
                   </Row>
@@ -527,7 +478,7 @@ function HostPermissions({
                     className="ibtn sm"
                     aria-label={t("set.perm.forgetGlobal")}
                     data-tip={t("set.perm.forgetGlobal")}
-                    onClick={() => update((cur) => ({ ...cur, lastUsed: null }), "memoryList")}
+                    onClick={() => update((cur) => ({ ...cur, lastUsed: null }))}
                   >
                     <Icon name="x" cls="xs" />
                   </button>
@@ -580,14 +531,12 @@ function HostPermissions({
                                   icon: PERM_ICON[m],
                                   checked: item.mode === m,
                                   run: () =>
-                                    update(
-                                      (cur) =>
-                                        recordPermissionChoice(cur, {
-                                          mode: m,
-                                          workspaceId: item.wsId,
-                                          origin: "explicit_save",
-                                        }),
-                                      "memoryList",
+                                    update((cur) =>
+                                      recordPermissionChoice(cur, {
+                                        mode: m,
+                                        workspaceId: item.wsId,
+                                        origin: "explicit_save",
+                                      }),
                                     ),
                                 })),
                               )
@@ -602,7 +551,7 @@ function HostPermissions({
                             className="ibtn sm"
                             aria-label={t("set.perm.forgetWorkspaceAria", { name: item.name })}
                             data-tip={t("set.perm.forgetWorkspace")}
-                            onClick={() => update((cur) => forgetWorkspacePermission(cur, item.wsId), "memoryList")}
+                            onClick={() => update((cur) => forgetWorkspacePermission(cur, item.wsId))}
                           >
                             <Icon name="x" cls="xs" />
                           </button>
@@ -623,7 +572,6 @@ function HostPermissions({
                 setting="set.perm.plansDefault"
                 title={t("set.perm.plansDefault")}
                 sub={t("set.perm.plansDefaultSub")}
-                saved={saved === "plansDefault"}
               >
                 <button
                   type="button"
@@ -655,7 +603,6 @@ function HostPermissions({
                 setting="set.perm.companionDefault"
                 title={t("set.perm.companionDefault")}
                 sub={t("set.perm.companionDefaultSub")}
-                saved={saved === "companionDefault"}
               >
                 <button
                   type="button"
@@ -721,7 +668,6 @@ function HostPermissions({
                                   modes: supported.map((m) => t(`perm.${m}`)).join(" · "),
                                 })
                           }
-                          saved={saved === `exec:${rawKey}`}
                         >
                           {singleOnly ? (
                             <span className="perm-mode-pill" data-perm={supported[0] ?? "auto"}>
@@ -743,11 +689,7 @@ function HostPermissions({
                                       label: t("set.perm.followGlobal"),
                                       icon: "sparkles",
                                       checked: currentChoice === "follow",
-                                      run: () =>
-                                        update(
-                                          (cur) => setExecutorPermissionDefault(cur, rawKey, null),
-                                          `exec:${rawKey}`,
-                                        ),
+                                      run: () => update((cur) => setExecutorPermissionDefault(cur, rawKey, null)),
                                     },
                                     { sep: true as const },
                                     ...PERMISSION_MODES.map((m) => ({
@@ -758,8 +700,7 @@ function HostPermissions({
                                       icon: PERM_ICON[m],
                                       disabled: !permissionModeAvailable(exec.capabilities, m),
                                       checked: currentChoice === m,
-                                      run: () =>
-                                        update((cur) => setExecutorPermissionDefault(cur, rawKey, m), `exec:${rawKey}`),
+                                      run: () => update((cur) => setExecutorPermissionDefault(cur, rawKey, m)),
                                     })),
                                   ],
                                   { align: "end" },

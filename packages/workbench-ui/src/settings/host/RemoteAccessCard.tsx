@@ -871,7 +871,6 @@ export function RemoteAccessCard() {
   const [status, setStatus] = useState<RemoteAccessStatus | null>(() => initialCached);
   const [loading, setLoading] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [savedKey, setSavedKey] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   // Editable form drafts
@@ -887,23 +886,13 @@ export function RemoteAccessCard() {
   const [copiedRoutesJson, setCopiedRoutesJson] = useState(false);
 
   const mountedRef = useRef(true);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     };
   }, []);
-
-  const flashSaved = (key: string) => {
-    setSavedKey(key);
-    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-    savedTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setSavedKey(null);
-    }, 1800);
-  };
 
   const syncDraftsFromStatus = useCallback((next: RemoteAccessStatus) => {
     setLanOriginDraft(next.config.lanOrigin ?? "");
@@ -987,7 +976,6 @@ export function RemoteAccessCard() {
       syncDraftsFromStatus(next);
       setRelayEnrollKeyDraft("");
       triggerHaptic(api.platform, api.ui, "success");
-      flashSaved("relay");
       api.overlays.toast(t("remoteAccess.relayProvisionSuccess"), { kind: "ok" });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -999,7 +987,7 @@ export function RemoteAccessCard() {
     }
   };
 
-  const applyPatch = async (patch: RemoteAccessConfigUpdate, key: string) => {
+  const applyPatch = async (patch: RemoteAccessConfigUpdate, key: string, action: "change" | "save" = "change") => {
     if (!client.updateRemoteAccess || savingKey) return;
     setSavingKey(key);
     setError("");
@@ -1015,8 +1003,7 @@ export function RemoteAccessCard() {
         setRelayTokenHint("");
       }
       triggerHaptic(api.platform, api.ui, "selection");
-      flashSaved(key);
-      api.overlays.toast(t("remoteAccess.saved"), { kind: "ok" });
+      if (action === "save") api.overlays.toast(t("remoteAccess.saved"), { kind: "ok" });
     } catch (err) {
       if (!mountedRef.current) return;
       const msg = formatUserError(err, t);
@@ -1038,7 +1025,6 @@ export function RemoteAccessCard() {
       setStatus(next);
       syncDraftsFromStatus(next);
       triggerHaptic(api.platform, api.ui, "success");
-      flashSaved("tailscale");
       api.overlays.toast(t("remoteAccess.tailscaleServeEnabledToast"), { kind: "ok" });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1361,11 +1347,7 @@ export function RemoteAccessCard() {
               </div>
 
               {cfg.allowNatTraversal !== undefined ? (
-                <Row
-                  title={t("remoteAccess.natTraversal")}
-                  sub={t("remoteAccess.natTraversalSub")}
-                  saved={savedKey === "natTraversal"}
-                >
+                <Row title={t("remoteAccess.natTraversal")} sub={t("remoteAccess.natTraversalSub")}>
                   <button
                     type="button"
                     className="switch"
@@ -1378,11 +1360,7 @@ export function RemoteAccessCard() {
                 </Row>
               ) : null}
               {/* LAN Connections toggle */}
-              <Row
-                title={t("remoteAccess.lanEnabled")}
-                sub={t("remoteAccess.lanEnabledSub")}
-                saved={savedKey === "lanEnabled"}
-              >
+              <Row title={t("remoteAccess.lanEnabled")} sub={t("remoteAccess.lanEnabledSub")}>
                 <div className="set-row-acts">
                   <span className={`set-status ${lanListening ? "ok" : ""}`}>
                     {t(lanListening ? "remoteAccess.lanListening" : "remoteAccess.lanLoopbackOnly")}
@@ -1417,7 +1395,6 @@ export function RemoteAccessCard() {
                         ? t("remoteAccess.tailscaleNotRunning")
                         : t("remoteAccess.tailscaleNotInstalled")
                   }
-                  saved={savedKey === "tailscale"}
                   extra={
                     ts.installed || cfg.tailscaleOrigin ? (
                       <div className="remote-field-stack">
@@ -1481,7 +1458,7 @@ export function RemoteAccessCard() {
                             className="btn sm"
                             disabled={locked.tailscaleOrigin || savingKey !== null || !effectiveLive}
                             onClick={() =>
-                              void applyPatch({ tailscaleOrigin: tsOriginDraft.trim() || null }, "tailscale")
+                              void applyPatch({ tailscaleOrigin: tsOriginDraft.trim() || null }, "tailscale", "save")
                             }
                           >
                             {t("remoteAccess.save")}
@@ -1505,7 +1482,6 @@ export function RemoteAccessCard() {
                   cls="is-remote-stack"
                   title={t("remoteAccess.relaySelfHosted")}
                   sub={t("remoteAccess.selfHostedSub")}
-                  saved={savedKey === "relay"}
                   extra={
                     isSelfHosted ? (
                       <div className="remote-field-stack remote-relay-fields">
@@ -1629,6 +1605,7 @@ export function RemoteAccessCard() {
                                       ...(trimmedAcc ? { relayAccessToken: trimmedAcc } : {}),
                                     },
                                     "relay",
+                                    "save",
                                   );
                                 }}
                               >
@@ -1720,7 +1697,6 @@ export function RemoteAccessCard() {
                     cls="is-remote-stack"
                     title={t("remoteAccess.lanOrigin")}
                     sub={t("remoteAccess.lanOriginSub")}
-                    saved={savedKey === "lanOrigin"}
                     extra={
                       <div className="remote-field-stack">
                         {lan.suggestedHttpUrls.length > 0 ? (
@@ -1792,7 +1768,9 @@ export function RemoteAccessCard() {
                             type="button"
                             className="btn sm"
                             disabled={locked.lanOrigin || savingKey !== null || !effectiveLive}
-                            onClick={() => void applyPatch({ lanOrigin: lanOriginDraft.trim() || null }, "lanOrigin")}
+                            onClick={() =>
+                              void applyPatch({ lanOrigin: lanOriginDraft.trim() || null }, "lanOrigin", "save")
+                            }
                           >
                             {t("remoteAccess.save")}
                           </button>

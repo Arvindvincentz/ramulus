@@ -162,7 +162,6 @@ export function VoiceSettingsPage({
   const [error, setError] = useState<unknown>(null);
   const [readOnly, setReadOnly] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [savedKey, setSavedKey] = useState<string | null>(null);
   const [installingRuntime, setInstallingRuntime] = useState(false);
   // Pending requests and transport errors are local. Once accepted, the Host owns progress and completion.
   const [requests, setRequests] = useState<Map<VoiceModel["id"], "pending" | { error: string }>>(() => new Map());
@@ -201,7 +200,6 @@ export function VoiceSettingsPage({
 
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusRef = useRef(status);
   statusRef.current = status;
 
@@ -227,7 +225,6 @@ export function VoiceSettingsPage({
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
       stopSpeechIfActive(VOICE_PREVIEW_ID);
     };
   }, []);
@@ -242,14 +239,6 @@ export function VoiceSettingsPage({
       window.speechSynthesis.removeEventListener?.("voiceschanged", refresh);
     };
   }, [currentSystemVoice]);
-
-  const flashSaved = (key: string) => {
-    setSavedKey(key);
-    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-    savedTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setSavedKey(null);
-    }, 1500);
-  };
 
   const reconcileTrackedBackgroundTasks = useCallback(
     (next: LocalVoiceStatus) => {
@@ -400,11 +389,11 @@ export function VoiceSettingsPage({
   const canEdit = !readOnly && !grantReadOnly;
 
   const patchConfig = async (patch: VoiceConfigUpdate, key: string, activeModelName?: string) => {
-    if (!targetClient.updateVoiceConfig || !canEdit) return;
+    if (!targetClient.updateVoiceConfig || !canEdit) return false;
     setSavingKey(key);
     try {
       const updated = await targetClient.updateVoiceConfig(patch);
-      if (targetClient !== activeClient.current || !mountedRef.current) return;
+      if (targetClient !== activeClient.current || !mountedRef.current) return false;
       abortRef.current?.abort();
       notifyVoiceConfigUpdated(targetClient, updated);
       setStatus((prev) => {
@@ -425,12 +414,13 @@ export function VoiceSettingsPage({
         return next;
       });
       triggerHaptic(api.platform, api.ui, "selection");
-      flashSaved(key);
       if (activeModelName) api.overlays.toast(t("voice.activeToast", { name: activeModelName }), { kind: "ok" });
+      return true;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       api.overlays.toast(formatUserError(err, t), { kind: "err" });
       if (activeModelName) void loadStatus(true);
+      return false;
     } finally {
       if (mountedRef.current) setSavingKey(null);
     }
@@ -1024,11 +1014,7 @@ export function VoiceSettingsPage({
               ) : null}
             </div>
 
-            <Row
-              title={t("voice.sttMode")}
-              sub={activeSttMode ? t(activeSttMode.desc) : undefined}
-              saved={savedKey === "sttProvider"}
-            >
+            <Row title={t("voice.sttMode")} sub={activeSttMode ? t(activeSttMode.desc) : undefined}>
               <Seg<VoiceSttProvider>
                 label={t("voice.sttMode")}
                 value={config.sttProvider}
@@ -1039,11 +1025,7 @@ export function VoiceSettingsPage({
             </Row>
 
             {installedSttModels.length >= 2 && activeSttModel ? (
-              <Row
-                title={t("voice.activeModel")}
-                sub={formatLangSummary(activeSttModel.languages)}
-                saved={Boolean(savedKey?.startsWith("active:"))}
-              >
+              <Row title={t("voice.activeModel")} sub={formatLangSummary(activeSttModel.languages)}>
                 <button
                   type="button"
                   className="voice-picker-btn"
@@ -1065,11 +1047,6 @@ export function VoiceSettingsPage({
                   <b>{t("voice.language")}</b>
                   <span className="set-sub">{t("voice.languageSub")}</span>
                 </div>
-                {savedKey === "language" ? (
-                  <span className="set-save" role="status" aria-live="polite">
-                    {t("set.saved")}
-                  </span>
-                ) : null}
               </div>
               <fieldset className="voice-lang-grid" aria-label={t("voice.language")}>
                 {LANGUAGE_OPTIONS.map((lang) => {
@@ -1094,7 +1071,7 @@ export function VoiceSettingsPage({
             </div>
 
             {status?.livePreviewReady ? (
-              <Row title={t("voice.livePreview")} sub={t("voice.livePreviewSub")} saved={savedKey === "livePreview"}>
+              <Row title={t("voice.livePreview")} sub={t("voice.livePreviewSub")}>
                 <button
                   type="button"
                   className="switch"
@@ -1112,8 +1089,7 @@ export function VoiceSettingsPage({
                 terms={config.terms}
                 mode={vocabularyMode}
                 disabled={!canEdit || !!savingKey}
-                saved={savedKey === "terms"}
-                save={(terms) => void patchConfig({ terms }, "terms")}
+                save={(terms) => patchConfig({ terms }, "terms")}
               />
             ) : null}
             <div className="voice-disc-anchor" data-setting="voice.modelsSection" tabIndex={-1}>
@@ -1241,11 +1217,6 @@ export function VoiceSettingsPage({
             title={t("voice.ttsSection")}
             actions={
               <div className="voice-sec-toggle" data-setting="voice.ttsEnable" tabIndex={-1}>
-                {savedKey === "ttsEnabled" ? (
-                  <span className="set-save" role="status" aria-live="polite">
-                    {t("set.saved")}
-                  </span>
-                ) : null}
                 <span className="voice-sec-toggle-label">{t("voice.ttsEnable")}</span>
                 <button
                   type="button"
@@ -1324,11 +1295,6 @@ export function VoiceSettingsPage({
                     <div className="rt">
                       <b>{t("voice.ttsEngine")}</b>
                     </div>
-                    {savedKey === "ttsProvider" ? (
-                      <span className="set-save" role="status" aria-live="polite">
-                        {t("set.saved")}
-                      </span>
-                    ) : null}
                   </div>
 
                   <fieldset className="voice-engine-grid" aria-label={t("voice.ttsEngine")}>
@@ -1376,7 +1342,6 @@ export function VoiceSettingsPage({
                         ? t("voice.kokoroLanguages")
                         : `${formatModelSize(activeTtsModel.sizeMb, activeTtsModel.kind === "qwen_mlx")} · ${formatLangSummary(activeTtsModel.languages)}`
                     }
-                    saved={Boolean(savedKey?.startsWith("activeTts:"))}
                   >
                     <button
                       type="button"
@@ -1394,12 +1359,7 @@ export function VoiceSettingsPage({
                 ) : null}
 
                 {config.ttsProvider === "edge_neural" ? (
-                  <Row
-                    setting="voice.ttsEdgeVoice"
-                    title={t("voice.ttsEdgeVoice")}
-                    sub={t("voice.ttsEdgeVoiceSub")}
-                    saved={savedKey === "ttsEdgeVoice"}
-                  >
+                  <Row setting="voice.ttsEdgeVoice" title={t("voice.ttsEdgeVoice")} sub={t("voice.ttsEdgeVoiceSub")}>
                     <button
                       type="button"
                       className="voice-picker-btn"
@@ -1416,12 +1376,7 @@ export function VoiceSettingsPage({
                 ) : null}
 
                 {config.ttsProvider === "system" ? (
-                  <Row
-                    setting="voice.ttsVoice"
-                    title={t("voice.ttsVoice")}
-                    sub={t("voice.ttsVoiceSub")}
-                    saved={savedKey === "ttsVoice"}
-                  >
+                  <Row setting="voice.ttsVoice" title={t("voice.ttsVoice")} sub={t("voice.ttsVoiceSub")}>
                     <button
                       type="button"
                       className="voice-picker-btn"
@@ -1446,7 +1401,6 @@ export function VoiceSettingsPage({
                     setting="voice.ttsLocalSpeaker"
                     title={t("voice.ttsLocalSpeaker")}
                     sub={activeTtsModelName ?? t("voice.ttsLocalSpeakerSub")}
-                    saved={savedKey === "ttsLocalSpeakerId"}
                   >
                     <button
                       type="button"
@@ -1463,12 +1417,7 @@ export function VoiceSettingsPage({
                   </Row>
                 ) : null}
 
-                <Row
-                  setting="voice.ttsRate"
-                  title={t("voice.ttsRate")}
-                  sub={t("voice.ttsRateSub")}
-                  saved={savedKey === "ttsRate"}
-                >
+                <Row setting="voice.ttsRate" title={t("voice.ttsRate")} sub={t("voice.ttsRateSub")}>
                   <div className="voice-rate-ctl">
                     <RangeSlider
                       label={t("voice.ttsRate")}
@@ -1503,11 +1452,6 @@ export function VoiceSettingsPage({
                           <b>{t("voice.qwenStyle")}</b>
                           <span className="set-sub">{t("voice.qwenStyleSub")}</span>
                         </div>
-                        {savedKey === "ttsQwenStyle" ? (
-                          <span className="set-save" role="status" aria-live="polite">
-                            {t("set.saved")}
-                          </span>
-                        ) : null}
                       </div>
                       <input
                         key={effectiveKey}
@@ -1533,12 +1477,7 @@ export function VoiceSettingsPage({
                         }}
                       />
                     </div>
-                    <Row
-                      setting="voice.qwenKeepWarm"
-                      title={t("voice.qwenKeepWarm")}
-                      sub={t("voice.qwenKeepWarmSub")}
-                      saved={savedKey === "ttsQwenKeepWarm"}
-                    >
+                    <Row setting="voice.qwenKeepWarm" title={t("voice.qwenKeepWarm")} sub={t("voice.qwenKeepWarmSub")}>
                       <button
                         type="button"
                         className="switch"
@@ -1677,12 +1616,7 @@ export function VoiceSettingsPage({
 
           {/* ── 3. Shared Host Engine & Downloads ─────────────────────────────────── */}
           <SetSection setting="voice.runtimeSection" title={t("voice.runtimeSection")}>
-            <Row
-              setting="voice.mirror"
-              title={t("voice.mirror")}
-              sub={t("voice.mirrorSub")}
-              saved={savedKey === "mirror"}
-            >
+            <Row setting="voice.mirror" title={t("voice.mirror")} sub={t("voice.mirrorSub")}>
               <Seg<VoiceDownloadMirror>
                 label={t("voice.mirror")}
                 value={config.mirror}

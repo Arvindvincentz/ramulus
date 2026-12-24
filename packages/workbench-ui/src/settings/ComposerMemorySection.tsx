@@ -22,7 +22,7 @@ import { rawExecutorKey } from "../state/permissions.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { effortLabel, modelDisplayName } from "../workbench/ModelPicker.tsx";
-import { Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { Row, Seg, SetSection } from "./controls.tsx";
 
 export function ComposerMemorySection() {
   const api = useShell();
@@ -31,19 +31,17 @@ export function ComposerMemorySection() {
   const executors = useHostTree((s) => s.executors);
   const workspaces = useHostTree((s) => s.workspaces);
   const projects = useHostTree((s) => s.projects);
-  const [saved, markSaved] = useSavedFlash();
 
   const update = useCallback(
-    (fn: (cur: ComposerMemoryPrefs) => ComposerMemoryPrefs, flashKey?: string) => {
+    (fn: (cur: ComposerMemoryPrefs) => ComposerMemoryPrefs) => {
       api.ui.getState().set((s) => {
         const next = fn(s.prefs.composer);
         if (next === s.prefs.composer) return {};
         return { prefs: { ...s.prefs, composer: next } };
       });
       triggerHaptic(api.platform, api.ui, "selection");
-      if (flashKey) markSaved(flashKey);
     },
-    [api.platform, api.ui, markSaved],
+    [api.platform, api.ui],
   );
 
   // Deduplicate executors across Hosts by raw executor ID in canonical order.
@@ -175,7 +173,7 @@ export function ComposerMemorySection() {
             type="button"
             className="btn xs ghost"
             onClick={() => {
-              update((cur) => clearComposerMemory(cur), "composerMemoryList");
+              update((cur) => clearComposerMemory(cur));
               api.overlays.toast(t("set.composer.clearedAll"), { kind: "ok" });
             }}
           >
@@ -184,12 +182,7 @@ export function ComposerMemorySection() {
         ) : undefined
       }
     >
-      <Row
-        setting="set.composer.memoryMode"
-        title={t("set.composer.memoryMode")}
-        sub={memoryModeSub}
-        saved={saved === "composerMemoryMode"}
-      >
+      <Row setting="set.composer.memoryMode" title={t("set.composer.memoryMode")} sub={memoryModeSub}>
         <Seg<ComposerMemoryMode>
           label={t("set.composer.memoryMode")}
           value={mem.memoryMode}
@@ -198,7 +191,7 @@ export function ComposerMemorySection() {
             ["global", t("set.composer.memoryGlobal")],
             ["off", t("set.composer.memoryOff")],
           ]}
-          onChange={(mode) => update((cur) => ({ ...cur, memoryMode: mode }), "composerMemoryMode")}
+          onChange={(mode) => update((cur) => ({ ...cur, memoryMode: mode }))}
         />
       </Row>
 
@@ -207,7 +200,6 @@ export function ComposerMemorySection() {
           setting="set.composer.rememberConv"
           title={t("set.composer.rememberConv")}
           sub={t("set.composer.rememberConvSub")}
-          saved={saved === "composerRememberConv"}
         >
           <button
             type="button"
@@ -215,12 +207,7 @@ export function ComposerMemorySection() {
             role="switch"
             aria-checked={mem.rememberFromConversations}
             aria-label={t("set.composer.rememberConv")}
-            onClick={() =>
-              update(
-                (cur) => ({ ...cur, rememberFromConversations: !cur.rememberFromConversations }),
-                "composerRememberConv",
-              )
-            }
+            onClick={() => update((cur) => ({ ...cur, rememberFromConversations: !cur.rememberFromConversations }))}
           />
         </Row>
       ) : null}
@@ -229,7 +216,6 @@ export function ComposerMemorySection() {
         setting="set.composer.defaultExec"
         title={t("set.composer.defaultExec")}
         sub={t("set.composer.defaultExecSub")}
-        saved={saved === "composerDefaultExec"}
       >
         <button
           type="button"
@@ -244,7 +230,7 @@ export function ComposerMemorySection() {
                   label: t("set.composer.defaultExecAuto"),
                   icon: "sparkles",
                   checked: mem.defaultExecutor === null,
-                  run: () => update((cur) => pinDefaultExecutor(cur, null), "composerDefaultExec"),
+                  run: () => update((cur) => pinDefaultExecutor(cur, null)),
                 },
                 ...(executorList.length > 0 ? [{ sep: true as const }] : []),
                 ...executorList.map(([rawKey, exec]) => ({
@@ -252,7 +238,7 @@ export function ComposerMemorySection() {
                   sub: exec.protocol,
                   icon: "agent" as const,
                   checked: mem.defaultExecutor === rawKey,
-                  run: () => update((cur) => pinDefaultExecutor(cur, rawKey), "composerDefaultExec"),
+                  run: () => update((cur) => pinDefaultExecutor(cur, rawKey)),
                 })),
               ],
               { align: "end" },
@@ -310,9 +296,7 @@ export function ComposerMemorySection() {
                           className="btn xs ghost"
                           data-tip={t("model.clearPinnedDefault")}
                           aria-label={t("model.clearPinnedDefault")}
-                          onClick={() =>
-                            update((cur) => clearExecutorModelDefault(cur, item.rawKey), "composerMemoryList")
-                          }
+                          onClick={() => update((cur) => clearExecutorModelDefault(cur, item.rawKey))}
                         >
                           <Icon name="pin" cls="xs" />
                           {t("set.composer.pinnedTag")}
@@ -324,9 +308,7 @@ export function ComposerMemorySection() {
                           className="ibtn sm"
                           aria-label={t("set.composer.forgetExecAria", { name: item.name })}
                           data-tip={t("set.composer.forgetExecAria", { name: item.name })}
-                          onClick={() =>
-                            update((cur) => forgetExecutorComposerMemory(cur, item.rawKey), "composerMemoryList")
-                          }
+                          onClick={() => update((cur) => forgetExecutorComposerMemory(cur, item.rawKey))}
                         >
                           <Icon name="x" cls="xs" />
                         </button>
@@ -360,9 +342,7 @@ export function ComposerMemorySection() {
                         className="ibtn sm"
                         aria-label={t("set.composer.forgetWsAria", { name: item.name })}
                         data-tip={t("set.perm.forgetWorkspace")}
-                        onClick={() =>
-                          update((cur) => forgetWorkspaceComposerMemory(cur, item.wsId), "composerMemoryList")
-                        }
+                        onClick={() => update((cur) => forgetWorkspaceComposerMemory(cur, item.wsId))}
                       >
                         <Icon name="x" cls="xs" />
                       </button>
@@ -395,9 +375,7 @@ export function ComposerMemorySection() {
                         className="ibtn sm"
                         aria-label={t("set.composer.forgetOrchAria", { name: item.name })}
                         data-tip={t("draft.orch.clearWorkspaceDefault")}
-                        onClick={() =>
-                          update((cur) => forgetWorkspaceOrchDefault(cur, item.wsId), "composerMemoryList")
-                        }
+                        onClick={() => update((cur) => forgetWorkspaceOrchDefault(cur, item.wsId))}
                       >
                         <Icon name="x" cls="xs" />
                       </button>

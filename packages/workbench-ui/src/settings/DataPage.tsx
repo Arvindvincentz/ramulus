@@ -23,7 +23,7 @@ import {
 } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { CloudSyncCard } from "./CloudSyncCard.tsx";
-import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
+import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import { DataSettingsSection } from "./DataSettingsSection.tsx";
 import {
   applyPreferenceImport,
@@ -44,7 +44,6 @@ export function DataPage() {
   const t = useT();
   const locale = useLocale();
   const prefs = useUi((s) => s.prefs);
-  const [saved, markSaved] = useSavedFlash();
   const connection = useHostTree((s) => s.connection);
   const hostInfo = useHostTree((s) => s.host);
   const hostSources = useHostTree((s) => s.hostSources);
@@ -131,7 +130,6 @@ export function DataPage() {
         prefsUpdatedAt: stamp,
         prefsSyncNeedsReview: false,
       });
-      markSaved("sync");
     } catch (err) {
       api.overlays.toast(t("set.sync.failed", { message: formatUserError(err, t) }), { kind: "err" });
     } finally {
@@ -292,7 +290,6 @@ export function DataPage() {
                         }`
                       : t("set.sync.enableSub")
               }
-              saved={saved === "sync"}
             >
               {prefs.syncEnabled && syncTarget.supportsContinuousSync ? (
                 <button
@@ -333,7 +330,6 @@ export function DataPage() {
                       ? { syncHostId: syncTarget.shouldPinHostId }
                       : {}),
                   });
-                  markSaved("sync");
                 }}
               />
             </Row>
@@ -358,12 +354,7 @@ export function DataPage() {
             (nightly &&
               remoteSyncCandidates.length > 0 &&
               !remoteSyncCandidates.some((s) => (s.host?.id ?? s.key) === syncTarget.hostId)) ? (
-              <Row
-                setting="set.sync.host"
-                title={t("set.sync.host")}
-                sub={t("set.sync.hostSub")}
-                saved={saved === "syncHost"}
-              >
+              <Row setting="set.sync.host" title={t("set.sync.host")} sub={t("set.sync.hostSub")}>
                 <Seg<string>
                   label={t("set.sync.host")}
                   value={syncTarget.hostId ?? ""}
@@ -382,7 +373,6 @@ export function DataPage() {
                         ? { syncEnabled: false, prefsSyncAcknowledgedAt: 0, prefsSyncNeedsReview: false }
                         : {}),
                     });
-                    markSaved("syncHost");
                   }}
                 />
               </Row>

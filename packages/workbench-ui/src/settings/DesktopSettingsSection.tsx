@@ -30,26 +30,15 @@ export function DesktopSettingsSection() {
   const [shortcutDraft, setShortcutDraft] = useState((cachedPrefs ?? DEFAULT_DESKTOP_PREFS).quickEntryShortcut);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [savedKey, setSavedKey] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     };
   }, []);
-
-  const flashSaved = (key: string) => {
-    setSavedKey(key);
-    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-    savedTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setSavedKey(null);
-    }, 1600);
-  };
 
   useEffect(() => {
     if (!desktop) return;
@@ -93,7 +82,6 @@ export function DesktopSettingsSection() {
           api.overlays.toast(t("set.desktop.shortcutSaved"), { kind: "ok" });
         }
         triggerHaptic(api.platform, api.ui, "selection");
-        flashSaved(key);
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -113,12 +101,7 @@ export function DesktopSettingsSection() {
 
   return (
     <SetSection setting="set.desktop.section" title={t("set.desktop.section")}>
-      <Row
-        setting="set.desktop.closeToTray"
-        title={t("set.desktop.closeToTray")}
-        sub={t("set.desktop.closeToTraySub")}
-        saved={savedKey === "tray"}
-      >
+      <Row setting="set.desktop.closeToTray" title={t("set.desktop.closeToTray")} sub={t("set.desktop.closeToTraySub")}>
         <button
           type="button"
           className="switch"
@@ -133,7 +116,6 @@ export function DesktopSettingsSection() {
         setting="set.desktop.launchAtLogin"
         title={t("set.desktop.launchAtLogin")}
         sub={t("set.desktop.launchAtLoginSub")}
-        saved={savedKey === "login"}
       >
         <button
           type="button"
@@ -150,7 +132,6 @@ export function DesktopSettingsSection() {
         setting="set.desktop.quickEntryShortcut"
         title={t("set.desktop.quickEntryShortcut")}
         sub={t("set.desktop.quickEntryShortcutSub", { shortcut: DEFAULT_DESKTOP_PREFS.quickEntryShortcut })}
-        saved={savedKey === "shortcut"}
         extra={
           shortcutError ? (
             <div className="set-note warn desk-shortcut-warn" role="alert">

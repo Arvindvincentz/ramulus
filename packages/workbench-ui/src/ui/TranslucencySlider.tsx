@@ -5,7 +5,7 @@ import { useUi } from "../state/ui-store.ts";
 import { glassPreset } from "../theme-chrome.ts";
 import { RangeSlider } from "./RangeSlider.tsx";
 
-export function TranslucencySlider({ label, onChange }: { label?: string; onChange?: () => void }) {
+export function TranslucencySlider({ label }: { label?: string }) {
   const t = useT();
   const { ui, platform } = useShell();
   const { appearance } = useResolvedTheme();
@@ -28,7 +28,6 @@ export function TranslucencySlider({ label, onChange }: { label?: string; onChan
         ui.getState().set((s) => ({
           prefs: isDark ? { ...s.prefs, darkGlass: next } : { ...s.prefs, glass: next },
         }));
-        onChange?.();
       }}
     />
   );

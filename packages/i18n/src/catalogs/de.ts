@@ -4959,7 +4959,6 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.settings.lead":
     "Wählen Sie ein Fenster oder einen Bildschirm und legen Sie fest, wer die Steuerung übernimmt.",
   "computer.settings.launchWizard": "Bildschirm oder Fenster öffnen…",
-  "computer.settings.saved": "Auf Host gespeichert",
   "computer.settings.isolation": "Agenteneingabe",
   "computer.settings.isolation.mode": "Ausführungsisolation",
   "computer.settings.isolation.background_only": "Nur Hintergrund",
@@ -10621,7 +10620,6 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.host.autoResume.maxAttemptsSub":
     "Löst den Schutzschalter aus, wenn ein fortgesetzter Durchgang innerhalb von 30 s erneut abbricht, um Absturzschleifen zu verhindern.",
   "set.host.autoResume.times": "{n}×",
-  "set.host.autoResume.saved": "Gespeichert",
   "autoResume.menu": "Bei Verbindungsabbruch automatisch fortsetzen",
   "autoResume.override.inherit": "Host-Standard folgen",
   "autoResume.override.enabled": "Immer ein",
