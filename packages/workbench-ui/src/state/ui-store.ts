@@ -305,7 +305,7 @@ export function defaultEditorPrefs(): EditorPrefs {
     indent: 2,
     lineNumbers: true,
     showWhitespace: false,
-    diffLayout: "split",
+    diffLayout: "unified",
   };
 }
 
@@ -429,7 +429,7 @@ function sanitizeEditorPrefs(raw: unknown): EditorPrefs {
     indent: rec.indent === 4 ? 4 : rec.indent === "tab" ? "tab" : 2,
     lineNumbers: typeof rec.lineNumbers === "boolean" ? rec.lineNumbers : base.lineNumbers,
     showWhitespace: typeof rec.showWhitespace === "boolean" ? rec.showWhitespace : base.showWhitespace,
-    diffLayout: rec.diffLayout === "unified" ? "unified" : "split",
+    diffLayout: rec.diffLayout === "split" || rec.diffLayout === "unified" ? rec.diffLayout : base.diffLayout,
   };
 }
 

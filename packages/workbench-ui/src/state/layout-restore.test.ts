@@ -29,6 +29,24 @@ function restore(root: unknown, focus = "saved") {
 
 afterEach(() => localStorage.removeItem(key));
 
+describe("diff layout", () => {
+  it.each([
+    [null, "unified"],
+    [{}, "unified"],
+    [{ diffLayout: "unknown" }, "unified"],
+    [{ diffLayout: "split" }, "split"],
+    [{ diffLayout: "unified" }, "unified"],
+  ] as const)("restores editor preferences %j with layout %s", (editor, expected) => {
+    if (editor) localStorage.setItem(key, JSON.stringify({ prefs: { editor } }));
+    const store = createUiStore(key);
+    try {
+      expect(store.getState().prefs.editor.diffLayout).toBe(expected);
+    } finally {
+      store.dispose();
+    }
+  });
+});
+
 describe("saved window groups", () => {
   it.each([null, { kind: "split", a: null, b: null }, { kind: "pane", tabs: 42 }, { kind: "unknown" }])(
     "seeds only the unrecoverable workspace for %j",
