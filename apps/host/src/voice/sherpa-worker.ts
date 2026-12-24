@@ -51,10 +51,6 @@ export function inspectSherpaAddon(path: string, platform: NodeJS.Platform): She
   return { path, dir, version, hasBundledLibs };
 }
 
-export function resolveSherpaAddon(): string | null {
-  return resolveSherpaAddonInfo()?.path ?? null;
-}
-
 type Job =
   | { key: string; index: number; pcm: string; final: boolean }
   | { wav: string }
