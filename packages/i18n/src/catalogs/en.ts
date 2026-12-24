@@ -1346,6 +1346,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.deleted": "Restore deleted",
   "checkpoint.undoneToast": "Undid {count} file {count, plural, one {change} other {changes}}",
 
+  "composer.dismissChristmas": "Hide Christmas decorations permanently on this device",
   "composer.input": "Message",
   "composer.ph.blocked": "Your draft is kept; send it once this is resolved",
   "composer.ph.running": "Add instructions… (queued after this turn by default)",

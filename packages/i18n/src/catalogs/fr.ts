@@ -1362,6 +1362,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.deleted": "Restaurer le fichier supprimé",
   "checkpoint.undoneToast":
     "{count} {count, plural, one {modification de fichier annulée} other {modifications de fichier annulées}}",
+  "composer.dismissChristmas": "Ne plus afficher les décorations de Noël sur cet appareil",
   "composer.input": "Message",
   "composer.ph.blocked": "Votre brouillon est conservé ; envoyez-le une fois le problème résolu",
   "composer.ph.running": "Ajouter des instructions… (en file d’attente après ce tour par défaut)",

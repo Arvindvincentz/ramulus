@@ -45,6 +45,7 @@ import type { DraftMaterial } from "../state/draft-store.ts";
 import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import { newId, useShortcutChord, useUi } from "../state/ui-store.ts";
 import { type AgentPickerOptions, ExecChip, openAgentPicker } from "../workbench/AgentPicker.tsx";
+import { ChristmasTrim } from "../workbench/ChristmasTrim.tsx";
 import { type AttachMenuAction, openComposerAttachMenu } from "../workbench/ComposerAttachMenu.tsx";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "../workbench/ComposerEditor.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "../workbench/ComposerModeBar.tsx";
@@ -1387,6 +1388,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       data-empty={isEmpty ? "true" : undefined}
     >
       <div className="dock-in">
+        <ChristmasTrim />
         {notices ? <div className="companion-composer-notices">{notices}</div> : null}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: dropzone, resting-capsule click surface & Escape keyboard exit */}
         <div

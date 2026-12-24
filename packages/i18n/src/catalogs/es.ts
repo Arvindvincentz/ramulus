@@ -1353,6 +1353,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.deleted": "Restaurar eliminado",
   "checkpoint.undoneToast":
     "{count, plural, one {Se deshizo # cambio de archivo} other {Se deshicieron # cambios de archivo}}",
+  "composer.dismissChristmas": "No volver a mostrar los adornos navideños en este dispositivo",
   "composer.input": "Mensaje",
   "composer.ph.blocked": "Tu borrador se conserva; envíalo cuando esto se resuelva",
   "composer.ph.running": "Añadir instrucciones… (en cola tras este turno de forma predeterminada)",

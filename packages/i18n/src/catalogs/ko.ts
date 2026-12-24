@@ -1329,6 +1329,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.modified": "수정 전으로 복원",
   "checkpoint.kind.deleted": "삭제된 파일 복구",
   "checkpoint.undoneToast": "파일 변경 {count}건을 되돌렸습니다",
+  "composer.dismissChristmas": "이 기기에서 크리스마스 장식을 다시 표시하지 않기",
   "composer.input": "메시지 입력",
   "composer.ph.blocked": "초안이 보관됩니다. 문제가 해결되면 전송하세요",
   "composer.ph.running": "추가 지시 입력… (기본적으로 현재 턴 후 전송 대기열에 추가됨)",

@@ -1347,6 +1347,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.deleted": "Restaurar excluído",
   "checkpoint.undoneToast":
     "{count, plural, one {# alteração de arquivo desfeita} other {# alterações de arquivo desfeitas}}",
+  "composer.dismissChristmas": "Não mostrar mais os enfeites de Natal neste dispositivo",
   "composer.input": "Mensagem",
   "composer.ph.blocked": "Seu rascunho foi mantido; envie assim que isto for resolvido",
   "composer.ph.running": "Adicionar instruções… (enfileiradas após este turno por padrão)",

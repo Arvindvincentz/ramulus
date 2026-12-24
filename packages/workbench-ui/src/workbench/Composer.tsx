@@ -92,6 +92,7 @@ import { ActivitySlot } from "./ActivitySection.tsx";
 import { ExecChip } from "./AgentPicker.tsx";
 import { writeClipboardText } from "./actions.tsx";
 import { formatContextTokens } from "./CarriedContextCard.tsx";
+import { ChristmasTrim } from "./ChristmasTrim.tsx";
 import { type AttachMenuAction, type ComposerAttachMenuProps, openComposerAttachMenu } from "./ComposerAttachMenu.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "./ComposerModeBar.tsx";
 import { ComposerTriggerPop } from "./ComposerTriggerPop.tsx";
@@ -2479,6 +2480,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   return (
     <div className="dock" data-target={p.target}>
       <div className="dock-in">
+        <ChristmasTrim />
         {p.questions?.length && p.onAnswer ? (
           <QuestionQueue
             target={p.target}

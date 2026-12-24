@@ -1328,6 +1328,7 @@ export const zhCN = {
   "checkpoint.undoneToast": "已撤销 {count} 处文件改动",
 
   // composer
+  "composer.dismissChristmas": "在此设备上不再显示圣诞装饰",
   "composer.input": "消息输入",
   "composer.ph.blocked": "草稿会保留，恢复后即可发送",
   "composer.ph.running": "输入补充指示…（默认追加到待发送）",

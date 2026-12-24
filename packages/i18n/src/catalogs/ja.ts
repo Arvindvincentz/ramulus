@@ -1338,6 +1338,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.modified": "変更を復元",
   "checkpoint.kind.deleted": "削除を復元",
   "checkpoint.undoneToast": "{count} 件のファイル変更を元に戻しました",
+  "composer.dismissChristmas": "この端末でクリスマスの飾りを今後表示しない",
   "composer.input": "メッセージ",
   "composer.ph.blocked": "下書きは保持されています。解消後に送信できます",
   "composer.ph.running": "指示を追加…（既定ではこのターン後に送信）",

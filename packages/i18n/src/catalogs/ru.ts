@@ -1370,6 +1370,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.deleted": "Восстановить удалённый",
   "checkpoint.undoneToast":
     "Отменено {count} {count, plural, one {изменение файла} few {изменения файлов} many {изменений файлов} other {изменения файлов}}",
+  "composer.dismissChristmas": "Больше не показывать рождественские украшения на этом устройстве",
   "composer.input": "Сообщение",
   "composer.ph.blocked": "Черновик сохранён; отправьте его, когда проблема будет решена",
   "composer.ph.running": "Добавьте инструкции… (по умолчанию в очередь после этого хода)",

@@ -1355,6 +1355,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.modified": "Geänderte wiederherstellen",
   "checkpoint.kind.deleted": "Gelöschte wiederherstellen",
   "checkpoint.undoneToast": "{count, plural, one {# Dateiänderung} other {# Dateiänderungen}} rückgängig gemacht",
+  "composer.dismissChristmas": "Weihnachtsdeko auf diesem Gerät dauerhaft ausblenden",
   "composer.input": "Nachricht",
   "composer.ph.blocked": "Dein Entwurf bleibt erhalten; sende ihn, sobald das behoben ist",
   "composer.ph.running": "Anweisungen hinzufügen… (wird standardmäßig nach diesem Durchgang eingereiht)",

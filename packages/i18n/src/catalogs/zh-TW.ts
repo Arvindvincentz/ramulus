@@ -1310,6 +1310,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "checkpoint.kind.modified": "還原修改",
   "checkpoint.kind.deleted": "還原刪除",
   "checkpoint.undoneToast": "已復原 {count} 項檔案變更",
+  "composer.dismissChristmas": "在此裝置上不再顯示聖誕裝飾",
   "composer.input": "訊息輸入",
   "composer.ph.blocked": "草稿已保留；問題排除後即可傳送",
   "composer.ph.running": "輸入補充指示…（預設於本回合後依序傳送）",
