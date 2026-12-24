@@ -57,7 +57,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     const t: T = (key, values) => translate(i18n, key, values);
     const ctx = { t, isVirtualKb: false, isTouch: false, executors: [], shortcuts: defaultShortcutPrefs() };
 
-    expect(searchSettings("whisper", ctx).some((h) => h.page === "voice")).toBe(true);
+    expect(searchSettings("x-asr", ctx).some((h) => h.page === "voice")).toBe(true);
     expect(searchSettings("朗读", ctx).some((h) => h.target === "voice.ttsSection")).toBe(true);
     expect(searchSettings("个性化", ctx)).toHaveLength(0);
     expect(searchSettings("预算", ctx).some((h) => h.page === "usage")).toBe(true);
@@ -157,30 +157,32 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(cnMirrorBtn.getAttribute("aria-pressed")).toBe("true");
       });
 
-      expect(dlg.querySelector('[data-voice-model="whisper-tiny"]')).toBeNull();
-      // Download whisper-base using China mirror (background remote-safe mode), then set active
-      const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
-      if (!baseCard) throw new Error("Expected whisper-base card");
-      fireEvent.click(within(baseCard).getByRole("button", { name: "下载" }));
+      expect(
+        [...dlg.querySelectorAll<HTMLElement>("[data-voice-model]")].map((card) => card.dataset.voiceModel),
+      ).toEqual(["sensevoice-small-int8", "x-asr-160ms", "qwen3-asr-0.6b"]);
+      // Download x-asr-160ms using China mirror (background remote-safe mode), then set active
+      const xAsrCard = dlg.querySelector<HTMLElement>('[data-voice-model="x-asr-160ms"]');
+      if (!xAsrCard) throw new Error("Expected x-asr-160ms card");
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "下载" }));
       await waitFor(() =>
-        expect(downloadSpy).toHaveBeenCalledWith("whisper-base", "cn_mirror", undefined, { background: true }),
+        expect(downloadSpy).toHaveBeenCalledWith("x-asr-160ms", "cn_mirror", undefined, { background: true }),
       );
 
-      const setActiveBtn = await within(baseCard).findByRole("button", { name: "设为默认" });
+      const setActiveBtn = await within(xAsrCard).findByRole("button", { name: "设为默认" });
       updateSpy.mockRejectedValueOnce(new HostRequestError(409, "stt_model_not_installed", "Model removed on Host"));
       fireEvent.click(setActiveBtn);
       await screen.findByText("请先在「语音与朗读」中下载要使用的模型。");
-      expect(screen.queryByText("已将 Whisper Base 设为当前模型")).toBeNull();
-      expect(within(baseCard).queryByText("当前使用")).toBeNull();
+      expect(screen.queryByText("已将 X-ASR · 160 ms 设为当前模型")).toBeNull();
+      expect(within(xAsrCard).queryByText("当前使用")).toBeNull();
       fireEvent.click(setActiveBtn);
-      await within(baseCard).findByText("当前使用");
-      await screen.findByText("已将 Whisper Base 设为当前模型");
+      await within(xAsrCard).findByText("当前使用");
+      await screen.findByText("已将 X-ASR · 160 ms 设为当前模型");
 
-      // Delete whisper-base via confirm modal
-      fireEvent.click(within(baseCard).getByRole("button", { name: "删除" }));
-      const confirm = await screen.findByRole("dialog", { name: "删除「Whisper Base」？" });
+      // Delete x-asr-160ms via confirm modal
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "删除" }));
+      const confirm = await screen.findByRole("dialog", { name: "删除「X-ASR · 160 ms」？" });
       fireEvent.click(within(confirm).getByRole("button", { name: "删除" }));
-      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("whisper-base"));
+      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("x-asr-160ms"));
     } finally {
       app.dispose();
       fixture.dispose();
@@ -205,27 +207,27 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       const dlg = await openSettingsPage("语音与朗读");
       await within(dlg).findByText(/离线语音引擎就绪/);
 
-      const baseCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-base"]');
-      const turboCard = dlg.querySelector<HTMLElement>('[data-voice-model="whisper-turbo"]');
-      if (!baseCard || !turboCard) throw new Error("Expected Whisper model cards");
+      const xAsrCard = dlg.querySelector<HTMLElement>('[data-voice-model="x-asr-160ms"]');
+      const qwenCard = dlg.querySelector<HTMLElement>('[data-voice-model="qwen3-asr-0.6b"]');
+      if (!xAsrCard || !qwenCard) throw new Error("Expected X-ASR and Qwen3-ASR model cards");
 
-      fireEvent.click(within(baseCard).getByRole("button", { name: "下载" }));
+      fireEvent.click(within(xAsrCard).getByRole("button", { name: "下载" }));
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(1));
 
-      const turboDownload = within(turboCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
-      expect(turboDownload.disabled).toBe(false);
-      fireEvent.click(turboDownload);
+      const qwenDownload = within(qwenCard).getByRole("button", { name: "下载" }) as HTMLButtonElement;
+      expect(qwenDownload.disabled).toBe(false);
+      fireEvent.click(qwenDownload);
       await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(2));
 
-      const baseDownloading = within(baseCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
-      const turboDownloading = within(turboCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
-      expect(baseDownloading.disabled).toBe(true);
-      expect(turboDownloading.disabled).toBe(true);
-      fireEvent.click(baseDownloading);
-      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["whisper-base", "whisper-turbo"]);
+      const xAsrDownloading = within(xAsrCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      const qwenDownloading = within(qwenCard).getByRole("button", { name: "下载中…" }) as HTMLButtonElement;
+      expect(xAsrDownloading.disabled).toBe(true);
+      expect(qwenDownloading.disabled).toBe(true);
+      fireEvent.click(xAsrDownloading);
+      expect(downloadSpy.mock.calls.map(([id]) => id)).toEqual(["x-asr-160ms", "qwen3-asr-0.6b"]);
       releaseDownloads();
-      await within(baseCard).findByRole("button", { name: "设为默认" });
-      await within(turboCard).findByRole("button", { name: "设为默认" });
+      await within(xAsrCard).findByRole("button", { name: "设为默认" });
+      await within(qwenCard).findByRole("button", { name: "设为默认" });
     } finally {
       releaseDownloads();
       app.dispose();

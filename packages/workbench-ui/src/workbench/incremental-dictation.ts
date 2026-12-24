@@ -38,8 +38,8 @@ export function startIncrementalDictation(
   let voicedBytes = 0;
   let lastSent = 0;
   let boundary = 0;
-  const finalOnly = modelId === "qwen3-asr-0.6b" || modelId === "fun-asr-nano";
-  const interval = (modelId.startsWith("whisper") ? 2200 : PREVIEW_MS) * BYTES_PER_MS;
+  const finalOnly = modelId === "qwen3-asr-0.6b";
+  const interval = PREVIEW_MS * BYTES_PER_MS;
 
   const recognize = async (parts: PcmBlock[]) => {
     const result = await transcribe(

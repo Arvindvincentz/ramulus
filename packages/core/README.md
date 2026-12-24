@@ -106,6 +106,8 @@ Hosts can advertise `LocalVoiceStatus.incrementalDictation`. Clients that see th
 
 `VoiceConfig.terms` is a Host vocabulary of up to 48 unique terms with optional pronunciations. A missing value uses developer presets. An explicit empty list stays empty. `LocalVoiceStatus.livePreviewReady` advertises the managed X-ASR bridge. Clients negotiate the extended model catalog with `VOICE_CATALOG_ACCEPT` so older SDKs can still parse status and results.
 
+New model selections must use IDs from the current catalog. When reading older Host responses, `LocalVoiceStatus` filters retired models and `VoiceConfig` and `VoiceTranscribeResult` map their IDs to `null`, preserving the transcript.
+
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.
 
 New voice configurations select `local_neural`. With both Kokoro packs installed, the language defaults are v1.1 speaker 3 (`zf_001`) for Mandarin and v1.0 speaker 3 (`af_heart`) for English. `ttsKokoroAuto: false` pins one model and speaker. Without the flag, existing non-default speakers and other models retain their selection.

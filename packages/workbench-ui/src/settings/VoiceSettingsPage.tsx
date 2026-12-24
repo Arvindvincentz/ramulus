@@ -1,4 +1,4 @@
-// Settings › Voice: Multi-Host offline STT (Sherpa-ONNX SenseVoice/Whisper) with live mic testing,
+// Settings › Voice: Multi-Host offline STT (Sherpa-ONNX) with live mic testing,
 // Relay-safe background model downloads, Edge Neural TTS, Qwen3-TTS CustomVoice, and smart System TTS.
 import { HostRequestError } from "@ramulus/client";
 import {
@@ -642,7 +642,7 @@ export function VoiceSettingsPage({
       ? "browser"
       : config.sttProvider === "auto"
         ? "auto"
-        : activeSttModel?.modelKind === "qwen_asr" || activeSttModel?.modelKind === "fun_asr"
+        : activeSttModel?.modelKind === "qwen_asr"
           ? "hotwords"
           : "normalize";
   const recommendedSttModel = models.find((m) => m.recommended) ?? models[0] ?? null;

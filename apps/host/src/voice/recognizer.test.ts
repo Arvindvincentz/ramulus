@@ -5,13 +5,12 @@ import { compressSpeech } from "./speech-encoding.ts";
 import { applyVoiceTerms } from "./voice-terms.ts";
 
 it("uses the same model files in both adapters without leaking vocabulary via argv", () => {
-  for (const model of LOCAL_STT_MODELS.filter((m) => m.modelKind === "qwen_asr" || m.modelKind === "fun_asr")) {
-    expect(model.sha256).toMatch(/^[a-f0-9]{64}$/);
-    const { args, config } = recognizerFor(model, "model", "auto", [{ term: "MyProject" }]);
-    expect(JSON.stringify(config.modelConfig)).toContain("MyProject");
-    expect(args.join(" ")).not.toContain("MyProject");
-    expect(args.some((arg) => arg.includes("tokenizer="))).toBe(true);
-  }
+  const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;
+  expect(model.sha256).toMatch(/^[a-f0-9]{64}$/);
+  const { args, config } = recognizerFor(model, "model", "auto", [{ term: "MyProject" }]);
+  expect(JSON.stringify(config.modelConfig)).toContain("MyProject");
+  expect(args.join(" ")).not.toContain("MyProject");
+  expect(args.some((arg) => arg.includes("tokenizer="))).toBe(true);
 });
 it("normalizes Agent ecosystem names and developer terms", () => {
   expect(applyVoiceTerms("派 P I 和 O M P、M C P", DEFAULT_VOICE_TERMS, "dictation")).toBe("派 Pi 和 OMP、MCP");

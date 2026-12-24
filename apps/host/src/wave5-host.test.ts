@@ -14,12 +14,14 @@ import {
   KOKORO_EN_TTS_MODEL_ID,
   KOKORO_TTS_MODEL_ID,
   LOCAL_STT_MODELS,
+  LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
   Routes,
   UsageRoutes,
   VOICE_CATALOG_ACCEPT,
   VOICE_KOKORO_ACCEPT,
   VoiceRoutes,
+  VoiceTranscribeResult,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
@@ -126,36 +128,72 @@ async function redeemDevice(
 
 describe("Wave 5 Host Backend", () => {
   describe("2. Local Offline STT & Multi-Engine TTS Manager (Sherpa-ONNX + Edge Neural)", () => {
-    it("migrates the retired Whisper model without resetting voice preferences or deleting its files", async () => {
-      const h = await startHarness({ hostOptions: { voiceAutoInstallRuntime: false } });
-      const retiredId = "whisper-tiny";
-      const legacyDir = join(h.dir, "home", "models", "stt", `sherpa-onnx-${retiredId}`);
-      mkdirSync(legacyDir, { recursive: true });
-      const stored = {
-        ...h.host.voice.getConfig(),
-        activeModelId: retiredId,
-        sttProvider: "local_model",
-        language: "zh",
-        mirror: "cn_mirror",
-        terms: [{ term: "Codex" }],
-        ttsProvider: "edge_neural",
-        ttsRate: 1.25,
-        ttsEdgeVoice: "zh-CN-YunxiNeural",
-      };
-      h.host.repo.setKv("voice_config", stored, Date.now());
+    it.each(["whisper-tiny", "whisper-base", "whisper-turbo", "fun-asr-nano"])(
+      "migrates %s without resetting voice preferences or deleting its files",
+      async (retiredId) => {
+        const h = await startHarness({ hostOptions: { voiceAutoInstallRuntime: false } });
+        const status = h.host.voice.getStatus();
+        const legacyDir = join(
+          status.modelsDir,
+          retiredId === "fun-asr-nano" ? "sherpa-onnx-funasr-nano-int8-2025-12-30" : `sherpa-onnx-${retiredId}`,
+        );
+        mkdirSync(legacyDir, { recursive: true });
+        writeFileSync(join(legacyDir, "model.onnx"), "preserve");
+        const stored = {
+          ...h.host.voice.getConfig(),
+          activeModelId: retiredId,
+          sttProvider: "local_model",
+          language: "zh",
+          mirror: "cn_mirror",
+          terms: [{ term: "Codex" }],
+          ttsProvider: "edge_neural",
+          ttsRate: 1.25,
+          ttsEdgeVoice: "zh-CN-YunxiNeural",
+        };
+        h.host.repo.setKv("voice_config", stored, Date.now());
 
-      expect(h.host.voice.getConfig()).toEqual({ ...stored, activeModelId: "sensevoice-small-int8" });
-      expect(h.host.voice.getStatus().models.map((model) => model.id)).not.toContain(retiredId);
-      expect(existsSync(legacyDir)).toBe(true);
+        expect(h.host.voice.getConfig()).toEqual({ ...stored, activeModelId: "sensevoice-small-int8" });
+        expect(h.host.voice.getStatus().models.map((model) => model.id)).not.toContain(retiredId);
+        const fromOlderHost = LocalVoiceStatus.parse({
+          ...status,
+          config: stored,
+          models: [...status.models, { ...status.models[0], id: retiredId, installed: true, active: true }],
+        });
+        expect(fromOlderHost.models).toEqual(status.models);
+        expect(fromOlderHost.config).toEqual({ ...stored, activeModelId: null });
+        expect(
+          VoiceTranscribeResult.parse({
+            engine: "sherpa_onnx",
+            modelId: retiredId,
+            text: "test",
+            language: "en",
+            durationMs: 100,
+          }),
+        ).toMatchObject({ modelId: null, text: "test" });
 
-      const response = await fetch(h.origin + VoiceRoutes.downloadModel(retiredId), {
-        method: "POST",
-        headers: { ...h.operator, "content-type": "application/json" },
-        body: "{}",
-      });
-      expect(response.status).toBe(404);
-      expect((await response.json()).error.code).toBe("unknown_model");
-    });
+        const select = await fetch(h.origin + VoiceRoutes.config, {
+          method: "PUT",
+          headers: { ...h.operator, "content-type": "application/json" },
+          body: JSON.stringify({ activeModelId: retiredId }),
+        });
+        expect(select.status).toBe(400);
+
+        const response = await fetch(h.origin + VoiceRoutes.downloadModel(retiredId), {
+          method: "POST",
+          headers: { ...h.operator, "content-type": "application/json" },
+          body: "{}",
+        });
+        expect(response.status).toBe(404);
+        expect((await response.json()).error.code).toBe("unknown_model");
+        expect(readFileSync(join(legacyDir, "model.onnx"), "utf8")).toBe("preserve");
+        h.host.voice.updateConfig({ language: "en" });
+        expect(h.host.repo.getKv("voice_config")).toEqual({
+          ...stored,
+          language: "en",
+          activeModelId: "sensevoice-small-int8",
+        });
+      },
+    );
 
     it("advertises MLX only from Apple Silicon Hosts and rejects explicit unavailable models", async () => {
       const h = await startHarness();
@@ -231,12 +269,14 @@ describe("Wave 5 Host Backend", () => {
         models: unknown[];
         config: object;
       };
-      expect(legacy.models).toHaveLength(3);
+      expect(legacy.models).toEqual([expect.objectContaining({ id: "sensevoice-small-int8" })]);
       expect(legacy.config).not.toHaveProperty("terms");
       const current = (await (
         await fetch(h.origin + VoiceRoutes.status, { headers: { ...h.operator, accept: VOICE_CATALOG_ACCEPT } })
       ).json()) as { models: unknown[]; config: object };
-      expect(current.models).toHaveLength(LOCAL_STT_MODELS.length);
+      expect(current.models).toEqual(
+        ["sensevoice-small-int8", "x-asr-160ms", "qwen3-asr-0.6b"].map((id) => expect.objectContaining({ id })),
+      );
       expect(current.config).toHaveProperty("terms");
       const latest = await (
         await fetch(h.origin + VoiceRoutes.status, {
@@ -454,10 +494,8 @@ describe("Wave 5 Host Backend", () => {
       const resumeDir = join(h.dir, "resume-models");
       mkdirSync(resumeDir, { recursive: true });
       const resumeSpec = {
-        ...LOCAL_STT_MODELS.find((model) => model.id === "whisper-base")!,
-        engine: "whisper_cpp" as const,
-        modelKind: "whisper_ggml" as const,
-        fileName: "ggml-base.bin",
+        ...pinnedSpec,
+        fileName: "model.onnx",
         dirName: null,
         sha256: fullSha,
       };
@@ -480,7 +518,7 @@ describe("Wave 5 Host Backend", () => {
           });
         }) as typeof fetch,
       });
-      const resumedStatus = await resumeMgr.downloadModel("whisper-base");
+      const resumedStatus = await resumeMgr.downloadModel(resumeSpec.id);
       expect(sawRangeHeader).toBe("bytes=10-");
       expect(resumedStatus.installed).toBe(true);
       expect(readFileSync(join(resumeDir, resumeSpec.fileName)).equals(fullData)).toBe(true);
@@ -493,7 +531,7 @@ describe("Wave 5 Host Backend", () => {
         autoInstallRuntime: false,
         fetchFn: (async () => new Response(Buffer.from("corrupted-bytes"), { status: 200 })) as typeof fetch,
       });
-      await expect(badShaMgr.downloadModel("whisper-base")).rejects.toThrow(/SHA-256/i);
+      await expect(badShaMgr.downloadModel(resumeSpec.id)).rejects.toThrow(/SHA-256/i);
     });
   });
 
