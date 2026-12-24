@@ -4684,14 +4684,14 @@ html.touch-dragging * {
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform var(--motion-surface) var(--ease-standard),
-    visibility 0s linear var(--motion-surface);
+    transform var(--motion-sheet-exit) var(--ease-standard),
+    visibility 0s linear var(--motion-sheet-exit);
 }
 .app[data-left-seat="sheet"][data-sheet="on"] .sb {
   transform: none;
   visibility: visible;
   pointer-events: auto;
-  transition-delay: 0s;
+  transition: transform var(--motion-sheet) var(--ease-sheet);
 }
 .app:is([data-left-seat="sheet"], [data-left="off"]) .resizer[data-side="left"] {
   display: none;
@@ -4708,14 +4708,14 @@ html.touch-dragging * {
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity var(--motion-surface) var(--ease-standard),
-    visibility 0s linear var(--motion-surface);
+    opacity var(--motion-sheet-exit) var(--ease-standard),
+    visibility 0s linear var(--motion-sheet-exit);
 }
 .app:is([data-sheet="on"], [data-right-seat="sheet"][data-right="on"]) .drawer-scrim {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition-delay: 0s;
+  transition: opacity var(--motion-overlay) var(--ease-standard);
 }
 .app:is([data-sheet="on"], [data-right-seat="sheet"][data-right="on"]) .topbar {
   position: relative;
@@ -4821,12 +4821,12 @@ html.touch-dragging * {
     var(--elevation-overlay),
     inset 0 1px 0 var(--glass-rim),
     inset 0 0 0 1px var(--glass-edge-glow);
-  transform: translateX(calc(100% + var(--sar) + 20px));
+  transform: translateX(calc(100% + var(--sar) + 16px));
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform var(--motion-surface) var(--ease-standard),
-    visibility 0s linear var(--motion-surface);
+    transform var(--motion-sheet-exit) var(--ease-standard),
+    visibility 0s linear var(--motion-sheet-exit);
 }
 /* The 44px touch tab plus its capsule padding must fit entirely below the status bar. */
 @media (pointer: coarse) {
@@ -4845,11 +4845,18 @@ html.touch-dragging * {
   transform: none;
   visibility: visible;
   pointer-events: auto;
-  transition-delay: 0s;
+  transition: transform var(--motion-sheet) var(--ease-sheet);
 }
 .app[data-right-seat="sheet"] .rb > * {
   visibility: inherit;
 }
+/* Keep the expensive backdrop stationary while a finger owns the drawer. */
+.app[data-tier="medium-sheet"] > :is(.sb, .rb)[data-swiping] {
+  background: var(--raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* The previous dock is not an open drawer. Never slide it across the
    reading surface just because the tablet entered the sheet tier. */
 .app[data-changing-seats][data-sheet="off"] > .sb,

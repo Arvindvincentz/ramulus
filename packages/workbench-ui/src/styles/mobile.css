@@ -111,7 +111,7 @@
   transition: transform var(--motion-surface) var(--ease-standard);
 }
 
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage {
+.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back, [data-page-slide]) .stage {
   visibility: hidden;
   pointer-events: none;
   content-visibility: hidden;
@@ -120,6 +120,22 @@
       transform var(--motion-surface) var(--ease-standard),
       var(--defer-content-skip);
   }
+}
+
+/* Incoming and returning conversations use the same depth order as a swipe.
+   The list and its chrome sit below the solid moving edge, including on glass. */
+.app[data-page-slide] > .stage {
+  z-index: calc(var(--z-chrome) - 2);
+  background: var(--surface);
+  box-shadow: var(--elevation-overlay);
+  transition: none;
+}
+.app[data-page-slide] > :is(.mob-top[data-mode="hub"], .mob-bnav-wrap) {
+  z-index: calc(var(--z-chrome) - 3);
+}
+.app[data-page-slide] > :is(.mob-top, .mob-bnav-wrap) {
+  --mob-glass-blur: none;
+  --mob-glass-bg: var(--raised);
 }
 
 /* Pause once navigation commits. A drag alone must not invalidate every message. */
@@ -1147,14 +1163,6 @@ button.mob-title-btn:active {
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  transition:
-    transform var(--motion-surface) var(--ease-standard),
-    opacity var(--motion-surface) var(--ease-standard);
-  /* A Hub already revealed by a swipe must not replay its entrance on release. */
-  @starting-style {
-    opacity: 0.7;
-    transform: translateX(-8px);
-  }
 }
 :root:is([data-backdrop-active="true"], [data-native-translucency]) .mob-hub {
   background: transparent;
@@ -3506,6 +3514,12 @@ button.mob-title-btn:active {
   transition-delay: 0s, 0s, var(--mob-bnav-motion);
 }
 
+/* Leave the shared bottom edge clear for the incoming reply composer. */
+.app[data-mobile-view="detail"] > .mob-bnav-wrap.is-hidden {
+  --mob-bnav-motion: var(--motion-feedback);
+  --mob-bnav-ease: var(--ease-expo);
+}
+
 :root[data-kb-open="true"] .mob-bnav-wrap {
   --mob-bnav-motion: var(--motion-feedback);
   --mob-bnav-ease: var(--kb-ease, var(--ease-expo));
@@ -3526,6 +3540,7 @@ button.mob-title-btn:active {
 }
 
 .mob-bnav {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   max-width: 420px;
@@ -3549,6 +3564,31 @@ button.mob-title-btn:active {
   contain: layout style;
 }
 
+.mob-bnav-thumb {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 0;
+  width: var(--tw, 0px);
+  height: var(--th, 0px);
+  transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0);
+  border-radius: var(--radius-pill);
+  background: var(--mob-glass-lens-bg);
+  box-shadow: var(--mob-glass-lens-shadow);
+  pointer-events: none;
+}
+
+.mob-bnav[data-animated="true"] .mob-bnav-thumb {
+  transition:
+    transform var(--motion-sheet) var(--ease-sheet),
+    opacity var(--motion-feedback) var(--ease-standard);
+}
+
+/* The center action has its own circular selection. */
+.mob-bnav:has(.mob-btab-create[aria-current="page"]) .mob-bnav-thumb {
+  opacity: 0;
+}
+
 .mob-btab {
   min-width: 0;
   border-radius: var(--radius-pill);
@@ -3565,7 +3605,7 @@ button.mob-title-btn:active {
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
-    transform 150ms var(--ease-spring);
+    transform var(--motion-surface) var(--ease-spring);
 }
 
 .mob-btab > span:last-child {
@@ -3589,12 +3629,15 @@ button.mob-title-btn:active {
 }
 
 .mob-btab:active {
-  transform: scale(0.94);
+  transform: scale(var(--press-scale-pill));
 }
 
 .mob-btab[aria-current="page"] {
-  background: var(--mob-glass-lens-bg);
   color: var(--brand-accent);
+}
+
+.mob-bnav:not([data-thumb-ready]) .mob-btab[aria-current="page"]:not(.mob-btab-create) {
+  background: var(--mob-glass-lens-bg);
   box-shadow: var(--mob-glass-lens-shadow);
 }
 
@@ -3622,7 +3665,7 @@ button.mob-title-btn:active {
     border-color var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
-    transform 160ms var(--ease-spring);
+    transform var(--motion-surface) var(--ease-spring);
 }
 
 .mob-create-orb > .i {
@@ -3633,7 +3676,7 @@ button.mob-title-btn:active {
 
 .mob-btab-create:active .mob-create-orb {
   background: var(--mob-glass-lens-bg);
-  transform: scale(0.92);
+  transform: scale(var(--press-scale-pill));
 }
 
 .mob-btab-create[aria-current="page"] .mob-create-orb {
@@ -3688,6 +3731,35 @@ button.mob-title-btn:active {
 
 .mob-btab[aria-current="page"] .mob-btab-ic > .i {
   stroke-width: 2.05;
+}
+
+/* Move the mark within the hit area. Labels, badges and touch targets stay put. */
+@media (prefers-reduced-motion: no-preference) {
+  .mob-btab-ic > :not(.mob-btab-dot),
+  .mob-create-orb > .i {
+    transition: scale var(--motion-overlay) var(--ease-spring);
+  }
+  .mob-btab[aria-current="page"] .mob-btab-ic > :not(.mob-btab-dot),
+  .mob-btab-create[aria-current="page"] .mob-create-orb > .i {
+    scale: 1.08;
+  }
+  .mob-btab:active .mob-btab-ic > :not(.mob-btab-dot),
+  .mob-btab-create:active .mob-create-orb > .i {
+    scale: var(--press-scale-pill);
+    transition: scale var(--motion-feedback) var(--ease-standard);
+  }
+  .mob-back > .i,
+  .set-push-nav .set-back > .i,
+  .mob-top [data-act="toggle-right"] > .i {
+    transition: translate var(--motion-surface) var(--ease-spring);
+  }
+  .mob-back:active > .i,
+  .set-push-nav .set-back:active > .i {
+    translate: -2px 0;
+  }
+  .mob-top [data-act="toggle-right"]:active > .i {
+    translate: 0 -2px;
+  }
 }
 
 .mob-btab-dot {
@@ -3793,8 +3865,8 @@ button.mob-title-btn:active {
 
 .mob-insp-tabs[data-animated="true"] .mob-insp-thumb {
   transition:
-    transform 200ms var(--ease-expo),
-    width 200ms var(--ease-expo);
+    transform var(--motion-overlay) var(--ease-sheet),
+    width var(--motion-overlay) var(--ease-sheet);
 }
 
 .mob-insp-tabs::-webkit-scrollbar {

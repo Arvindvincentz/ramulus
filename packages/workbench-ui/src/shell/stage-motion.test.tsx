@@ -1,6 +1,6 @@
 import { createHostStore } from "@ramulus/client";
 import { createI18n, translate } from "@ramulus/i18n";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
@@ -19,6 +19,7 @@ import {
   animateDividerReset,
   animateMobileCreate,
   animateMobileDetailEnter,
+  animateMobileHubEnter,
   animateRailReveal,
   animateSidebarDockEnter,
   animateSidebarDockExit,
@@ -30,6 +31,7 @@ import {
   cancelStageMotion,
   captureMobileCreateComposer,
   handoffMobileCreate,
+  isPhoneTurn,
   isTabletTurn,
   layoutTopologySignature,
   mergedPaneRect,
@@ -37,6 +39,7 @@ import {
   SIDEBAR_DOCK_EXIT_MS,
 } from "./stage-motion.ts";
 import type { DestDef } from "./types.ts";
+import { useMobileStack } from "./use-mobile-stack.ts";
 
 function stubOverlays(): Overlays {
   const noop = () => () => {};
@@ -193,6 +196,35 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls.some((c) => c.el === p2)).toBe(true);
       expect(animatedCalls.some((c) => c.el === divider)).toBe(true);
 
+      // Split the right pane down. The first pane is not its sibling, and
+      // the divider between the two existing columns must stay stationary.
+      const nested = new Map(nextOpen);
+      nested.set("p2", { left: 503, top: 0, width: 497, height: 397 });
+      nested.set("p3", { left: 503, top: 403, width: 497, height: 397 });
+      const layout = grp.appendChild(document.createElement("div"));
+      layout.className = "grp-layout";
+      layout.innerHTML = `<div class="split split-col">
+        <div class="pane-slot" data-slot-pane="p2"></div>
+        <div class="divider" aria-orientation="horizontal"></div>
+        <div class="pane-slot" data-slot-pane="p3"></div></div>`;
+      const bottom = grp.appendChild(document.createElement("section"));
+      bottom.className = "pane";
+      bottom.dataset.pane = "p3";
+      const content = bottom.appendChild(document.createElement("div"));
+      content.className = "pane-body";
+      for (const flat of [true, false]) {
+        if (!flat) {
+          layout.className = "";
+          layout.querySelector('[data-slot-pane="p3"]')!.append(bottom);
+        }
+        animatedCalls.length = 0;
+        animateStageLayoutChange(grp, nextOpen, nested);
+        expect(animatedCalls.map((call) => call.el)).toEqual([content, layout.querySelector(".divider")]);
+        expect(animatedCalls[0]?.frames[0]?.transform).toBe("translate3d(0px, -12px, 0)");
+        expect(animatedCalls[1]?.frames[0]?.transform).toBe("scaleX(0.45)");
+      }
+      layout.remove();
+
       // 2. No exit surface over the expanded page, even when interrupted by a new split.
       animatedCalls.length = 0;
       p2.remove();
@@ -247,6 +279,16 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls.some((c) => c.el === t1)).toBe(true);
       expect(animatedCalls.some((c) => c.el === t2)).toBe(true);
 
+      // A second rearrangement starts 30 px short of the previous target.
+      Object.assign(createdAnims.at(-2)!, { effect: { getComputedTiming: () => ({ progress: 0.75 }) } });
+      Object.defineProperty(t1, "offsetLeft", { value: 0, configurable: true });
+      Object.defineProperty(t2, "offsetLeft", { value: 0, configurable: true });
+      Object.defineProperty(t2, "offsetTop", { value: 42, configurable: true });
+      animatedCalls.length = 0;
+      animateTabStripFlip(strip, nextOffsets);
+      expect(animatedCalls[0]?.frames[0]?.transform).toBe("translate3d(90px, 0px, 0)");
+      expect(animatedCalls[1]?.frames[0]?.transform).toBe("translate3d(0px, -10px, 0)");
+
       // 4. Respects prefers-reduced-motion: zero animations started.
       animatedCalls.length = 0;
       (window.matchMedia as ReturnType<typeof vi.fn>).mockImplementation((q: string) => ({
@@ -280,6 +322,57 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     expect(isTabletTurn(landscape, seats(800, 820))).toBe(false);
     expect(isTabletTurn(seats(834, 840), seats(840, 834))).toBe(false);
     expect(isTabletTurn(seats(390, 844), seats(844, 390))).toBe(false);
+    expect(isPhoneTurn(seats(390, 844), seats(844, 390))).toBe(true);
+    expect(isPhoneTurn(seats(390, 844), seats(390, 440))).toBe(false);
+  });
+
+  it("reverses both layers at the live edge, retires obsolete finishes and yields to gestures", () => {
+    const app = document.body.appendChild(document.createElement("div"));
+    app.style.cssText = "--motion-sheet: 300ms; --ease-sheet: ease-out";
+    app.innerHTML =
+      '<main class="stage"></main><section class="mob-hub"></section><header class="mob-top" data-mode="detail"></header>';
+    const calls: { frames: Keyframe[]; cancel: ReturnType<typeof vi.fn>; onfinish: (() => void) | null }[] = [];
+    for (const el of app.children) {
+      el.animate = vi.fn((frames: Keyframe[]) => {
+        const animation = {
+          frames,
+          cancel: vi.fn(),
+          onfinish: null,
+          effect: { getComputedTiming: () => ({ progress: 0.75 }) },
+        };
+        calls.push(animation);
+        return animation;
+      }) as unknown as typeof el.animate;
+    }
+    const ref = { current: app };
+    const { result, rerender, unmount } = renderHook(
+      ({ detail, blocked }) => useMobileStack(ref, "workbench", detail, blocked),
+      { initialProps: { detail: false, blocked: false } },
+    );
+    try {
+      expect(calls).toHaveLength(0);
+      rerender({ detail: true, blocked: false });
+      expect(result.current).toBe("push");
+      const stale = calls[0]?.onfinish;
+      rerender({ detail: false, blocked: false });
+      expect(result.current).toBe("pop");
+      expect(calls[3]?.frames[0]?.translate).toBe("25% 0");
+      expect(calls[5]?.frames).toEqual(calls[3]?.frames);
+      act(() => {
+        stale?.();
+      });
+      expect(result.current).toBe("pop");
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(result.current).toBeNull();
+      expect(calls.every((a) => a.cancel.mock.calls.length === 1)).toBe(true);
+      rerender({ detail: true, blocked: true });
+      expect(calls).toHaveLength(6);
+    } finally {
+      unmount();
+      app.remove();
+    }
   });
 
   it("drives GPU sidebar dock enter/exit, stage settle, rail reveal, and clean interruptible toggles", async () => {
@@ -319,8 +412,12 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       const panel = document.createElement("div");
       const header = document.createElement("div");
       const stageWithIframe = document.createElement("div");
-      stageWithIframe.appendChild(document.createElement("iframe"));
+      stageWithIframe.innerHTML =
+        '<div data-stage-active="true"><section class="pane"><div class="pane-body"><iframe></iframe></div></section></div>';
       const plainStage = document.createElement("div");
+      plainStage.innerHTML = `<div data-stage-active="true"><section class="pane"><div class="pane-body"></div></section>
+        <section class="pane" inert><div class="pane-body"></div></section></div>
+        <div data-stage-active="false"><section class="pane"><div class="pane-body"></div></section></div>`;
       const rail = document.createElement("div");
 
       animateSidebarDockEnter(panel, "left", { headerEl: header });
@@ -355,6 +452,7 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls).toHaveLength(0);
       animateStageDockSettle(plainStage, 18);
       expect(animatedCalls).toHaveLength(1);
+      expect(animatedCalls[0]?.el).toBe(plainStage.querySelector(".pane-body"));
       const priorSettle = createdAnims.at(-1);
       for (const attr of ["data-native-translucency", "data-backdrop-active"]) {
         document.documentElement.setAttribute(attr, "true");
@@ -416,6 +514,16 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       tablet.innerHTML = `<aside class="sb"></aside><main class="stage"><div data-stage-active="true">
         <div class="pane-body"></div><div class="pane-body"><div class="wbb-webview"></div></div>
       </div><div data-stage-active="false"><div class="pane-body"></div></div></main>`;
+      tablet.className = "app";
+      tablet.dataset.formFactor = "tablet";
+      tablet.style.setProperty("--motion-sheet-exit", ".22s");
+      tablet.style.setProperty("--ease-sheet", "ease-in-out");
+      const drawer = tablet.querySelector<HTMLElement>(".sb")!;
+      animateSidebarDockEnter(drawer, "left");
+      expect(animatedCalls.at(-1)?.opts).toMatchObject({ duration: 300, easing: "ease-in-out" });
+      animateSidebarDockExit(drawer, "left");
+      expect(animatedCalls.at(-1)?.opts).toMatchObject({ duration: 220, easing: "ease-out" });
+
       const opts = { sbw: 288, rbw: 308, left: true, right: false };
       const portrait = computeSeats(820, 1180, opts);
       const landscape = computeSeats(1180, 820, opts);
@@ -427,6 +535,18 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(portraitAnimation?.cancel).toHaveBeenCalledOnce();
       expect(animatedCalls.at(-1)?.el).toBe(tablet.querySelector(".sb"));
       expect(animatedCalls.at(-1)?.opts).toMatchObject({ duration: 300, easing: "ease-out" });
+      const body = tablet.querySelector<HTMLElement>(".pane-body")!;
+      body.innerHTML =
+        '<div data-tab-panel><div class="conv"><div class="scroll-stage"></div><div class="dock"><div class="dock-in"><textarea></textarea></div></div></div></div>';
+      animatedCalls.length = 0;
+      animateTabletTurn(tablet, landscape, portrait);
+      expect(animatedCalls.map((c) => c.el.className)).toEqual(["scroll-stage", "dock-in"]);
+      body.querySelector("textarea")!.focus();
+      tablet.dataset.kbOpen = "true";
+      animatedCalls.length = 0;
+      animateTabletTurn(tablet, landscape, portrait);
+      expect(animatedCalls.map((c) => c.el.className)).toEqual(["scroll-stage"]);
+      expect(animatedCalls[0]?.frames[0]?.transform).toMatch(/px, 0px, 0\)/);
       tablet.remove();
 
       // End-to-end Shell dock toggle: closing left/right plays exit glide before marking idle,
@@ -590,7 +710,7 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     const origMatchMedia = window.matchMedia;
     Element.prototype.animate = vi.fn(function (this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
       calls.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), onfinish: null, oncancel: null } as unknown as Animation;
+      return { cancel: vi.fn(), effect: { getComputedTiming: () => ({ endTime: opts.duration }) } };
     }) as unknown as typeof Element.prototype.animate;
     window.matchMedia = vi.fn().mockImplementation((q: string) => ({
       matches: false,
@@ -635,9 +755,48 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       animateTabPanelReveal(panel);
       expect(calls).toHaveLength(3);
       expect(calls[2]?.frames[0]).toEqual({ opacity: 0.84 });
+
+      // An inactive, cached tab can precede the visible conversation in DOM order.
+      const conversation = '<div class="conv"><div class="dock"><div class="dock-in"></div></div></div>';
+      stage.innerHTML = `<div data-stage-active="true"><div data-tab-panel inert>${conversation}</div>
+        <div data-tab-panel>${conversation}</div></div>`;
+      animateMobileDetailEnter(stage);
+      expect(calls).toHaveLength(5);
+      expect(calls[4]?.el).toBe(stage.querySelector("[data-tab-panel]:not([inert]) .dock-in"));
+      expect(calls[4]?.frames.every((frame) => frame.transform === undefined)).toBe(true);
+      expect(calls[4]?.opts.duration).toBe(calls[3]?.opts.duration);
     } finally {
       Element.prototype.animate = origAnimate;
       window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("follows the phone dock order, cancels obsolete entrances and respects reduced motion", () => {
+    const original = Element.prototype.animate;
+    const originalMedia = window.matchMedia;
+    const calls: Keyframe[][] = [];
+    Element.prototype.animate = vi.fn((frames: Keyframe[]) => {
+      calls.push(frames);
+      return { cancel: vi.fn() };
+    }) as unknown as typeof Element.prototype.animate;
+    try {
+      const hub = document.createElement("section");
+      hub.style.cssText = "--motion-overlay: .22s; --ease-sheet: ease-out";
+      const first = animateMobileHubEnter(hub, "workbench", "more");
+      expect(calls[0]?.[0]?.transform).toBe("translate3d(8px, 0, 0)");
+      expect(animateMobileHubEnter(hub, "more", "more")).toBeNull();
+      expect(first?.cancel).not.toHaveBeenCalled();
+      animateMobileHubEnter(hub, "more", "create");
+      expect(first?.cancel).toHaveBeenCalledOnce();
+      expect(calls[1]?.[0]?.transform).toBe("translate3d(-8px, 0, 0)");
+      animateMobileHubEnter(hub, null, "workbench");
+      expect(calls[2]?.[0]?.transform).toBe("translate3d(-12px, 0, 0)");
+      window.matchMedia = vi.fn().mockReturnValue({ matches: true });
+      expect(animateMobileHubEnter(hub, "workbench", "companion")).toBeNull();
+      expect(calls).toHaveLength(3);
+    } finally {
+      Element.prototype.animate = original;
+      window.matchMedia = originalMedia;
     }
   });
 

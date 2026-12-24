@@ -772,6 +772,7 @@ function MobileDemoBadge({ synthetic }: { synthetic?: boolean | undefined }) {
 }
 
 export function MobileTopBar({
+  stacked,
   companionTalk,
   updateSlot,
   dest,
@@ -784,33 +785,47 @@ export function MobileTopBar({
   dest: DestDef;
   activeKey: string | null;
   rightShown: boolean;
+  stacked?: boolean;
   companionTalk?: boolean;
   synthetic?: boolean | undefined;
   floating?: boolean | undefined;
 }) {
   const mobileView = useUi((s) => s.mobileView);
-  if (companionTalk) return null;
-  if (mobileView === "hub") {
-    return (
-      <MobileHubTopBar
-        updateSlot={updateSlot}
-        dest={dest}
-        rightShown={rightShown}
-        synthetic={synthetic}
-        floating={floating}
-      />
-    );
-  }
-  return <MobileDetailTopBar dest={dest} activeKey={activeKey} rightShown={rightShown} floating={floating} />;
+  const hub = mobileView === "hub";
+  return (
+    <>
+      {hub || stacked ? (
+        <MobileHubTopBar
+          inactive={!hub}
+          updateSlot={hub ? updateSlot : undefined}
+          dest={dest}
+          rightShown={rightShown}
+          synthetic={synthetic}
+          floating={floating}
+        />
+      ) : null}
+      {(!hub && !companionTalk) || (stacked && hub && dest.id === "workbench") ? (
+        <MobileDetailTopBar
+          inactive={hub}
+          dest={dest}
+          activeKey={activeKey}
+          rightShown={rightShown}
+          floating={floating}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function MobileHubTopBar({
+  inactive,
   updateSlot,
   dest,
   rightShown,
   synthetic,
   floating,
 }: {
+  inactive: boolean;
   updateSlot?: Ref<HTMLSpanElement> | undefined;
   dest: DestDef;
   rightShown: boolean;
@@ -905,7 +920,13 @@ function MobileHubTopBar({
     );
   }
   return (
-    <header className="mob-top" data-mode="hub" data-floating={floatingHub ? "true" : undefined}>
+    <header
+      className="mob-top"
+      inert={inactive}
+      aria-hidden={inactive || undefined}
+      data-mode="hub"
+      data-floating={floatingHub ? "true" : undefined}
+    >
       {mobileTab === "workbench" ? (
         <button
           type="button"
@@ -1129,12 +1150,14 @@ function MobileConversationHeader({
 }
 
 const MobileDetailTopBar = memo(function MobileDetailTopBar({
+  inactive,
   openingTitle,
   dest,
   activeKey,
   rightShown,
   floating,
 }: {
+  inactive?: boolean;
   openingTitle?: ReactNode;
   dest: DestDef;
   activeKey: string | null;
@@ -1176,7 +1199,13 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
     </button>
   );
   return (
-    <header className="mob-top" data-mode="detail" data-floating={floating ? "true" : undefined}>
+    <header
+      className="mob-top"
+      inert={inactive}
+      aria-hidden={inactive || undefined}
+      data-mode="detail"
+      data-floating={floating ? "true" : undefined}
+    >
       {conversation && dest.tabs ? (
         <MobileConversationHeader
           back={back}
@@ -3952,6 +3981,7 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
 }
 
 function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
+  const selection = useSlidingThumb(selectedTab);
   const api = useShell();
   const t = useT();
   const destId = useUi((s) => s.dest);
@@ -4020,10 +4050,12 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
   };
 
   return (
-    <nav className="mob-bnav" aria-label={t("mobile.nav")}>
+    <nav ref={selection.trackRef} className="mob-bnav" aria-label={t("mobile.nav")}>
+      <span ref={selection.thumbRef} className="mob-bnav-thumb" aria-hidden="true" />
       <button
         type="button"
         className="mob-btab"
+        ref={selection.setItemRef("workbench")}
         aria-current={selectedTab === "workbench" ? "page" : undefined}
         onClick={() => selectTab("workbench")}
       >
@@ -4038,6 +4070,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
         type="button"
         className="mob-btab"
         aria-label={t("mobile.tab.companion")}
+        ref={selection.setItemRef("companion")}
         aria-current={selectedTab === "companion" ? "page" : undefined}
         onClick={() => api.requestCompanionPreview(() => selectTab("companion"))}
       >
@@ -4060,6 +4093,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
         className="mob-btab mob-btab-create"
         data-act="mobile-create-tab"
         aria-label={t("mobile.tab.create")}
+        ref={selection.setItemRef("create")}
         aria-current={selectedTab === "create" ? "page" : undefined}
         onClick={() => selectTab("create")}
       >
@@ -4072,6 +4106,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
       <button
         type="button"
         className="mob-btab"
+        ref={selection.setItemRef("computer")}
         aria-current={selectedTab === "computer" ? "page" : undefined}
         onClick={() => selectTab("computer")}
       >
@@ -4087,6 +4122,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
       <button
         type="button"
         className="mob-btab"
+        ref={selection.setItemRef("more")}
         aria-current={selectedTab === "more" ? "page" : undefined}
         aria-description={updateAttention ? t("updater.ready") : undefined}
         onClick={() => selectTab("more")}

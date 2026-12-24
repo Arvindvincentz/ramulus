@@ -4,7 +4,8 @@
 // 3. Minify raw Three.js ESM sources (?raw) at build time (-1.5 MB raw payload).
 // 4. Stable vendor manualChunks for long-term HTTP/SW caching and parallel V8 parsing.
 import { createRequire } from "node:module";
-import { type Plugin, transformWithEsbuild } from "vite";
+import { dirname, join } from "node:path";
+import { normalizePath, type Plugin, transformWithEsbuild } from "vite";
 
 const KATEX_LEGACY_FONT_FALLBACK_RE =
   /,\s*url\([^()\r\n]+\.(?:woff|ttf)(?:\?[^()\r\n]*)?\)\s*format\(["'](?:woff|truetype)["']\)/g;
@@ -28,7 +29,23 @@ function resolveCanonicalKatex(specifier: string): string | null {
   return null;
 }
 
-export function ramulusAssetPerfPlugin(): Plugin {
+export function ramulusAssetPerfPlugin(): Plugin[] {
+  return [
+    {
+      name: "ramulus-katex-dev-fonts",
+      apply: "serve",
+      configResolved({ server }) {
+        // pnpm can link KaTeX from outside the workspace. CSS imports are
+        // served as modules, but relative font URLs are separate static reads.
+        const css = workbenchRequire.resolve("katex/dist/katex.min.css");
+        server.fs.allow.push(normalizePath(join(dirname(css), "fonts")));
+      },
+    },
+    buildAssetPerfPlugin(),
+  ];
+}
+
+function buildAssetPerfPlugin(): Plugin {
   return {
     name: "ramulus-asset-perf",
     apply: "build",

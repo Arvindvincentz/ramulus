@@ -20,6 +20,7 @@ import { getKeyboardState, isEditableElement, subscribeKeyboard } from "../shell
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isTouchDragging } from "../shell/touch-drag.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
+import { releaseTiming, releaseVelocity } from "./gesture-motion.ts";
 import { watchSingleTouch } from "./single-touch.ts";
 import { usePresence } from "./use-presence.ts";
 
@@ -99,6 +100,20 @@ function hasScrolledInnerContainer(target: EventTarget | null, boundary: HTMLEle
   return boundary.scrollTop > 0;
 }
 
+function detentTransform(percent: number): string {
+  return `translateY(var(--rsheet-y, ${percent}%))`;
+}
+
+function sheetPosition(basePercent: number, delta: number, height: number, lowestFraction: number) {
+  const px = Math.round(delta * 10) / 10;
+  const below = (basePercent / 100 - lowestFraction) * height + delta;
+  const progress = below / Math.max(1, height * (1 - lowestFraction));
+  return {
+    transform: basePercent ? `translateY(calc(${basePercent}% + ${px}px))` : `translateY(${px}px)`,
+    opacity: String(1 - Math.min(1, Math.max(0, progress))),
+  };
+}
+
 interface DragState {
   pointerId: number;
   height: number;
@@ -112,6 +127,7 @@ interface DragState {
   engaged: boolean;
   moved: boolean;
   startedOnPill: boolean;
+  offsetY: number;
 }
 
 export function BottomSheet({
@@ -162,7 +178,6 @@ export function BottomSheet({
   const dragRef = useRef<DragState | null>(null);
   const contacts = useRef<AbortController | undefined>(undefined);
   const activeAnimsRef = useRef<Animation[]>([]);
-  const closeBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelSheetAnims = useCallback(() => {
     for (const anim of activeAnimsRef.current) {
@@ -173,10 +188,6 @@ export function BottomSheet({
       }
     }
     activeAnimsRef.current = [];
-    if (closeBlurTimerRef.current !== null) {
-      clearTimeout(closeBlurTimerRef.current);
-      closeBlurTimerRef.current = null;
-    }
     if (sheetRef.current) delete sheetRef.current.dataset.sheetAnimating;
     if (scrimRef.current) scrimRef.current.style.removeProperty("transition");
   }, []);
@@ -191,7 +202,6 @@ export function BottomSheet({
   );
   const justDraggedRef = useRef(false);
   const prevOpenRef = useRef(open);
-  const wasOpenAnimRef = useRef(false);
 
   const setDraggingAttr = useCallback((active: boolean) => {
     if (draggingRef.current === active) return;
@@ -209,7 +219,7 @@ export function BottomSheet({
   const baseFraction = autoHeight ? 0 : DETENT_OFFSET_FRACTION[activeDetent];
   const basePercent = Math.round(baseFraction * 100);
   const restingTransform = open
-    ? `translateY(${basePercent}%)`
+    ? detentTransform(basePercent)
     : "translateY(calc(100% + var(--sheet-float, 0px) + 32px))";
   const restingTransformRef = useRef(restingTransform);
   restingTransformRef.current = restingTransform;
@@ -218,8 +228,19 @@ export function BottomSheet({
   useLayoutEffect(() => {
     const el = sheetRef.current;
     if (!el || draggingRef.current || el.dataset.kbGlide === "true") return;
+    if (activeAnimsRef.current.length && el.style.transform !== restingTransform) {
+      // A button or external navigation can interrupt a velocity-driven snap.
+      const scrim = scrimRef.current;
+      const liveTransform = getComputedStyle(el).transform;
+      const liveOpacity = scrim && getComputedStyle(scrim).opacity;
+      el.style.transform = liveTransform;
+      if (scrim && liveOpacity) scrim.style.opacity = liveOpacity;
+      void el.offsetHeight;
+      cancelSheetAnims();
+      scrim?.style.removeProperty("opacity");
+    }
     el.style.transform = restingTransform;
-  }, [restingTransform]);
+  }, [restingTransform, cancelSheetAnims]);
 
   useEffect(
     () =>
@@ -233,68 +254,26 @@ export function BottomSheet({
     [],
   );
 
-  // Smooth GPU entry animation on mount-open (mobile Popover sheets) and open transitions,
-  // pausing backdrop-filter via `data-sheet-animating="true"` so the rise stays locked at 60/120fps.
+  // CSS owns both directions, including a reversal in mid-flight. Pausing glass
+  // must never disable the transition that is keeping the closing sheet visible.
   useLayoutEffect(() => {
-    const wasOpen = wasOpenAnimRef.current;
-    wasOpenAnimRef.current = open;
     const el = sheetRef.current;
-    const scrim = scrimRef.current;
     if (!el) return;
-
-    if (open && !wasOpen) {
-      cancelSheetAnims();
-      const sheetH = el.offsetHeight;
-      if (sheetH > 0 && typeof el.animate === "function" && !prefersReducedMotion() && !isKeyboardAnimating()) {
-        const visibleH = Math.max(120, sheetH * (1 - baseFraction));
-        const duration = Math.round(Math.min(340, Math.max(240, 210 + visibleH * 0.2)));
-        el.dataset.sheetAnimating = "true";
-        const enterAnim = el.animate(
-          [
-            { transform: "translate3d(0, calc(100% + var(--sheet-float, 0px) + 28px), 0)" },
-            { transform: `translate3d(0, ${basePercent}%, 0)` },
-          ],
-          { id: "rm-sheet-enter", duration, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
-        );
-        const anims: Animation[] = [enterAnim];
-        if (scrim && typeof scrim.animate === "function") {
-          scrim.style.transition = "none";
-          anims.push(
-            scrim.animate([{ opacity: 0 }, { opacity: 1 }], {
-              id: "rm-sheet-enter",
-              duration: Math.round(duration * 0.78),
-              easing: "cubic-bezier(0.2, 0, 0, 1)",
-            }),
-          );
-        }
-        activeAnimsRef.current = anims;
-        const done = () => {
-          if (activeAnimsRef.current !== anims) return;
-          activeAnimsRef.current = [];
-          delete el.dataset.sheetAnimating;
-          scrim?.style.removeProperty("transition");
-        };
-        enterAnim.onfinish = done;
-        enterAnim.oncancel = done;
-      }
-      return;
-    }
-
-    if (!open && wasOpen && !prefersReducedMotion() && el.offsetHeight > 0) {
-      // Pause backdrop-filter during persistent sheet close CSS transition.
-      if (activeAnimsRef.current.length === 0) {
-        el.dataset.sheetAnimating = "true";
-        const clear = () => {
-          if (closeBlurTimerRef.current !== null) {
-            clearTimeout(closeBlurTimerRef.current);
-            closeBlurTimerRef.current = null;
-          }
-          delete el.dataset.sheetAnimating;
-        };
-        closeBlurTimerRef.current = setTimeout(clear, 240);
-      }
-    }
-  }, [open, baseFraction, basePercent, cancelSheetAnims]);
+    const trackSlide = (event: TransitionEvent) => {
+      if (event.target !== el || event.propertyName !== "transform") return;
+      if (event.type === "transitionrun") el.dataset.sliding = "true";
+      else delete el.dataset.sliding;
+    };
+    el.addEventListener("transitionrun", trackSlide);
+    el.addEventListener("transitionend", trackSlide);
+    el.addEventListener("transitioncancel", trackSlide);
+    return () => {
+      el.removeEventListener("transitionrun", trackSlide);
+      el.removeEventListener("transitionend", trackSlide);
+      el.removeEventListener("transitioncancel", trackSlide);
+      delete el.dataset.sliding;
+    };
+  }, []);
 
   const animateSnap = useCallback(
     (
@@ -305,17 +284,10 @@ export function BottomSheet({
       const el = sheetRef.current;
       const scrim = scrimRef.current;
       if (!el || el.offsetHeight <= 0 || typeof el.animate !== "function" || prefersReducedMotion()) return;
-      if (opts.distPx <= 1) return;
+      if (Math.abs(opts.distPx) <= 1) return;
       cancelSheetAnims();
-      const speed = Math.abs(opts.vy);
-      const duration = opts.closing
-        ? Math.round(Math.min(240, Math.max(140, opts.distPx / Math.max(0.85, speed * 1.15))))
-        : Math.round(Math.min(300, Math.max(190, 185 + opts.distPx * 0.25 - Math.min(55, speed * 24))));
-      const easing = opts.closing
-        ? speed > 0.45
-          ? "cubic-bezier(0.18, 0.82, 0.3, 1)"
-          : "cubic-bezier(0.2, 0, 0, 1)"
-        : "cubic-bezier(0.32, 0.72, 0, 1)";
+      const style = getComputedStyle(el);
+      const { duration, easing } = releaseTiming(style, opts.distPx, el.offsetHeight, opts.vy, opts.closing);
       el.dataset.sheetAnimating = "true";
       const anim = el.animate([{ transform: fromTransform }, { transform: toTransform }], { duration, easing });
       const anims: Animation[] = [anim];
@@ -329,12 +301,13 @@ export function BottomSheet({
           scrim.style.transition = "none";
           anims.push(
             scrim.animate([{ opacity: startOp }, { opacity: endOp }], {
-              duration: Math.round(duration * 0.85),
-              easing: "cubic-bezier(0.2, 0, 0, 1)",
+              duration,
+              easing,
             }),
           );
         }
       }
+      for (const animation of anims) void animation.finished?.catch(() => {});
       activeAnimsRef.current = anims;
       const done = () => {
         if (activeAnimsRef.current !== anims) return;
@@ -399,6 +372,22 @@ export function BottomSheet({
       }
     }
   }, [open, controlledDetent, defaultDetent, resetDrag]);
+
+  // A rotation changes the detent geometry. End any old drag or snap
+  // without treating a size change as a finger release or an IME frame.
+  useEffect(() => {
+    if (!open) return;
+    let width = window.innerWidth;
+    const onResize = () => {
+      if (width === window.innerWidth) return;
+      width = window.innerWidth;
+      if (!dragRef.current && !activeAnimsRef.current.length) return;
+      cancelSheetAnims();
+      resetDrag();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open, cancelSheetAnims, resetDrag]);
 
   // Escape key closes open sheet unless an inner control already handled it.
   useEffect(() => {
@@ -485,6 +474,7 @@ export function BottomSheet({
 
   const topDetent = sortedDetents[sortedDetents.length - 1] ?? "full";
   const lowestDetent = sortedDetents[0] ?? "half";
+  const lowestFraction = autoHeight ? 0 : DETENT_OFFSET_FRACTION[lowestDetent];
 
   const computeEffectiveDragY = useCallback(
     (rawDy: number, sheetH: number): number => {
@@ -524,7 +514,6 @@ export function BottomSheet({
       }
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (isTouchDragging()) return;
-      cancelSheetAnims();
       const target = toElement(e.target);
       if (source === "head" && target?.closest("button, a, input, textarea, select, [role='tab']")) {
         return;
@@ -627,10 +616,29 @@ export function BottomSheet({
         velocity: 0,
         engaged,
         moved: false,
+        offsetY: 0,
         startedOnPill: source === "grab" && Boolean(target?.closest(".rsheet-grab-pill")),
       };
     },
-    [open, cancelSheetAnims, resetDrag, measureSheetHeight],
+    [open, resetDrag, measureSheetHeight],
+  );
+
+  // Claim the rendered position only after axis lock. A tap or native scroll
+  // during entry should leave the running animation alone.
+  const takeDrag = useCallback(
+    (d: DragState) => {
+      const el = sheetRef.current;
+      if (el && el.getAnimations?.().length && typeof DOMMatrixReadOnly !== "undefined") {
+        const transform = getComputedStyle(el).transform;
+        if (transform !== "none") {
+          d.offsetY = new DOMMatrixReadOnly(transform).m42 - baseFraction * d.height;
+          el.style.transform = transform;
+        }
+      }
+      cancelSheetAnims();
+      setDraggingAttr(true);
+    },
+    [baseFraction, cancelSheetAnims, setDraggingAttr],
   );
 
   const onDragMove = useCallback(
@@ -673,7 +681,7 @@ export function BottomSheet({
           } catch {
             // Synthetic events in tests may not support pointer capture
           }
-          setDraggingAttr(true);
+          takeDrag(d);
         }
         return;
       }
@@ -681,29 +689,25 @@ export function BottomSheet({
       const now = eventTimestamp(e);
       const dt = Math.max(1, now - d.lastTime);
       const instantV = (e.clientY - d.lastY) / dt;
-      d.velocity = d.moved ? d.velocity * 0.35 + instantV * 0.65 : instantV;
+      // Weight by elapsed time so 60 Hz and 120 Hz drags retain the same amount of momentum.
+      const weight = d.moved && d.velocity * instantV > 0 ? 1 - Math.exp(-dt / 18) : 1;
+      d.velocity += (instantV - d.velocity) * weight;
       d.lastY = e.clientY;
       d.lastTime = now;
 
       const rawDy = (e.clientY - d.startY) / d.zoom;
-      if (Math.abs(rawDy) > 6) {
+      if (!d.moved && Math.abs(rawDy) > 6) {
         d.moved = true;
-        setDraggingAttr(true);
+        takeDrag(d);
       }
       if (!d.moved) return;
-      const dragY = computeEffectiveDragY(rawDy, d.height);
-      const px = Math.round(dragY * 10) / 10;
-      const lowestPx = autoHeight ? 0 : DETENT_OFFSET_FRACTION[lowestDetent] * d.height;
-      const progress = (baseFraction * d.height + dragY - lowestPx) / Math.max(120, d.height - lowestPx);
+      const dragY = computeEffectiveDragY(rawDy + d.offsetY, d.height);
+      const position = sheetPosition(basePercent, dragY, d.height, lowestFraction);
       const applyFrame = () => {
         dragRafRef.current = null;
-        if (!dragRef.current) return;
-        if (sheetRef.current) {
-          sheetRef.current.style.transform = basePercent
-            ? `translateY(calc(${basePercent}% + ${px}px))`
-            : `translateY(${px}px)`;
-        }
-        if (scrimRef.current) scrimRef.current.style.opacity = String(1 - Math.min(1, Math.max(0, progress)));
+        if (dragRef.current !== d) return;
+        if (sheetRef.current) sheetRef.current.style.transform = position.transform;
+        if (scrimRef.current) scrimRef.current.style.opacity = position.opacity;
       };
       if (typeof requestAnimationFrame === "function") {
         if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
@@ -712,7 +716,7 @@ export function BottomSheet({
         applyFrame();
       }
     },
-    [computeEffectiveDragY, resetDrag, setDraggingAttr, basePercent, baseFraction, lowestDetent, autoHeight],
+    [computeEffectiveDragY, resetDrag, takeDrag, basePercent, lowestFraction],
   );
 
   const onDragEnd = useCallback(
@@ -725,8 +729,8 @@ export function BottomSheet({
       }
 
       const rawDy = (e.clientY - d.startY) / d.zoom;
-      const effectiveDy = computeEffectiveDragY(rawDy, d.height);
-      const vy = d.velocity / d.zoom;
+      const effectiveDy = computeEffectiveDragY(rawDy + d.offsetY, d.height);
+      const vy = releaseVelocity(d.velocity / d.zoom, eventTimestamp(e) - d.lastTime);
       const moved = d.moved;
 
       if (moved) {
@@ -745,25 +749,25 @@ export function BottomSheet({
       }
 
       const closedTransform = "translateY(calc(100% + var(--sheet-float, 0px) + 32px))";
-      const detentTransform = (detent: SheetDetent) =>
-        `translateY(${Math.round(DETENT_OFFSET_FRACTION[detent] * 100)}%)`;
 
       const sheetH = d.height;
       const basePx = autoHeight ? 0 : DETENT_OFFSET_FRACTION[activeDetent] * sheetH;
-      const lowestPx = autoHeight ? 0 : DETENT_OFFSET_FRACTION[lowestDetent] * sheetH;
+      const lowestPx = lowestFraction * sheetH;
       const finalPx = basePx + effectiveDy;
-      const pxSnap = Math.round(effectiveDy * 10) / 10;
-      const liveTransform =
-        sheetRef.current?.style.transform ||
-        (basePercent ? `translateY(calc(${basePercent}% + ${pxSnap}px))` : `translateY(${pxSnap}px)`);
-      const liveScrimOpacity = scrimRef.current?.style.opacity;
+      // The final pointer sample may arrive before the pending paint.
+      const { transform: liveTransform, opacity: liveScrimOpacity } = sheetPosition(
+        basePercent,
+        effectiveDy,
+        sheetH,
+        lowestFraction,
+      );
 
       const snapBack = () => {
         resetDrag(undefined, {
           fromTransform: liveTransform,
           fromScrimOpacity: liveScrimOpacity,
-          distPx: Math.abs(effectiveDy),
-          vy: 0,
+          distPx: -effectiveDy,
+          vy,
           closing: false,
         });
       };
@@ -780,6 +784,7 @@ export function BottomSheet({
           }
           dragRef.current = null;
           el.style.transform = liveTransform;
+          if (scrimRef.current) scrimRef.current.style.opacity = liveScrimOpacity;
           el.dataset.exitVy = String(Math.round(vy * 1000) / 1000);
           setDraggingAttr(false);
           onHaptic?.("light");
@@ -798,10 +803,10 @@ export function BottomSheet({
       };
       const commitDetent = (next: SheetDetent) => {
         const targetPx = DETENT_OFFSET_FRACTION[next] * sheetH;
-        resetDrag(detentTransform(next), {
+        resetDrag(detentTransform(Math.round(DETENT_OFFSET_FRACTION[next] * 100)), {
           fromTransform: liveTransform,
           fromScrimOpacity: liveScrimOpacity,
-          distPx: Math.abs(targetPx - finalPx),
+          distPx: targetPx - finalPx,
           vy,
           closing: false,
         });
@@ -813,90 +818,41 @@ export function BottomSheet({
         ? Math.min(100, Math.round(sheetH * 0.28))
         : Math.min(110, Math.round((sheetH - lowestPx) * 0.34));
 
-      // 1. Velocity-based fling snapping
-      if (vy > 0.55 && rawDy > 24) {
-        if (autoHeight || activeIdx <= 0 || (vy > 1.5 && finalPx > lowestPx)) {
-          commitClose();
-        } else {
-          const lower = sortedDetents[activeIdx - 1];
-          if (lower) commitDetent(lower);
-          else snapBack();
-        }
-        return;
-      }
-
-      if (vy < -0.45 && rawDy < -18) {
-        if (!autoHeight && activeIdx >= 0 && activeIdx < sortedDetents.length - 1) {
-          const higher = sortedDetents[activeIdx + 1];
-          if (higher) commitDetent(higher);
-          else snapBack();
-        } else {
-          snapBack();
-        }
-        return;
-      }
-
-      // 2. Distance threshold snapping
-      if (autoHeight || sortedDetents.length === 1) {
-        if (rawDy > dismissDistance) commitClose();
-        else snapBack();
-        return;
-      }
-
-      if (finalPx > lowestPx + dismissDistance || (activeIdx === 0 && rawDy > dismissDistance)) {
+      // A fling from a higher stop should usually land at the next stop.
+      // Dismiss only after passing the low stop or deliberately pulling it down.
+      const pastBottom = finalPx - lowestPx;
+      const flingDown = vy > 0.55 && rawDy > 24;
+      if (
+        vy >= 0 &&
+        rawDy > 0 &&
+        (pastBottom > dismissDistance || (flingDown && (activeIdx === 0 || (vy > 1.5 && pastBottom > 0))))
+      ) {
         commitClose();
         return;
       }
-
-      if (rawDy < -56 && activeIdx >= 0 && activeIdx < sortedDetents.length - 1) {
-        // Snap up to nearest detent at or above finalPx (at least one step up)
-        let target = sortedDetents[activeIdx + 1] ?? topDetent;
-        let bestDist = Math.abs(DETENT_OFFSET_FRACTION[target] * sheetH - finalPx);
-        for (let i = activeIdx + 2; i < sortedDetents.length; i++) {
-          const cand = sortedDetents[i];
-          if (!cand) continue;
-          const dist = Math.abs(DETENT_OFFSET_FRACTION[cand] * sheetH - finalPx);
-          if (dist < bestDist) {
-            bestDist = dist;
-            target = cand;
-          }
-        }
-        commitDetent(target);
-        return;
-      }
-
-      if (rawDy > 64 && activeIdx > 0) {
-        // Snap down to nearest detent at or below finalPx (at least one step down)
-        let target = sortedDetents[activeIdx - 1] ?? lowestDetent;
-        let bestDist = Math.abs(DETENT_OFFSET_FRACTION[target] * sheetH - finalPx);
-        for (let i = activeIdx - 2; i >= 0; i--) {
-          const cand = sortedDetents[i];
-          if (!cand) continue;
-          const dist = Math.abs(DETENT_OFFSET_FRACTION[cand] * sheetH - finalPx);
-          if (dist < bestDist) {
-            bestDist = dist;
-            target = cand;
-          }
-        }
-        commitDetent(target);
-        return;
-      }
-
-      // Nearest detent fallback
-      let nearest = activeDetent;
-      let minDiff = Number.POSITIVE_INFINITY;
-      for (const cand of sortedDetents) {
-        const diff = Math.abs(DETENT_OFFSET_FRACTION[cand] * sheetH - finalPx);
-        if (diff < minDiff) {
-          minDiff = diff;
-          nearest = cand;
-        }
-      }
-      if (nearest !== activeDetent) {
-        commitDetent(nearest);
-      } else {
+      if (autoHeight || sortedDetents.length === 1) {
         snapBack();
+        return;
       }
+
+      // Project a short coast, then choose the nearest allowed stop. A new grab
+      // during a snap starts at the live offset, not the previous target.
+      // Cap the projection below half a detent gap: a quick flick cannot
+      // jump over the stop already under the finger.
+      const coast = Math.min(sheetH * 0.12, Math.abs(vy) * 90);
+      const projected = finalPx + Math.sign(vy) * coast;
+      const upward = (vy < -0.45 && rawDy < -18) || (vy <= 0 && effectiveDy < -56);
+      const downward = flingDown || (vy >= 0 && effectiveDy > 64);
+      const candidates = sortedDetents.filter((_, index) =>
+        upward ? index > activeIdx : downward ? index < activeIdx : true,
+      );
+      const distance = (stop: SheetDetent) => Math.abs(DETENT_OFFSET_FRACTION[stop] * sheetH - projected);
+      const next = candidates.reduce<SheetDetent | undefined>(
+        (best, stop) => (!best || distance(stop) < distance(best) ? stop : best),
+        undefined,
+      );
+      if (next && next !== activeDetent) commitDetent(next);
+      else snapBack();
     },
     [
       computeEffectiveDragY,
@@ -906,8 +862,7 @@ export function BottomSheet({
       autoHeight,
       activeDetent,
       basePercent,
-      lowestDetent,
-      topDetent,
+      lowestFraction,
       sortedDetents,
       onHaptic,
       onClose,
@@ -926,8 +881,8 @@ export function BottomSheet({
       }
       const fromTransform = sheetRef.current?.style.transform || restingTransform;
       const fromScrimOpacity = scrimRef.current?.style.opacity;
-      const rawDy = (e.clientY - d.startY) / d.zoom;
-      const effectiveDy = computeEffectiveDragY(rawDy, d.height);
+      const rawDy = (d.lastY - d.startY) / d.zoom;
+      const effectiveDy = computeEffectiveDragY(rawDy + d.offsetY, d.height);
       resetDrag(undefined, {
         fromTransform,
         fromScrimOpacity,

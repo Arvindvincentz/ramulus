@@ -23,6 +23,7 @@ import { getKeyboardState, isEditableElement } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { BottomSheet, rubberBandOffset } from "./BottomSheet.tsx";
 import { watchEmbeddedFocus } from "./embedded-focus.ts";
+import { motionTime } from "./gesture-motion.ts";
 import { HoverCardLayer, hoverCard } from "./HoverCard.tsx";
 import {
   DismissContext,
@@ -228,8 +229,8 @@ function animateOverlayExit(kind: "pop" | "dlg", id: number) {
     const isMobileSheet = box.classList.contains("is-mobile-sheet");
     const exitVy = Number.parseFloat(box.dataset.exitVy ?? "") || 0;
     const exitDragY = Number.parseFloat(box.dataset.exitDragY ?? "") || 0;
-    const startTransform = box.style.transform || "translate3d(0, 0, 0)";
-    const rawVeilOp = root.style.opacity ? Number.parseFloat(root.style.opacity) : 1;
+    const startTransform = getComputedStyle(box).transform || "none";
+    const rawVeilOp = Number.parseFloat(getComputedStyle(root).opacity);
     const startVeilOpacity = Number.isFinite(rawVeilOp) ? rawVeilOp : 1;
 
     const clone = root.cloneNode(true) as HTMLElement;
@@ -297,8 +298,8 @@ function animateOverlayExit(kind: "pop" | "dlg", id: number) {
     if (rect.width <= 0 || rect.height <= 0) return;
 
     const exitVy = Number.parseFloat(sheet.dataset.exitVy ?? "") || 0;
-    const startTransform = sheet.style.transform || "translate3d(0, 0, 0)";
-    const rawScrimOp = scrim?.style.opacity ? Number.parseFloat(scrim.style.opacity) : 1;
+    const startTransform = getComputedStyle(sheet).transform || "none";
+    const rawScrimOp = scrim ? Number.parseFloat(getComputedStyle(scrim).opacity) : 1;
     const startScrimOpacity = Number.isFinite(rawScrimOp) ? rawScrimOp : 1;
 
     const clone = root.cloneNode(true) as HTMLElement;
@@ -347,11 +348,12 @@ function animateOverlayExit(kind: "pop" | "dlg", id: number) {
   clone.style.animation = "none";
   clone.style.transition = "none";
   document.body.appendChild(clone);
-  const duration = 120;
+  const current = getComputedStyle(root);
+  const duration = motionTime(current, "--motion-feedback", 120);
   const popAnim = clone.animate(
     [
-      { opacity: 1, transform: "scale(1)" },
-      { opacity: 0, transform: "scale(0.97)" },
+      { opacity: current.opacity || "1", transform: current.transform || "none" },
+      { opacity: 0, transform: "translate(var(--pop-enter-x, 0px), var(--pop-enter-y, 0px)) scale(0.975)" },
     ],
     { duration, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" },
   );
@@ -440,6 +442,10 @@ export function place(
 
   const prevScrollTop = el.scrollTop;
   const prevScrollLeft = el.scrollLeft;
+  // On compact tablets the viewport often shifts a menu away from its
+  // nominal alignment. Keep the hinge at the actual button after clamping.
+  const tablet = document.documentElement.dataset.formFactor === "tablet";
+  if (!tablet) el.style.transformOrigin = "";
 
   if (side === "right" || side === "left") {
     el.style.maxHeight = `${availTotalH}px`;
@@ -454,7 +460,12 @@ export function place(
     const y = align === "end" ? lr.bottom - sh : align === "center" ? lr.top + lr.height / 2 - sh / 2 : lr.top;
     el.style.left = `${Math.min(Math.max(minX, x), maxX)}px`;
     el.style.bottom = "";
-    el.style.top = `${Math.min(Math.max(minY, y), maxY)}px`;
+    const top = Math.min(Math.max(minY, y), maxY);
+    el.style.top = `${top}px`;
+    if (tablet) {
+      const center = Math.min(sh, Math.max(0, lr.top + lr.height / 2 - top));
+      el.style.transformOrigin = `${placed === "right" ? "left" : "right"} ${center}px`;
+    }
     if (el.scrollTop !== prevScrollTop) el.scrollTop = prevScrollTop;
     if (el.scrollLeft !== prevScrollLeft) el.scrollLeft = prevScrollLeft;
     return placed;
@@ -487,6 +498,10 @@ export function place(
   let x = align === "end" ? lr.right - w : align === "center" ? lr.left + lr.width / 2 - w / 2 : lr.left;
   x = Math.min(Math.max(minX, x), maxX);
   el.style.left = `${x}px`;
+  if (tablet) {
+    const center = Math.min(w, Math.max(0, lr.left + lr.width / 2 - x));
+    el.style.transformOrigin = `${center}px ${chosenSide === "top" ? "bottom" : "top"}`;
+  }
   if (chosenSide === "top" && chosenSpace >= 120 && z === 1 && vvTop === 0) {
     // Pin top-anchored popovers from their bottom edge so smooth height transitions
     // (tabs, category filters, inline drawers) glide upward without ResizeObserver jitter.
@@ -769,6 +784,7 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
   const [trail, setTrail] = useState<MenuTrailLevel[]>([]);
   const [navDir, setNavDir] = useState<"init" | "forward" | "back">("init");
   const prevDepthRef = useRef(0);
+  const sheetScroll = useRef<number[]>([]);
   const pendingReturnIdxRef = useRef<number | null>(null);
 
   const activeLevel = trail[trail.length - 1] ?? null;
@@ -779,6 +795,8 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
       if (!item.submenu || item.disabled) return;
       const childItems = typeof item.submenu === "function" ? item.submenu() : item.submenu;
       triggerHaptic(shell?.platform, shell?.ui, "selection");
+      const scroller = bodyRef.current?.closest<HTMLElement>(".rsheet-body");
+      if (scroller) sheetScroll.current.push(scroller.scrollTop);
       setNavDir("forward");
       setTrail((prev) => [...prev, { label: item.label ?? "", items: childItems, returnIndex: index }]);
     },
@@ -796,7 +814,7 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
     triggerHaptic(shell?.platform, shell?.ui, "selection");
   }, [shell]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prevDepth = prevDepthRef.current;
     prevDepthRef.current = trail.length;
     if (prevDepth === trail.length) return;
@@ -804,6 +822,8 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
     if (!el) return;
     const isTouchSheet = Boolean(el.closest(".pop.is-sheet")) || document.documentElement.dataset.kbdMode === "virtual";
     if (isTouchSheet) {
+      const scroller = el.closest<HTMLElement>(".rsheet-body");
+      if (scroller) scroller.scrollTop = trail.length > prevDepth ? 0 : (sheetScroll.current.pop() ?? 0);
       pendingReturnIdxRef.current = null;
       return;
     }

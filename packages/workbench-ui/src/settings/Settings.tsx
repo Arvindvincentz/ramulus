@@ -281,12 +281,15 @@ export function Settings() {
         : el.querySelector<HTMLElement>(".set-main h1")) ??
       el.querySelector<HTMLElement>(".set-nav [aria-current=true]")
     )?.focus?.({ preventScroll: true });
+    const returnToList = () => {
+      setRoot(true);
+      setTitled((rootScrollRef.current?.scrollTop ?? 0) > (veil.current?.closest('[data-tier="mobile"]') ? 18 : 36));
+    };
     const onSettingsBack = (e: Event) => {
       if (e.defaultPrevented) return;
       if (seatRef.current === "push" && !rootRef.current) {
         e.preventDefault();
-        setRoot(true);
-        setTitled(false);
+        returnToList();
       }
     };
     const key = (e: KeyboardEvent) => {
@@ -294,8 +297,7 @@ export function Settings() {
       if (e.key === "Escape") {
         e.preventDefault();
         if (seatRef.current === "push" && !rootRef.current) {
-          setRoot(true);
-          setTitled(false);
+          returnToList();
         } else {
           close();
         }
@@ -509,18 +511,71 @@ export function Settings() {
       aria-label={t("set.title")}
     >
       <div className="set-hd">
-        <button
-          type="button"
-          className="btn ghost sm set-back"
-          aria-label={t("set.backToList")}
-          onClick={() => {
-            const ev = new CustomEvent("ramulus:settings-back", { cancelable: true });
-            window.dispatchEvent(ev);
-          }}
-        >
-          <Icon name="left" cls="sm" />
-          <span className="set-hd-btn-label">{t("set.title")}</span>
-        </button>
+        {seat === "push" ? (
+          <div className="set-push-nav" inert={root} aria-hidden={root || undefined}>
+            <button
+              type="button"
+              className="btn ghost sm set-back"
+              aria-label={t("set.backToList")}
+              onClick={() => {
+                const ev = new CustomEvent("ramulus:settings-back", { cancelable: true });
+                window.dispatchEvent(ev);
+              }}
+            >
+              <Icon name="left" cls="sm" />
+              <span className="set-hd-btn-label">{t("set.title")}</span>
+            </button>
+            {tier === "mobile" ? (
+              <span className="set-push-title ell" aria-hidden="true">
+                {pageLabel(cur)}
+              </span>
+            ) : null}
+            {tier !== "mobile" && activeNavGroup ? (
+              <>
+                <button
+                  type="button"
+                  className="set-grp-pick"
+                  aria-label={t("set.switchGroup")}
+                  aria-haspopup="menu"
+                  onClick={(event) =>
+                    api.overlays.menu(
+                      event.currentTarget,
+                      visibleNav.map((g) => ({
+                        label: t(g.g),
+                        sub: g.items.map((item) => pageLabel(item)).join(" · "),
+                        icon: g.items[0]?.icon ?? "gear",
+                        checked: g.g === activeNavGroup.g,
+                        run: () => {
+                          const first = g.items[0];
+                          if (first) go(first.id);
+                        },
+                      })),
+                      { align: "start" },
+                    )
+                  }
+                >
+                  <span>{t(activeNavGroup.g)}</span>
+                  <Icon name="down" cls="xs" />
+                </button>
+                <nav className="set-tabs" ref={tabsRef} aria-label={t("set.categories")}>
+                  {activeNavGroup.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-page={item.id}
+                      aria-current={item.id === page ? "page" : "false"}
+                      onPointerEnter={() => preloadSettingsPage(item.id)}
+                      onFocus={() => preloadSettingsPage(item.id)}
+                      onClick={() => go(item.id)}
+                    >
+                      {pageLabel(item)}
+                    </button>
+                  ))}
+                </nav>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {seat === "push" && tier === "mobile" && root ? (
           <button
             type="button"
@@ -536,50 +591,6 @@ export function Settings() {
           >
             <Icon name="search" cls="sm" />
           </button>
-        ) : null}
-        {seat === "push" && tier !== "mobile" && !root && activeNavGroup ? (
-          <>
-            <button
-              type="button"
-              className="set-grp-pick"
-              aria-label={t("set.switchGroup")}
-              aria-haspopup="menu"
-              onClick={(event) =>
-                api.overlays.menu(
-                  event.currentTarget,
-                  visibleNav.map((g) => ({
-                    label: t(g.g),
-                    sub: g.items.map((item) => pageLabel(item)).join(" · "),
-                    icon: g.items[0]?.icon ?? "gear",
-                    checked: g.g === activeNavGroup.g,
-                    run: () => {
-                      const first = g.items[0];
-                      if (first) go(first.id);
-                    },
-                  })),
-                  { align: "start" },
-                )
-              }
-            >
-              <span>{t(activeNavGroup.g)}</span>
-              <Icon name="down" cls="xs" />
-            </button>
-            <nav className="set-tabs" ref={tabsRef} aria-label={t("set.categories")}>
-              {activeNavGroup.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-page={item.id}
-                  aria-current={item.id === page ? "page" : "false"}
-                  onPointerEnter={() => preloadSettingsPage(item.id)}
-                  onFocus={() => preloadSettingsPage(item.id)}
-                  onClick={() => go(item.id)}
-                >
-                  {pageLabel(item)}
-                </button>
-              ))}
-            </nav>
-          </>
         ) : null}
         <span className="crumb">
           <span>{t("set.title")}</span>
@@ -600,7 +611,6 @@ export function Settings() {
         <span className="set-hd-title" aria-hidden="true">
           {root ? (needle ? t("set.searchResults") : t("set.title")) : pageLabel(cur)}
         </span>
-        <span className="set-hd-spacer" aria-hidden="true" />
         <button
           type="button"
           className="btn ghost sm"
@@ -745,6 +755,7 @@ export function Settings() {
           <div
             ref={rootScrollRef}
             className="set-root"
+            inert={!root}
             onScroll={(e) => {
               if (seat === "push" && root) {
                 setTitled(e.currentTarget.scrollTop > (tier === "mobile" ? 18 : 36));
@@ -851,6 +862,7 @@ export function Settings() {
         <div
           ref={mainRef}
           className="set-main"
+          inert={seat === "push" && root}
           onScroll={(e) => {
             if (seat === "push" && !root) setTitled(e.currentTarget.scrollTop > 36);
           }}

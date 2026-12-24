@@ -1,7 +1,69 @@
-import { describe, expect, it } from "vitest";
-import { ownsHorizontalScroll, resolveSwipe, swipeStart } from "./swipe.ts";
+import { describe, expect, it, vi } from "vitest";
+import { releaseTiming, releaseVelocity } from "../ui/gesture-motion.ts";
+import { drawerMotion, ownsHorizontalScroll, resolveSwipe, swipeStart } from "./swipe.ts";
 
 type Context = Parameters<typeof resolveSwipe>[0];
+
+describe("gesture release", () => {
+  it("coasts for less time near the edge and after a fling toward the target", () => {
+    const style = document.createElement("div").style;
+    style.cssText = "--motion-feedback: .12s; --motion-sheet: .3s; --motion-sheet-exit: .22s";
+    const timing = (dx: number, vx: number) => releaseTiming(style, dx, 390, vx, false);
+    expect(timing(390, 0).duration).toBe(300);
+    expect(timing(80, 0).duration).toBeLessThan(timing(300, 0).duration);
+    expect(timing(250, 2).duration).toBeLessThan(timing(250, 0).duration);
+    expect(timing(-250, -2)).toEqual(timing(250, 2));
+    expect(timing(-250, 2)).toEqual(timing(250, 0));
+    expect(timing(0, 3).duration).toBe(120);
+    expect(releaseTiming(style, -390, 390, 0, true).duration).toBe(220);
+  });
+
+  it("drops stale momentum after holding still and bounds coalesced samples", () => {
+    expect(releaseVelocity(1, 12)).toBe(1);
+    expect(releaseVelocity(-1, 60)).toBe(-0.5);
+    expect(releaseVelocity(3, 125)).toBe(0);
+    expect(releaseVelocity(70, 1)).toBe(4);
+  });
+
+  it("keeps tablet drawer, scrim and visibility in sync and ignores an interrupted release", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const app = document.body.appendChild(document.createElement("div"));
+    try {
+      app.dataset.tier = "medium-sheet";
+      app.dataset.right = "off";
+      const panel = app.appendChild(document.createElement("aside"));
+      const scrim = app.appendChild(document.createElement("button"));
+      scrim.className = "drawer-scrim";
+      panel.style.right = "8px";
+      Object.defineProperty(panel, "offsetWidth", { value: 352 });
+      const move = vi.fn();
+      const dim = vi.fn();
+      const hide = vi.fn();
+      const transition = (transitionProperty: string, updateTiming: typeof move) =>
+        ({ transitionProperty, effect: { updateTiming } }) as unknown as Animation;
+      panel.getAnimations = () => [transition("transform", move), transition("visibility", hide)];
+      scrim.getAnimations = () => [transition("opacity", dim)];
+      const drag = drawerMotion(app, panel, false);
+      drag.paint(184);
+      expect(Number(scrim.style.opacity)).toBeCloseTo(0.5);
+      drag.release(290, 1, false);
+      delete panel.dataset.swiping;
+      vi.advanceTimersToNextFrame();
+      const timing = move.mock.calls[0]?.[0];
+      expect(timing.duration).toBeLessThan(220);
+      expect(dim).toHaveBeenCalledWith(timing);
+      expect(hide).toHaveBeenCalledWith({ delay: timing.duration });
+
+      drag.release(300, 1, false);
+      panel.dataset.swiping = "true";
+      vi.advanceTimersToNextFrame();
+      expect(move).toHaveBeenCalledOnce();
+    } finally {
+      app.remove();
+      vi.useRealTimers();
+    }
+  });
+});
 
 function directions(overrides: Partial<Context> = {}) {
   const context: Context = {

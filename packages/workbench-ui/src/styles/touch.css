@@ -1547,6 +1547,22 @@
   }
 }
 
+/* Reveal submenus as one unit, so longer lists never stagger behind the finger. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-form-factor="tablet"] .pop:not(.is-sheet, .create-menu) {
+    animation-duration: var(--motion-surface);
+    animation-timing-function: var(--ease-sheet);
+  }
+  :root:is([data-form-factor="tablet"], [data-tier="mobile"]) .m-body:is(.is-sub, .is-back) {
+    animation-duration: var(--motion-overlay);
+    animation-timing-function: var(--ease-sheet);
+  }
+  :root:is([data-form-factor="tablet"], [data-tier="mobile"]) .mi:active:not([aria-disabled="true"]) .mi-more {
+    transform: translateX(3px);
+    opacity: 1;
+  }
+}
+
 /* ── 6. Unified BottomSheet Primitive (.rsheet) ──────────────────────────── */
 .rsheet-scrim {
   position: fixed;
@@ -1569,6 +1585,12 @@
 .rsheet-scrim[data-open="true"] {
   opacity: 1;
   pointer-events: auto;
+}
+
+@starting-style {
+  .rsheet-scrim.is-on {
+    opacity: 0;
+  }
 }
 
 .rsheet-scrim[data-dragging="true"] {
@@ -1647,9 +1669,27 @@
     visibility 0s linear 0s;
 }
 
+/* Supply the offscreen position only for a sheet that mounts open.
+   Subsequent transitions start at the current rendered position. */
+@starting-style {
+  .rsheet.is-on {
+    --rsheet-y: calc(100% + var(--sheet-float, 0px) + 32px);
+  }
+}
+
 .rsheet[data-kb-glide="true"],
 .rsheet[data-sheet-animating="true"] {
   transition: none;
+}
+
+/* Velocity-driven drag releases own the transform and visibility until finish. */
+.rsheet[data-sheet-animating="true"] {
+  visibility: visible;
+}
+
+.rsheet[data-sliding="true"],
+.rsheet[data-kb-glide="true"],
+.rsheet[data-sheet-animating="true"] {
   will-change: transform;
   background: var(--raised);
   --glass-blur: none;
@@ -2690,22 +2730,15 @@
   will-change: transform;
 }
 
-/* Only the list content springs. The page edge and its shadow stop at the viewport. */
-.app.is-swiping-back[data-swipe-settle] > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip, .mob-swipe-shadow) {
+/* A single release curve keeps the page edge, chrome and shadow together. */
+.app.is-swiping-back[data-swipe-settle] > :is(.stage, .mob-top, .mob-substrip, .mob-swipe-shadow) {
   transition:
-    translate var(--motion-sheet) var(--ease-sheet),
-    opacity var(--motion-sheet) var(--ease-standard);
+    translate var(--swipe-time) var(--swipe-ease),
+    opacity var(--swipe-time) var(--ease-standard);
 }
-.app.is-swiping-back[data-swipe-settle] > .mob-hub {
-  transition: transform var(--motion-sheet) var(--ease-sheet);
-}
+.app.is-swiping-back[data-swipe-settle] > .mob-hub,
 .app.is-swiping-back[data-swipe-settle] > .mob-hub > .mob-hub-scroll {
-  transition: transform var(--motion-sheet) var(--ease-spring);
-}
-.app.is-swiping-back[data-swipe-settle="return"]
-  > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip, .mob-swipe-shadow, .mob-hub),
-.app.is-swiping-back[data-swipe-settle="return"] > .mob-hub > .mob-hub-scroll {
-  transition-duration: var(--motion-overlay);
+  transition: transform var(--swipe-time) var(--swipe-ease);
 }
 
 .mob-swipe-shadow {
