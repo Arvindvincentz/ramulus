@@ -234,6 +234,8 @@
   --brand-mark-fg: var(--surface);
   --hover: color-mix(in oklab, var(--text) 6%, transparent);
   --hover-strong: color-mix(in oklab, var(--text) 8%, transparent);
+  /* Text ranges need more separation from code and message surfaces than selected controls. */
+  --text-selection-bg: color-mix(in oklab, var(--token-mention) 36%, var(--surface));
   --hairline: color-mix(in oklab, var(--border) 70%, transparent);
   --muted: var(--secondary);
   --tertiary: color-mix(in oklab, var(--secondary) 78%, transparent);
@@ -393,6 +395,7 @@
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 26%);
   --overlay-stage-lift: calc(var(--stage-tl-curve) * 3%);
   --brand-mark-fg: var(--button-text);
+  --text-selection-bg: color-mix(in oklab, var(--token-mention) 46%, var(--surface));
   --focus-glow: 0 0 0 3px color-mix(in oklab, var(--focus) 22%, transparent);
   --focus-glow-err: 0 0 0 3px color-mix(in oklab, var(--status-error) 22%, transparent);
   --scrollbar-thumb: color-mix(in oklab, var(--text) 18%, transparent);
@@ -1454,7 +1457,7 @@ button:disabled {
   outline-offset: var(--focus-ring-offset);
 }
 ::selection {
-  background: var(--selection);
+  background-color: var(--text-selection-bg);
   color: var(--selection-text);
 }
 h1,

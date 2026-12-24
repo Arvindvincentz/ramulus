@@ -1384,11 +1384,6 @@ div.companion-worker-card .companion-worker-name {
     inset 0 1px 0 color-mix(in oklab, var(--companion-user-ink) 7%, transparent);
 }
 
-.companion-msg-user-bubble ::selection {
-  background: color-mix(in oklab, var(--companion-user-accent) 24%, transparent);
-  color: var(--companion-user-ink);
-}
-
 /* Harmonized ink & inline-token styling inside soft-tinted Companion user bubbles */
 .companion-msg-user-bubble .prose-u,
 .companion-msg-user-bubble .bubble-raw {

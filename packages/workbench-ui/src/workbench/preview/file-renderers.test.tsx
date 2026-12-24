@@ -892,6 +892,16 @@ describe("performance & virtualization regressions", () => {
       const scroller = editorHost.querySelector<HTMLElement>(".cm-scroller")!;
       const gutter = scroller.querySelector<HTMLElement>(".cm-gutters")!;
       const content = scroller.querySelector<HTMLElement>(".cm-content")!;
+      // happy-dom has no text geometry, so supply the rectangle drawSelection would paint.
+      const editor = scroller.closest<HTMLElement>(".cm-editor")!;
+      const marker = document.createElement("div");
+      marker.className = "cm-selectionBackground";
+      scroller.querySelector(".cm-selectionLayer")!.append(marker);
+      editor.style.setProperty("--text-selection-bg", "rgb(69, 92, 124)");
+      editor.classList.add("cm-focused");
+      expect(getComputedStyle(marker).backgroundColor).toBe("rgb(69, 92, 124)");
+      editor.classList.remove("cm-focused");
+      marker.remove();
       expect(getComputedStyle(gutter).backgroundColor).toBe("transparent");
       scroller.scrollTop = 40;
       fireEvent.scroll(scroller);
