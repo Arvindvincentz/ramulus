@@ -818,8 +818,8 @@ export function PlanEditor({
         : {
             kind: "new",
             executor: chosenExecutor?.id,
-            model: chosenModel.modelId,
-            effort: chosenModel.effort,
+            model,
+            effort,
             permissionMode: chosenPermission,
             text: instructions,
           };
@@ -1089,7 +1089,8 @@ export function PlanEditor({
                         <ModelChip
                           exec={chosenExecutor}
                           workspaceId={selectedWorkspace}
-                          modelId={chosenModel.modelId}
+                          allowNativeDefault
+                          modelId={model}
                           effort={displayEffort}
                           className="plans-model-trigger"
                           side="bottom"

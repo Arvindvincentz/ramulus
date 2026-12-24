@@ -158,6 +158,8 @@ Codex 以原生线程 ID 标识子任务。如果线程 ID 延迟返回，适配
 - **类型化错误。** 启动（`start()`/`resume()`）与回合执行阶段均通过 `@ramulus/core` 的统一错误分类器将失败归类为规范的 `AgentErrorCode` 值：`auth_required`、`billing_required`、`rate_limited`、`overloaded`、`context_overflow`、`model_unavailable`、`session_expired`、`content_filtered`、`invalid_request`、`network_error`、`library_configuration`、`start_failed`、`transport_lost`、`protocol_error`、`unsupported` 与 `internal`。适配器会解包嵌套的 JSON/RPC 错误信封（包括 ACP 对象型 `RequestError.data`）、剥离 ANSI 转义序列，并对 `message` 与 `detail` 进行凭据脱敏。
 - **文本键。** `text.*`/`reasoning.*` 的键在单个流式条目内保持稳定：Codex 使用 item ID，Claude 使用 `<message id>:<content index>`，ACP 使用 `messageId` 或按段生成的键，Pi 使用 `<turn>:<message>:<content index>`。
 - **输入处理。** 适配器会将 `TurnInput.text` 与非图片附件摘要组合（`composeTurnText`），以原生方式发送多模态附件（Codex 使用 `localImage`，Claude Code 使用 `image` 与 PDF `document` 块，支持时 ACP 使用 `image` 与 `resource` 内容块，Pi 使用图片附件），并为 Codex 斜杠调用的 Skill 发送结构化的 `UserInput.skill` 输入。文件引用表现为 `@path` 或带引号的 `@"path with spaces"`；Host 也会保留其结构化元数据供 Workbench 文件查看器使用。
+- **原生默认值。** Codex 探测时结合 `config/read` 返回的模型和推理档位修正目录推荐值。配置的模型不在目录中时，不会选中其他模型。
+- **实时推理强度。** 当 Codex 声明支持 `step_model_switching` 且用户未禁用时，适配器为该会话启用此功能，并通过 `turn/settings/update` 更新后续步骤。适配器保留原生目录声明的 `max` 和 `ultra` 档位。
 - **模型选择。** Codex 在 `turn/start` 时应用模型与推理深度；Claude Code 应用会话局部标志配置；Pi 使用 `set_model` 与 `set_thinking_level`；OpenCode 使用 ACP 配置项，Gemini CLI 使用其原生 ACP 模型切换。若某项变更需要重新传递启动参数，适配器会在下一轮前恢复同一原生会话。
 
 ## 权限模式

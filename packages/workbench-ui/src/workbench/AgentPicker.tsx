@@ -16,7 +16,7 @@ import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext, useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
-import { recordExecutorChoice, resolvePreferredModelConfig } from "../state/composer-memory.ts";
+import { resolvePreferredModelConfig } from "../state/composer-memory.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
 import type { Overlays, PopOptions } from "../ui/overlays.tsx";
 import { effectivePermission, executorChoices, type Gate } from "./model/composer.ts";
@@ -227,15 +227,6 @@ export function triggerSwitchAgentForConversation(api: ShellApi, agent: Agent): 
               api.overlays.toast(res.error, { kind: "err" });
               return;
             }
-            api.ui.getState().set((s) => ({
-              prefs: {
-                ...s.prefs,
-                composer: recordExecutorChoice(s.prefs.composer, {
-                  executorId: picked.id,
-                  workspaceId: agent.workspaceId,
-                }),
-              },
-            }));
             const toastMsg = isReverting
               ? api.t("composer.exec.revertedToast", { name: picked.name })
               : hadAuthOverride

@@ -13,6 +13,7 @@ import {
   type HostCredential,
   isAllBuiltinSkillsEnabled,
   isExecutorCompatibleWithProvider,
+  matchModelOption,
   normalizeBuiltinSkillsPolicy,
   type PeerHostSummary,
   type ProfilePackage,
@@ -445,7 +446,9 @@ export function NewAgentDraft({
     const canCarryModel =
       sameRaw &&
       prefs.model !== null &&
-      (e.readiness.models.length === 0 || e.readiness.models.some((m) => m.id === prefs.model));
+      (e.readiness.models.length === 0 ||
+        e.readiness.modelsOmitted ||
+        matchModelOption(prefs.model, e.readiness.models));
     const preferred = canCarryModel
       ? { model: prefs.model, effort: prefs.effort, fast: Boolean(prefs.fast) }
       : resolvePreferredModelConfig({ prefs: memory, exec: e, workspaceId: targetWs });

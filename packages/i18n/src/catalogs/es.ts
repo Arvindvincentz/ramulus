@@ -1835,6 +1835,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "model.switch": "Cambiar modelo",
   "model.selectTitle": "Seleccionar modelo",
   "model.runtime": "En ejecución · {name}",
+  "model.effortDeferred": "El esfuerzo de razonamiento cambiará en el próximo turno.",
+  "model.effortUnconfirmed": "Esfuerzo guardado para el próximo turno. Cambio sin confirmar en el turno actual.",
   "model.nextTurn": "Próximo turno · {name}",
   "model.unknown": "Desconocido",
   "model.defaultBadge": "Predeterminado",
@@ -4002,7 +4004,7 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Actualizar el modelo, el esfuerzo o Fast dentro de una conversación existente actualiza el nivel recordado de ese Agente sin cambiar tu Agente predeterminado",
   "set.composer.defaultExec": "Agente predeterminado",
   "set.composer.defaultExecSub":
-    "Fija un Agente preferido para nuevos borradores y espacios sin configurar, o déjalo en Automático para seguir la memoria",
+    "Los borradores nuevos priorizan los agentes y modelos fijados. En Automático se elige el agente según el historial.",
   "set.composer.defaultExecAuto": "Automático (seguir memoria)",
   "set.composer.clearMemory": "Borrar memoria",
   "set.composer.clearedAll": "Se borraron las preferencias recordadas de Agente y modelo",

@@ -1,4 +1,4 @@
-import type { ExecutorInfo } from "@ramulus/core";
+import { type ExecutorInfo, resolveCatalogEffort } from "@ramulus/core";
 import { useLayoutEffect, useRef } from "react";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
@@ -6,7 +6,7 @@ import { useShell, useTabHidden } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { useShortcutChord } from "../state/ui-store.ts";
-import { matchCatalogEffort, modelHasKnownEfforts, reasoningOptions, type resolveModel } from "./model/composer.ts";
+import { modelHasKnownEfforts, reasoningOptions, type resolveModel } from "./model/composer.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
 export function useEffortShortcut(
@@ -50,9 +50,9 @@ export function useEffortShortcut(
     try {
       const tiers = options ?? reasoningOptions(await native.load());
       if (!tiers || pending.current !== request || latest.current.effort !== effort) return;
-      const { efforts, defaultEffort } = tiers;
+      const { efforts } = tiers;
       if (efforts.length < 2) return;
-      const active = matchCatalogEffort(efforts, position.current.effort) ?? defaultEffort ?? "";
+      const active = resolveCatalogEffort(tiers, position.current.effort) ?? "";
       let index = Math.max(0, efforts.indexOf(active));
       while (request.steps && pending.current === request) {
         const next = (index + request.steps) % efforts.length;

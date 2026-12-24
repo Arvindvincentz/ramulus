@@ -1535,3 +1535,73 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     }
   });
 });
+
+describe("stored settings and catalog previews", () => {
+  const mount = async (model: string | null, effort: string | null) => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = client.snapshot.bind(client);
+    client.snapshot = async (...args) => {
+      const s = await snapshot(...args);
+      return {
+        ...s,
+        agents: s.agents.map((a) =>
+          a.id === "a-wiki" ? { ...a, model, effort, fast: undefined, permissionMode: "ask" as const } : a,
+        ),
+      };
+    };
+    const spy = vi.spyOn(client, "command");
+    const store = createHostStore(client);
+    const { unmount } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
+    const root = (await screen.findByRole("textbox", { name: "消息输入" })).closest(".composer")!;
+    expect(store.getState().agents.find((a) => a.id === "a-wiki")).toMatchObject({ model, effort });
+    return {
+      root,
+      spy,
+      close: () => {
+        unmount();
+        store.stop();
+        client.dispose();
+      },
+    };
+  };
+  it.each([
+    [null, null],
+    ["gpt-5-codex", null],
+    ["gpt-5-codex", "ultra"],
+    ["obsolete-123", "high"],
+  ])("permission alone on %s %s", async (model, effort) => {
+    const { root, spy, close } = await mount(model, effort);
+    try {
+      fireEvent.click(root.querySelector(".perm-chip")!);
+      await waitFor(() => expect(document.querySelector('.perm-picker [data-perm="read-only"]')).not.toBeNull());
+      fireEvent.click(document.querySelector('.perm-picker [data-perm="read-only"]')!);
+      const call = await waitFor(() => {
+        const c = spy.mock.calls.find(([type]) => type === "agent.configure");
+        expect(c).toBeDefined();
+        return c!;
+      });
+      expect(call[1]).toMatchObject({ model, effort, permissionMode: "read-only" });
+    } finally {
+      close();
+    }
+  });
+  it("effort alone with native default", async () => {
+    const { root, spy, close } = await mount(null, null);
+    try {
+      fireEvent.click(root.querySelector(".chip.model")!);
+      await waitFor(() => expect(document.querySelector(".effort-stop")).not.toBeNull());
+      fireEvent.click([...document.querySelectorAll(".effort-stop")].at(-1)!);
+      const call = await waitFor(() => {
+        const c = spy.mock.calls.find(([type]) => type === "agent.configure");
+        expect(c).toBeDefined();
+        return c!;
+      });
+      expect(call[1]).toMatchObject({ model: null, effort: "high" });
+      expect(call[1]).not.toHaveProperty("fast");
+    } finally {
+      close();
+    }
+  });
+});

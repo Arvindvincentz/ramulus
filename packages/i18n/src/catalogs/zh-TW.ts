@@ -1784,6 +1784,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "model.switch": "切換模型",
   "model.selectTitle": "選擇模型",
   "model.runtime": "實際執行 · {name}",
+  "model.effortDeferred": "推理強度將於下一輪生效。",
+  "model.effortUnconfirmed": "已儲存下一輪的推理強度，目前回合尚未確認切換。",
   "model.nextTurn": "下一輪 · {name}",
   "model.unknown": "未知",
   "model.defaultBadge": "預設",
@@ -3811,7 +3813,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.composer.rememberConvSub":
     "在現有對話中更新模型、推理強度或 Fast 時，會同步更新該 Agent 記住的等級，而不改變你的預設 Agent",
   "set.composer.defaultExec": "預設 Agent",
-  "set.composer.defaultExecSub": "為新草稿與未設定的工作區釘選偏好的 Agent，或保留為「自動」以跟隨記憶",
+  "set.composer.defaultExecSub": "新草稿優先使用釘選的 Agent 和模型。選擇「自動」後，Agent 會依使用記錄決定。",
   "set.composer.defaultExecAuto": "自動（跟隨記憶）",
   "set.composer.clearMemory": "清除記憶",
   "set.composer.clearedAll": "已清除記住的 Agent 與模型偏好",

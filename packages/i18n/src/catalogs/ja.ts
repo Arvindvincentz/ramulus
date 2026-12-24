@@ -1817,6 +1817,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "model.switch": "モデルを切り替え",
   "model.selectTitle": "モデルを選択",
   "model.runtime": "実行モデル · {name}",
+  "model.effortDeferred": "推論強度は次のターンから変わります。",
+  "model.effortUnconfirmed": "次のターンの推論強度を保存しました。現在のターンでの変更は未確認です。",
   "model.nextTurn": "次のターン · {name}",
   "model.unknown": "不明",
   "model.defaultBadge": "デフォルト",
@@ -3930,7 +3932,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "既存の会話内でモデル、推論強度、Fast を変更すると、デフォルト Agent を変えずにその Agent の記憶済み設定を更新します",
   "set.composer.defaultExec": "デフォルト Agent",
   "set.composer.defaultExecSub":
-    "新規作成や未設定のワークスペースで優先する Agent を固定するか、「自動」にして記憶に従います",
+    "新しい下書きでは固定した Agent とモデルを優先します。「自動」では使用履歴から Agent を選びます。",
   "set.composer.defaultExecAuto": "自動（記憶に従う）",
   "set.composer.clearMemory": "記憶をクリア",
   "set.composer.clearedAll": "記憶された Agent とモデルの設定をクリアしました",

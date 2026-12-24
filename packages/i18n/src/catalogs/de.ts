@@ -1838,6 +1838,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "model.switch": "Modell wechseln",
   "model.selectTitle": "Modell auswählen",
   "model.runtime": "Ausführung · {name}",
+  "model.effortDeferred": "Der Denkaufwand ändert sich in der nächsten Runde.",
+  "model.effortUnconfirmed": "Denkaufwand für die nächste Runde gespeichert. Änderung für diese Runde nicht bestätigt.",
   "model.nextTurn": "Nächste Runde · {name}",
   "model.unknown": "Unbekannt",
   "model.defaultBadge": "Standard",
@@ -4015,7 +4017,7 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Das Ändern von Modell, Denkaufwand oder Fast in einer bestehenden Unterhaltung aktualisiert die gemerkte Stufe dieses Agents, ohne deinen Standard-Agent zu ändern",
   "set.composer.defaultExec": "Standard-Agent",
   "set.composer.defaultExecSub":
-    "Hefte einen bevorzugten Agent für neue Entwürfe und unberührte Arbeitsbereiche an oder belasse „Auto“, um dem Speicher zu folgen",
+    "Neue Entwürfe bevorzugen angeheftete Agenten und Modelle. Mit „Auto“ folgt die Agentenwahl dem Verlauf.",
   "set.composer.defaultExecAuto": "Auto (Speicher folgen)",
   "set.composer.clearMemory": "Speicher löschen",
   "set.composer.clearedAll": "Gemerkte Agent- und Modellpräferenzen gelöscht",

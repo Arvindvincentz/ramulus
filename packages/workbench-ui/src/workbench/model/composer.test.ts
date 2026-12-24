@@ -152,6 +152,16 @@ describe("composer capability gating", () => {
     expect(effectivePermission(askFull, "auto")).toBe("ask");
   });
 
+  it("uses the configured effort only for native selection and never guesses from catalog order", () => {
+    const option = { ...codex.readiness.models[0]!, nativeDefaultEffort: "high" };
+    const exec = { ...codex, readiness: { ...codex.readiness, models: [option] } };
+    expect(resolveModel(exec, null, null).effort).toBe("high");
+    expect(resolveModel(exec, option.id, null).effort).toBe("medium");
+    expect(resolveModel(exec, null, "low").effort).toBe("low");
+    option.isDefault = false;
+    expect(resolveModel(exec, null, null).modelId).toBeNull();
+  });
+
   it("gates Fast service tier on executor capability and per-model opt-out", () => {
     const fastCodex: ExecutorInfo = { ...codex, capabilities: { ...caps, fastTier: true } };
     const firstModel = fastCodex.readiness.models[0];

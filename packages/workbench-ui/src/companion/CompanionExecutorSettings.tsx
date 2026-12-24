@@ -13,7 +13,7 @@ import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
 import { ExecChip } from "../workbench/AgentPicker.tsx";
 import { ModelChip } from "../workbench/ModelPicker.tsx";
-import { defaultModel, resolveModel } from "../workbench/model/composer.ts";
+import { defaultModel } from "../workbench/model/composer.ts";
 
 export function CompanionExecutorSettings({
   defaults,
@@ -44,7 +44,6 @@ export function CompanionExecutorSettings({
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort);
     const title = t(main ? "companion.cfg.mainExec" : "companion.cfg.matterExec");
     const save = (next: CompanionExecutorSpec) => {
       pending.current = pending.current.then(() => onSave(role, next));
@@ -100,15 +99,15 @@ export function CompanionExecutorSettings({
               initialView="browse"
               workspaceId={workspaceId}
               exec={exec}
-              modelId={model.modelId}
-              effort={model.effort}
+              modelId={effective.model}
+              effort={effective.effort}
               {...(config ? { fast: effective.fast } : {})}
               onPick={(choice) =>
                 save({
                   mode: "override",
                   executor: rawExecutorKey(exec.id),
-                  model: choice.model === undefined ? model.modelId : choice.model,
-                  effort: choice.effort === undefined ? model.effort : choice.effort,
+                  model: choice.model === undefined ? effective.model : choice.model,
+                  effort: choice.effort === undefined ? effective.effort : choice.effort,
                   fast: choice.fast ?? effective.fast,
                 })
               }

@@ -10635,7 +10635,7 @@ button.fv-wt-pill:active {
   isolation: isolate;
 }
 .effort-panel[data-dragging="true"] .effort-slider {
-  --effort-travel: 120ms cubic-bezier(0.2, 0, 0, 1);
+  --effort-travel: 0s;
 }
 .effort-track-bg {
   position: absolute;
@@ -11355,6 +11355,13 @@ button.fv-wt-pill:active {
 :root[data-pointer="coarse"] .mv-clear {
   width: 44px;
   height: 44px;
+}
+.model-view .mv-native {
+  flex: none;
+  align-self: center;
+}
+:root[data-pointer="coarse"] .model-view .mv-native {
+  min-height: 44px;
 }
 .mv-list {
   scroll-padding-block: 14px;

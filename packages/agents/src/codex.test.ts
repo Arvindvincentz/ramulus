@@ -274,6 +274,21 @@ describe("codex adapter", () => {
     expect(loggedOut.status).toBe("needs-login");
   });
 
+  it("previews the configured native model and effort separately from catalog recommendations", async () => {
+    const probe = async (model: string) =>
+      createCodexAdapter({
+        env: fixtureEnv("codex", "fake-codex.mjs", { FAKE_CONFIG_MODEL: model, FAKE_CONFIG_EFFORT: "low" }).env,
+      }).probe();
+    const selected = (await probe("m-hidden")).models.filter((m) => m.isDefault);
+    expect(selected.map((m) => m.id)).toEqual(["m-hidden"]);
+    expect((await probe("m-a")).models[0]).toMatchObject({
+      defaultEffort: "medium",
+      nativeDefaultEffort: "low",
+      isDefault: true,
+    });
+    expect((await probe("unlisted")).models.some((m) => m.isDefault)).toBe(false);
+  });
+
   it("reports not-installed without throwing", async () => {
     const readiness = await createCodexAdapter({ env: { PATH: "/nonexistent" } }).probe();
     expect(readiness.status).toBe("not-installed");
@@ -345,6 +360,77 @@ rl.on("line", (line) => {
     }).probe();
     expect(readiness.status).toBe("ready");
     expect(readiness.models.map((m) => m.id)).toEqual(["gpt-fallback"]);
+  });
+
+  it.each([
+    [{}, "applied"],
+    [{ FAKE_NO_TURN_SETTINGS: "1" }, "deferred_to_next_turn"],
+    [{ FAKE_ENDED_TURN: "1" }, "deferred_to_next_turn"],
+  ] as const)("publishes effort only to a matching running turn (%j)", async (env, expected) => {
+    const { session, fx, events } = await open({ ...env, FAKE_TURN_SETTINGS: "on" });
+    expect(fx.inbound().find((x) => x.method === "thread/start")?.params).toMatchObject({
+      config: { "features.step_model_switching": true },
+    });
+    await session.send(text("terminals-mixed"));
+    await events.waitFor("turn.nativeAnchor");
+    expect(await session.updateTurnEffort?.("old-turn", "medium")).toBe("deferred_to_next_turn");
+    expect(await session.updateTurnEffort?.("turn-1", "medium")).toBe(expected);
+    expect(
+      fx
+        .inbound()
+        .filter((x) => x.method === "turn/settings/update")
+        .map((x) => x.params),
+    ).toEqual([{ threadId: session.nativeRef()?.nativeId, turnId: "turn-1", effort: "medium" }]);
+  });
+
+  it("updates a native-default turn without promoting the catalog model", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs", { FAKE_TURN_SETTINGS: "on", FAKE_THREAD_MODEL: "m-a" });
+    const session = await createCodexAdapter({ env: fx.env }).start(
+      startOptions(fx.dir, { model: null, effort: null }),
+    );
+    sessions.push(session);
+    const events = new EventLog(session);
+    await session.send(text("terminals-mixed"));
+    await events.waitFor("turn.nativeAnchor");
+    expect(await session.updateTurnEffort?.("turn-1", "medium")).toBe("applied");
+    expect(fx.inbound().find((x) => x.method === "turn/start")?.params).not.toHaveProperty("model");
+    expect(fx.inbound().find((x) => x.method === "turn/settings/update")?.params).toEqual({
+      threadId: session.nativeRef()?.nativeId,
+      turnId: "turn-1",
+      effort: "medium",
+    });
+    expect(
+      resolveCodexSelection({ model: null, effort: "max" }, [
+        { id: "route", label: "Route", isDefault: true, defaultEffort: null, efforts: ["high", "max"] },
+      ]),
+    ).toEqual({ model: null, effort: "max" });
+  });
+
+  it("honors a disabled native step switching feature", async () => {
+    const { fx, session, events } = await open({ FAKE_TURN_SETTINGS: "off" });
+    await session.send(text("terminals-mixed"));
+    await events.waitFor("turn.nativeAnchor");
+    expect(await session.updateTurnEffort?.("turn-1", "medium")).toBe("deferred_to_next_turn");
+    expect(fx.inbound().some((x) => x.method === "turn/settings/update")).toBe(false);
+  });
+
+  it("preserves extended efforts when the native model advertises them", () => {
+    const catalog = [
+      {
+        id: "m",
+        label: "M",
+        isDefault: true,
+        efforts: ["high", "xhigh", "max", "ultra", "persistent"],
+        defaultEffort: "high",
+      },
+    ];
+    const another = { ...catalog[0]!, id: "other", isDefault: false, efforts: ["low", "high"] };
+    expect(resolveCodexSelection({ model: null, effort: "max" }, [...catalog, another], "other")).toEqual({
+      model: null,
+      effort: "high",
+    });
+    for (const effort of ["max", "ultra", "persistent"])
+      expect(resolveCodexSelection({ model: "m", effort }, catalog).effort).toBe(effort);
   });
 
   it("sends the updated model and effort on the next turn in the same thread", async () => {

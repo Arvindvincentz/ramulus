@@ -1855,6 +1855,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "model.switch": "Сменить модель",
   "model.selectTitle": "Выбор модели",
   "model.runtime": "Модель запуска · {name}",
+  "model.effortDeferred": "Уровень рассуждений изменится на следующем ходу.",
+  "model.effortUnconfirmed": "Уровень сохранён для следующего хода. Изменение на текущем ходу не подтверждено.",
   "model.nextTurn": "Следующий ход · {name}",
   "model.unknown": "Неизвестно",
   "model.defaultBadge": "По умолчанию",
@@ -3813,7 +3815,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Смена модели, уровня усилий или режима Fast внутри существующего диалога обновляет сохранённый уровень этого Агента, не меняя Агента по умолчанию",
   "set.composer.defaultExec": "Агент по умолчанию",
   "set.composer.defaultExecSub":
-    "Закрепите предпочитаемого Агента для новых черновиков и нетронутых рабочих областей или оставьте «Авто», чтобы следовать памяти",
+    "В новых черновиках приоритет у закреплённых агентов и моделей. В режиме «Авто» агент выбирается по истории.",
   "set.composer.defaultExecAuto": "Авто (по памяти)",
   "set.composer.clearMemory": "Очистить память",
   "set.composer.clearedAll": "Запомненные настройки Агента и модели очищены",

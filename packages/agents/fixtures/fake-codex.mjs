@@ -819,12 +819,21 @@ onFrames((frame) => {
   switch (method) {
     case "initialize":
       return reply({ userAgent: "fake/0.172.0", codexHome: "/tmp/codex", platformFamily: "unix", platformOs: "macos" });
+    case "experimentalFeature/list":
+      return reply({ data: process.env.FAKE_TURN_SETTINGS ? [{ name: "step_model_switching" }] : [] });
     case "config/read":
       if (process.env.FAKE_CODEX_USER_INPUT === "unsupported")
         return send({ id, error: { code: -32601, message: "unknown config/read" } });
       return reply({
         config: {
-          features: process.env.FAKE_CODEX_USER_INPUT === "off" ? { default_mode_request_user_input: false } : {},
+          model: process.env.FAKE_CONFIG_MODEL,
+          model_reasoning_effort: process.env.FAKE_CONFIG_EFFORT,
+          features:
+            process.env.FAKE_TURN_SETTINGS === "off"
+              ? { step_model_switching: false }
+              : process.env.FAKE_CODEX_USER_INPUT === "off"
+                ? { default_mode_request_user_input: false }
+                : {},
         },
       });
     case "account/read": {
@@ -864,7 +873,7 @@ onFrames((frame) => {
             id: "m-hidden",
             model: "m-hidden",
             displayName: "Hidden",
-            hidden: true,
+            hidden: !process.env.FAKE_CONFIG_MODEL,
             isDefault: false,
             defaultReasoningEffort: "low",
             supportedReasoningEfforts: [],
@@ -1139,6 +1148,11 @@ onFrames((frame) => {
             },
           ],
         },
+      });
+    case "turn/settings/update":
+      if (process.env.FAKE_NO_TURN_SETTINGS) return send({ id, error: { code: -32601, message: "method not found" } });
+      return reply({
+        status: params.turnId === activeTurn && !process.env.FAKE_ENDED_TURN ? "applied" : "targetUnavailable",
       });
     case "turn/steer":
       if (process.env.FAKE_STEER_BOUNDARY) {

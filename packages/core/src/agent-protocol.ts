@@ -40,6 +40,8 @@ export const ModelOption = z.object({
   /** Native reasoning-effort values this model accepts, if any. */
   efforts: z.array(z.string()),
   defaultEffort: z.string().nullable(),
+  /** Configured effort when following the native default, independent of this model’s catalog recommendation. */
+  nativeDefaultEffort: z.string().optional(),
   /** True when `efforts` was verified (distinguishes verified empty `[]` from unprobed dynamic models). */
   effortsKnown: z.boolean().optional(),
   /** Whether the model natively supports Fast service tier (e.g. Codex Fast). */
@@ -824,6 +826,8 @@ export interface AgentSession {
    * the built-in engine when upgrading e.g. `ask -> auto` or `-> full`).
    */
   shouldAutoApprovePending?(requestId: string, mode: PermissionMode): boolean;
+  /** Publish effort only to subsequent steps of this exact active turn. Never changes future turns. */
+  updateTurnEffort?(nativeTurnId: string, effort: string): Promise<"applied" | "deferred_to_next_turn" | "unknown">;
   /** Prepare the next turn in this session. Return false if it requires a native resume. */
   configureModel?(selection: ModelSelection, previous: ModelSelection): Promise<boolean>;
   /** A launch-only policy may require reopening the same native thread for a different kind of turn. */

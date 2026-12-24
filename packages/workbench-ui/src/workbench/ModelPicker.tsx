@@ -1,6 +1,12 @@
 // Model picker with a searchable catalog and a live reasoning-effort readout.
 // On phones the slider dots are the steps, so the value stays above the finger.
-import type { ExecutorInfo, ModelOption, RuntimeModel } from "@ramulus/core";
+import {
+  type ExecutorInfo,
+  type ModelOption,
+  matchModelOption,
+  type RuntimeModel,
+  resolveCatalogEffort,
+} from "@ramulus/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type CSSProperties,
@@ -21,12 +27,12 @@ import { type Overlays, useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
 import {
-  defaultModel,
   matchCatalogEffort,
   modelHasKnownEfforts,
   modelSupportsFast,
   reasoningEffort,
   reasoningOptions,
+  resolveModel,
 } from "./model/composer.ts";
 import {
   type EffortTier,
@@ -44,8 +50,10 @@ export interface ModelChipProps {
   exec: ExecutorInfo;
   workspaceId: string;
   modelId: string | null;
-  /** Only for an existing conversation. Picker values remain next-turn settings. */
-  conversation?: { observed?: RuntimeModel | undefined; useDefault: boolean } | undefined;
+  /** Allow returning to native selection on surfaces where null means native, not inheritance. */
+  allowNativeDefault?: boolean;
+  /** Historical runtime evidence is supplementary to the selection. */
+  observed?: RuntimeModel | undefined;
   loading?: boolean;
   effort: string | null;
   effortShortcut?: string | undefined;
@@ -59,8 +67,8 @@ export interface ModelChipProps {
   align?: "start" | "center" | "end" | undefined;
   /** Initial view when opened via click ("browse" shows all models first; undefined preserves default effort-first behavior). */
   initialView?: "browse" | "effort" | undefined;
-  /** When provided, enables the native Fast service-tier toggle whenever the executor & model support it. */
-  fast?: boolean;
+  /** Omit to hide the control. Null enables the control without overriding the native speed. */
+  fast?: boolean | null;
   /** Optional custom explanation shown when Fast tier is unavailable. */
   fastDisabledReason?: string;
   /** Optional per-model tier resolver so switching between models recalls each model's remembered effort & Fast. */
@@ -160,31 +168,40 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
   latestPropsRef.current = p;
   const latestOnPickRef = useRef(p.onPick);
   latestOnPickRef.current = p.onPick;
-  const m = p.exec.readiness.models.find((x) => x.id === p.modelId);
-  const selection = modelDisplayName(
-    m,
-    p.modelId,
-    t(p.loading || p.exec.readiness.status === "probing" ? "agents.store.probing" : "model.defaultBadge"),
-  );
-  const observed = p.conversation?.observed;
-  const next = p.conversation?.useDefault ? t("model.defaultBadge") : selection;
+  const resolved = resolveModel(p.exec, p.modelId, p.effort);
+  const m = resolved.model ?? undefined;
+  // A compact snapshot can omit the catalog during reconnect. Retain only the
+  // display name, never stale capabilities or another selection's settings.
+  const lastName = useRef<{ workspace: string; executor: string; id: string | null; label: string } | null>(null);
+  const previous = lastName.current;
+  const confirmed = m ? modelDisplayName(m, null, "") : null;
+  const sameSelection =
+    previous?.workspace === p.workspaceId && previous.executor === p.exec.id && previous.id === p.modelId;
+  useLayoutEffect(() => {
+    if (confirmed) {
+      lastName.current = { workspace: p.workspaceId, executor: p.exec.id, id: p.modelId, label: confirmed };
+    } else if (!sameSelection) {
+      lastName.current = null;
+    }
+  }, [p.workspaceId, p.exec.id, p.modelId, confirmed, sameSelection]);
+  const loading = p.loading || p.exec.readiness.modelsOmitted || p.exec.readiness.status === "probing";
   const label =
-    observed?.model ?? (p.conversation && !p.conversation.useDefault ? t("model.nextTurn", { name: selection }) : next);
-  const option = observed ? p.exec.readiness.models.find((x) => x.id === observed.model) : m;
-  const {
-    label: eff,
-    tier,
-    badge,
-  } = modelEffortBadge(t, option, observed ? observed.effort : p.conversation?.useDefault ? null : p.effort);
-  const fastActive =
-    !observed && !p.conversation?.useDefault && p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
+    confirmed ??
+    (sameSelection ? previous.label : null) ??
+    t(loading ? "agents.store.probing" : p.modelId ? "model.unknown" : "model.defaultBadge");
+  const [preview, setPreview] = useState<string | null>(null);
+  const { label: eff, tier, badge } = modelEffortBadge(t, m, preview ?? resolved.effort);
+  const fastActive = p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
   const selectionTip = eff
-    ? t(fastActive ? "model.tipFast" : "model.tip", { model: selection, effort: eff, src: p.exec.name })
-    : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: selection, src: p.exec.name });
-  const tip = p.conversation
+    ? t(fastActive ? "model.tipFast" : "model.tip", { model: label, effort: eff, src: p.exec.name })
+    : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: label, src: p.exec.name });
+  const observed = p.observed;
+  const tip = observed
     ? [
-        t("model.runtime", { name: observed ? [observed.model, eff].filter(Boolean).join(" · ") : t("model.unknown") }),
-        t("model.nextTurn", { name: next }),
+        selectionTip,
+        t("model.runtime", {
+          name: [observed.model, observed.effort && effortLabel(t, observed.effort)].filter(Boolean).join(" · "),
+        }),
       ].join(" · ")
     : selectionTip;
 
@@ -195,6 +212,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
     const view = opts?.view ?? latest.initialView;
     openModelPicker(overlays, anchor, {
       ...latest,
+      onPreview: setPreview,
       ...(view ? { initialView: view } : {}),
       ...(opts?.query !== undefined ? { initialQuery: opts.query } : {}),
       onPick: (c) => latestOnPickRef.current(c),
@@ -231,6 +249,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
 });
 
 interface ModelPopoverProps extends ModelChipProps {
+  onPreview?: (effort: string | null) => void;
   close: () => void;
   initialView?: "effort" | "browse" | undefined;
   initialQuery?: string | undefined;
@@ -241,11 +260,14 @@ function ModelPopover(p: ModelPopoverProps) {
   const env = useDeviceEnvironment();
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const isPhone = env.formFactor === "phone";
-  const liveExec = useOptionalHostTree((s) => s.executors.find((e) => e.id === p.exec.id) ?? null, null);
+  const host = useHostStore();
+  const liveExec = useOptionalHostTree(
+    (s) => (host.executorsForWorkspace?.(p.workspaceId) ?? s.executors).find((e) => e.id === p.exec.id) ?? null,
+    null,
+  );
   const exec = liveExec ?? p.exec;
   const fallback = exec.readiness.catalogFallback;
   const notice = catalogStatus(fallback, t, useLocale());
-  const host = useHostStore();
   const reload = useReloadFeedback(exec.id);
   const catalog = useActiveExecutorCatalog(liveExec, true, { hydrate: true, menu: true });
   const refreshing = reload.phase === "spinning" || catalog.loading;
@@ -292,10 +314,14 @@ function ModelPopover(p: ModelPopoverProps) {
     });
   };
   const [choice, setModel] = useState(p.modelId);
-  const model = choice ?? defaultModel(exec).model;
-  const [effort, setEffort] = useState(() => p.effort && reasoningEffort(p.effort));
-  const [fast, setFast] = useState(Boolean(p.fast));
-  const m = exec.readiness.models.find((x) => x.id === model);
+  const [effort, setEffort] = useState(p.effort);
+  const [fast, setFast] = useState(p.fast);
+  const resolved = resolveModel(exec, choice, effort);
+  const model = resolved.modelId;
+  const m = resolved.model ?? undefined;
+  const pinnedModel = p.pinnedDefault?.model
+    ? matchModelOption(p.pinnedDefault.model, exec.readiness.models)?.id
+    : null;
   const hasKnownEfforts = modelHasKnownEfforts(m);
   const dynamic = Boolean(p.workspaceId && exec.capabilities.modelEffortOptions);
   const needsDynamicFetch = Boolean(dynamic && m && !hasKnownEfforts);
@@ -309,7 +335,7 @@ function ModelPopover(p: ModelPopoverProps) {
   const effectiveModel = m && options && options !== m ? { ...m, ...options } : m;
   const fastWired = p.fast !== undefined;
   const fastSupported = fastWired && modelSupportsFast(exec, effectiveModel);
-  const fastActive = fastSupported && fast;
+  const fastActive = fastSupported && Boolean(fast);
   const fastTip = fastSupported
     ? fastActive
       ? t("model.fastOn")
@@ -329,10 +355,9 @@ function ModelPopover(p: ModelPopoverProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const { query: q, changeQuery: setQ, clearSearch, listHeight } = usePickerSearch(listRef, searchRef, p.initialQuery);
   const browseRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
-  const pendingEffortRef = useRef<string | null | undefined>(undefined);
-  const modelRef = useRef(model);
-  modelRef.current = model;
+  // Write the raw choice back on tier-only changes, even when the catalog previews a concrete default.
+  const modelRef = useRef(choice);
+  modelRef.current = choice;
   const effortRef = useRef(effort);
   effortRef.current = effort;
   const fastRef = useRef(fast);
@@ -345,7 +370,7 @@ function ModelPopover(p: ModelPopoverProps) {
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  const effectiveEffort = matchCatalogEffort(efforts, effort) ?? options?.defaultEffort ?? "";
+  const effectiveEffort = resolveCatalogEffort(options, effort) ?? "";
   const activeIndex = Math.max(0, efforts.indexOf(effectiveEffort));
   const last = efforts.length - 1;
   const ratio = last > 0 ? activeIndex / last : 0;
@@ -359,8 +384,9 @@ function ModelPopover(p: ModelPopoverProps) {
     setView(next);
   };
 
-  const emitSelection = (nextModel: string | null, nextEffort: string | null, nextFast: boolean) => {
-    const includeFast = fastWired && (Boolean(exec.capabilities.fastTier) || Boolean(p.fast) || nextFast);
+  const emitSelection = (nextModel: string | null, nextEffort: string | null, nextFast: boolean | null | undefined) => {
+    const includeFast =
+      nextFast != null && fastWired && (Boolean(exec.capabilities.fastTier) || Boolean(p.fast) || nextFast);
     onPickRef.current({
       model: nextModel,
       effort: nextEffort,
@@ -379,14 +405,13 @@ function ModelPopover(p: ModelPopoverProps) {
   const commitEffort = (nextValue: string | null, dir: "up" | "down" | "none", defer = false) => {
     setEffort(nextValue);
     effortRef.current = nextValue;
-    const preview = defer && draggingRef.current;
+    const preview = defer && dragCleanupRef.current;
     // Replaying the label fade on every detent hides the live value during a swipe.
-    setStepMeta((prev) => ({ seq: prev.seq + 1, dir: preview ? "none" : dir }));
     if (preview) {
-      pendingEffortRef.current = nextValue;
+      p.onPreview?.(nextValue);
     } else {
-      pendingEffortRef.current = undefined;
-      emitSelection(modelRef.current, nextValue, fastSupportedRef.current && fastRef.current);
+      setStepMeta((prev) => ({ seq: prev.seq + 1, dir }));
+      emitSelection(modelRef.current, nextValue, fastRef.current);
     }
   };
 
@@ -397,30 +422,59 @@ function ModelPopover(p: ModelPopoverProps) {
     commitEffort(nextValue, clamped > activeIndex ? "up" : "down", defer);
   };
 
-  const beginRangeDrag = () => {
-    dragCleanupRef.current?.();
-    draggingRef.current = true;
-    pendingEffortRef.current = undefined;
+  const beginRangeDrag = (event: React.PointerEvent<HTMLInputElement>) => {
+    if (event.button !== 0 || dragCleanupRef.current) return;
+    const range = event.currentTarget;
+    const slider = range.parentElement;
+    if (!slider) return;
+    const { left, width, height } = slider.getBoundingClientRect();
+    const travel = width - height;
+    const start = effortRef.current;
+    const pointer = event.pointerId;
+    setStepMeta({ seq: 0, dir: "none" });
     setDragging(true);
-    const finish = () => {
+
+    // Track the pointer between detents without rendering the catalog on every pixel.
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer || travel <= 0) return;
+      const progress = Math.max(0, Math.min(1, (e.clientX - left - height / 2) / travel));
+      slider.style.setProperty("--p", String(progress));
+      const next = efforts[Math.round(progress * last)];
+      if (next && next !== effortRef.current) commitEffort(next, "none", true);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", finish);
+      slider.style.removeProperty("--p");
       dragCleanupRef.current = null;
-      draggingRef.current = false;
+      p.onPreview?.(null);
+    };
+    const finish = (e: PointerEvent | FocusEvent) => {
+      if ("pointerId" in e && e.pointerId !== pointer) return;
+      if ("pointerId" in e && e.type === "pointerup") move(e);
+      cleanup();
       setDragging(false);
-      const pending = pendingEffortRef.current;
-      pendingEffortRef.current = undefined;
-      if (pending !== undefined) {
-        emitSelection(modelRef.current, pending, fastSupportedRef.current && fastRef.current);
+      const pending = effortRef.current;
+      if (e.type !== "pointerup") {
+        effortRef.current = start;
+        setEffort(start);
+      } else if (pending !== start && pending !== activeEffort) {
+        emitSelection(modelRef.current, pending, fastRef.current);
       }
     };
-    dragCleanupRef.current = () => {
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      draggingRef.current = false;
-    };
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", finish);
+    if (travel > 0) {
+      event.preventDefault();
+      if (event.isTrusted) range.setPointerCapture(pointer);
+      range.focus({ preventScroll: true });
+      move(event.nativeEvent);
+    }
   };
 
   const needle = q.trim().toLowerCase();
@@ -483,7 +537,7 @@ function ModelPopover(p: ModelPopoverProps) {
     const xKnown = modelHasKnownEfforts(x);
     const xNeedsFetch = Boolean(dynamic && !xKnown);
     if (p.resolveTierForModel) {
-      const resolved = p.resolveTierForModel(x, modelRef.current, effortRef.current, fastRef.current);
+      const resolved = p.resolveTierForModel(x, modelRef.current, effortRef.current, Boolean(fastRef.current));
       keep = resolved.effort;
       nextFast = nextFastSupported && resolved.fast;
     } else {
@@ -491,8 +545,8 @@ function ModelPopover(p: ModelPopoverProps) {
         ? x.id === model
           ? effort
           : null
-        : (matchCatalogEffort(x.efforts, effort) ?? x.defaultEffort ?? x.efforts[0] ?? null);
-      nextFast = nextFastSupported && fastRef.current;
+        : resolveCatalogEffort(x, matchCatalogEffort(x.efforts, effort));
+      nextFast = nextFastSupported && Boolean(fastRef.current);
     }
     setModel(x.id);
     setEffort(keep);
@@ -577,7 +631,7 @@ function ModelPopover(p: ModelPopoverProps) {
         <span className="ot">
           <span className="mv-row-top">
             <b>{display}</b>
-            {p.pinnedDefault?.model === x.id ? (
+            {pinnedModel === x.id ? (
               <span className="mv-def-pill is-pinned">{t("model.pinnedBadge")}</span>
             ) : x.isDefault ? (
               <span className="mv-def-pill">{t("model.defaultBadge")}</span>
@@ -619,7 +673,7 @@ function ModelPopover(p: ModelPopoverProps) {
   const currentEffectiveEffort = activeEffort ?? effort ?? null;
   const isCurrentPinned = Boolean(
     p.pinnedDefault &&
-      p.pinnedDefault.model === model &&
+      pinnedModel === model &&
       (p.pinnedDefault.effort ?? null) === currentEffectiveEffort &&
       Boolean(p.pinnedDefault.fast) === Boolean(fastActive),
   );
@@ -646,7 +700,7 @@ function ModelPopover(p: ModelPopoverProps) {
   // Keep both actions with the model they affect, including when the browser
   // is filtered or the selected model has no reasoning controls.
   const showFast = view === "effort" || (fastWired && exec.capabilities.fastTier);
-  const modelLabel = modelDisplayName(m, model, t("model.none"));
+  const modelLabel = modelDisplayName(m, null, t(model ? "model.unknown" : "model.none"));
   const modelTitle = m?.resolvedModel ? `${modelLabel} (${m.resolvedModel})` : modelLabel;
   const modelCount = exec.readiness.modelCount ?? exec.readiness.models.length;
   const identity = (
@@ -656,11 +710,7 @@ function ModelPopover(p: ModelPopoverProps) {
       </span>
       <span className="mv-trigger-meta">
         <span className="mv-trigger-head">
-          <span className="mv-trigger-name">
-            {p.conversation
-              ? t("model.nextTurn", { name: p.conversation.useDefault ? t("model.defaultBadge") : modelLabel })
-              : modelLabel}
-          </span>
+          <span className="mv-trigger-name">{modelLabel}</span>
           {view === "effort" ? <Icon name="chev" cls="xs mv-trigger-go" /> : null}
         </span>
         <span className="mv-trigger-sub">
@@ -670,7 +720,9 @@ function ModelPopover(p: ModelPopoverProps) {
               <span aria-hidden="true">·</span> {t("model.switch")}
             </span>
           ) : null}
-          {m?.isDefault ? <span className="mv-def-pill">{t("model.defaultBadge")}</span> : null}
+          {choice === null || m?.isDefault ? (
+            <span className="mv-def-pill">{t(choice === null ? "model.native" : "model.defaultBadge")}</span>
+          ) : null}
         </span>
       </span>
     </>
@@ -700,7 +752,7 @@ function ModelPopover(p: ModelPopoverProps) {
   );
 
   if (view === "effort") {
-    const defaultEffort = options?.defaultEffort ?? null;
+    const defaultEffort = options?.defaultEffort ? resolveCatalogEffort(options, null) : null;
     const canReset = !!defaultEffort && !!activeEffort && activeEffort !== defaultEffort;
 
     return (
@@ -727,7 +779,7 @@ function ModelPopover(p: ModelPopoverProps) {
             </span>
             {activeEffort ? (
               <span className="effort-badge" data-tier={activeTier}>
-                <span key={`${activeEffort}-${stepMeta.seq}`} className="effort-badge-val" data-dir={stepMeta.dir}>
+                <span key={stepMeta.seq} className="effort-badge-val" data-dir={stepMeta.dir}>
                   {activeEffortLabel}
                 </span>
               </span>
@@ -889,6 +941,21 @@ function ModelPopover(p: ModelPopoverProps) {
             : canUseDefault
               ? "model.emptyDefault"
               : "model.empty"));
+  const followingNative = choice === null && !effort && !fast;
+  const nativeButton = (
+    <button
+      type="button"
+      className="btn sm mv-native"
+      aria-pressed={followingNative}
+      onClick={() => {
+        if (!followingNative) emitSelection(null, null, false);
+        p.close();
+      }}
+    >
+      {followingNative ? <Icon name="check" cls="xs" /> : null}
+      {t("model.useAgentDefault")}
+    </button>
+  );
   const canRetryEmpty =
     canUseDefault && catalog.active && !refreshing && !refreshFailed && !exec.readiness.probeFailure;
 
@@ -1002,18 +1069,7 @@ function ModelPopover(p: ModelPopoverProps) {
         {rows.length ? null : (
           <div className="mv-empty">
             <span role="status">{t(emptyMessage)}</span>
-            {canUseDefault && model ? (
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => {
-                  emitSelection(null, null, false);
-                  p.close();
-                }}
-              >
-                {t("model.useAgentDefault")}
-              </button>
-            ) : null}
+            {canUseDefault && (choice || effort || fastActive) ? nativeButton : null}
             {canRetryEmpty ? (
               <button type="button" className="link-btn" onClick={refreshModels}>
                 {t("common.retry")}
@@ -1029,6 +1085,7 @@ function ModelPopover(p: ModelPopoverProps) {
       </div>
 
       {m && !hasEffortView && (showFast || pinButton) ? selection : null}
+      {p.allowNativeDefault && !emptyCatalog && !blocked && !needle ? nativeButton : null}
     </div>
   );
 }

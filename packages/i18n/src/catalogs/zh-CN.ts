@@ -1801,6 +1801,8 @@ export const zhCN = {
   "model.switch": "切换模型",
   "model.selectTitle": "选择模型",
   "model.runtime": "实际运行 · {name}",
+  "model.effortDeferred": "推理强度将在下一轮生效。",
+  "model.effortUnconfirmed": "已保存下一轮的推理强度，当前回合尚未确认切换。",
   "model.nextTurn": "下一轮 · {name}",
   "model.unknown": "未知",
   "model.defaultBadge": "默认",
@@ -3841,7 +3843,7 @@ export const zhCN = {
   "set.composer.rememberConvSub":
     "在已有对话中调整模型、思考档位或 Fast 时，同步更新该 Agent 的常用配置（不改变默认 Agent）",
   "set.composer.defaultExec": "默认 Agent",
-  "set.composer.defaultExecSub": "显式固定首选 Agent，或在未记忆的工作区作为兜底；选「自动」则完全跟随记忆",
+  "set.composer.defaultExecSub": "新草稿优先使用固定的 Agent 和模型。选择「自动」后，Agent 跟随使用记录。",
   "set.composer.defaultExecAuto": "自动（跟随记忆）",
   "set.composer.clearMemory": "清除记忆",
   "set.composer.clearedAll": "已清除 Agent 与模型自动记忆",

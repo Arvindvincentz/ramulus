@@ -135,6 +135,7 @@ export function resolveCompanionExecution(input: {
     if (override.executor !== undefined && override.executor !== null) {
       resolved.executor = override.executor;
       if (execChanged) {
+        resolved.fast = false;
         resolved.model = override.model ?? null;
         resolved.effort = override.effort ?? null;
       }

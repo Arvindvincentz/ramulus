@@ -318,6 +318,7 @@ export interface ComposerProps {
 
 export interface ConfigureOutcome {
   error: string | null;
+  effortEffect?: "applied" | "deferred_to_next_turn" | "unknown";
   permissionEffect?: "applied" | "deferred_to_next_turn";
   orchestrationEffect?: "applied" | "deferred_to_next_turn";
   builtinSkillsEffect?: "applied" | "deferred_to_next_turn";
@@ -350,6 +351,11 @@ export function configureOutcomeFromCommand(outcome: {
   const autoApprovedRaw = res?.autoApprovedCount ? Number.parseInt(res.autoApprovedCount, 10) : 0;
   return {
     error: outcome.error,
+    ...(res?.effortEffect === "applied" ||
+    res?.effortEffect === "deferred_to_next_turn" ||
+    res?.effortEffect === "unknown"
+      ? { effortEffect: res.effortEffect }
+      : {}),
     ...(permissionEffect ? { permissionEffect } : {}),
     ...(orchestrationEffect ? { orchestrationEffect } : {}),
     ...(builtinSkillsEffect ? { builtinSkillsEffect } : {}),
@@ -587,8 +593,10 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const probing = exec?.readiness.status === "probing";
   const showProbe = useDelayedPending(probing);
   const showReadiness = !gates.send.enabled && !!exec && (!probing || showProbe);
-  const model = resolveModel(exec, (p.current ?? prefs).model, (p.current ?? prefs).effort);
-  const fastActive = modelSupportsFast(exec, model.model) && Boolean((p.current ?? prefs).fast);
+  // Preserve the stored selection (including native nulls). Catalog values are presentation only.
+  const selection = p.current ?? prefs;
+  const model = resolveModel(exec, selection.model, selection.effort);
+  const fastActive = modelSupportsFast(exec, model.model) && Boolean(selection.fast);
   const permSurface: PermissionSurface = p.permissionSurface ?? "workbench";
   const resolvedPerm = useMemo(
     () =>
@@ -1718,8 +1726,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 prefs: ui.getState().prefs.composer,
                 exec,
                 nextModel: matchedOpt,
-                currentModelId: model.modelId,
-                currentEffort: model.effort,
+                currentModelId: selection.model,
+                currentEffort: selection.effort,
                 currentFast: fastActive,
                 workspaceId: p.workspaceId,
               });
@@ -1759,8 +1767,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             }
           }
           if (hit) {
-            await configure({ effort: hit });
-            api.overlays.toast(t("composer.slash.effortSwitched", { label: effortLabel(t, hit) }), { kind: "ok" });
+            const changed = await configure({ effort: hit });
+            if (!changed?.error && (!changed?.effortEffect || changed.effortEffect === "applied"))
+              api.overlays.toast(t("composer.slash.effortSwitched", { label: effortLabel(t, hit) }), { kind: "ok" });
           } else if (efforts.length > 1 || (dynamicEfforts && !args)) {
             requestAnimationFrame(() => modelChipRef.current?.open({ view: "effort" }));
           } else {
@@ -2044,8 +2053,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             prefs: {
               ...prefs,
               executor: resolvedExecId,
-              model: model.modelId,
-              effort: model.effort,
+              model: selection.model,
+              effort: selection.effort,
               fast: fastActive,
               perm,
             },
@@ -2060,7 +2069,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const linkedControl = useMemo<LinkedControlState>(
     () => ({
       execLabel: exec?.name ?? execId ?? null,
-      modelLabel: model.model?.label ?? model.modelId ?? null,
+      modelLabel: model.model?.label ?? (model.modelId ? t("model.unknown") : t("model.defaultBadge")),
       effortLabel: model.effort ? effortLabel(t, model.effort) : null,
       fast: fastActive,
       perm,
@@ -2143,6 +2152,21 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     setTrigger(null);
   };
 
+  const [pendingSelection, setPendingSelection] = useState<{
+    agentId: string | undefined;
+    workspaceId: string;
+    executor: string;
+    model: string | null;
+    effort: string | null;
+    fast: boolean | undefined;
+  } | null>(null);
+  const pending =
+    pendingSelection &&
+    pendingSelection.agentId === p.agentId &&
+    pendingSelection.workspaceId === p.workspaceId &&
+    pendingSelection.executor === execId
+      ? pendingSelection
+      : null;
   const configure = async (
     c: Partial<{
       executor?: string;
@@ -2153,50 +2177,57 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     }>,
     opts?: { notifyPerm?: boolean },
   ) => {
-    const resolvedFast = c.fast !== undefined ? c.fast : p.current?.fast;
+    const resolvedFast = c.fast ?? pending?.fast ?? p.current?.fast;
     const next = {
       ...(c.executor ? { executor: c.executor } : {}),
-      model: model.modelId,
-      effort: model.effort,
+      model: pending ? pending.model : selection.model,
+      effort: pending ? pending.effort : selection.effort,
       perm,
       ...c,
       ...(resolvedFast !== undefined ? { fast: resolvedFast } : {}),
     };
-    // Using the native default during an outage only changes this draft or conversation.
-    const touchedModelOrTier =
-      c.model !== null && (c.model !== undefined || c.effort !== undefined || c.fast !== undefined);
+    const touchedModelOrTier = c.model !== undefined || c.effort !== undefined || c.fast !== undefined;
     if (p.onConfigure) {
       if (c.perm) setPermBusy(true);
+      const optimistic =
+        touchedModelOrTier && !c.executor && execId
+          ? {
+              agentId: p.agentId,
+              workspaceId: p.workspaceId,
+              executor: execId,
+              model: next.model,
+              effort: next.effort,
+              fast: next.fast,
+            }
+          : null;
+      if (optimistic) setPendingSelection(optimistic);
       let raw: string | null | ConfigureOutcome;
       try {
         raw = await p.onConfigure(next);
       } finally {
+        if (optimistic && mountedRef.current)
+          setPendingSelection((current) => (current === optimistic ? null : current));
         if (c.perm && mountedRef.current) setPermBusy(false);
       }
       const outcome: ConfigureOutcome = typeof raw === "string" || raw === null ? { error: raw } : raw;
       const err = outcome.error;
       setConfigureError(err);
-      if (!err) {
-        if (c.executor && !p.fixedExecutor && permSurface !== "companion") {
-          updateComposerMemory((prev) =>
-            recordExecutorChoice(prev, {
-              executorId: c.executor,
-              workspaceId: p.workspaceId,
-            }),
-          );
-        }
-        if (touchedModelOrTier && (c.executor ?? execId) && permSurface !== "companion") {
-          updateComposerMemory((prev) =>
-            recordModelChoice(prev, {
-              executorId: c.executor ?? execId,
-              modelId: next.model,
-              effort: next.effort,
-              fast: Boolean(next.fast),
-              workspaceId: p.workspaceId,
-              origin: "conversation",
-            }),
-          );
-        }
+      if (!err && (outcome.effortEffect === "deferred_to_next_turn" || outcome.effortEffect === "unknown")) {
+        api.overlays.toast(t(outcome.effortEffect === "unknown" ? "model.effortUnconfirmed" : "model.effortDeferred"), {
+          kind: "info",
+        });
+      }
+      if (!err && !c.executor && touchedModelOrTier && execId && permSurface !== "companion") {
+        updateComposerMemory((prev) =>
+          recordModelChoice(prev, {
+            executorId: execId,
+            modelId: next.model,
+            effort: next.effort,
+            fast: Boolean(next.fast),
+            workspaceId: p.workspaceId,
+            origin: "conversation",
+          }),
+        );
       }
       if (!err && c.perm) {
         if (permSurface !== "companion") {
@@ -2290,13 +2321,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           if (err) {
             if (mountedRef.current) setConfigureError(err);
             api.overlays.toast(err, { kind: "err" });
-          } else if (permSurface !== "companion") {
-            updateComposerMemory((prev) =>
-              recordExecutorChoice(prev, {
-                executorId: e.id,
-                workspaceId: p.workspaceId,
-              }),
-            );
           }
         } finally {
           switchingExecutorRef.current = false;
@@ -3508,12 +3532,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 loading={catalog.loading}
                 exec={exec as ExecutorInfo}
                 workspaceId={p.workspaceId}
-                modelId={model.modelId}
-                conversation={
-                  p.current ? { observed: p.current.observed, useDefault: p.current.model === null } : undefined
-                }
-                effort={model.effort}
-                fast={fastActive}
+                allowNativeDefault
+                modelId={pending ? pending.model : selection.model}
+                observed={p.current?.observed}
+                effort={pending ? pending.effort : selection.effort}
+                fast={(pending ? pending.fast : selection.fast) ?? null}
                 resolveTierForModel={
                   permSurface !== "companion"
                     ? (nextModelOpt, curModelId, curEffort, curFast) =>
@@ -3542,8 +3565,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                             fast: sel.fast,
                           }),
                         );
-                        const mLabel =
-                          exec.readiness.models.find((x) => x.id === sel.model)?.label ?? sel.model ?? exec.name;
+                        const mLabel = exec.readiness.models.find((x) => x.id === sel.model)?.label ?? exec.name;
                         api.overlays.toast(t("model.pinnedToast", { exec: exec.name, model: mLabel }), { kind: "ok" });
                       }
                     : undefined

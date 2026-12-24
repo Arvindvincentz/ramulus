@@ -40,6 +40,7 @@ export * from "./library-hooks.ts";
 export * from "./library-ops.ts";
 export * from "./model.ts";
 export * from "./model-effort.ts";
+export * from "./model-selection.ts";
 export * from "./native-assets.ts";
 export * from "./notifications.ts";
 export * from "./official-urls.ts";

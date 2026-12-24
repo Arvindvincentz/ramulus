@@ -848,6 +848,42 @@ describe("work model", () => {
     expect(read).toHaveBeenCalledTimes(4);
   });
 
+  it.each(["m", null])(
+    "publishes an effort change to the anchored turn with model %s and keeps the next-turn preference",
+    async (model) => {
+      const adapter = createControlledAdapter();
+      const open = adapter.start;
+      const update = vi.fn(async () => "applied" as const);
+      adapter.start = async (options) => {
+        const session = await open(options);
+        session.updateTurnEffort = update;
+        return session;
+      };
+      const h = setup(undefined, adapter);
+      const { workspaceId } = await ready(h);
+      const created = await h.cmd("agent.create", {
+        workspaceId,
+        executor: "fake",
+        model,
+        effort: "low",
+        permissionMode: "ask",
+        parentId: null,
+        text: "Start",
+        mentions: [],
+      });
+      const agentId = created.result?.agentId ?? "";
+      const first = await adapter.waitForSend(1);
+      first.emit({ type: "turn.nativeAnchor", nativeTurnId: "native-1" });
+      await until(() => h.host.repo.latestTurn(agentId)?.nativeTurnId === "native-1");
+      const receipt = await h.cmd("agent.configure", { agentId, model, effort: "high", permissionMode: "ask" });
+      expect(receipt.result?.effortEffect).toBe("applied");
+      expect(update).toHaveBeenCalledExactlyOnceWith("native-1", "high");
+      expect(h.host.repo.agent(agentId)).toMatchObject({ model, effort: "high" });
+      await h.cmd("agent.configure", { agentId, model: "other", effort: "low", permissionMode: "ask" });
+      expect(update).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([true, false])(
     "applies model configuration at the next turn boundary (native update %s)",
     async (nativeUpdate) => {

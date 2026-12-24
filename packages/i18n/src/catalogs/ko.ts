@@ -1804,6 +1804,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "model.switch": "모델 전환",
   "model.selectTitle": "모델 선택",
   "model.runtime": "실행 모델 · {name}",
+  "model.effortDeferred": "다음 턴부터 추론 강도가 변경됩니다.",
+  "model.effortUnconfirmed": "다음 턴의 추론 강도를 저장했습니다. 현재 턴의 변경은 확인되지 않았습니다.",
   "model.nextTurn": "다음 턴 · {name}",
   "model.unknown": "알 수 없음",
   "model.defaultBadge": "기본값",
@@ -3893,7 +3895,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
     "기존 대화에서 모델, 추론 강도 또는 Fast를 변경하면 기본 Agent는 바꾸지 않고 해당 Agent의 기억된 등급만 업데이트합니다",
   "set.composer.defaultExec": "기본 Agent",
   "set.composer.defaultExecSub":
-    "새 초안과 처음 여는 워크스페이스에 사용할 기본 Agent를 고정하거나, 자동으로 두어 기억된 설정을 따릅니다",
+    "새 초안에서는 고정된 에이전트와 모델을 우선합니다. 자동을 선택하면 사용 기록에 따라 에이전트를 선택합니다.",
   "set.composer.defaultExecAuto": "자동(기억 따르기)",
   "set.composer.clearMemory": "기억 지우기",
   "set.composer.clearedAll": "기억된 Agent 및 모델 환경설정을 지웠습니다",

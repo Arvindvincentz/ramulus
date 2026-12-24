@@ -13,6 +13,7 @@ import {
   resolvePreferredModelConfig,
 } from "../state/composer-memory.ts";
 import { resolvePermission } from "../state/permissions.ts";
+import { defaultModel } from "../workbench/model/composer.ts";
 
 /** Before media starts an explicitly configured realtime route can supply
  * its own model. Never read keys or infer availability from a previous run. */
@@ -60,11 +61,14 @@ export function defaultLiveDraft(input: {
   });
   const exec = resolved.executor;
   if (!exec) return null;
-  const { model, effort, fast } = resolvePreferredModelConfig({
+  const preferred = resolvePreferredModelConfig({
     prefs: input.prefs,
     exec,
     workspaceId: input.workspaceId,
   });
+  // Standard Live requires a concrete image-capable recipient before sending.
+  const { model, effort } = preferred.model ? preferred : defaultModel(exec);
+  const fast = preferred.fast;
   const permissionMode = resolvePermission({
     prefs: input.permissionPrefs,
     surface: "workbench",

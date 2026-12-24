@@ -16,7 +16,12 @@ import type {
   RuntimeModel,
   Workspace,
 } from "@ramulus/core";
-import { companionFsWorkspaceId, rawExecutorKey } from "@ramulus/core";
+import {
+  companionExecutorSettings,
+  companionFsWorkspaceId,
+  defaultCompanionExecutor,
+  rawExecutorKey,
+} from "@ramulus/core";
 import {
   type DragEvent,
   memo,
@@ -43,7 +48,7 @@ import { type AttachMenuAction, openComposerAttachMenu } from "../workbench/Comp
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "../workbench/ComposerEditor.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "../workbench/ComposerModeBar.tsx";
 import { ComposerTriggerPop } from "../workbench/ComposerTriggerPop.tsx";
-import { ModelChip, type ModelChipProps, openModelPicker } from "../workbench/ModelPicker.tsx";
+import { ModelChip, type ModelChipProps, modelDisplayName, openModelPicker } from "../workbench/ModelPicker.tsx";
 import { defaultModel, modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "../workbench/model/composer-snippet.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
@@ -421,40 +426,14 @@ export const CompanionComposer = memo(function CompanionComposer({
     }
   }, [draft?.text, companion.companionId, revokeAttachmentUrls]);
 
-  // Resolve effective Companion executor / model / effort / fast (same resolution as Workbench + CompanionPanel)
-  const activeExecId = useMemo(() => {
-    const override = config?.mainExec.mode === "override" ? config.mainExec.executor : null;
-    return (
-      override ??
-      hostDefaults?.mainExecutor ??
-      executors.find((e) => e.readiness.status === "ready")?.id ??
-      executors[0]?.id ??
-      null
-    );
-  }, [config?.mainExec.executor, config?.mainExec.mode, executors, hostDefaults?.mainExecutor]);
-
-  const activeExec = useMemo(
-    () => (activeExecId ? (findExecutorByRawKey(executors, activeExecId) ?? null) : null),
-    [activeExecId, executors],
-  );
-
-  const rawModel =
-    (config?.mainExec.mode === "override" ? config.mainExec.model : null) ?? hostDefaults?.mainModel ?? null;
-  const rawEffort =
-    (config?.mainExec.mode === "override" ? config.mainExec.effort : null) ?? hostDefaults?.mainEffort ?? null;
-  const resolvedModel = useMemo(
-    () => resolveModel(activeExec ?? undefined, rawModel, rawEffort),
-    [activeExec, rawEffort, rawModel],
-  );
-  const currentModelOption = useMemo(
-    () => activeExec?.readiness.models.find((m) => m.id === resolvedModel.modelId),
-    [activeExec, resolvedModel.modelId],
-  );
-  const fastActive = Boolean(
-    activeExec &&
-      modelSupportsFast(activeExec, currentModelOption) &&
-      (config?.mainExec.mode === "override" ? config.mainExec.fast : false),
-  );
+  const effective = companionExecutorSettings(hostDefaults ?? null, config ?? null, "main");
+  const activeExec = effective.executor
+    ? findExecutorByRawKey(executors, effective.executor)
+    : defaultCompanionExecutor(executors);
+  const activeExecId = activeExec?.id ?? effective.executor;
+  const resolvedModel = resolveModel(activeExec, effective.model, effective.effort);
+  const currentModelOption = resolvedModel.model ?? undefined;
+  const fastActive = modelSupportsFast(activeExec, currentModelOption) && effective.fast;
   const uploadWorkspaceId = useMemo(
     () =>
       workspaces.find((w) => w.hostId === companion.hostId && !w.archived && !w.unavailable)?.id ??
@@ -1219,7 +1198,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       settings.push({
         id: "model",
         label: t("model.label"),
-        detail: observed?.model ?? (rawModel ? t("model.nextTurn", { name: rawModel }) : t("model.defaultBadge")),
+        detail: modelName,
         icon: "spark",
         hasPopup: "dialog",
         run: () => openModelPicker(api.overlays, anchor, { ...modelPicker, align: "start" }),
@@ -1333,11 +1312,16 @@ export const CompanionComposer = memo(function CompanionComposer({
       return onConfigureExec({
         mode: "override",
         executor: rawExecutorKey(activeExec.id),
-        model: resolvedModel.modelId,
+        model: effective.model,
         effort,
         fast: fastActive,
       });
     },
+  );
+  const modelName = modelDisplayName(
+    currentModelOption,
+    null,
+    t(resolvedModel.modelId ? "model.unknown" : "model.defaultBadge"),
   );
   const modelPicker: ModelChipProps | null =
     onConfigureExec &&
@@ -1346,9 +1330,9 @@ export const CompanionComposer = memo(function CompanionComposer({
       ? {
           exec: activeExec,
           workspaceId: uploadWorkspaceId,
-          modelId: resolvedModel.modelId,
-          conversation: { observed, useDefault: rawModel === null },
-          effort: resolvedModel.effort,
+          modelId: effective.model,
+          observed,
+          effort: effective.effort,
           effortShortcut: effortShortcut.hint,
           fast: fastActive,
           initialView: isCompactSurface ? "browse" : undefined,
@@ -1356,8 +1340,8 @@ export const CompanionComposer = memo(function CompanionComposer({
             void onConfigureExec({
               mode: "override",
               executor: rawExecutorKey(activeExec.id),
-              model: c.model !== undefined ? c.model : resolvedModel.modelId,
-              effort: c.effort !== undefined ? c.effort : resolvedModel.effort,
+              model: c.model !== undefined ? c.model : effective.model,
+              effort: c.effort !== undefined ? c.effort : effective.effort,
               ...(c.fast !== undefined ? { fast: c.fast } : {}),
             });
             if (!isCompactSurface) focusEditor();
@@ -1393,10 +1377,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     };
   }, [composerRef, disabled, companion.companionId]);
 
-  const modelName =
-    observed?.model ??
-    (rawModel ? t("model.nextTurn", { name: currentModelOption?.label ?? rawModel }) : t("model.defaultBadge"));
-  const compactModelName = shortenComposerLabel(modelName, 12);
+  const compactModelName = currentModelOption ? shortenComposerLabel(modelName, 12) : undefined;
   const voiceNode = voice.sttEnabled ? (
     <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
   ) : null;

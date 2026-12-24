@@ -1845,6 +1845,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "model.switch": "Changer de modèle",
   "model.selectTitle": "Sélectionner un modèle",
   "model.runtime": "Exécution · {name}",
+  "model.effortDeferred": "Le niveau de raisonnement changera au prochain tour.",
+  "model.effortUnconfirmed": "Niveau enregistré pour le prochain tour. Changement non confirmé pour le tour en cours.",
   "model.nextTurn": "Prochain tour · {name}",
   "model.unknown": "Inconnu",
   "model.defaultBadge": "Par défaut",
@@ -4024,7 +4026,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Modifier le modèle, l’effort ou Fast dans une conversation existante met à jour le niveau mémorisé de cet Agent sans changer votre Agent par défaut",
   "set.composer.defaultExec": "Agent par défaut",
   "set.composer.defaultExecSub":
-    "Épinglez un Agent préféré pour les nouveaux brouillons et espaces vierges, ou laissez sur Auto pour suivre la mémoire",
+    "Les nouveaux brouillons privilégient les Agents et modèles épinglés. Le mode Auto choisit l’Agent selon l’historique.",
   "set.composer.defaultExecAuto": "Auto (suivre la mémoire)",
   "set.composer.clearMemory": "Effacer la mémoire",
   "set.composer.clearedAll": "Préférences d’Agent et de modèle mémorisées effacées",

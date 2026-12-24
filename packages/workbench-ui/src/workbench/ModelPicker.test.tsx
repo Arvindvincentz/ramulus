@@ -72,7 +72,8 @@ function Harness({
   exec = CODEX_EXEC,
   locale = "zh-CN",
   modelId = "gemini-4-hydrogen",
-  conversation,
+  observed,
+  workspaceExec,
   effort = "medium",
   fast,
   pinnedDefault,
@@ -84,7 +85,8 @@ function Harness({
   exec?: ExecutorInfo;
   locale?: "en" | "zh-CN";
   modelId?: string | null;
-  conversation?: ModelChipProps["conversation"];
+  observed?: ModelChipProps["observed"];
+  workspaceExec?: ExecutorInfo;
   effort?: string | null;
   fast?: boolean;
   pinnedDefault?: ModelChipProps["pinnedDefault"];
@@ -103,6 +105,11 @@ function Harness({
   const fixture = createFixtureClient({ script: false, latencyMs: 0 });
   const client = modelEffortOptions ? { ...fixture, modelEffortOptions } : fixture;
   const store = createHostStore(client);
+  if (workspaceExec) {
+    // The primary Host can expose the same executor ID with a different model list.
+    vi.spyOn(store, "getState").mockReturnValue({ ...store.getState(), executors: [CODEX_EXEC] });
+    store.executorsForWorkspace = (id) => (id === "ws-1" ? [workspaceExec] : []);
+  }
 
   function Inner() {
     const overlays = useOverlays();
@@ -110,9 +117,10 @@ function Harness({
       <ShellContext.Provider value={{ overlays } as never}>
         <ModelChip
           exec={exec}
+          allowNativeDefault
           workspaceId="ws-1"
           modelId={modelId}
-          conversation={conversation}
+          observed={observed}
           effort={effort}
           {...(fast !== undefined ? { fast } : {})}
           pinnedDefault={pinnedDefault}
@@ -270,21 +278,82 @@ describe("model cache expiry", () => {
 });
 
 describe("<ModelChip> & ModelPopover", () => {
-  it("separates an observed runtime from the next default without guessing an effort", () => {
-    const { container, rerender } = render(<Harness locale="en" conversation={{ useDefault: true }} />);
-    const label = () => container.querySelector(".chip.model")!;
-    expect(label().textContent).toBe("Default");
-    expect(label().getAttribute("aria-label")).toContain("Unknown");
-    rerender(
-      <Harness
-        locale="en"
-        conversation={{ useDefault: true, observed: { model: "route/observed", effort: "high" } }}
-      />,
+  it("uses the workspace catalog name and selected effort even when the runtime reports only an ID", () => {
+    const id = "gpt-6.3-astra";
+    const label = "GPT-6.3 Astra · router";
+    const exec = {
+      ...SEVEN_LEVEL_EXEC,
+      readiness: {
+        ...SEVEN_LEVEL_EXEC.readiness,
+        models: [{ id, label, efforts: SEVEN_EFFORTS, defaultEffort: "medium", isDefault: false }],
+      },
+    };
+    render(
+      <Harness locale="en" exec={exec} workspaceExec={exec} modelId={id} observed={{ model: id, effort: null }} />,
     );
-    expect(label().textContent).toContain("route/observed");
-    expect(label().textContent).toContain("High");
-    expect(label().getAttribute("aria-label")).toContain("Next turn · Default");
+    const chip = document.querySelector(".chip.model")!;
+    expect(chip.querySelector(".mn")?.textContent).toBe(label);
+    expect(chip.querySelector(".ef-txt")?.textContent).toBe("Medium");
+    fireEvent.click(chip);
+    expect(document.querySelector(".mv-trigger-name")?.textContent).toBe(label);
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("Medium");
   });
+
+  it("returns to native even with a populated catalog and keeps raw defaults for Fast", () => {
+    const onPick = vi.fn();
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };
+    render(<Harness locale="en" exec={exec} effort={null} fast={false} onPick={onPick} />);
+    fireEvent.click(document.querySelector(".chip.model")!);
+    fireEvent.click(document.querySelector(".effort-fast")!);
+    expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: null, fast: true });
+    fireEvent.click(document.querySelector(".mv-trigger")!);
+    fireEvent.click(screen.getByRole("button", { name: "Use Agent default" }));
+    expect(onPick).toHaveBeenLastCalledWith({ model: null, effort: null, fast: false });
+  });
+
+  it("keeps the selected model, effort and Fast visible when the runtime differs", () => {
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };
+    const { container } = render(
+      <Harness locale="en" exec={exec} fast observed={{ model: "route/observed", effort: "high" }} />,
+    );
+    const chip = container.querySelector(".chip.model")!;
+    expect(chip.textContent).toContain("Gemini 4 Hydrogen");
+    expect(chip.textContent).toContain("Medium");
+    expect(chip.getAttribute("data-fast")).toBe("true");
+    expect(chip.getAttribute("aria-label")).toContain("Runtime · route/observed · High");
+    fireEvent.click(chip);
+    fireEvent.click(document.querySelector(".mv-trigger")!);
+    fireEvent.click(screen.getByText("GPT-5-Codex"));
+    expect(document.querySelector(".mv-trigger-name")?.textContent).toBe("GPT-5-Codex");
+  });
+
+  it("tracks fractional pointer positions and rolls back both readouts on cancel", () => {
+    const onPick = vi.fn();
+    render(<Harness locale="en" onPick={onPick} />);
+    const chip = document.querySelector(".chip.model")!;
+    fireEvent.click(chip);
+    const range = screen.getByRole("slider");
+    const slider = range.parentElement!;
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 220, 20));
+    fireEvent.pointerDown(range, { pointerId: 7, clientX: 110 });
+    for (const [clientX, label] of [
+      [155, "High"],
+      [210, "Ultra"],
+      [65, "Low"],
+    ] as const) {
+      fireEvent.pointerMove(window, { pointerId: 7, clientX });
+      expect(slider.style.getPropertyValue("--p")).toBe(String((clientX - 10) / 200));
+      expect(range.getAttribute("aria-valuetext")).toBe(label);
+      expect(chip.textContent).toContain(label);
+    }
+    fireEvent.pointerUp(window, { pointerId: 8 });
+    expect(chip.textContent).toContain("Low");
+    fireEvent.pointerCancel(window, { pointerId: 7 });
+    expect(chip.textContent).toContain("Medium");
+    expect(range.getAttribute("aria-valuetext")).toBe("Medium");
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   it("drops late shortcut reads after switching conversations and skips single-level models", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const levels = { efforts: ["low", "high"], defaultEffort: "low" };
@@ -542,10 +611,31 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(nextFastBtn.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("retains the confirmed label through a compact snapshot but never across selections", () => {
+    const compact = { ...CODEX_EXEC, readiness: { ...CODEX_EXEC.readiness, models: [], modelsOmitted: true } };
+    const chip = (exec: ExecutorInfo, id: string) => (
+      <ModelChip exec={exec} workspaceId="ws" modelId={id} effort="medium" onPick={vi.fn()} />
+    );
+    const { rerender, container } = render(chip(CODEX_EXEC, "gpt-5-codex"), {
+      wrapper: ({ children }) => (
+        <I18nProvider i18n={createI18n("en")}>
+          <OverlayProvider>{children}</OverlayProvider>
+        </I18nProvider>
+      ),
+    });
+    const label = () => container.querySelector(".mn")?.textContent;
+    rerender(chip(compact, "gpt-5-codex"));
+    expect(label()).toBe("GPT-5-Codex");
+    rerender(chip(compact, "auto/private-id"));
+    expect(label()).toBe("Checking…");
+    rerender(chip(CODEX_EXEC, "gemini-4-hydrogen"));
+    expect(label()).toBe("Gemini 4 Hydrogen · router");
+  });
+
   it("keeps speed out of the reasoning label for legacy combined effort tokens", () => {
     const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };
     render(<Harness exec={exec} locale="en" modelId="uncached" effort="high-priority" fast />);
-    const trigger = screen.getByRole("button", { name: /uncached/ });
+    const trigger = screen.getByRole("button", { name: /Unknown/ });
     expect(trigger.querySelector(".ef-txt")?.textContent).toBe("High");
     expect(trigger.querySelectorAll('svg[data-ic="bolt"]')).toHaveLength(1);
   });
@@ -901,7 +991,7 @@ describe("<ModelChip> & ModelPopover", () => {
         modelEffortOptions={modelEffortOptions}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /remembered/ }));
+    fireEvent.click(screen.getByRole("button", { name: /未知/ }));
     expect(modelEffortOptions).not.toHaveBeenCalled();
     expect(onPick).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "使用 Agent 默认模型" }));

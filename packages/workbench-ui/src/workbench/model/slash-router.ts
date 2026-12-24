@@ -2,8 +2,10 @@
 import {
   canonicalizeEffort,
   type ExecutorInfo,
+  matchModelOption,
   type PermissionMode,
   type ReviewTarget,
+  resolveCatalogEffort,
   type SlashCommand,
 } from "@ramulus/core";
 import type { LeadingCommandState } from "../ComposerEditor.tsx";
@@ -79,9 +81,11 @@ export function matchModelArg(
   const q = arg.trim();
   if (!q || !exec) return null;
   const lower = q.toLowerCase();
-  const exact = exec.readiness.models.find((m) => m.id.toLowerCase() === lower || m.label.toLowerCase() === lower);
+  const models = exec.readiness.models;
+  const byLabel = models.filter((m) => m.label.toLowerCase() === lower);
+  const exact = matchModelOption(q, models) ?? (byLabel.length === 1 ? byLabel[0] : undefined);
   if (exact) {
-    return { modelId: exact.id, label: exact.label, defaultEffort: exact.defaultEffort ?? exact.efforts[0] ?? null };
+    return { modelId: exact.id, label: exact.label, defaultEffort: resolveCatalogEffort(exact, null) };
   }
   const scored = exec.readiness.models
     .map((m) => ({
@@ -94,7 +98,7 @@ export function matchModelArg(
   const second = scored[1];
   if (first && (!second || first.score - second.score >= 30)) {
     const win = first.m;
-    return { modelId: win.id, label: win.label, defaultEffort: win.defaultEffort ?? win.efforts[0] ?? null };
+    return { modelId: win.id, label: win.label, defaultEffort: resolveCatalogEffort(win, null) };
   }
   return null;
 }

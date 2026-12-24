@@ -1309,7 +1309,10 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
       const switchingReadOnly = (cmd.permissionMode === "read-only") !== (a.permissionMode === "read-only");
       const nextPatch: Partial<Agent> = {
         ...(switchingExecutor ? { executor: targetExecutor } : {}),
-        model: canonicalizeModelForExecutor(ctx.executors, targetExecutor, cmd.model),
+        model:
+          !switchingExecutor && cmd.model === a.model
+            ? a.model
+            : canonicalizeModelForExecutor(ctx.executors, targetExecutor, cmd.model),
         effort: cmd.effort,
         permissionMode: cmd.permissionMode,
         ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
@@ -1429,7 +1432,20 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
         };
       };
       if (switchingExecutor || cmd.permissionMode === a.permissionMode) {
-        return applyConfigure();
+        // Persist the next-turn preference even if this turn ends or the native API is unavailable.
+        if (
+          switchingExecutor ||
+          switchingAuth ||
+          nextPatch.model !== a.model ||
+          !cmd.effort ||
+          cmd.effort === a.effort ||
+          !runtime.hasActiveTurn(a.id)
+        )
+          return applyConfigure();
+        const liveEffort = runtime.prepareTurnEffort(a.id, a.model, cmd.effort);
+        const result = applyConfigure();
+        if (!liveEffort) return { ...result, effortEffect: "deferred_to_next_turn" };
+        return async () => ({ ...result, effortEffect: await liveEffort() });
       }
       // Apply live permission mode FIRST to avoid DB / live-session split-brain if rejected,
       // commit DB immediately upon acceptance, and reconcile any qualifying pending approvals.

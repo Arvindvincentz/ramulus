@@ -408,7 +408,7 @@ function applyExecutorSpec(
     executor: spec.executor ?? base.executor,
     model: spec.model !== null ? spec.model : executorChanged ? null : base.model,
     effort: spec.effort !== null ? spec.effort : executorChanged ? null : base.effort,
-    fast: spec.fast ?? base.fast,
+    fast: spec.fast ?? (executorChanged ? false : base.fast),
   };
 }
 

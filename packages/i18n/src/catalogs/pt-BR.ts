@@ -1828,6 +1828,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "model.switch": "Trocar modelo",
   "model.selectTitle": "Selecionar modelo",
   "model.runtime": "Em execução · {name}",
+  "model.effortDeferred": "O esforço de raciocínio mudará no próximo turno.",
+  "model.effortUnconfirmed": "Esforço salvo para o próximo turno. Alteração não confirmada no turno atual.",
   "model.nextTurn": "Próximo turno · {name}",
   "model.unknown": "Desconhecido",
   "model.defaultBadge": "Padrão",
@@ -3981,7 +3983,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Atualizar modelo, esforço ou Fast dentro de uma conversa existente atualiza o nível lembrado daquele Agente sem alterar seu Agente padrão",
   "set.composer.defaultExec": "Agente padrão",
   "set.composer.defaultExecSub":
-    "Fixar um Agente preferido para novos rascunhos e espaços de trabalho inéditos, ou deixar em Automático para seguir a memória",
+    "Novos rascunhos priorizam agentes e modelos fixados. Em Automático, o histórico define o agente.",
   "set.composer.defaultExecAuto": "Automático (seguir memória)",
   "set.composer.clearMemory": "Limpar memória",
   "set.composer.clearedAll": "Preferências lembradas de Agente e modelo limpas",

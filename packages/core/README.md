@@ -66,6 +66,12 @@ The optional `aiSharing` flag in `HostBindingsDocument` records a device-wide sh
 
 The optional `Assignment.fromCompanionId` records the initiating Companion on the source Host and data epoch in `fromAgent`. This field is for display only and grants no Agent privileges.
 
+`model-selection.ts` resolves unambiguous catalog aliases, supported effort levels and scoped model preferences. A matching pin takes priority over workspace and global history. A tier belongs to one executor and model.
+
+`ModelOption.nativeDefaultEffort` optionally identifies the configured tier when following a native default. An explicit model pick still uses the catalog recommendation.
+
+The optional `AgentSession.updateTurnEffort` targets one native turn ID. An applied update affects later steps only. It cannot confirm a new inference or change future turn defaults.
+
 Optional `runtimeModel` on native anchors, imported history, turns and Companion turns records the observed model and effort. Clients keep it separate from model selection and treat missing observations as unknown.
 
 The optional `Agent.nativeTasks` snapshot and `tasks.updated` adapter event identify live background work by native session, task ID and optional originating tool call ID. They carry no command text or output. An empty list clears the snapshot.

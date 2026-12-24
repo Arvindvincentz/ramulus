@@ -1825,6 +1825,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "model.switch": "Switch model",
   "model.selectTitle": "Select model",
   "model.runtime": "Runtime · {name}",
+  "model.effortDeferred": "Reasoning effort will change next turn.",
+  "model.effortUnconfirmed": "Effort saved for the next turn. The current turn did not confirm the change.",
   "model.nextTurn": "Next turn · {name}",
   "model.unknown": "Unknown",
   "model.defaultBadge": "Default",
@@ -3935,7 +3937,7 @@ export const en: Record<keyof typeof zhCN, string> = {
     "Updating model, effort, or Fast inside an existing conversation updates that Agent’s remembered tier without changing your default Agent",
   "set.composer.defaultExec": "Default Agent",
   "set.composer.defaultExecSub":
-    "Pin a preferred Agent for new drafts and untouched workspaces, or leave on Auto to follow memory",
+    "Pinned Agents and models take priority over recent choices in new drafts. Choose Auto to follow Agent history.",
   "set.composer.defaultExecAuto": "Auto (follow memory)",
   "set.composer.clearMemory": "Clear memory",
   "set.composer.clearedAll": "Cleared remembered Agent and model preferences",

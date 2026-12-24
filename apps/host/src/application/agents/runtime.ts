@@ -689,6 +689,21 @@ export class AgentRuntime {
     return Boolean(r?.turn || r?.compacting || r?.changingGoal || this.subagentByChildId.get(agentId)?.turn);
   }
 
+  /** Bind the optional live update before commit so a replacement turn can never receive it. */
+  prepareTurnEffort(agentId: string, model: string | null, effort: string) {
+    const run = this.runs.get(agentId);
+    const session = run?.session;
+    const turn = run?.turn;
+    const nativeId = turn?.turn.nativeTurnId;
+    if (!nativeId || !session?.updateTurnEffort || run?.modelSelection.model !== model) return null;
+    const update = session.updateTurnEffort.bind(session);
+    return async () => {
+      if (run.session !== session || run.turn !== turn || turn.turn.nativeTurnId !== nativeId)
+        return "deferred_to_next_turn";
+      return update(nativeId, effort).catch(() => "unknown");
+    };
+  }
+
   /** Cheap scheduling hint for background discovery. Never reads the repository. */
   hasInteractiveWork(): boolean {
     for (const run of this.runs.values()) {

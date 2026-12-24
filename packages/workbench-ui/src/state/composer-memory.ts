@@ -1,13 +1,19 @@
 // Scoped Agent (executor), model, reasoning-effort, Fast-tier, and explicit workspace orchestration memory.
 // Pure model (no React or DOM dependency) shared by NewAgent, Composer, AgentPicker, ModelPicker, DraftOrchPickers,
 // Settings › General, Settings › Agents, and Host cross-device preferences sync.
-import { type ExecutorInfo, type ModelOption, sortByExecutorOrder, splitFastEffortToken } from "@ramulus/core";
+import {
+  type ExecutorInfo,
+  type ModelOption,
+  matchCatalogEffort,
+  preferredModelSelection,
+  resolveCatalogEffort,
+  sortByExecutorOrder,
+} from "@ramulus/core";
 import {
   defaultExecutor,
-  defaultModel,
-  matchCatalogEffort,
   modelHasKnownEfforts,
   modelSupportsFast,
+  reasoningOptions,
 } from "../workbench/model/composer.ts";
 import { rawExecutorKey } from "./permissions.ts";
 
@@ -73,7 +79,7 @@ export interface ComposerMemoryPrefs {
 type ExecutorResolutionSource =
   "explicit" | "workspace_memory" | "global_default" | "global_memory" | "catalog_default";
 
-type ModelResolutionSource = "workspace_memory" | "executor_default" | "executor_memory" | "catalog_default";
+type ModelResolutionSource = "workspace_memory" | "executor_default" | "executor_memory" | "native_default";
 
 export interface ResolvedInitialExecutor {
   executor: ExecutorInfo | undefined;
@@ -305,10 +311,8 @@ export function findExecutorByRawKey(
 /**
  * Resolves the initial executor for a New Agent draft without ever clobbering stored memory on temporary degradation.
  *
- * Precedence (when `explicitExecutorId` is absent or unavailable on the target Host):
- * - `workspace`: workspace memory → explicit pinned default → global last-used fallback → catalog default
- * - `global`: global last-used → explicit pinned default → catalog default
- * - `off`: explicit pinned default → catalog default
+ * Explicit draft, global pin, workspace memory, global memory, available executor.
+ * Disabling memory leaves explicit choices and pins intact.
  */
 export function resolveInitialExecutor(input: {
   prefs: ComposerMemoryPrefs;
@@ -336,19 +340,10 @@ export function resolveInitialExecutor(input: {
   const ordered = sortByExecutorOrder(executors);
   const candidates: { rawId: string | null; source: ExecutorResolutionSource }[] = [];
 
-  if (prefs.memoryMode === "workspace") {
-    if (workspaceId) {
-      candidates.push({ rawId: prefs.byWorkspace[workspaceId]?.executor ?? null, source: "workspace_memory" });
-    }
-    candidates.push({ rawId: prefs.defaultExecutor, source: "global_default" });
-    candidates.push({ rawId: prefs.lastExecutor, source: "global_memory" });
-  } else if (prefs.memoryMode === "global") {
-    candidates.push({ rawId: prefs.lastExecutor, source: "global_memory" });
-    candidates.push({ rawId: prefs.defaultExecutor, source: "global_default" });
-  } else {
-    candidates.push({ rawId: prefs.defaultExecutor, source: "global_default" });
-  }
-
+  candidates.push({ rawId: prefs.defaultExecutor, source: "global_default" });
+  if (prefs.memoryMode === "workspace" && workspaceId)
+    candidates.push({ rawId: prefs.byWorkspace[workspaceId]?.executor ?? null, source: "workspace_memory" });
+  if (prefs.memoryMode !== "off") candidates.push({ rawId: prefs.lastExecutor, source: "global_memory" });
   for (const cand of candidates) {
     if (!cand.rawId) continue;
     const match = findExecutorByRawKey(ordered, cand.rawId);
@@ -365,126 +360,19 @@ export function resolveInitialExecutor(input: {
   };
 }
 
-function validateEffortForModel(
-  exec: ExecutorInfo,
-  modelOpt: ModelOption | undefined,
-  desiredEffort: string | null,
-): string | null {
-  if (exec.capabilities.modelEffortOptions && !modelHasKnownEfforts(modelOpt)) return desiredEffort;
-  const efforts = modelOpt?.efforts ?? [];
-  if (efforts.length === 0) return null;
-  const matched = matchCatalogEffort(efforts, desiredEffort);
-  if (matched) return matched;
-  return modelOpt?.defaultEffort ?? efforts[Math.floor((efforts.length - 1) / 2)] ?? null;
-}
-
-function resolveTierFromEntry(
-  exec: ExecutorInfo,
-  modelOpt: ModelOption | undefined,
-  desiredEffort: string | null,
-  desiredFast: boolean,
-): { effort: string | null; fast: boolean } {
-  const effort = validateEffortForModel(exec, modelOpt, desiredEffort);
-  const inferredFast = desiredFast || (desiredEffort ? splitFastEffortToken(desiredEffort).fast : false);
-  const fast = modelSupportsFast(exec, modelOpt) ? Boolean(inferredFast) : false;
-  return { effort, fast };
-}
-
-/**
- * Resolves the preferred `(model, effort, fast)` configuration for an executor in the given workspace.
- *
- * Precedence:
- * - `workspace`: workspace per-executor memory → explicit executor default → global per-executor memory → catalog default
- * - `global`: global per-executor memory → explicit executor default → catalog default
- * - `off`: explicit executor default → catalog default
- *
- * When a model is selected, per-model tier memory (`byModel`) fills in effort & Fast unless a higher-priority
- * workspace or pinned default already matches that exact model.
- */
+/** No implicit memory entry means follow the native default, even after catalog hydration. */
 export function resolvePreferredModelConfig(input: {
   prefs: ComposerMemoryPrefs;
   exec: ExecutorInfo | undefined;
   workspaceId?: string | null;
 }): ResolvedModelConfig {
-  const { prefs, exec, workspaceId } = input;
-  if (!exec) return { model: null, effort: null, fast: false, source: "catalog_default" };
-
-  const catDefault = defaultModel(exec);
-  const rawExec = rawExecutorKey(exec.id);
-  const models = exec.readiness.models ?? [];
-
-  if (!rawExec || (!exec.capabilities.modelCatalog && models.length === 0)) {
-    return { model: catDefault.model, effort: catDefault.effort, fast: false, source: "catalog_default" };
-  }
-
-  const candidates: { entry: ExecutorModelMemory | undefined; source: ModelResolutionSource }[] = [];
-  const wsEntry = workspaceId ? prefs.byWorkspace[workspaceId]?.byExecutor?.[rawExec] : undefined;
-  const pinnedEntry = prefs.executorDefaults[rawExec];
-  const globalEntry = prefs.byExecutor[rawExec];
-
-  if (prefs.memoryMode === "workspace") {
-    candidates.push({ entry: wsEntry, source: "workspace_memory" });
-    candidates.push({ entry: pinnedEntry, source: "executor_default" });
-    candidates.push({ entry: globalEntry, source: "executor_memory" });
-  } else if (prefs.memoryMode === "global") {
-    candidates.push({ entry: globalEntry, source: "executor_memory" });
-    candidates.push({ entry: pinnedEntry, source: "executor_default" });
-  } else {
-    candidates.push({ entry: pinnedEntry, source: "executor_default" });
-  }
-
-  for (const cand of candidates) {
-    if (!cand.entry) continue;
-    const wantedModelId = cand.entry.model;
-    if (wantedModelId) {
-      const matchedOpt = models.find((m) => m.id === wantedModelId);
-      // While probing (models empty) or before full catalog hydration (`modelsOmitted`),
-      // keep remembered model/effort/fast intact so compact snapshots never overwrite user choices.
-      if (models.length === 0 || (!matchedOpt && exec.readiness.modelsOmitted)) {
-        return {
-          model: wantedModelId,
-          effort: cand.entry.effort,
-          fast: Boolean(exec.capabilities.fastTier && cand.entry.fast),
-          source: cand.source,
-        };
-      }
-      if (matchedOpt) {
-        const tierKey = modelMemoryKey(rawExec, matchedOpt.id);
-        const modelMem = prefs.memoryMode !== "off" && tierKey ? prefs.byModel[tierKey] : undefined;
-        // Prefer the winning candidate's own tier when it was workspace-specific or explicitly pinned;
-        // otherwise let a fresher per-model tier entry win.
-        const useModelMem =
-          Boolean(modelMem) &&
-          cand.source !== "workspace_memory" &&
-          cand.source !== "executor_default" &&
-          (modelMem?.updatedAt ?? 0) >= cand.entry.updatedAt;
-        const desiredEffort = useModelMem ? (modelMem?.effort ?? null) : cand.entry.effort;
-        const desiredFast = useModelMem ? Boolean(modelMem?.fast) : cand.entry.fast;
-        const { effort, fast } = resolveTierFromEntry(exec, matchedOpt, desiredEffort, desiredFast);
-        return { model: matchedOpt.id, effort, fast, source: cand.source };
-      }
-    }
-  }
-
-  // Fallback to catalog default model, while still honoring any remembered tier for that specific default model.
-  const defaultOpt = models.find((m) => m.id === catDefault.model);
-  if (catDefault.model && prefs.memoryMode !== "off") {
-    const tierKey = modelMemoryKey(rawExec, catDefault.model);
-    const modelMem = tierKey ? prefs.byModel[tierKey] : undefined;
-    if (modelMem) {
-      const { effort, fast } = resolveTierFromEntry(exec, defaultOpt, modelMem.effort, modelMem.fast);
-      return { model: catDefault.model, effort, fast, source: "executor_memory" };
-    }
-  }
-
-  return { model: catDefault.model, effort: catDefault.effort, fast: false, source: "catalog_default" };
+  const pick = preferredModelSelection(input.prefs, input.exec, input.workspaceId);
+  return pick
+    ? { ...pick, fast: Boolean(pick.fast) }
+    : { model: null, effort: null, fast: false, source: "native_default" };
 }
 
-/**
- * Resolves the reasoning effort & Fast state when switching from `currentModelId` to `nextModel`
- * inside the SAME executor: restores `nextModel`'s own remembered tier if previously configured,
- * otherwise preserves current effort/fast when compatible with `nextModel` or falls back to `nextModel`'s default.
- */
+/** A direct pick keeps the current tier when compatible, unless the target has its own preference. */
 export function resolveModelSwitchTier(input: {
   prefs: ComposerMemoryPrefs;
   exec: ExecutorInfo;
@@ -498,58 +386,18 @@ export function resolveModelSwitchTier(input: {
   const dynamic = Boolean(exec.capabilities.modelEffortOptions && !modelHasKnownEfforts(nextModel));
   const supportsFast = modelSupportsFast(exec, nextModel);
 
-  if (nextModel.id === currentModelId) {
-    return {
-      effort: dynamic ? currentEffort : validateEffortForModel(exec, nextModel, currentEffort),
-      fast: supportsFast && currentFast,
-      fromMemory: false,
-    };
-  }
-
-  const rawExec = rawExecutorKey(exec.id);
-  if (rawExec) {
-    let remembered: { effort: string | null; fast: boolean } | null = null;
-    if (prefs.memoryMode === "workspace" && workspaceId) {
-      const wsExec = prefs.byWorkspace[workspaceId]?.byExecutor?.[rawExec];
-      if (wsExec?.model === nextModel.id) {
-        remembered = { effort: wsExec.effort, fast: wsExec.fast };
-      }
-    }
-    if (!remembered && prefs.memoryMode !== "off") {
-      const tierKey = modelMemoryKey(rawExec, nextModel.id);
-      const modelMem = tierKey ? prefs.byModel[tierKey] : undefined;
-      if (modelMem) remembered = { effort: modelMem.effort, fast: modelMem.fast };
-    }
-    if (!remembered) {
-      const pinned = prefs.executorDefaults[rawExec];
-      if (pinned?.model === nextModel.id) {
-        remembered = { effort: pinned.effort, fast: pinned.fast };
-      }
-    }
-    if (remembered) {
-      const rememberedFast =
-        remembered.fast || (remembered.effort ? splitFastEffortToken(remembered.effort).fast : false);
-      return {
-        effort: dynamic
-          ? remembered.effort
-          : (matchCatalogEffort(nextModel.efforts, remembered.effort) ??
-            nextModel.defaultEffort ??
-            nextModel.efforts[0] ??
-            null),
-        fast: supportsFast && rememberedFast,
-        fromMemory: true,
-      };
-    }
-  }
-
-  const fallbackEffort = dynamic
-    ? null
-    : (matchCatalogEffort(nextModel.efforts, currentEffort) ?? nextModel.defaultEffort ?? nextModel.efforts[0] ?? null);
-  return {
-    effort: fallbackEffort,
-    fast: supportsFast && currentFast,
-    fromMemory: false,
-  };
+  const options = reasoningOptions(nextModel);
+  const same = nextModel.id === currentModelId;
+  const preferred = same ? null : preferredModelSelection(prefs, exec, workspaceId, nextModel.id);
+  const carry = same ? currentEffort : matchCatalogEffort(options.efforts, currentEffort);
+  const effort = preferred
+    ? preferred.effort
+    : dynamic
+      ? same
+        ? currentEffort
+        : null
+      : resolveCatalogEffort(options, carry);
+  return { effort, fast: supportsFast && (preferred ? Boolean(preferred.fast) : currentFast), fromMemory: !!preferred };
 }
 
 /** Returns explicitly pinned workspace Suite / Profile defaults, or clean vanilla defaults. */
@@ -636,24 +484,12 @@ export function recordModelChoice(
   const cleanEffort = cleanString(input.effort);
   const fast = Boolean(input.fast);
 
-  const prevExec = prefs.byExecutor[rawExec];
-  const nextModel = cleanModel ?? prevExec?.model ?? null;
-  const execEntry: ExecutorModelMemory | null =
-    nextModel || cleanEffort || fast
-      ? {
-          model: nextModel,
-          effort: cleanEffort,
-          fast,
-          updatedAt: now,
-        }
-      : null;
-
-  const nextByExecutor = execEntry
-    ? boundRecordByUpdatedAt({ ...prefs.byExecutor, [rawExec]: execEntry }, MAX_EXECUTOR_ENTRIES)
-    : prefs.byExecutor;
-
+  // A tier edit on the native model must not rewrite the last explicit model's tier.
+  if (!cleanModel) return prefs;
+  const execEntry = { model: cleanModel, effort: cleanEffort, fast, updatedAt: now };
+  const nextByExecutor = boundRecordByUpdatedAt({ ...prefs.byExecutor, [rawExec]: execEntry }, MAX_EXECUTOR_ENTRIES);
   let nextByModel = prefs.byModel;
-  const tierKey = modelMemoryKey(rawExec, nextModel);
+  const tierKey = modelMemoryKey(rawExec, cleanModel);
   if (tierKey) {
     nextByModel = boundRecordByUpdatedAt(
       {
@@ -672,23 +508,12 @@ export function recordModelChoice(
   if (prefs.memoryMode === "workspace" && input.workspaceId) {
     const prevWs = prefs.byWorkspace[input.workspaceId];
     const prevWsByExec = prevWs?.byExecutor ?? {};
-    const nextWsByExec = execEntry
-      ? boundRecordByUpdatedAt({ ...prevWsByExec, [rawExec]: execEntry }, MAX_WS_EXECUTOR_ENTRIES)
-      : prevWsByExec;
-    const nextWsExecutor = input.origin === "draft" ? rawExec : (prevWs?.executor ?? null);
-    if (nextWsExecutor || Object.keys(nextWsByExec).length > 0) {
-      nextByWorkspace = boundRecordByUpdatedAt(
-        {
-          ...prefs.byWorkspace,
-          [input.workspaceId]: {
-            executor: nextWsExecutor,
-            ...(Object.keys(nextWsByExec).length > 0 ? { byExecutor: nextWsByExec } : {}),
-            updatedAt: now,
-          },
-        },
-        MAX_REMEMBERED_WORKSPACES,
-      );
-    }
+    const nextWsByExec = boundRecordByUpdatedAt({ ...prevWsByExec, [rawExec]: execEntry }, MAX_WS_EXECUTOR_ENTRIES);
+    const executor = input.origin === "draft" ? rawExec : (prevWs?.executor ?? null);
+    nextByWorkspace = boundRecordByUpdatedAt(
+      { ...prefs.byWorkspace, [input.workspaceId]: { executor, byExecutor: nextWsByExec, updatedAt: now } },
+      MAX_REMEMBERED_WORKSPACES,
+    );
   }
 
   return {
@@ -713,7 +538,7 @@ export function pinDefaultExecutor(
   };
 }
 
-/** Explicitly pins a per-executor default `(model, effort, fast)` and keeps global memory consistent. */
+/** A pin is separate from learned choices, which become active again on unpin. */
 export function pinExecutorModelDefault(
   prefs: ComposerMemoryPrefs,
   input: {
@@ -728,7 +553,7 @@ export function pinExecutorModelDefault(
   const cleanModel = cleanString(input.modelId);
   const cleanEffort = cleanString(input.effort);
   const fast = Boolean(input.fast);
-  if (!rawExec || (!cleanModel && !cleanEffort && !fast)) return prefs;
+  if (!rawExec || !cleanModel) return prefs;
   const now = input.now ?? Date.now();
   const entry: ExecutorModelMemory = { model: cleanModel, effort: cleanEffort, fast, updatedAt: now };
   return {
@@ -795,7 +620,7 @@ export function forgetWorkspaceComposerMemory(prefs: ComposerMemoryPrefs, worksp
   return { ...prefs, byWorkspace: next };
 }
 
-/** Forgets remembered & pinned model/tier preferences for a single executor (and its per-model tier entries). */
+/** Forget only learned choices. Explicit pins have a separate action. */
 export function forgetExecutorComposerMemory(
   prefs: ComposerMemoryPrefs,
   executorId: string | null | undefined,
@@ -804,8 +629,6 @@ export function forgetExecutorComposerMemory(
   if (!rawExec) return prefs;
   const nextByExecutor = { ...prefs.byExecutor };
   delete nextByExecutor[rawExec];
-  const nextDefaults = { ...prefs.executorDefaults };
-  delete nextDefaults[rawExec];
   const prefix = `${rawExec}${MODEL_KEY_SEP}`;
   const nextByModel: Record<string, ModelTierMemory> = {};
   for (const [k, v] of Object.entries(prefs.byModel)) {
@@ -832,7 +655,6 @@ export function forgetExecutorComposerMemory(
     ...prefs,
     lastExecutor: prefs.lastExecutor === rawExec ? null : prefs.lastExecutor,
     byExecutor: nextByExecutor,
-    executorDefaults: nextDefaults,
     byModel: nextByModel,
     byWorkspace: nextByWorkspace,
   };

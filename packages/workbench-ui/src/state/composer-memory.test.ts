@@ -141,7 +141,7 @@ describe("composer memory model", () => {
       source: "global_memory",
     });
 
-    // Explicitly pinning defaultExecutor wins for untouched Workspace C, while Workspace A keeps its own memory
+    // Pins win even in a workspace with a prior choice.
     const pinned = pinDefaultExecutor(prefs, "claude");
     expect(
       resolveInitialExecutor({ prefs: pinned, executors: [codex, claude, agy], workspaceId: "ws-c" }),
@@ -152,8 +152,8 @@ describe("composer memory model", () => {
     expect(
       resolveInitialExecutor({ prefs: pinned, executors: [codex, claude, agy], workspaceId: "ws-a" }),
     ).toMatchObject({
-      executor: agy,
-      source: "workspace_memory",
+      executor: claude,
+      source: "global_default",
     });
 
     // memoryMode "off" ignores learned memory and uses pinned default or catalog default
@@ -206,6 +206,41 @@ describe("composer memory model", () => {
     expect(degraded.executor?.id).toBe("peer-1~codex");
     expect(degraded.degradedFrom).toBe("agy");
     expect(prefs.lastExecutor).toBe("agy");
+  });
+
+  it.each(["workspace", "global", "off"] as const)("prioritizes pins on entry and return in %s mode", (memoryMode) => {
+    const saved = recordModelChoice(defaultComposerMemoryPrefs(), {
+      executorId: codex.id,
+      workspaceId: "ws",
+      modelId: LUNA.id,
+      effort: "low",
+      fast: false,
+      origin: "draft",
+    });
+    const prefs = pinExecutorModelDefault(
+      { ...saved, memoryMode },
+      { executorId: codex.id, modelId: LUNA.id, effort: "high", fast: true },
+    );
+    const draft = (p: typeof prefs) => resolvePreferredModelConfig({ prefs: p, exec: codex, workspaceId: "ws" });
+    const pinned = { model: LUNA.id, effort: "high", fast: true, source: "executor_default" };
+    expect(draft(prefs)).toMatchObject(pinned);
+    expect(
+      resolveModelSwitchTier({
+        prefs,
+        exec: codex,
+        workspaceId: "ws",
+        currentModelId: CODEX_STD.id,
+        currentEffort: "low",
+        currentFast: false,
+        nextModel: LUNA,
+      }),
+    ).toMatchObject({ effort: "high", fast: true });
+    expect(draft(forgetExecutorComposerMemory(prefs, codex.id))).toMatchObject(pinned);
+    expect(draft(clearComposerMemory(prefs))).toMatchObject(pinned);
+    expect(draft(clearExecutorModelDefault(prefs, codex.id)).effort).toBe(memoryMode === "off" ? null : "low");
+    expect(
+      recordModelChoice(prefs, { executorId: codex.id, modelId: null, effort: "medium", origin: "conversation" }),
+    ).toBe(prefs);
   });
 
   it("keeps probing executors selected instead of prematurely falling back", () => {

@@ -171,8 +171,8 @@ function RequestForm({
         commandId,
         workspaceId,
         executor: exec.id,
-        model: model.modelId,
-        effort: model.effort,
+        model: config.model,
+        effort: config.effort,
         ...(fast ? { fast: true } : {}),
         permissionMode: resolved.effective,
         parentId: null,
@@ -239,8 +239,9 @@ function RequestForm({
               <ModelChip
                 exec={exec}
                 workspaceId={workspaceId}
-                modelId={model.modelId}
-                effort={model.effort}
+                allowNativeDefault
+                modelId={config.model}
+                effort={config.effort}
                 fast={fast}
                 loading={catalog.loading}
                 onPick={(change) => setModelChange((current) => ({ ...current, ...change }))}

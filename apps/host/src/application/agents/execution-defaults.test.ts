@@ -479,7 +479,7 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
     expect(sameExecIncompatibleEffort.effort).toBeNull();
   });
 
-  it("consults ComposerMemory on cross-executor switches in workspace -> executorDefaults -> byExecutor order with catalog validation", () => {
+  it("consults ComposerMemory on cross-executor switches in executorDefaults -> workspace -> byExecutor order with catalog validation", () => {
     const memory = {
       memoryMode: "workspace" as const,
       byWorkspace: {
@@ -495,7 +495,7 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
       },
     };
 
-    // Workspace-scoped override wins
+    // An explicit pin wins even in a workspace with memory.
     const wsHit = resolveExecutionWithRouting({
       parent: PARENT_AGENT,
       requestedExecutor: "claude",
@@ -503,8 +503,16 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
       composerMemory: memory,
       executors,
     });
-    expect(wsHit.model).toBe("claude-sonnet-4-6");
-    expect(wsHit.effort).toBe("medium");
+    expect(wsHit.model).toBe("claude-opus-4-6");
+    expect(wsHit.effort).toBe("high");
+    const unpinned = resolveExecutionWithRouting({
+      parent: PARENT_AGENT,
+      requestedExecutor: "claude",
+      workspaceId: "w-1",
+      composerMemory: { ...memory, executorDefaults: {} },
+      executors,
+    });
+    expect(unpinned).toMatchObject({ model: "claude-sonnet-4-6", effort: "medium" });
 
     // Stale workspace model skips to executorDefaults
     const staleWs = resolveExecutionWithRouting({
@@ -517,7 +525,7 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
     expect(staleWs.model).toBe("claude-opus-4-6");
     expect(staleWs.effort).toBe("high");
 
-    // Incompatible effort in memory is stripped cleanly while valid model stays
+    // An unavailable graded effort resolves to the closest supported level.
     const badEffort = resolveExecutionWithRouting({
       parent: PARENT_AGENT,
       requestedExecutor: "gemini",
@@ -526,7 +534,7 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
       executors,
     });
     expect(badEffort.model).toBe("gemini-3-pro");
-    expect(badEffort.effort).toBeNull();
+    expect(badEffort.effort).toBe("high");
 
     // No memory for target executor -> null/null (never leaks parent's gpt-6.2-sol/xhigh)
     const cleanSwitch = resolveExecutionWithRouting({

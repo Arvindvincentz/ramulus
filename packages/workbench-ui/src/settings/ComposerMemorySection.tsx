@@ -1,7 +1,7 @@
 // Settings › General — New Agent & model memory section:
 // Configures workspace/global/off Agent & model memory, conversation sync, pinned default Agent,
 // and exposes per-Agent, per-workspace, and pinned orchestration records with 1-click cleanup.
-import { type ExecutorInfo, sortByExecutorOrder } from "@ramulus/core";
+import { type ExecutorInfo, matchModelOption, sortByExecutorOrder } from "@ramulus/core";
 import { useCallback, useMemo } from "react";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -12,6 +12,7 @@ import {
   type ComposerMemoryMode,
   type ComposerMemoryPrefs,
   clearComposerMemory,
+  clearExecutorModelDefault,
   forgetExecutorComposerMemory,
   forgetWorkspaceComposerMemory,
   forgetWorkspaceOrchDefault,
@@ -20,7 +21,7 @@ import {
 import { rawExecutorKey } from "../state/permissions.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
-import { effortLabel } from "../workbench/ModelPicker.tsx";
+import { effortLabel, modelDisplayName } from "../workbench/ModelPicker.tsx";
 import { Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
 
 export function ComposerMemorySection() {
@@ -69,10 +70,10 @@ export function ComposerMemorySection() {
     (rawKey: string, modelId: string | null) => {
       if (!modelId) return null;
       const exec = execByRaw.get(rawKey);
-      const hit = exec?.readiness.models.find((m) => m.id === modelId);
-      return hit?.label ?? modelId;
+      const hit = matchModelOption(modelId, exec?.readiness.models ?? []);
+      return modelDisplayName(hit ?? undefined, null, t("model.unknown"));
     },
-    [execByRaw],
+    [execByRaw, t],
   );
 
   const rememberedExecRows = useMemo(() => {
@@ -90,6 +91,7 @@ export function ComposerMemorySection() {
           name: execName(rawKey),
           summary: summary || t("model.defaultBadge"),
           isPinned: Boolean(pinned),
+          hasMemory: Boolean(learned),
           updatedAt: Math.max(pinned?.updatedAt ?? 0, learned?.updatedAt ?? 0),
         };
       })
@@ -302,18 +304,33 @@ export function ComposerMemorySection() {
                       <span className="ell">{item.summary}</span>
                     </div>
                     <div className="perm-mem-ctl">
-                      {item.isPinned ? <span className="pp-pill">{t("set.composer.pinnedTag")}</span> : null}
-                      <button
-                        type="button"
-                        className="ibtn sm"
-                        aria-label={t("set.composer.forgetExecAria", { name: item.name })}
-                        data-tip={t("set.perm.forgetWorkspace")}
-                        onClick={() =>
-                          update((cur) => forgetExecutorComposerMemory(cur, item.rawKey), "composerMemoryList")
-                        }
-                      >
-                        <Icon name="x" cls="xs" />
-                      </button>
+                      {item.isPinned ? (
+                        <button
+                          type="button"
+                          className="btn xs ghost"
+                          data-tip={t("model.clearPinnedDefault")}
+                          aria-label={t("model.clearPinnedDefault")}
+                          onClick={() =>
+                            update((cur) => clearExecutorModelDefault(cur, item.rawKey), "composerMemoryList")
+                          }
+                        >
+                          <Icon name="pin" cls="xs" />
+                          {t("set.composer.pinnedTag")}
+                        </button>
+                      ) : null}
+                      {item.hasMemory ? (
+                        <button
+                          type="button"
+                          className="ibtn sm"
+                          aria-label={t("set.composer.forgetExecAria", { name: item.name })}
+                          data-tip={t("set.composer.forgetExecAria", { name: item.name })}
+                          onClick={() =>
+                            update((cur) => forgetExecutorComposerMemory(cur, item.rawKey), "composerMemoryList")
+                          }
+                        >
+                          <Icon name="x" cls="xs" />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 ))}
