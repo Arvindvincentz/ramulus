@@ -36,6 +36,12 @@ class ObjectUrlPool {
     return entry?.blob === blob ? entry.url : null;
   }
 
+  /** Reuse the original bytes while the caller holds this URL. */
+  leasedBlob(url: string): Blob | undefined {
+    const entry = this.leased.get(url);
+    return entry?.refs ? entry.blob : undefined;
+  }
+
   isLeased(url: string): boolean {
     return (this.leased.get(url)?.refs ?? 0) > 0;
   }

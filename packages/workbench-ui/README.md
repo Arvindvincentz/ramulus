@@ -128,6 +128,8 @@ In Chat and Companion, opening the composer keeps your place in earlier messages
 
 Companion chat asks the Host to steer an active turn for both keyboard and button sends. The activity log projects trace events through the Workbench thread renderer while preserving the original JSON. A delegation badge opens a Companion chat only when its source identity matches a single visible Companion.
 
+Companion replies expand standalone links to attached images, videos and Mermaid diagrams in place. Unlinked media follows the text. Click an image or diagram to zoom. Videos over 5 MiB, videos of unknown size and playback over Relay or in data-saving mode wait for Play before fetching the file. The original remains available from the file row. Mermaid files (`.mmd` and `.mermaid`) up to 50,000 bytes use the same preview and source controls as Mermaid code blocks.
+
 Companion follows new messages after layout and on media or keyboard resize until the reader scrolls away. Model chips distinguish native runtime observations from next-turn configuration.
 
 The keyboard first takes up empty space beneath a short thread. When the latest message reaches the composer, both move together. In New Agent, the scroll area keeps the input and send controls in view as the draft grows. On a phone the compact composer folds back during keyboard dismissal.

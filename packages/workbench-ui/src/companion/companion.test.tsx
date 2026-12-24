@@ -2692,6 +2692,80 @@ describe("CompanionStream live updates", () => {
     return { Harness, onMarkRead, pushNextMessage: (msg: CompanionPublicMessage) => pushNextMessage(msg) };
   }
 
+  function mediaFile(name: string, sizeBytes = 128) {
+    return {
+      artifactId: `cart-${name}`,
+      companionId: "companion-ramulus",
+      messageId: "cmsg-3",
+      turnId: "cturn-3",
+      name,
+      sizeBytes,
+      mime: "application/octet-stream",
+      sourceRelPath: null,
+      immutableRelPath: `artifacts/${name}`,
+      sha256: "0".repeat(64),
+      createdAt: 1_700_000_000_000,
+    };
+  }
+
+  it("places local media once at its own link, retaining prose, code, other files and download actions", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const { Harness, pushNextMessage } = liveStream();
+    const { container } = mountWithShell(() => <Harness />, "en");
+    await waitFor(() => expect(container.querySelector(".companion-stream-inner")).toBeTruthy());
+    const msg = makeCompanionMessage(
+      3,
+      [
+        "See [report](artifact:report.pdf) and [movie](artifact:clip.mp4).",
+        "[Watch](ramulus://artifact/clip.mp4)",
+        "Between",
+        "![cover](artifact:my%20cover.png)",
+        "After",
+        "",
+        "```text",
+        "[example](artifact:workflow.mmd)",
+        "```",
+      ].join("\n"),
+    );
+    msg.artifacts = ["clip.mp4", "my cover.png", "report.pdf", "workflow.mmd"].map((name) => mediaFile(name));
+    act(() => pushNextMessage(msg));
+    const bubble = container.querySelector(".companion-inline-card")?.closest(".companion-msg-bubble");
+    expect(bubble).toBeTruthy();
+    expect(bubble?.querySelectorAll('[data-kind="video"].companion-inline-card')).toHaveLength(1);
+    expect(bubble?.querySelectorAll(".companion-artifact-media")).toHaveLength(1);
+    expect(bubble?.querySelectorAll(".companion-inline-card[data-kind=mermaid]")).toHaveLength(1);
+    expect(bubble?.textContent).toMatch(/movie.*clip\.mp4.*Between.*After.*example.*workflow\.mmd/s);
+    expect(bubble?.querySelector('[aria-label="Download clip.mp4"]')).toBeTruthy();
+    expect(bubble?.querySelector(".companion-artifact-file[data-kind=pdf]")).toBeNull();
+    expect(container.querySelector(".companion-artifact-file[data-kind=pdf]")).toBeTruthy();
+  });
+
+  it("defers large movies until play and keeps the original file accessible on failure", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const { Harness, pushNextMessage } = liveStream();
+    const load = vi.fn().mockRejectedValue(new Error("offline"));
+    const { container } = mountWithShell(
+      () => <Harness />,
+      "en",
+      (client) => {
+        if (client.companion) client.companion.artifact = load;
+      },
+    );
+    await waitFor(() => expect(container.querySelector(".companion-stream-inner")).toBeTruthy());
+    const msg = makeCompanionMessage(3, "[Other](ramulus://artifact/clip.mp4?companion=other)");
+    msg.artifacts = [mediaFile("clip.mp4", 40 * 1024 * 1024), mediaFile("large.mmd", 90_000)];
+    act(() => pushNextMessage(msg));
+    expect(load).not.toHaveBeenCalled();
+    expect(container.querySelector(".companion-inline-card[data-kind=mermaid]")).toBeNull();
+    expect(container.querySelector(".companion-msg-bubble a")?.textContent).toContain("Other");
+    fireEvent.click(screen.getByRole("button", { name: "Play clip.mp4" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Download clip.mp4" })).toBeTruthy();
+    fireEvent.click(retry);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+
   it("keeps the velocity of interrupted line growth and settles without overshoot at either refresh rate", () => {
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => now);

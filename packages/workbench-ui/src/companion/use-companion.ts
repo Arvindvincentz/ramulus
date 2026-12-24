@@ -2197,8 +2197,20 @@ export function useCompanionFiles(companionId: string | null | undefined, path =
 // Reuse the dimensions decoded by the draft thumbnail before upload finishes.
 export const draftImageRatios = new WeakMap<File, number>();
 
-/** Fetches and pools a Companion artifact thumbnail or full image via `MediaFetchScheduler`. */
+function artifactCacheKeys(host: HostStore, companionId: string, artifactId: string, variant: "thumb" | "full") {
+  const scope = host.scopeForResource?.(companionId) ?? null;
+  const scopeKey = scope ? cacheScopeKey(scope) : "anon";
+  return { scope, scopeKey, poolKey: `companion-art:${companionId}:${artifactId}:${variant}` };
+}
 
+/** The modal owns its own URL, but can reuse the immutable bytes held by the message. */
+export function visibleArtifactBlob(host: HostStore, companionId: string, artifactId: string) {
+  const { scopeKey, poolKey } = artifactCacheKeys(host, companionId, artifactId, "full");
+  const url = mediaUrlPool.peek(scopeKey, poolKey);
+  return url ? mediaUrlPool.leasedBlob(url) : undefined;
+}
+
+/** Fetches and pools a Companion artifact via the owning Host's media scheduler. */
 export function useCompanionArtifactUrl(
   companionId: string | null | undefined,
   artifactId: string | null | undefined,
@@ -2221,9 +2233,7 @@ export function useCompanionArtifactUrl(
       setError(null);
       return;
     }
-    const scope = hostStore.scopeForResource?.(companionId) ?? null;
-    const scopeKey = scope ? cacheScopeKey(scope) : "anon";
-    const poolKey = `companion-art:${companionId}:${artifactId}:${variant}`;
+    const { scope, scopeKey, poolKey } = artifactCacheKeys(hostStore, companionId, artifactId, variant);
     if (retrySeq === 0) {
       const retained = mediaUrlPool.retain(scopeKey, poolKey);
       if (retained) {
@@ -2274,7 +2284,7 @@ export function useCompanionArtifactUrl(
     };
   }, [artifactId, enabled, hostStore, companionId, priority, retrySeq, variant]);
 
-  return { url, loading, error, retry };
+  return { url, blob: url ? mediaUrlPool.leasedBlob(url) : undefined, loading, error, retry };
 }
 
 /** Voice STT/TTS helpers honoring `HostCompanionDefaults.voice`, `CompanionInstanceConfig.voiceOverride`, and quiet hours. */

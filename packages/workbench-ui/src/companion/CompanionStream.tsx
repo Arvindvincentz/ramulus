@@ -40,6 +40,7 @@ import {
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
+import type { MarkdownMedia } from "../markdown-media.ts";
 import { fileRevealItems, resolveLocalWorkspaceFilePath } from "../model/file-reveal.ts";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
@@ -89,6 +90,7 @@ import {
 } from "./CompanionArtifactPreviewModal.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionDelegationCard } from "./CompanionDelegationCard.tsx";
+import { InlinePreview, inlineKind, MediaPending, mediaTarget, useInlineMedia } from "./CompanionInlineMedia.tsx";
 import { useCompanionStatus } from "./CompanionList.tsx";
 import { CompanionPermissionCard } from "./CompanionPermissionCard.tsx";
 import { CompanionWorkerCard } from "./CompanionWorkerCard.tsx";
@@ -461,6 +463,7 @@ function PendingAttachment({ file, companionId, previewKey }: { file: File; comp
 }
 
 function CompanionArtifactCard({
+  inline = false,
   previewKey,
   companionId,
   artifact,
@@ -469,6 +472,7 @@ function CompanionArtifactCard({
 }: {
   companionId: string;
   artifact: CompanionArtifact;
+  inline?: boolean;
   previewKey?: string | undefined;
   onOpenImage: (item: LightboxImageItem) => void;
   onPreviewArtifact: (artifact: CompanionArtifact) => void;
@@ -476,13 +480,18 @@ function CompanionArtifactCard({
   const api = useShell();
   const t = useT();
   const previewKind = classifyCompanionArtifactPreview(artifact);
+  const kind = inline ? inlineKind(artifact) : null;
+  const media = useInlineMedia(kind, artifact, companionId);
+  const frame = useRef<HTMLDivElement>(null);
   const isImage = previewKind === "image";
   const [skipLocal, setSkipLocal] = useState(false);
   const preview = useSendPreview(companionId, isImage && !skipLocal ? previewKey : undefined);
-  const { url, error, retry } = useCompanionArtifactUrl(companionId, artifact.artifactId, {
+  const { url, blob, error, retry } = useCompanionArtifactUrl(companionId, artifact.artifactId, {
     variant: "full",
-    enabled: isImage && !preview && Boolean(artifact.artifactId),
+    enabled: (inline ? media.enabled : isImage) && !preview && Boolean(artifact.artifactId),
+    priority: inline && !media.requested ? 2 : 0,
   });
+  const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const sizeLabel = formatBytes(artifact.sizeBytes);
@@ -501,6 +510,7 @@ function CompanionArtifactCard({
     fallbackBase: isImage ? "image" : "artifact",
   });
   const loadFullArtifactBlob = async (signal?: AbortSignal): Promise<Blob | null> => {
+    if (blob) return blob;
     if (artifact.artifactId && api.host.client.companion) {
       return api.host.client.companion.artifact(companionId, artifact.artifactId, {
         variant: "full",
@@ -521,6 +531,7 @@ function CompanionArtifactCard({
       fileName: downloadFilename,
       mime: artifact.mime,
       previewUrl: displayUrl ?? safeLqip ?? null,
+      ...(blob ? { blob } : {}),
       size: artifact.sizeBytes,
       sourcePath: artifact.sourceRelPath ?? null,
       onReveal: revealPath && api.platform.revealPath ? () => api.platform.revealPath?.(revealPath) : undefined,
@@ -633,6 +644,7 @@ function CompanionArtifactCard({
     return (
       <div
         className="companion-artifact-media"
+        ref={inline ? media.observe : undefined}
         {...imageFrame(artifact.width && artifact.height ? artifact.width / artifact.height : undefined)}
       >
         {displayUrl && !imgBroken ? (
@@ -643,12 +655,16 @@ function CompanionArtifactCard({
             aria-label={artifact.name}
             onClick={() => onOpenImage(buildLightboxItem())}
             onContextMenu={handleImageContextMenu}
+            aria-busy={readyUrl !== displayUrl}
           >
+            {readyUrl !== displayUrl ? <MediaPending /> : null}
             <img
               src={displayUrl}
               alt={artifact.name}
               className="companion-artifact-thumb"
               loading="eager"
+              decoding="async"
+              onLoad={() => setReadyUrl(displayUrl)}
               onError={() => setFailedUrl(displayUrl)}
               style={safeLqip ? { backgroundImage: `url("${safeLqip}")`, backgroundSize: "cover" } : undefined}
             />
@@ -666,24 +682,25 @@ function CompanionArtifactCard({
             }}
           >
             <Icon name="reload" cls="sm" />
+            <span className="ell">{artifact.name}</span>
           </button>
         ) : (
           <div
             className="companion-artifact-thumb-btn is-placeholder"
             aria-busy="true"
             style={safeLqip ? { backgroundImage: `url("${safeLqip}")`, backgroundSize: "cover" } : undefined}
-          />
+          >
+            <MediaPending />
+          </div>
         )}
-        {imgBroken ? (
-          <span className="companion-artifact-caption">
-            <Icon name="camera" cls="xs" />
-            <span className="ell">{artifact.name}</span>
-            {sizeLabel ? <span className="companion-artifact-size num">{sizeLabel}</span> : null}
-          </span>
-        ) : null}
       </div>
     );
   }
+
+  const openFilePreview = () => {
+    frame.current?.querySelector("video")?.pause();
+    onPreviewArtifact(artifact);
+  };
 
   const runFileDownload = (mode: SaveClientFileMode = "downloads") => {
     if (!artifact.artifactId || !api.host.client.companion || downloading) return;
@@ -709,7 +726,7 @@ function CompanionArtifactCard({
       {
         label: t("companion.artifact.preview"),
         icon: "read",
-        run: () => onPreviewArtifact(artifact),
+        run: openFilePreview,
       },
       { sep: true },
     ];
@@ -757,13 +774,13 @@ function CompanionArtifactCard({
     api.overlays.menu(e.currentTarget, items, { point: { x: e.clientX, y: e.clientY } });
   };
 
-  return (
+  const file = (
     <div className="companion-artifact-file" data-kind={previewKind}>
       <button
         type="button"
         className="companion-artifact-file-main"
         aria-label={`${t("companion.artifact.preview")}: ${artifact.name}`}
-        onClick={() => onPreviewArtifact(artifact)}
+        onClick={openFilePreview}
         onContextMenu={handleFileContextMenu}
       >
         <FileCaption name={artifact.name} previewKind={previewKind} sizeLabel={sizeLabel} />
@@ -784,6 +801,24 @@ function CompanionArtifactCard({
           <Icon name="download" cls="xs" />
         </button>
       ) : null}
+    </div>
+  );
+  if (kind !== "video" && kind !== "mermaid") return file;
+  return (
+    <div ref={media.observe} className="companion-inline-card" data-kind={kind}>
+      <div className="companion-inline-frame" ref={frame}>
+        <InlinePreview
+          artifact={artifact}
+          kind={kind}
+          url={url}
+          blob={blob}
+          error={error}
+          retry={retry}
+          requested={media.requested}
+          onPlay={media.onPlay}
+        />
+      </div>
+      {file}
     </div>
   );
 }
@@ -1622,7 +1657,21 @@ export const CompanionStream = memo(function CompanionStream({
         ? Math.ceil(media / columns) *
           Math.min(320, (Math.min(lineW * 0.75, media === 1 ? 360 : 480) / columns) * 0.75 + 6)
         : 0;
-      return Math.max(56, Math.min(820, 48 + lines * 22)) + imageHeight + 56 * (item.message.artifacts.length - media);
+      let extraHeight = 0;
+      if (item.message.role === "companion") {
+        const width = Math.min(574, lineW * 0.75);
+        for (const file of item.message.artifacts) {
+          const kind = inlineKind(file);
+          if (kind === "video") extraHeight += (width * 9) / 16 + 72;
+          if (kind === "mermaid") extraHeight += Math.max(180, width * 0.5) + 44;
+        }
+      }
+      return (
+        Math.max(56, Math.min(820, 48 + lines * 22)) +
+        imageHeight +
+        extraHeight +
+        56 * (item.message.artifacts.length - media)
+      );
     },
     [getRowCacheKey, items],
   );
@@ -2992,10 +3041,48 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
   const parsedQuote = parseQuotedMessage(msg.text);
   const msgBodyText = parsedQuote.body;
   const msgHasGenui = msg.role === "companion" && hasInlineGenui(msgBodyText);
+  const inlineMedia = useMemo<MarkdownMedia | undefined>(() => {
+    if (msg.role !== "companion" || !msg.artifacts.length) return;
+    const files = new Map<string, CompanionArtifact>();
+    const targets = new Map<string, string>();
+    for (const art of msg.artifacts) {
+      if (!inlineKind(art)) continue;
+      files.set(art.artifactId, art);
+      targets.set(art.artifactId.toLowerCase(), art.artifactId);
+      const name = art.name.toLowerCase();
+      if (!targets.has(name)) targets.set(name, art.artifactId);
+    }
+    if (!files.size) return;
+    return {
+      ids: [...files.keys()],
+      resolve: (href) => targets.get(mediaTarget(href, companionId) ?? ""),
+      render: (ids) => (
+        <div className="companion-artifacts-grid" key={ids[0]}>
+          {ids.map((id) => {
+            const artifact = files.get(id);
+            return (
+              artifact && (
+                <CompanionArtifactCard
+                  key={id}
+                  inline
+                  companionId={companionId}
+                  artifact={artifact}
+                  onOpenImage={onOpenImage}
+                  onPreviewArtifact={onPreviewArtifact}
+                />
+              )
+            );
+          })}
+        </div>
+      ),
+    };
+  }, [msg.role, msg.artifacts, companionId, onOpenImage, onPreviewArtifact]);
+  const otherFiles = inlineMedia ? msg.artifacts.filter((art) => !inlineKind(art)) : msg.artifacts;
   const companionContent = msg.role === "companion" && (
     <>
       <Markdown
         text={msgBodyText}
+        media={inlineMedia}
         companionId={companionId}
         workspaceId={companionFsWorkspaceId(companionId)}
         workspacePath={companionWorkspacePath}
@@ -3289,7 +3376,11 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
                   data-group-prev={groupPrev ? "true" : undefined}
                   data-group-next={groupNext ? "true" : undefined}
                 >
-                  {isCompanionProgressUpdate(msg) && !msgHasGenui && !msg.refs.length && !parsedQuote.quote ? (
+                  {isCompanionProgressUpdate(msg) &&
+                  !msgHasGenui &&
+                  !inlineMedia &&
+                  !msg.refs.length &&
+                  !parsedQuote.quote ? (
                     <ProgressBody key={msgBodyText} reveal={isSearchCurrent || isHighlighted}>
                       {companionContent}
                     </ProgressBody>
@@ -3374,9 +3465,9 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
               </div>
             ) : null}
 
-            {msg.artifacts.length > 0 ? (
+            {otherFiles.length > 0 ? (
               <div className="companion-artifacts-grid">
-                {msg.artifacts.map((art) => (
+                {otherFiles.map((art) => (
                   <CompanionArtifactCard
                     key={art.artifactId}
                     companionId={companionId}

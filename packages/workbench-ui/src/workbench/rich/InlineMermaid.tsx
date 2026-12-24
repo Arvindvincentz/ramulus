@@ -402,7 +402,11 @@ export const InlineMermaid = memo(function InlineMermaid({
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
-        <div className="rich-loading" style={{ minHeight: `${placeholderHeight}px` }}>
+        <div
+          className="rich-loading"
+          aria-busy="true"
+          style={{ minHeight: `var(--mermaid-loading-min, ${placeholderHeight}px)` }}
+        >
           <span className="spin" />
         </div>
       )}

@@ -38,6 +38,8 @@ import {
   saveMediaFile,
 } from "../workbench/rich/media-actions.ts";
 
+import { visibleArtifactBlob } from "./use-companion.ts";
+
 export type CompanionArtifactPreviewKind =
   | "image"
   | "pdf"
@@ -192,77 +194,83 @@ export function CompanionArtifactPreviewModal({
   const kind = useMemo(() => (artifact ? classifyCompanionArtifactPreview(artifact) : null), [artifact]);
   const needsText = kind === "markdown" || kind === "html" || kind === "csv" || kind === "json" || kind === "code";
 
-  const loadArtifact = useCallback(() => {
-    activeLoadRef.current?.abort();
-    activeLoadRef.current = null;
-    if (!artifact || !kind) {
+  const loadArtifact = useCallback(
+    (refresh = false) => {
+      activeLoadRef.current?.abort();
+      activeLoadRef.current = null;
+      if (!artifact || !kind) {
+        setBlob(null);
+        setBlobUrl(null);
+        setRangePdfSize(null);
+        setTextContent(null);
+        setError(null);
+        return;
+      }
+      const ac = new AbortController();
+      let active = true;
+      let createdUrl: string | null = null;
       setBlob(null);
       setBlobUrl(null);
       setRangePdfSize(null);
       setTextContent(null);
       setError(null);
-      return;
-    }
-    const ac = new AbortController();
-    let active = true;
-    let createdUrl: string | null = null;
-    setBlob(null);
-    setBlobUrl(null);
-    setRangePdfSize(null);
-    setTextContent(null);
-    setError(null);
 
-    const cleanup = () => {
-      active = false;
-      ac.abort();
-      if (createdUrl) {
+      const cleanup = () => {
+        active = false;
+        ac.abort();
+        if (createdUrl) {
+          try {
+            URL.revokeObjectURL(createdUrl);
+          } catch {
+            // ignore
+          }
+          createdUrl = null;
+        }
+      };
+      activeLoadRef.current = { abort: cleanup };
+
+      const isRelayRoute = (host.routeKindForResource?.(companionId) ?? host.client.getRouteKind?.()) === "relay";
+      if (
+        kind === "pdf" &&
+        isRelayRoute &&
+        artifact.sizeBytes > 0 &&
+        typeof host.client.companion?.artifactRange === "function"
+      ) {
+        setRangePdfSize(artifact.sizeBytes);
+        return;
+      }
+
+      const run = async () => {
         try {
-          URL.revokeObjectURL(createdUrl);
-        } catch {
-          // ignore
-        }
-        createdUrl = null;
-      }
-    };
-    activeLoadRef.current = { abort: cleanup };
-
-    const isRelayRoute = (host.routeKindForResource?.(companionId) ?? host.client.getRouteKind?.()) === "relay";
-    if (
-      kind === "pdf" &&
-      isRelayRoute &&
-      artifact.sizeBytes > 0 &&
-      typeof host.client.companion?.artifactRange === "function"
-    ) {
-      setRangePdfSize(artifact.sizeBytes);
-      return;
-    }
-
-    const run = async () => {
-      try {
-        if (!host.client.companion) throw new Error("companion_client_unavailable");
-        const loaded = await host.client.companion.artifact(companionId, artifact.artifactId, {
-          variant: "full",
-          signal: ac.signal,
-        });
-        if (!active || ac.signal.aborted) return;
-        setBlob(loaded);
-        if (typeof URL.createObjectURL === "function") {
-          createdUrl = URL.createObjectURL(loaded);
-          setBlobUrl(createdUrl);
-        }
-        if (needsText) {
-          const txt = await loaded.text();
+          if (!host.client.companion) throw new Error("companion_client_unavailable");
+          const cached = refresh ? undefined : visibleArtifactBlob(host, companionId, artifact.artifactId);
+          const loaded =
+            cached ??
+            (await host.client.companion.artifact(companionId, artifact.artifactId, {
+              variant: "full",
+              signal: ac.signal,
+            }));
           if (!active || ac.signal.aborted) return;
-          setTextContent(txt);
+          setBlob(loaded);
+          if (typeof URL.createObjectURL === "function") {
+            createdUrl = URL.createObjectURL(loaded);
+            setBlobUrl(createdUrl);
+          }
+          if (needsText) {
+            const txt = await loaded.text();
+            if (!active || ac.signal.aborted) return;
+            setTextContent(txt);
+          }
+        } catch (err: unknown) {
+          if (!active || ac.signal.aborted) return;
+          setError(formatUserError(err, t));
         }
-      } catch (err: unknown) {
-        if (!active || ac.signal.aborted) return;
-        setError(formatUserError(err, t));
-      }
-    };
+      };
 
-    void run();
-  }, [artifact, host, kind, needsText, companionId, t]);
+      void run();
+    },
+    [artifact, host, kind, needsText, companionId, t],
+  );
 
   useEffect(() => {
     loadArtifact();
@@ -301,7 +309,7 @@ export function CompanionArtifactPreviewModal({
       reader(companionId, artifact.artifactId, range, signal);
   }, [artifact, host.client.companion?.artifactRange, kind, companionId]);
 
-  const retry = loadArtifact;
+  const retry = () => loadArtifact(true);
 
   if (!artifact || !kind || typeof document === "undefined") return null;
 

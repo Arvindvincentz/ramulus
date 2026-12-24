@@ -1753,6 +1753,8 @@ div.companion-worker-card .companion-worker-name {
   width: 100%;
 }
 .companion-artifact-thumb-btn {
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   display: grid;
   place-items: center;
   border-radius: var(--radius-card);
@@ -1804,14 +1806,169 @@ div.companion-worker-card .companion-worker-name {
   }
 }
 
-.companion-artifact-caption {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding-inline: 6px;
-  font-size: var(--text-micro);
-  color: var(--secondary);
+/* The message sets the measure before the player or SVG has intrinsic dimensions. */
+.companion-msg-bubble:has(.companion-artifacts-grid, .rich-mermaid) {
+  width: 100%;
+}
+:root .companion-msg-bubble .companion-msg-body .companion-artifacts-grid {
+  width: 100%;
+  max-width: 100%;
+  margin-block: 10px;
+}
+.companion-inline-card {
+  grid-column: 1 / -1;
+  container-type: inline-size;
   min-width: 0;
+  background: var(--stage-panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.companion-inline-frame {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  background: var(--inset);
+}
+.companion-inline-frame > .btn,
+.companion-media-error {
+  margin: auto;
+}
+.companion-media-error {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 12px;
+  text-align: center;
+  font-size: var(--text-nav);
+  color: var(--secondary);
+}
+.companion-inline-card[data-kind="video"] .companion-inline-frame {
+  /* The shared player places its seek and transport rows below the picture. */
+  height: calc(56.25cqi + 72px);
+}
+.companion-inline-frame .preview-media-video {
+  padding: 0;
+}
+.companion-inline-frame .preview-video-shell:not(.is-fullscreen) {
+  border-radius: 0;
+  box-shadow: none;
+}
+.companion-inline-card > .companion-artifact-file[data-kind] {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  padding: 2px 6px;
+  max-width: none;
+  min-height: 46px;
+}
+.companion-inline-card .companion-artifact-file-ic {
+  display: none;
+}
+.companion-inline-card .companion-artifact-file-copy {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+.companion-inline-card .companion-artifact-file-sub {
+  flex: none;
+}
+.companion-inline-card .companion-artifact-file-sub > span:not(.num) {
+  display: none;
+}
+.companion-artifact-thumb-btn.is-placeholder {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+}
+.companion-media-pending {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.companion-msg-body .companion-artifact-thumb-btn {
+  max-height: min(340px, 42svh);
+  border-radius: var(--radius-control);
+}
+.companion-msg-body .companion-artifact-thumb-btn .companion-artifact-thumb {
+  object-fit: contain;
+  transition: opacity var(--motion-surface) var(--ease-standard);
+  transform: none;
+}
+.companion-artifact-thumb-btn[aria-busy="true"] img {
+  opacity: 0;
+}
+.companion-msg-body .rich-mermaid {
+  container-type: inline-size;
+  --diagram-head: 44px;
+  --mermaid-loading-min: 0px;
+}
+.companion-msg-body .rich-mermaid > .rich-card-head {
+  height: var(--diagram-head);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.companion-msg-body .rich-mermaid > .rich-card-head > :not(.rich-card-lang, .sp) {
+  flex-shrink: 0;
+}
+.companion-msg-body .rich-mermaid > :is(.rich-loading, .rich-mermaid-stage) {
+  height: clamp(180px, 50cqi, 340px);
+  min-height: 0;
+}
+@container (max-width: 410px) {
+  .companion-msg-body .rich-mermaid > .rich-card-head:has(.rich-seg) > :is(.rich-card-lang, .sp) {
+    display: none;
+  }
+  .companion-msg-body .rich-mermaid .rich-seg {
+    margin-inline-end: auto;
+  }
+}
+.companion-msg-body .rich-mermaid-stage svg {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.companion-msg-body .rich-mermaid-stage {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.companion-inline-card[data-kind="mermaid"] .companion-inline-frame {
+  height: calc(clamp(180px, 50cqi, 340px) + 44px);
+}
+.companion-inline-frame > .rich-mermaid > :is(.rich-code, .rich-mermaid-err) {
+  margin-block: 0;
+  max-height: calc(100% - var(--diagram-head));
+  overflow: auto;
+}
+.companion-inline-frame > .rich-mermaid {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+@media (pointer: coarse) {
+  .companion-msg-body .rich-mermaid > .rich-card-head {
+    padding-block: 0;
+  }
+  .companion-msg-body .rich-mermaid > .rich-card-head :is(.ibtn, .btn),
+  .companion-inline-card .companion-artifact-file :is(.ibtn, .companion-artifact-file-main),
+  .companion-inline-frame > .btn,
+  .companion-media-error .btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-msg-body .companion-artifact-thumb-btn .companion-artifact-thumb {
+    transition: none;
+  }
 }
 
 /* Concentric 22px (--radius-card) artifact card matching bubble corners & ramulbot ArtifactCard */
@@ -1896,11 +2053,6 @@ div.companion-worker-card .companion-worker-name {
 .companion-artifact-file-copy span {
   font-size: var(--text-micro);
   color: var(--secondary);
-}
-
-.companion-artifact-size {
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
 }
 
 .companion-artifact-dl {

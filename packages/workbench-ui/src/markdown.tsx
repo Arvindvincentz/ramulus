@@ -41,6 +41,7 @@ import {
 } from "react";
 import { type T, useOptionalT } from "./i18n.tsx";
 import { createInlineMathExtension, createRamulusMarked, matchInlineMathAtStart } from "./markdown-extensions.ts";
+import { type MarkdownMedia, placeMarkdownMedia } from "./markdown-media.ts";
 import { copyIdItem, copyUriItem, fileCopyItems, pathCopyItem } from "./model/entity-copy.ts";
 import { fileReferenceUri, referenceRoot, resolveReferenceWorkspace } from "./model/file-reference.ts";
 import { fileRevealItems } from "./model/file-reveal.ts";
@@ -74,12 +75,10 @@ const LazyInlineGenui = lazy(() =>
 const LazyInlineHtmlCard = lazy(() =>
   import("./workbench/rich/InlineHtmlCard.tsx").then((m) => ({ default: m.InlineHtmlCard })),
 );
-const LazyInlineMermaid = lazy(() =>
-  import("./workbench/rich/InlineMermaid.tsx").then((m) => ({ default: m.InlineMermaid })),
-);
 
 import { InlineMath, isKatexLoaded, renderKatexSync, useKatexReady } from "./workbench/rich/InlineMath.tsx";
 import { LruCache, textRenderCache } from "./workbench/rich/lru.ts";
+import { MermaidDiagram } from "./workbench/rich/MermaidDiagram.tsx";
 import { RichTable } from "./workbench/rich/RichTable.tsx";
 import { isRenderableReactFence } from "./workbench/rich/react-fence-check.ts";
 import { VisualizationReference, visualizationTokenizer } from "./workbench/rich/VisualizationReference.tsx";
@@ -2655,14 +2654,11 @@ const MarkdownBlock = memo(
       if (langId === "mermaid") {
         return (
           <StableMdBlock enter={enter}>
-            <Suspense fallback={<CodeBlock code={codeTok.text} lang={langRaw} streaming onCopy={onCopy} />}>
-              <LazyInlineMermaid
-                code={codeTok.text}
-                streaming={isBlockStreaming}
-                onCopy={onCopy}
-                onOpenLightbox={openRichBlobLightbox}
-              />
-            </Suspense>
+            {isBlockStreaming ? (
+              <CodeBlock code={codeTok.text} lang={langRaw} streaming onCopy={onCopy} />
+            ) : (
+              <MermaidDiagram code={codeTok.text} onCopy={onCopy} onOpenLightbox={openRichBlobLightbox} />
+            )}
           </StableMdBlock>
         );
       }
@@ -2854,6 +2850,8 @@ const MarkdownBlock = memo(
 );
 
 interface MarkdownProps {
+  /** Message-local media for static replies. Keep unmatched items in a final gallery. */
+  media?: MarkdownMedia | undefined;
   text: string;
   cls?: string;
   streaming?: boolean;
@@ -2906,6 +2904,7 @@ function StreamingMarkdownShell(props: MarkdownProps) {
 
 const MarkdownBody = memo(function MarkdownBody({
   text: smoothed,
+  media,
   instant = false,
   streaming: effectiveStreaming = false,
   cls = "",
@@ -3363,23 +3362,30 @@ const MarkdownBody = memo(function MarkdownBody({
         }}
       >
         {envelopeChildren}
+        {media?.render(media.ids)}
       </div>
     );
   }
 
   // Keep a flat keyed list when a tail settles so selection and rich-card state survive the boundary.
   const settledCap = boundedBlocks === blocks ? Math.max(0, boundedBlocks.length - 1) : 0;
-  const children = settledElements.slice(0, settledCap);
-  for (let i = children.length; i < boundedBlocks.length; i++) {
-    const isTail = i === boundedBlocks.length - 1;
-    children.push(
-      renderBlock(
-        boundedBlocks[i] as MarkdownBlockToken,
-        i,
-        effectiveStreaming && isTail,
-        effectiveStreaming && isTail && tailFenceSyntheticallyClosed,
-      ),
-    );
+  const children: ReactNode[] = settledElements.slice(0, settledCap);
+  if (media && !effectiveStreaming) {
+    for (const [i, item] of placeMarkdownMedia(boundedBlocks, media).entries()) {
+      children.push("ids" in item ? media.render(item.ids) : renderBlock(item, i, false, false));
+    }
+  } else {
+    for (let i = children.length; i < boundedBlocks.length; i++) {
+      const isTail = i === boundedBlocks.length - 1;
+      children.push(
+        renderBlock(
+          boundedBlocks[i] as MarkdownBlockToken,
+          i,
+          effectiveStreaming && isTail,
+          effectiveStreaming && isTail && tailFenceSyntheticallyClosed,
+        ),
+      );
+    }
   }
   return (
     /* biome-ignore lint/a11y/noStaticElementInteractions: delegates anchor clicks inside rendered markdown */
