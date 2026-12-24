@@ -223,7 +223,7 @@ flowchart TB
    - 在 Host 侧提供统一本地语音转录与朗读抽象端口（`apps/host/src/voice/` + `Settings › Voice & Models`）：
      - **STT（本地离线语音转文字，零云端 API 依赖）**：
        - **即时零体积基线**：支持各端系统原生听写（macOS / iOS / Android Native Speech Recognition）。
-       - **内置本地离线 ASR 引擎 + 多模型选择与一键下载管理**：内置轻量推理后端（`whisper.cpp` 与可选 ONNX/Sherpa-ONNX 后端，自动利用 Apple Silicon Metal/CoreML、Windows Vulkan/DirectML、Linux Vulkan/CPU 加速），在设置页提供多档模型选项供用户按设备性能与语言自由下载、切换与清理（例如：**极速轻量** `Whisper Tiny / Base` ~75–145 MB、**均衡推荐** `Whisper Small` ~460 MB、**高精度多语** `Whisper Large-v3-Turbo (q5_0)` ~550 MB、**中文/中英混合优化** `SenseVoice-Small (INT8)` ~230 MB）；模型权重存放在 `<RAMULUS_HOME>/models/stt/`，下载支持断点续传、SHA-256 校验、镜像源切换与进度条展示。
+       - **本地离线语音识别与模型管理**。通过 Sherpa-ONNX 运行 SenseVoice Small INT8（158 MB）、X-ASR（128 MB）和 Qwen3-ASR（838 MB）。模型存放在 `<RAMULUS_HOME>/models/stt/`。设置页支持断点续传、镜像源切换、进度查看、切换和删除模型。提供摘要的模型下载后会校验 SHA-256。
      - **TTS（本地优先消息朗读）**：默认使用系统高质量本地语音（OS Native / Web Speech）支持倍速与逐段播放，可选按需下载轻量本地 TTS 音色模型（如 Kokoro / Piper）。
 
 #### D2. 端到端文件与文档解析管线 (`apps/host/src/storage/attachments.ts`)
@@ -349,7 +349,7 @@ flowchart TB
 | **D1** | **官方推送中继与可选托管 Relay** | **本期纳入**：提供官方轻量无状态 Push Gateway（仅转发脱敏唤醒信号，支撑 iOS APNs / Android FCM 后台推送）与可选托管 Relay，同时保留完整自建部署与自定义端点能力。 |
 | **D2** | **内置运行时包体策略** | **核心直接打进安装包**：将 `bun`、`uv`/`uvx`、`rg`（以及 Windows 便携 `git`）直接随三端安装包内置，保证干净电脑离线开箱即用；`ffmpeg`、按需 Python 依赖与本地语音模型权重走带镜像加速的按需下载。 |
 | **D3** | **内置 `web_search` 默认策略** | **免 Key 默认可用**：内置免 API Key 的默认搜索兜底确保零配置开箱可联网，同时在 `Settings › Accounts` 支持配置 Tavily / Brave / Exa / SearXNG 升级搜索质量。 |
-| **D4** | **本地离线语音识别（STT）策略** | **纯本地优先，不依赖云端 API**：以「系统原生听写 + 内置本地离线 ASR 引擎（`whisper.cpp` / ONNX）」为主，提供多档本地模型选项（极速轻量 / 均衡推荐 / 高精度多语 / 中文优化）与应用内下载/镜像/切换/清理管理。 |
+| **D4** | **本地离线语音识别（STT）策略** | **纯本地优先，不依赖云端 API**：以「系统原生听写 + 内置本地离线 ASR 引擎（`Sherpa-ONNX`）」为主，提供实时预览和多语种听写与应用内下载/镜像/切换/清理管理。 |
 | **D5** | **`Extensions` 导航项归属** | **已收敛并移除**：删除左侧导航顶级的 `Extensions`（`Plugins`）Tab、`.mcpb`/`.dxt` 桌面扩展包与 Connector 概念；全部 OAuth 与本地 MCP 统一收敛到 `Library › Market` / `Library › MCP`，保留 `Library › 插件包` 管理 Claude Code / Codex / Pi 原生插件包。 |
 | **D6** | **签名、公证与商店推送凭证** | **CI 密钥占位**：本期打通完整的 macOS 签名/公证、Windows Authenticode、iOS/Android 构建与 APNs/FCM 流水线及环境变量密钥占位，未填生产凭证时产出本地可验证未签名包，凭证就绪后一键激活正式发行。 |
 

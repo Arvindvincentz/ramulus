@@ -110,6 +110,8 @@ Host 可通过 `LocalVoiceStatus.incrementalDictation` 声明支持增量听写�
 
 `VoiceConfig.terms` 是主机词表，最多包含 48 个不重复的词，可指定读音。缺省时使用开发术语预设，显式清空后保留空列表。`LocalVoiceStatus.livePreviewReady` 表示托管的 X-ASR 桥接能力。客户端通过 `VOICE_CATALOG_ACCEPT` 协商扩展模型目录，旧版 SDK 仍可读取状态和结果。
 
+新写入的模型 ID 必须来自当前目录。读取旧版 Host 的响应时，`LocalVoiceStatus` 会过滤已下架的模型，`VoiceConfig` 与 `VoiceTranscribeResult` 将对应 ID 映射为 `null`，保留转写文本。
+
 加载配置时由 `VoiceConfig` 提供默认值。`VoiceConfigUpdate` 仅携带发生变更的字段，因此调整播放偏好不会覆盖当前启用的转写模型。
 
 新语音配置默认使用 `local_neural`。安装两个 Kokoro 包后，普通话默认使用 v1.1 的 3 号音色（`zf_001`），英文默认使用 v1.0 的 3 号音色（`af_heart`）。`ttsKokoroAuto: false` 固定使用一个模型和音色。缺少该字段时，保留已有的非默认音色和其他模型。

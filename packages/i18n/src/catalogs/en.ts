@@ -8117,8 +8117,6 @@ export const en: Record<keyof typeof zhCN, string> = {
     "Live Chinese and English dictation with punctuation. Can preview speech for another model.",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "Multilingual transcription with vocabulary hints for technical terms.",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "Chinese, English and Japanese dictation with vocabulary hints.",
   "voice.livePreview": "Live X-ASR preview",
   "voice.livePreviewSub":
     "On direct connections, see Chinese and English as you speak. The selected model writes the final text.",
@@ -8141,12 +8139,6 @@ export const en: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Ultra-fast Chinese, English, Cantonese, Japanese and Korean speech with automatic punctuation.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "Lightweight multilingual model for quick dictation on modest hardware.",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc": "Compact everyday model balancing quick startup with solid multilingual clarity.",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "Highest multilingual accuracy for technical terms and accents.",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B CustomVoice",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Expressive local voices on an Apple Silicon Mac Host. Includes a separate MLX runtime.",

@@ -8273,8 +8273,6 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Dictado en chino e inglés con puntuación en directo. Permite vistas previas con otros modelos.",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "Transcripción multilingüe con pistas para términos técnicos.",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "Dictado en chino, inglés y japonés con pistas de vocabulario.",
   "voice.livePreview": "Vista previa de X-ASR",
   "voice.livePreviewSub":
     "Con conexión directa, muestra chino e inglés al instante. El modelo elegido finaliza el texto.",
@@ -8299,13 +8297,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Reconocimiento ultrarrápido en chino, inglés, cantonés, japonés y coreano con puntuación automática.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "Modelo multilingüe ligero para dictado rápido en hardware modesto.",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc":
-    "Modelo compacto de uso diario que equilibra inicio rápido con sólida claridad multilingüe.",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "Máxima precisión multilingüe para términos técnicos y acentos.",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B CustomVoice",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Voces locales expresivas en un Host Mac con Apple Silicon. Incluye un entorno de ejecución MLX independiente.",

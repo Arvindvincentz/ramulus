@@ -1,6 +1,6 @@
 // Local-first Voice Manager:
 // - Auto-managed Sherpa-ONNX offline runtime (ASR + neural TTS)
-// - Offline STT multi-model manager (SenseVoice Small INT8 + Whisper Tiny/Base/Turbo + optional whisper-cli)
+// - Offline STT multi-model manager (SenseVoice, X-ASR and Qwen3-ASR)
 // - Multi-engine TTS (offline Kokoro by default, with optional VITS, Qwen and Edge voices)
 // - Persists VoiceConfig in SQLite `host_kv`.
 import { execFile } from "node:child_process";
@@ -37,6 +37,7 @@ import {
   type LocalTtsModelStatus,
   type LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
+  RetiredSttModelId,
   type SherpaRuntimeStatus,
   usesKokoroDefaults,
   VoiceConfig,
@@ -263,8 +264,8 @@ function directoryByteSize(dir: string): { hasOnnx: boolean; bytes: number } {
 function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
   if (!raw || typeof raw !== "object") return VoiceConfig.parse({});
   const record = { ...(raw as Record<string, unknown>) };
-  // Migrate superseded model IDs from earlier development builds cleanly.
-  if (record.activeModelId === "whisper-small" || record.activeModelId === "whisper-large-v3-turbo-q5") {
+  // Migrate superseded model IDs before validating the rest of the stored settings.
+  if (RetiredSttModelId.safeParse(record.activeModelId).success) {
     record.activeModelId = "sensevoice-small-int8";
   }
   const parsed = VoiceConfig.safeParse(record);

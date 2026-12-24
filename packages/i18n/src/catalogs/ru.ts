@@ -8029,8 +8029,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Китайская и английская речь с пунктуацией в реальном времени. Поддерживает предпросмотр для других моделей.",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "Многоязычная расшифровка с подсказками для терминов.",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "Китайский, английский и японский языки с подсказками из словаря.",
   "voice.livePreview": "Предпросмотр X-ASR",
   "voice.livePreviewSub":
     "При прямом подключении китайский и английский текст виден сразу. Выбранная модель готовит итог.",
@@ -8054,13 +8052,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Сверхбыстрое распознавание китайской, английской, кантонской, японской и корейской речи с автопунктуацией.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "Лёгкая многоязычная модель для быстрой диктовки на скромном оборудовании.",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc":
-    "Компактная повседневная модель, сочетающая быстрый запуск и хорошее качество многоязычного распознавания.",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "Наивысшая многоязычная точность для технических терминов и разных акцентов.",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B CustomVoice",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Выразительные локальные голоса на Host с Mac на базе Apple Silicon. Включает отдельную среду выполнения MLX.",

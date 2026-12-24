@@ -8117,8 +8117,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "voice.model.x-asr-160ms.desc": "中国語と英語の句読点付きリアルタイム入力。他のモデルのプレビューにも対応。",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "専門用語のヒントを使った多言語の文字起こし。",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "用語のヒントに対応した中国語、英語、日本語の音声入力。",
   "voice.livePreview": "X-ASR ライブプレビュー",
   "voice.livePreviewSub": "直接接続時に中国語と英語を即時表示し、選択したモデルで確定します。",
   "voice.terms": "音声用語集",
@@ -8140,12 +8138,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "中国語・英語・広東語・日本語・韓国語の混在発話と自動句読点に対応した超高速モデルです。",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "控えめなスペックの端末でも軽快に音声入力できる軽量多言語モデルです。",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc": "起動の速さと多言語の明瞭さを両立した、日常使い向けのコンパクトなモデルです。",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "専門用語や多様なアクセントに強い、最高精度の多言語モデルです。",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B CustomVoice",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Apple シリコン Mac Host 上で表現豊かな音声をローカル合成します。別途 MLX ランタイムが含まれます。",

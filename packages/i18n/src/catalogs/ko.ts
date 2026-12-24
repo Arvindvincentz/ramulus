@@ -7999,8 +7999,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
     "중국어와 영어를 문장 부호와 함께 실시간으로 표시합니다. 다른 모델의 미리보기도 지원합니다.",
   "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
   "voice.model.qwen3-asr-0.6b.desc": "용어 힌트를 지원하는 다국어 받아쓰기.",
-  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
-  "voice.model.fun-asr-nano.desc": "용어 힌트를 지원하는 중국어, 영어, 일본어 받아쓰기.",
   "voice.livePreview": "X-ASR 실시간 미리보기",
   "voice.livePreviewSub": "직접 연결 시 중국어와 영어를 바로 표시하고 선택한 모델로 확정합니다.",
   "voice.terms": "음성 용어집",
@@ -8021,12 +8019,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "중국어, 영어, 광둥어, 일본어, 한국어를 초고속으로 인식하고 문장부호를 자동으로 추가합니다.",
-  "voice.model.whisper-tiny.name": "Whisper Tiny",
-  "voice.model.whisper-tiny.desc": "저사양 기기에서도 빠르게 받아쓸 수 있는 경량 다국어 모델입니다.",
-  "voice.model.whisper-base.name": "Whisper Base",
-  "voice.model.whisper-base.desc": "빠른 실행과 안정적인 다국어 인식 정확도의 균형을 갖춘 실용적인 모델입니다.",
-  "voice.model.whisper-turbo.name": "Whisper Large v3 Turbo",
-  "voice.model.whisper-turbo.desc": "전문 용어와 다양한 억양에 대해 최고 수준의 다국어 인식 정확도를 제공합니다.",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.name": "Qwen3-TTS 1.7B 커스텀 보이스",
   "voice.ttsModel.qwen3-tts-1.7b-customvoice-4bit.desc":
     "Apple Silicon Mac Host에서 풍부한 표현력의 로컬 음성을 합성합니다. 별도의 MLX 런타임이 포함됩니다.",
