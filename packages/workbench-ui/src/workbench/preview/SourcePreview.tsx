@@ -220,8 +220,12 @@ const editorTheme = EditorView.theme({
   },
   ".cm-activeLineGutter": { color: "var(--text)", fontWeight: "var(--weight-semibold)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--brand-accent)", borderLeftWidth: "2px" },
-  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
-    backgroundColor: "var(--selection)",
+  ".cm-selectionBackground": {
+    backgroundColor: "color-mix(in oklab, var(--text-selection-bg) 65%, var(--surface))",
+  },
+  // Match drawSelection's focused selector. Native selections (including iOS) use base.css.
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "var(--text-selection-bg)",
   },
   ".cm-selectionMatch": {
     backgroundColor: "color-mix(in oklab, var(--brand-accent) 16%, transparent)",
@@ -248,8 +252,10 @@ const editorTheme = EditorView.theme({
     borderRadius: "4px",
   },
   ".cm-searchMatch.cm-searchMatch-selected": {
-    backgroundColor: "var(--brand-accent)",
-    color: "var(--button-text)",
+    backgroundColor: "var(--text-selection-bg)",
+    color: "var(--selection-text)",
+    "& span": { color: "inherit" },
+    outline: "1px solid var(--status-attention)",
     borderRadius: "4px",
   },
   ".cm-jump-flash": {

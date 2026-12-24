@@ -183,7 +183,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     expect(wv.getAttribute("src")).toBe("https://example.com/start");
   });
 
-  it("preserves live Browser, Terminal, and Computer session DOM/React instances across drag-to-split and pane merges while keeping duplicate copies independent", async () => {
+  function createTrackedStage(tabs: string[], onRender = () => {}) {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const host = createHostStore(client, { reconnectDelayMs: 50 });
     const ui = createUiStore(null);
@@ -191,7 +191,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       ws: "ws-1",
       onboarded: true,
       groups: {
-        "workbench@ws-1": createGroup(["agent:a1", "browser:b1", "term:t1", "computer:c1"], "p1"),
+        "workbench@ws-1": createGroup(tabs, "p1"),
       },
     }));
     const i18n = createI18n("en");
@@ -260,7 +260,110 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       actions: createWorkbenchActions,
     });
 
+    const stage = (hidden: boolean) => (
+      <I18nProvider i18n={i18n}>
+        <HostProvider store={host}>
+          <UiContext.Provider value={ui}>
+            <ShellContext.Provider value={api}>
+              <Profiler id="stage" onRender={onRender}>
+                <Stage dest={wbDest} hidden={hidden} />
+              </Profiler>
+            </ShellContext.Provider>
+          </UiContext.Provider>
+        </HostProvider>
+      </I18nProvider>
+    );
+    return { api, host, client, stage, mounts, unmounts, seenPaneByKey };
+  }
+
+  it("moves warm tabs between populated panes and merges without carrying live layout boxes across containers", () => {
+    const keys = ["agent:a", "agent:b", "agent:c", "agent:d"];
+    const { api, host, client, stage, unmounts } = createTrackedStage(keys);
+    try {
+      render(stage(false));
+      for (const key of keys) fireEvent.click(document.querySelector(`.tab[data-key="${key}"]`)!);
+      const panel = (key: string) => document.querySelector<HTMLElement>(`[data-tab-panel="${key}"]`)!;
+      const original = keys.map(panel);
+      act(() => api.updateGroup((g) => splitWith(g, "agent:b", "left", "p1", (prefix) => `${prefix}2`)));
+      const left = panel("agent:b").parentElement!;
+      const right = panel("agent:d").parentElement!;
+      const embedded = document.createElement("iframe");
+      embedded.srcdoc = "<p>Preview</p>";
+      panel("agent:b").appendChild(embedded);
+
+      // happy-dom cannot reproduce Blink's layout crash. Observe what the two panes
+      // ask the engine to move, including the layout state before each atomic move.
+      const moves: string[] = [];
+      const readStyle = vi.spyOn(window, "getComputedStyle");
+      for (const body of [left, right]) {
+        body.moveBefore = (node, before) => {
+          const child = node as HTMLElement;
+          moves.push(`${child.dataset.tabPanel}:${child.style.display}`);
+          body.insertBefore(child, before);
+        };
+      }
+      act(() => api.updateGroup((g) => moveTab(g, "agent:c", "p1", "p2")));
+      expect(panel("agent:c").parentElement).toBe(left);
+      expect(moves).toEqual([]);
+      act(() => api.collapsePane("p2"));
+      expect(moves).toEqual(["agent:b:none"]);
+      expect(readStyle).toHaveBeenCalledWith(panel("agent:b"));
+      expect(embedded.isConnected).toBe(true);
+      expect(unmounts.size).toBe(0);
+      expect(right.querySelectorAll("[data-tab-panel]:not([data-inactive])")).toHaveLength(1);
+      for (const child of original) {
+        expect(panel(child.dataset.tabPanel!)).toBe(child);
+        expect(child.parentElement).toBe(right);
+        expect(child.style.display).toBe("flex");
+      }
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
+  it("uses the release point over a file editor and keeps composer drops out of pane moves", () => {
+    const { api, host, client, stage } = createTrackedStage(["agent:a"]);
+    try {
+      render(stage(false));
+      act(() => api.updateGroup((g) => splitWith(g, "file:w:f", "right", "p1", (prefix) => `${prefix}2`)));
+      const [left, right] = document.querySelectorAll<HTMLElement>(".pane");
+      mockRect(left!, { left: 0, top: 0, width: 500, height: 700 });
+      mockRect(right!, { left: 506, top: 0, width: 500, height: 700 });
+      const editor = right!.querySelector<HTMLElement>(".tracked-session")!;
+      editor.setAttribute("contenteditable", "true");
+      vi.spyOn(document, "elementFromPoint").mockReturnValue(editor);
+      const drag = (interrupt = false) => {
+        const mouse = { pointerId: 13, pointerType: "mouse", button: 0, buttons: 1 };
+        fireEvent.pointerDown(left!.querySelector(".tab")!, { ...mouse, clientX: 50, clientY: 20 });
+        if (interrupt) fireEvent.blur(window);
+        // The last queued move still points to a split edge when the user releases in the center.
+        fireEvent.pointerMove(window, { ...mouse, clientX: 960, clientY: 320 });
+        fireEvent.pointerUp(window, { ...mouse, clientX: 750, clientY: 320, buttons: 0 });
+      };
+      editor.classList.add("composer");
+      drag();
+      expect(panes(api.group().root)).toHaveLength(2);
+      editor.classList.replace("composer", "cm-content");
+      drag(true);
+      expect(panes(api.group().root)).toHaveLength(2);
+      drag();
+      expect(panes(api.group().root).map((p) => p.tabs)).toEqual([["file:w:f", "agent:a"]]);
+      expect(editor.isConnected).toBe(true);
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
+  it("preserves live Browser, Terminal, and Computer session DOM/React instances across drag-to-split and pane merges while keeping duplicate copies independent", async () => {
     let stageRenderCount = 0;
+    const { api, host, client, stage, mounts, unmounts, seenPaneByKey } = createTrackedStage(
+      ["agent:a1", "browser:b1", "term:t1", "computer:c1"],
+      () => {
+        stageRenderCount += 1;
+      },
+    );
     const origRaf = globalThis.requestAnimationFrame;
     const origCancelRaf = globalThis.cancelAnimationFrame;
     const rafQueue: FrameRequestCallback[] = [];
@@ -275,24 +378,6 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     };
 
     try {
-      const stage = (hidden: boolean) => (
-        <I18nProvider i18n={i18n}>
-          <HostProvider store={host}>
-            <UiContext.Provider value={ui}>
-              <ShellContext.Provider value={api}>
-                <Profiler
-                  id="stage"
-                  onRender={() => {
-                    stageRenderCount += 1;
-                  }}
-                >
-                  <Stage dest={wbDest} hidden={hidden} />
-                </Profiler>
-              </ShellContext.Provider>
-            </UiContext.Provider>
-          </HostProvider>
-        </I18nProvider>
-      );
       const { rerender } = render(stage(false));
 
       // Select browser:b1, term:t1, computer:c1 so all three live in p1's keep-alive pool.
@@ -416,6 +501,11 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       const ratioVar = `--sr-${handle.parentElement!.dataset.split}`;
       expect(handle.closest<HTMLElement>(".grp")!.style.getPropertyValue(ratioVar)).toBe("");
       const mouse = { pointerId: 18, pointerType: "mouse", button: 0, buttons: 1, clientY: 300 };
+      // The pointer can leave the snap region between the last move and release.
+      fireEvent.pointerDown(handle, { ...mouse, clientX: 500 });
+      fireEvent.pointerMove(window, { ...mouse, clientX: 960 });
+      fireEvent.pointerUp(window, { ...mouse, clientX: 500, buttons: 0 });
+      expect(panes(api.group().root)).toHaveLength(2);
       for (const cancel of [true, false]) {
         fireEvent.pointerDown(handle, { ...mouse, clientX: 500 });
         fireEvent.pointerMove(window, { ...mouse, clientX: 960 });
