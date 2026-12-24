@@ -22,6 +22,9 @@ import { bindVideoGestures } from "../preview/video-gestures.ts";
 import { createVideoPreview } from "../preview/video-preview.ts";
 import { transpileGenuiJsxScript } from "./react-sandbox.ts";
 
+// Bound untrusted resize requests and runaway layouts while letting normal reports flow with the thread.
+export const GENUI_MAX_INLINE_HEIGHT = 32_768;
+
 export const GENUI_OFFLINE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; object-src 'none';";
 
@@ -2756,7 +2759,7 @@ const GENUI_TABLE_RUNTIME_JS = `
           if (maxHAttr && maxHAttr !== "none") {
             scroll.style.maxHeight = maxHAttr;
             scroll.classList.add("is-sticky-y");
-          } else if (maxHAttr !== "none" && origRows.length >= 14) {
+          } else if (!ctx.inline && maxHAttr !== "none" && origRows.length >= 14) {
             scroll.style.maxHeight = "460px";
             scroll.classList.add("is-sticky-y");
           }
@@ -3075,7 +3078,7 @@ function buildGenuiBridgeScript(
   mermaidZoomLabel: string,
   initialState?: Record<string, string>,
   labels?: Record<string, string>,
-  streamMode = false,
+  options: { inline?: boolean | undefined; streamMode?: boolean } = {},
 ): string {
   const payload = serializeInlineScriptJson({
     nonce,
@@ -3086,7 +3089,8 @@ function buildGenuiBridgeScript(
     mermaidLoadingLabel,
     mermaidZoomLabel,
     icons: ICON_PATHS,
-    streamMode,
+    streamMode: options.streamMode ?? false,
+    inline: options.inline ?? false,
   });
   return `(function(global){
   var cfg = ${payload};
@@ -6015,6 +6019,7 @@ function buildGenuiBridgeScript(
   // ── Smart Searchable / Sortable Tables & Bare/Markdown Table Auto-Wrapping ──
   ${GENUI_TABLE_RUNTIME_JS}
   var tableRuntime = createGenuiTableRuntime({
+    inline: cfg.inline,
     stateApi: stateApi,
     lbl: lbl,
     renderIconSvg: renderIconSvg,
@@ -6922,14 +6927,10 @@ function buildGenuiBridgeScript(
         }
       }
     }
-    if (maxBottom > 0) {
-      var boxH = Math.ceil(maxBottom + padBottom + 2);
-      if (cfg.streamMode) {
-        return Math.max(boxH, Math.ceil(b.scrollHeight));
-      }
-      return boxH;
-    }
-    return Math.ceil(Math.max(b.scrollHeight, b.offsetHeight));
+    // Direct children miss trailing text and overflowing descendants. The body can shrink
+    // below the current viewport, unlike documentElement.scrollHeight.
+    var boxH = maxBottom > 0 ? Math.ceil(maxBottom + padBottom + 2) : 0;
+    return Math.max(boxH, b.scrollHeight, b.offsetHeight);
   }
   function measure() {
     var b = document.body;
@@ -6940,14 +6941,18 @@ function buildGenuiBridgeScript(
     var h = measureContentHeight();
     if (!h || !b.offsetWidth) return 0;
     var vh = global.innerHeight;
-    if (vh > prevVh && h > lastH && h - vh > 0 && h - vh <= 48) {
+    // A 100vh panel plus a heading can grow by much more than 48px on each
+    // resize. Stop following repeated viewport growth, regardless of the size of the heading.
+    var excess = h - vh;
+    var followsViewport = Math.abs(excess - (vh - prevVh)) <= 2;
+    if (vh > prevVh && h > lastH && excess > 0 && (excess <= 48 || followsViewport)) {
       ratchet++;
       if (ratchet >= 3) return lastH;
-    } else if (h <= vh) {
+    } else {
       ratchet = 0;
     }
     prevVh = vh;
-    return Math.min(Math.max(Math.ceil(h), 80), 3600);
+    return Math.min(Math.max(Math.ceil(h), 80), ${GENUI_MAX_INLINE_HEIGHT});
   }
   function postHeight() {
     raf = 0;
@@ -7073,9 +7078,9 @@ function buildGenuiBridgeScript(
 })(window);`;
 }
 
-// Only the message surface needs thumbnail bounds. Keep fullscreen, exports,
-// and images with author-specified dimensions at their original scale.
-const GENUI_INLINE_IMAGE_CSS = `
+// In messages, keep vertical scrolling with the conversation and bound automatic thumbnails.
+const GENUI_INLINE_CSS = `
+.rm-code-scroll,.rm-diff-scroll{max-height:none;}
 :where(body, #__rm_stream_root__, .rm-card) > img[data-rm-img]:where(:not([width],[height],[style])){
   max-width:min(100%,360px);max-height:260px;object-fit:contain;
 }
@@ -7119,6 +7124,7 @@ export function buildGenuiSrcDoc(html: string, opts: BuildGenuiDocOptions): stri
     opts.mermaidZoomLabel ?? "Click to zoom diagram",
     opts.initialState,
     opts.labels,
+    { inline: opts.inline },
   );
   const injectedLibs = effectiveLibs
     .map((lib) => opts.libScripts?.[lib])
@@ -7131,7 +7137,7 @@ export function buildGenuiSrcDoc(html: string, opts: BuildGenuiDocOptions): stri
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="${GENUI_OFFLINE_CSP}">`,
-    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_IMAGE_CSS : ""}</style>`,
+    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_CSS : ""}</style>`,
     `<script>${escapeInlineScript(bridgeScript)}</script>`,
     injectedLibs,
     preparedHtml,
@@ -7165,7 +7171,7 @@ export function buildGenuiStreamingShellDoc(opts: BuildGenuiDocOptions): string 
     opts.mermaidZoomLabel ?? "Click to zoom diagram",
     opts.initialState,
     opts.labels,
-    true,
+    { inline: opts.inline, streamMode: true },
   );
   return [
     `<!doctype html>`,
@@ -7174,7 +7180,7 @@ export function buildGenuiStreamingShellDoc(opts: BuildGenuiDocOptions): string 
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="${strictStreamCsp}">`,
-    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_IMAGE_CSS : ""}</style>`,
+    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_CSS : ""}</style>`,
     `<script nonce="${scriptNonce}">${escapeInlineScript(bridgeScript)}</script>`,
     `</head>`,
     `<body><div id="__rm_stream_root__"></div></body>`,

@@ -412,11 +412,6 @@
   /* Keep the transparent iframe viewport unrounded so GenUI content owns its own corner geometry without clipping. */
   border-radius: 0;
   background: transparent;
-  transition: height var(--motion-surface) var(--ease-expo);
-  will-change: height;
-}
-.genui-frame.is-streaming-frame {
-  transition-duration: var(--motion-feedback);
 }
 .genui-frame.is-double-buffer-staging {
   position: absolute;
@@ -623,41 +618,6 @@
   border-radius: 0;
   overflow: hidden;
 }
-.genui-frame-wrap.is-clipped::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 56px;
-  pointer-events: none;
-  background: linear-gradient(to bottom, transparent 0%, color-mix(in oklab, var(--surface) 92%, transparent) 100%);
-}
-.genui-foot {
-  display: flex;
-  justify-content: center;
-  margin-top: 8px;
-}
-.genui-foot.is-overlay {
-  position: relative;
-  z-index: 2;
-  margin-top: -18px;
-}
-.btn.genui-expand-btn {
-  border: 1px solid var(--glass-border);
-  background: var(--glass-pill-bg);
-  border-radius: var(--radius-pill);
-  padding: 0 14px;
-  box-shadow: var(--glass-pill-shadow);
-  -webkit-backdrop-filter: var(--glass-tip-blur);
-  backdrop-filter: var(--glass-tip-blur);
-}
-:root:is([data-glass="off"], [data-theme-transition="radial"]) .btn.genui-expand-btn {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: var(--raised);
-  box-shadow: var(--elevation-raised);
-}
 .genui-source-wrap > .rich-card {
   margin: 0;
 }
@@ -681,22 +641,14 @@
     background var(--motion-surface) var(--ease-standard),
     box-shadow var(--motion-surface) var(--ease-standard);
 }
-.genui-stream-head {
-  display: flex;
-  flex-direction: column;
-}
 .genui-shell.is-streaming-live .genui-skel-head {
   margin-bottom: 12px;
-}
-.genui-shell.is-streaming-live .genui-skel-prog {
-  margin: -2px 0 12px;
 }
 .genui-skel-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-bottom: 14px;
 }
 .genui-skel-dot {
   flex: none;
@@ -723,21 +675,6 @@
   font-size: var(--text-caption);
   color: var(--secondary);
   font-variant-numeric: tabular-nums;
-}
-.genui-skel-prog {
-  height: 3px;
-  width: 100%;
-  margin: -4px 0 12px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 8%, transparent);
-  overflow: hidden;
-}
-.genui-skel-prog > span {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--brand-accent);
-  transition: width 260ms var(--ease-standard);
 }
 .genui-fix-bar {
   display: flex;

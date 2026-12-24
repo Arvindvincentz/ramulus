@@ -33,7 +33,7 @@ GenUI runs in `sandbox="allow-scripts allow-forms"` (`img-src`/`media-src: data:
   ```html
   <table data-rm-table data-searchable="true" data-sortable="true" data-mobile="cards"><thead>...</thead><tbody>...</tbody></table>
   ```
-  Applies `.rm-table` (`tbody th`, `tfoot`, `caption`), numeric alignment (`ms`/`%`/`KB`/`MB`), CJK width safety, `<wbr>` code wrapping, sortable headers (`aria-sort`), horizontal edge fades, sticky header (auto ≥14 rows or `data-max-height="320px"`, `"none"` opts out), search + Clear Filter, Copy Markdown (`data-copyable`), and narrow-pane `Table | Cards` switch (`data-mobile="cards|scroll"`). Complex tables (`colspan`/`rowspan`/multi-row `thead`) keep styling/scroll/search/copy while disabling sort/cards. Optional `data-title`, `data-compact="true"`. Bare/Markdown `<table>` also auto-wraps responsively.
+  Applies `.rm-table` (`tbody th`, `tfoot`, `caption`), numeric alignment (`ms`/`%`/`KB`/`MB`), CJK width safety, `<wbr>` code wrapping, sortable headers (`aria-sort`), horizontal edge fades, full-height inline rows (use `data-max-height="320px"` only for a scrollable table with a sticky header, `"none"` disables automatic limits in fullscreen and exports), search + Clear Filter, Copy Markdown (`data-copyable`), and narrow-pane `Table | Cards` switch (`data-mobile="cards|scroll"`). Complex tables (`colspan`/`rowspan`/multi-row `thead`) keep styling/scroll/search/copy while disabling sort/cards. Optional `data-title`, `data-compact="true"`. Bare/Markdown `<table>` also auto-wraps responsively.
 - **Showcase & Compare (`[data-rm-showcase]`, `[data-rm-compare]`)**:
   ```html
   <div class="rm-card" data-rm-showcase>

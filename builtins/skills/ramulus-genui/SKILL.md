@@ -42,7 +42,8 @@ Prefer one card/reply and concise complementary prose. **Visual media:** prefer 
   - **Media** (`data-rm-img`/`video`/`audio`, `data-src`/`before`/`after`/`poster`, `loadImage`/`loadMedia`): **abs paths only** (no `<img/video/audio src>`, `file://`, `./`, `../`, bare names); `publish`/`create_genui` archive temp files (`genui-asset:...`).
   - **Workspace files** (`data-rm-code`/`diff`, `data-file`, `read*`/`openFile`): repo-relative or abs (no `./`, `../`, `fetch()`, `<a href="./...">`).
 - **Bridge**: `ramulus.state`/`localStorage`, `submit()`, `openUri`/`openUrl`/`openFile`/`openDiff`, `read*`, `loadImage`/`loadMedia`.
-- **Sandbox** (`connect-src 'none'`): no CDNs/fetches/Tailwind/`100vh` (`80–1500px`), no `:root`/hardcoded bg, `360–900px`, `<style>` → HTML → `<script>`.
+- **Sandbox** (`connect-src 'none'`): no CDNs/fetches/Tailwind/`100vh`, no `:root`/hardcoded bg, `360–900px`, `<style>` → HTML → `<script>`.
+- Let cards grow with their content. Wrap text on narrow screens and avoid fixed heights, nested vertical scrolling and estimated progress bars.
 
 ## References
 | Need | Read |

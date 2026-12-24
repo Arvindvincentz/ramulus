@@ -3,7 +3,7 @@
 // inside a strict offline `sandbox="allow-scripts allow-forms"` iframe (NEVER `allow-same-origin`) with:
 // - Live zero-reload synchronization of all 6 Ramulus palettes, light/dark, typography, density, 4-tier Liquid Glass & motion
 // - On-demand 100% offline library injection (`chart`, `d3`, `katex`, `marked`, `react`, `three`) + Host Mermaid RPC bridge
-// - Auto-fit height (80–1500px inline, clipping only above 1720px, expandable to 3600px or Liquid Glass Fullscreen Studio Modal)
+// - Content-sized inline previews and an independent fullscreen view
 // - Nonce-authenticated `window.ramulus` interactive bridge (openFile, openDiff, fillComposer, copy, toast, haptic, lightbox, Design, icon, mermaid)
 import { type CacheScope, cacheScopeKey, type FilePlayback, HostRequestError } from "@ramulus/client";
 import {
@@ -37,6 +37,7 @@ import {
   buildGenuiSrcDoc,
   buildGenuiStreamingShellDoc,
   buildStandaloneGenuiExportHtml,
+  GENUI_MAX_INLINE_HEIGHT,
   type GenuiStreamPatchPayload,
   inferGenuiLibs,
   postGenuiMotion,
@@ -66,9 +67,6 @@ import { MediaTransfer } from "./media-transfer.ts";
 import { useSandboxedFrameSrc } from "./use-sandbox-frame.ts";
 import { resolveFileTarget, type WorkspacePathCandidate } from "./workspace-href.ts";
 
-const DEFAULT_INLINE_MAX_HEIGHT = 1500;
-const INLINE_CLIP_HYSTERESIS = 220;
-const EXPANDED_INLINE_MAX_HEIGHT = 3600;
 const GENUI_MEDIA_MIME = "application/vnd.ramulus.genui+json";
 const STREAM_PATCH_THROTTLE_MS = 85;
 const DOUBLE_BUFFER_SWAP_TIMEOUT_MS = 550;
@@ -492,7 +490,6 @@ export const InlineGenui = memo(function InlineGenui({
   // A hint only seeds a new frame. Parent projections can supply a fresh
   // document object on every update long after the frame has measured itself.
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
-  const [heightExpanded, setHeightExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2335,6 +2332,11 @@ export const InlineGenui = memo(function InlineGenui({
     >();
     const mediaRequests = new WeakMap<Window, Set<string>>();
     const downloads = new Map<string, MediaTransfer>();
+    const applyHeight = (height: number | undefined) => {
+      if (typeof height !== "number" || !Number.isFinite(height)) return;
+      // A narrow intermediate width can briefly wrap every word. Follow reflow in both directions, even mid-stream.
+      setMeasuredHeight(Math.min(GENUI_MAX_INLINE_HEIGHT, Math.max(80, Math.ceil(height))));
+    };
     const onMessage = (ev: MessageEvent) => {
       const fromInline = Boolean(iframeRef.current && ev.source === iframeRef.current.contentWindow);
       const fromStream = Boolean(streamIframeRef.current && ev.source === streamIframeRef.current.contentWindow);
@@ -2379,22 +2381,15 @@ export const InlineGenui = memo(function InlineGenui({
         b.flushStreamPatchNow(true);
         return;
       }
-      if (data.__ramulusGenuiStreamAck && fromStream) {
-        setStreamShellPainted(true);
-        if (typeof data.height === "number" && Number.isFinite(data.height)) {
-          const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
-          setMeasuredHeight((prev) => {
-            const candidate = streamingRef.current ? Math.max(prev ?? 0, next) : next;
-            return prev === null || Math.abs(prev - candidate) > 2 ? candidate : prev;
-          });
-        }
+      if ((data.__ramulusGenuiStreamAck && fromStream) || (data.__ramulusGenuiHeight && (fromInline || fromStream))) {
+        // The retiring shell can still acknowledge a patch after the canonical frame takes over.
+        if (fromStream && !b.useStreamShellAsFinal && !streamingRef.current && b.canonicalReady) return;
+        if (data.__ramulusGenuiStreamAck && fromStream) setStreamShellPainted(true);
+        applyHeight(data.height);
         return;
       }
       if (data.__ramulusGenuiReady && fromInline) {
-        if (typeof data.height === "number" && Number.isFinite(data.height)) {
-          const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
-          setMeasuredHeight((prev) => (prev === null || Math.abs(prev - next) > 2 ? next : prev));
-        }
+        applyHeight(data.height);
         setCanonicalReady(true);
         return;
       }
@@ -2438,21 +2433,6 @@ export const InlineGenui = memo(function InlineGenui({
         } else {
           b.scheduleHoverClear();
         }
-        return;
-      }
-      if (
-        data.__ramulusGenuiHeight &&
-        (fromInline || fromStream) &&
-        typeof data.height === "number" &&
-        Number.isFinite(data.height)
-      ) {
-        // Ignore stale height reports from the retiring streaming shell once canonical frame took over
-        if (fromStream && !b.useStreamShellAsFinal && !streamingRef.current && b.canonicalReady) return;
-        const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
-        setMeasuredHeight((prev) => {
-          const candidate = streamingRef.current ? Math.max(prev ?? 0, next) : next;
-          return prev === null || Math.abs(prev - candidate) > 2 ? candidate : prev;
-        });
         return;
       }
       if (data.__ramulusGenuiRpc && typeof data.callId === "string" && typeof data.method === "string") {
@@ -2786,12 +2766,13 @@ export const InlineGenui = memo(function InlineGenui({
     : doubleBufferHolding
       ? t("genui.finalizing")
       : t("genui.loading");
-  const streamPct =
-    streaming && streamBytes > 0
-      ? Math.min(94, Math.max(14, Math.round(Math.log2(streamBytes + 64) * 8)))
-      : doubleBufferHolding
-        ? 98
-        : null;
+  const statusHeader = (
+    <div className="genui-skel-head">
+      <span className="genui-skel-dot" aria-hidden="true" />
+      <span className="genui-skel-title">{title}</span>
+      <span className="genui-skel-status">{streamStatus}</span>
+    </div>
+  );
 
   // Pure loading / pre-content streaming skeleton (before first renderable DOM node arrives, or Host fetch / non-streamed lib load)
   const showPureSkeleton =
@@ -2801,27 +2782,8 @@ export const InlineGenui = memo(function InlineGenui({
 
   if (showPureSkeleton) {
     return (
-      <div
-        className="genui-shell is-loading"
-        data-genui-streaming={streaming ? "true" : undefined}
-        style={{ minHeight: `${Math.min(directive.height ?? 180, 320)}px` }}
-        aria-busy="true"
-      >
-        <div className="genui-skel-head">
-          <span className="genui-skel-dot" aria-hidden="true" />
-          <span className="genui-skel-title">{title}</span>
-          <span className="genui-skel-status">{streamStatus}</span>
-        </div>
-        {streamPct !== null ? (
-          <div className="genui-skel-prog" aria-hidden="true">
-            <span style={{ width: `${streamPct}%` }} />
-          </div>
-        ) : null}
-        <div className="genui-skel-bars" aria-hidden="true">
-          <span style={{ width: "68%" }} />
-          <span style={{ width: "92%" }} />
-          <span style={{ width: "54%" }} />
-        </div>
+      <div className="genui-shell is-loading" data-genui-streaming={streaming ? "true" : undefined} aria-busy="true">
+        {statusHeader}
       </div>
     );
   }
@@ -2853,14 +2815,7 @@ export const InlineGenui = memo(function InlineGenui({
   }
 
   const isLiveStreamingChrome = streaming || doubleBufferHolding;
-  const frameHeight = Math.min(
-    measuredHeight ?? directive.height ?? doc?.heightHint ?? 240,
-    EXPANDED_INLINE_MAX_HEIGHT,
-  );
-  const canExpandHeight =
-    !isLiveStreamingChrome && view === "preview" && frameHeight > DEFAULT_INLINE_MAX_HEIGHT + INLINE_CLIP_HYSTERESIS;
-  const clipped = canExpandHeight && !heightExpanded;
-  const displayHeight = clipped ? DEFAULT_INLINE_MAX_HEIGHT : frameHeight;
+  const frameHeight = Math.min(measuredHeight ?? directive.height ?? doc?.heightHint ?? 240, GENUI_MAX_INLINE_HEIGHT);
   const showIncompleteBar =
     !streaming && !doubleBufferHolding && ((completeness && !completeness.complete) || auditIssue !== null);
   const incompleteDetail =
@@ -2903,21 +2858,7 @@ export const InlineGenui = memo(function InlineGenui({
         scheduleHoverClear();
       }}
     >
-      {/* Keep the exact calm header + thin hairline progress feel while progressive content draws underneath */}
-      {isLiveStreamingChrome ? (
-        <div className="genui-stream-head">
-          <div className="genui-skel-head">
-            <span className="genui-skel-dot" aria-hidden="true" />
-            <span className="genui-skel-title">{title}</span>
-            <span className="genui-skel-status">{streamStatus}</span>
-          </div>
-          {streamPct !== null ? (
-            <div className="genui-skel-prog" aria-hidden="true">
-              <span style={{ width: `${streamPct}%` }} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {isLiveStreamingChrome ? statusHeader : null}
 
       {/* Floating Tier-4 frosted glass pill on desktop hover/focus; quiet always-reachable bar on coarse pointers */}
       {!isLiveStreamingChrome && doc ? (
@@ -2991,10 +2932,7 @@ export const InlineGenui = memo(function InlineGenui({
           {(keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc)) ||
           (srcDoc && (frameSource.src || frameSource.srcDoc)) ? (
             <>
-              <div
-                className={`genui-frame-wrap${clipped ? " is-clipped" : ""}`}
-                style={clipped ? { maxHeight: `${DEFAULT_INLINE_MAX_HEIGHT}px` } : undefined}
-              >
+              <div className="genui-frame-wrap">
                 {keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc) ? (
                   <iframe
                     key="stream-shell"
@@ -3036,20 +2974,6 @@ export const InlineGenui = memo(function InlineGenui({
                   />
                 ) : null}
               </div>
-              {canExpandHeight ? (
-                <div className={`genui-foot${!heightExpanded ? " is-overlay" : ""}`}>
-                  <button
-                    type="button"
-                    className="btn xs genui-expand-btn"
-                    onClick={() => {
-                      api?.platform.haptics?.selection?.();
-                      setHeightExpanded((v) => !v);
-                    }}
-                  >
-                    {t(heightExpanded ? "genui.collapseHeight" : "genui.expandHeight")}
-                  </button>
-                </div>
-              ) : null}
               {!isLiveStreamingChrome && runtimeError ? (
                 <div className="genui-fix-bar" role="status">
                   <span className="genui-fix-msg" title={runtimeError}>
@@ -3120,12 +3044,8 @@ export const InlineGenui = memo(function InlineGenui({
               ) : null}
             </>
           ) : srcDoc || keepStreamShellMounted ? (
-            <div className="genui-frame-wrap is-pending" style={{ minHeight: `${displayHeight}px` }} aria-busy="true">
-              <div className="genui-skel-bars" aria-hidden="true" style={{ padding: "18px 20px" }}>
-                <span style={{ width: "68%" }} />
-                <span style={{ width: "92%" }} />
-                <span style={{ width: "54%" }} />
-              </div>
+            <div className="genui-frame-wrap is-pending" aria-busy="true">
+              {isLiveStreamingChrome ? null : statusHeader}
             </div>
           ) : null}
         </div>

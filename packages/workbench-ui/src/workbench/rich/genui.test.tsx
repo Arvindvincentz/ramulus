@@ -6,6 +6,7 @@ import { createHostStore } from "@ramulus/client";
 import type { GenuiSurfaceDocument } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Window as TestWindow } from "happy-dom";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/fixture-client.ts";
@@ -30,6 +31,7 @@ import {
   buildGenuiSrcDoc,
   buildGenuiStreamingShellDoc,
   buildStandaloneGenuiExportHtml,
+  GENUI_MAX_INLINE_HEIGHT,
   GENUI_OFFLINE_CSP,
   inferGenuiLibs,
   readRamulusVisualSnapshot,
@@ -766,7 +768,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(view.container.textContent).toContain("Cache Comparison");
       expect(view.container.textContent).toContain("正在构建");
 
-      // Once renderable HTML arrives mid-stream, mount the persistent nonce-CSP streaming shell while keeping the calm header + progress bar
+      // Once renderable HTML arrives mid-stream, mount the persistent nonce-CSP streaming shell with a status line
       act(() => {
         setState({ text: streamingMd, streaming: true });
       });
@@ -778,6 +780,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(streamFrame.getAttribute("sandbox")).not.toContain("allow-same-origin");
       expect(streamFrame.getAttribute("srcdoc")).toMatch(/script-src 'nonce-rmgs-[^']+'/);
       expect(view.container.textContent).toContain("65 B");
+      expect(view.container.querySelector(".genui-skel-prog")).toBeNull();
 
       // Simulate live browser shell boot + patch acknowledgment (Track 1 zero-reload settle for zero-script cards)
       const streamNonce = /"nonce":"(rmgs-[^"]+)"/.exec(streamFrame.getAttribute("srcdoc") ?? "")?.[1] ?? "";
@@ -807,10 +810,21 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         window.dispatchEvent(
           new MessageEvent("message", {
             source: streamFrame.contentWindow,
-            data: { __ramulusGenuiStreamAck: true, nonce: streamNonce, seq: 1, height: 220, final: false },
+            data: { __ramulusGenuiStreamAck: true, nonce: streamNonce, seq: 1, height: 4100, final: false },
           }),
         );
       });
+
+      expect(streamFrame.style.height).toBe("4100px");
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: streamFrame.contentWindow,
+            data: { __ramulusGenuiHeight: true, nonce: streamNonce, height: 290 },
+          }),
+        );
+      });
+      expect(streamFrame.style.height).toBe("290px");
 
       // Settle the same mounted Markdown instance cleanly — zero-script card keeps the SAME iframe and sends final: true!
       act(() => {
@@ -831,6 +845,16 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         );
       });
       expect(view.container.querySelector("iframe.genui-frame")).toBe(streamFrame);
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: streamFrame.contentWindow,
+            data: { __ramulusGenuiStreamAck: true, nonce: streamNonce, seq: 2, height: 3850, final: true },
+          }),
+        );
+      });
+      expect(streamFrame.style.height).toBe("3850px");
+      expect(view.container.querySelector(".genui-frame-wrap")?.getAttribute("style")).toBeNull();
       const shell = view.container.querySelector(".genui-shell") as HTMLElement;
       expect(shell.dataset.genuiKind).toBe("card");
       expect(view.container.querySelector('[data-genui-incomplete="true"]')).toBeNull();
@@ -898,6 +922,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       });
       expect(view.container.querySelector("iframe.genui-frame.is-streaming-frame")).toBeTruthy();
 
+      expect(view.container.querySelector(".genui-skel-prog")).toBeNull();
       const canonicalFrame = view.container.querySelector(
         "iframe.genui-frame.is-double-buffer-staging",
       ) as HTMLIFrameElement;
@@ -910,7 +935,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         window.dispatchEvent(
           new MessageEvent("message", {
             source: canonicalWin as unknown as Window,
-            data: { __ramulusGenuiReady: true, nonce: canonicalNonce, height: 310 },
+            data: { __ramulusGenuiReady: true, nonce: canonicalNonce, height: 5310 },
           }),
         );
       });
@@ -920,6 +945,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         expect(view.container.querySelector("iframe.genui-frame.is-double-buffer-staging")).toBeNull();
       });
       expect(view.container.querySelectorAll("iframe.genui-frame")).toHaveLength(1);
+      expect(canonicalFrame.style.height).toBe("5310px");
     } finally {
       view.dispose();
     }
@@ -955,7 +981,68 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
-  it("renders tall-but-normal GenUI surfaces directly unclipped and only clips extreme heights (> 1720px) without resizing the iframe", async () => {
+  it("fits overflowing descendants and stops growing when the content follows the iframe viewport", () => {
+    const srcDoc = buildGenuiSrcDoc("", {
+      nonce: "resize",
+      inline: true,
+      snapshot: readRamulusVisualSnapshot(),
+    });
+    const win = new TestWindow();
+    try {
+      Object.defineProperty(win.document, "readyState", { value: "complete" });
+      const body = win.document.body;
+      body.innerHTML = "<div>Heading</div>Trailing text";
+      body.firstElementChild!.getBoundingClientRect = () => new win.DOMRect(0, 0, 320, 50);
+      let viewport = 240;
+      let content = 5200;
+      Object.defineProperty(win, "innerHeight", { get: () => viewport });
+      Object.defineProperties(body, {
+        offsetWidth: { value: 320 },
+        scrollHeight: { get: () => content },
+      });
+      const frames: FrameRequestCallback[] = [];
+      const raf = (callback: FrameRequestCallback) => frames.push(callback);
+      const parent = {
+        postMessage: (msg: { __ramulusGenuiHeight?: boolean; height: number }) => {
+          if (msg.__ramulusGenuiHeight) viewport = msg.height;
+        },
+      };
+      let resize!: () => void;
+      class Observer {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+      }
+      const script = srcDoc.match(/<script>([\s\S]*?)<\/script>/i)![1]!;
+      new Function("window", "document", "parent", "requestAnimationFrame", "ResizeObserver", script)(
+        win,
+        win.document,
+        parent,
+        raf,
+        Observer,
+      );
+      const layout = (height: number) => {
+        content = height;
+        resize();
+        for (const callback of frames.splice(0)) callback(0);
+      };
+      layout(5200);
+      expect(viewport).toBe(5200);
+      layout(300);
+      expect(viewport).toBe(300);
+      for (let i = 0; i < 5; i++) layout(viewport + 100);
+      const settled = viewport;
+      layout(viewport + 100);
+      expect(viewport).toBe(settled);
+      layout(180);
+      expect(viewport).toBe(180);
+    } finally {
+      win.close();
+    }
+  });
+
+  it("fits long reports directly into the thread, resizes after filtering and bounds invalid height reports", () => {
     const docOverride: GenuiSurfaceDocument = {
       id: "gen_tall_1",
       ownerKind: "agent",
@@ -983,61 +1070,31 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const nonce = /"nonce":"([^"]+)"/.exec(iframe!.getAttribute("srcdoc") ?? "")?.[1] ?? "";
       expect(nonce).toBeTruthy();
 
-      // Report tall-but-reasonable height (1120px and 1680px <= 1720px trigger): must stay directly visible & unclipped
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: iframe!.contentWindow,
-          data: { __ramulusGenuiHeight: true, nonce, height: 1120 },
-        }),
-      );
-      await waitFor(() => {
-        expect(iframe!.style.height).toBe("1120px");
-      });
-      const wrap = view.container.querySelector<HTMLElement>(".genui-frame-wrap");
-      expect(wrap?.classList.contains("is-clipped")).toBe(false);
-      expect(wrap?.style.maxHeight).toBe("");
-      expect(screen.queryByRole("button", { name: "展开完整高度" })).toBeNull();
+      const wrap = view.container.querySelector<HTMLElement>(".genui-frame-wrap")!;
+      function resize(height: number) {
+        act(() => {
+          window.dispatchEvent(
+            new MessageEvent("message", {
+              source: iframe!.contentWindow,
+              data: { __ramulusGenuiHeight: true, nonce, height },
+            }),
+          );
+        });
+      }
 
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: iframe!.contentWindow,
-          data: { __ramulusGenuiHeight: true, nonce, height: 1680 },
-        }),
-      );
-      await waitFor(() => {
-        expect(iframe!.style.height).toBe("1680px");
-      });
-      expect(wrap?.classList.contains("is-clipped")).toBe(false);
-      expect(screen.queryByRole("button", { name: "展开完整高度" })).toBeNull();
-
-      // Report extreme content height (> 1500px cap + 220px hysteresis = 1720px)
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: iframe!.contentWindow,
-          data: { __ramulusGenuiHeight: true, nonce, height: 2200 },
-        }),
-      );
-
-      await waitFor(() => {
-        expect(iframe!.style.height).toBe("2200px");
-        expect(screen.getByRole("button", { name: "展开完整高度" })).toBeTruthy();
-      });
-
-      expect(wrap?.classList.contains("is-clipped")).toBe(true);
-      expect(wrap?.style.maxHeight).toBe("1500px");
-
-      // Expand full height: wrapper lifts maxHeight while iframe keeps its 2200px height (no resize feedback)
-      fireEvent.click(screen.getByRole("button", { name: "展开完整高度" }));
-      expect(wrap?.classList.contains("is-clipped")).toBe(false);
-      expect(wrap?.style.maxHeight).toBe("");
-      expect(iframe!.style.height).toBe("2200px");
-      expect(screen.getByRole("button", { name: "收起高度" })).toBeTruthy();
-
-      // Collapse height: wrapper restores 1500px clip while iframe still stays 2200px
-      fireEvent.click(screen.getByRole("button", { name: "收起高度" }));
-      expect(wrap?.classList.contains("is-clipped")).toBe(true);
-      expect(wrap?.style.maxHeight).toBe("1500px");
-      expect(iframe!.style.height).toBe("2200px");
+      for (const height of [1120, 2200, 5400, 310]) {
+        resize(height);
+        expect(iframe!.style.height).toBe(`${height}px`);
+        expect(wrap.style.maxHeight).toBe("");
+        expect(wrap.classList.contains("is-clipped")).toBe(false);
+        expect(screen.queryByRole("button", { name: "展开完整高度" })).toBeNull();
+      }
+      resize(Infinity);
+      expect(iframe!.style.height).toBe("310px");
+      resize(1e9);
+      expect(iframe!.style.height).toBe(`${GENUI_MAX_INLINE_HEIGHT}px`);
+      resize(1);
+      expect(iframe!.style.height).toBe("80px");
     } finally {
       view.dispose();
     }
@@ -1662,7 +1719,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
-  it("renders live streaming progress metadata and preserves GenUI cards in standalone HTML/Markdown chat exports", () => {
+  it("shows streaming status without estimated progress and preserves GenUI cards in standalone HTML/Markdown chat exports", () => {
     const view = renderInWorkbench(
       <InlineGenui
         directive={{ id: "inline_genui_stream", title: "Latency Chart" }}
@@ -1671,7 +1728,8 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       />,
     );
     try {
-      expect(view.container.querySelector(".genui-skel-prog")).not.toBeNull();
+      expect(view.container.querySelector(".genui-skel-prog, .genui-skel-bars")).toBeNull();
+      expect(view.container.querySelector(".genui-shell")?.getAttribute("aria-busy")).toBe("true");
       expect(view.container.textContent).toContain("2.0 KB");
     } finally {
       view.dispose();
@@ -2051,6 +2109,31 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(exportScripts.length).toBeGreaterThan(0);
     for (const m of exportScripts) {
       expect(() => new Function(m[1] ?? "")).not.toThrow();
+    }
+  });
+
+  it("expands long inline tables, code and diffs by default while preserving explicit table limits", () => {
+    const rows = "<tr><td>Item</td></tr>".repeat(18);
+    const html = ["", 'data-max-height="280px"']
+      .map((attr) => `<table data-rm-table ${attr}><thead><tr><th>Name</th></tr></thead><tbody>${rows}</tbody></table>`)
+      .join("");
+    const opts = { nonce: "n-long-inline", snapshot: readRamulusVisualSnapshot(), inline: true };
+    const srcDoc = buildGenuiSrcDoc(html, opts);
+    const codeRule = ".rm-code-scroll,.rm-diff-scroll{max-height:none;}";
+    expect(srcDoc).toContain(codeRule);
+    expect(buildGenuiStreamingShellDoc(opts)).toContain(codeRule);
+    expect(buildGenuiSrcDoc(html, { ...opts, inline: false })).not.toContain(codeRule);
+
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = html;
+      new Function(/<script>([\s\S]*?)<\/script>/.exec(srcDoc)![1]!)();
+      const scrolls = document.querySelectorAll<HTMLElement>(".rm-tbl-scroll");
+      expect(Array.from(scrolls, (el) => el.style.maxHeight)).toEqual(["", "280px"]);
+      expect(scrolls[0]!.classList.contains("is-sticky-y")).toBe(false);
+      expect(scrolls[1]!.classList.contains("is-sticky-y")).toBe(true);
+    } finally {
+      document.body.innerHTML = prevHtml;
     }
   });
 
