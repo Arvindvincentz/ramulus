@@ -12,6 +12,8 @@ export interface TabInfo {
   title: string;
   /** Optional compact context badge (e.g. branch/worktree label for cross-worktree tabs). */
   badge?: string | undefined;
+  /** Actual execution location, even when the sidebar presents an associated worktree. */
+  location?: string | undefined;
   /** Optional rich hover tooltip (defaults to title). */
   tip?: string;
   icon?: IconName;

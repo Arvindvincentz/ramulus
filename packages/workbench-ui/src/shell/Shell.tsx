@@ -299,7 +299,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightSheet = useUi((s) => s.rightSheet);
   const browsing = useUi((s) => s.browsing);
   const mobileTab = useUi((s) => s.mobileTab);
-  const singleWorkspace = useUi((s) => !s.mobileScopeAll && !!s.ws);
+  const singleWorkspace = useUi((s) => !!s.mobileScopeId);
   const mobileView = useUi((s) => s.mobileView);
   const computerImmersive = useUi((s) => s.computerPrefs.immersive);
   const compDestRoute = useComputerDestStore((s) => s.route);
@@ -433,8 +433,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const hubTab = seats.compact && mobileView === "hub" ? mobileTab : null;
   const prevMobile = useRef({ compact: seats.compact, hubTab });
   useEffect(() => {
-    if (seats.compact) void preloadMobileShell();
-  }, [seats.compact]);
+    if (seats.compact) {
+      if (ui.getState().workbenchPeek) ui.getState().set(() => ({ workbenchPeek: null }));
+      void preloadMobileShell();
+    }
+  }, [seats.compact, ui]);
   const mobileTopFloats = seats.compact && mobileTopBarFloats(mobileView, mobileTab, key, isMobileSplit);
   // Immersive Computer fullscreen works across ALL tiers (Desktop, Tablet & Phone),
   // both in Workbench computer:<sid> split tabs and the dedicated Computer destination!

@@ -42,6 +42,7 @@ function display(p: Prefs, f: PreferenceField): Scalar {
   if (f.key === "notifications.dndUntil") return v === null ? "off" : v === -1 ? "always" : v;
   if (f.key === "editor.indent" && v === "tab") return v;
   if (f.unit === "%" && (f.path === "zoom" || f.path === "stageScale")) return Math.round(Number(v) * 100);
+  if (v === null && f.path === "workbenchView") return "default";
   if (v === null) return f.path === "accentColor" ? "default" : f.path === "backdropOpacity" ? "auto" : "follow";
   return v;
 }
@@ -87,6 +88,9 @@ function actual(p: Prefs, f: PreferenceField, env: SettingEnvironment): { effect
     p.notifications.dndUntil <= Date.now()
   )
     return { effective: "off", reason: "expired" };
+  if (f.path === "workbenchView")
+    return env.compact ? { effective: null, reason: "compact" } : { effective: p.workbenchView ?? "worktrees" };
+  if (f.path === "mobileWorkbenchView" && !env.compact) return { effective: null, reason: "inactive_mode" };
   if (f.path === "appearance") return { effective: dark ? "dark" : "light" };
   if (f.key.startsWith("appearance.glass.") || f.key.startsWith("appearance.stageGlass.")) {
     if (f.key.endsWith(".dark") !== dark) return { effective: null, reason: "inactive_mode" };

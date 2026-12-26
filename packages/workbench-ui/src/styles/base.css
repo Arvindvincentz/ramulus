@@ -4829,9 +4829,7 @@ fieldset {
 /* Keep one icon column across mixed actions. Center it against the whole
    label and description, even when the copy wraps or a shortcut follows. */
 :where(.mi.opt, .m-body:has(> .mi:is(.opt, .has-preview)) > .mi) > .mi-icon-slot {
-  --mi-icon-slot-size: 32px;
-  border-radius: var(--radius-nav);
-  background: color-mix(in oklab, currentColor 6%, transparent);
+  --mi-icon-slot-size: 24px;
   & > .i {
     width: var(--icon-md);
     height: var(--icon-md);

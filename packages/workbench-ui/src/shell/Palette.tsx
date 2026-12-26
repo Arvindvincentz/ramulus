@@ -45,6 +45,7 @@ import {
   type UiState,
   useUi,
 } from "../state/ui-store.ts";
+import { chooseWorkbenchView } from "../state/workbench-view.ts";
 import { openVideoStudio } from "../studio/entry.ts";
 import { resolveThemeSelection, transitionThemePrefs } from "../theme-transition.ts";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
@@ -527,6 +528,14 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
               run: () => api.openSettings("general", "set.general.language"),
             },
           ]),
+      ...(["threads", "worktrees"] as const).map((view) => ({
+        group: "palette.groupCommands" as const,
+        label: t(view === "threads" ? "wb.view.threads" : "wb.view.worktrees"),
+        sub: t("wb.view"),
+        icon: view === "threads" ? ("annotate" as const) : ("branch" as const),
+        searchText: `${t("wb.view")} ${view}`,
+        run: () => chooseWorkbenchView(api.ui, view, mobile),
+      })),
       ...(!mobile
         ? [
             {

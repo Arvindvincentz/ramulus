@@ -1,5 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
+type ScrollPosition = { query: string; top: number };
+
 // Filtered results and the full list share a scroller. Record offsets before
 // the browser clamps them to a shorter list. Keep only the latest query per tab.
 export function useSidebarScroll(
@@ -9,7 +11,8 @@ export function useSidebarScroll(
   query: string,
   visible: boolean,
 ) {
-  const positions = useRef(new Map<string, { query: string; top: number }>());
+  const positions = useRef(new Map<string, ScrollPosition>());
+  const displayed = useRef(new WeakMap<HTMLElement, ScrollPosition>());
   const currentScope = useRef(scope);
   const slot = query ? `${tab}:search` : tab;
   useLayoutEffect(() => {
@@ -22,7 +25,12 @@ export function useSidebarScroll(
     const saved = positions.current.get(slot);
     const position = saved?.query === query ? saved : { query, top: 0 };
     positions.current.set(slot, position);
-    el.scrollTop = position.top;
+    // React Activity reconnects effects on a retained Hub after a swipe. The element
+    // already holds its offset, even when the last scroll event hasn't fired yet.
+    if (displayed.current.get(el) !== position) {
+      el.scrollTop = position.top;
+      displayed.current.set(el, position);
+    }
     const remember = () => {
       position.top = el.scrollTop;
     };

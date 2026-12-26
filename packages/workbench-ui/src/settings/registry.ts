@@ -746,6 +746,13 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     keywords: ["split", "tab", "open", "分屏", "标签"],
   },
   {
+    id: "general.workbenchView",
+    page: "general",
+    label: "wb.view",
+    scope: "device",
+    keywords: ["threads", "worktree", "对话", "工作树"],
+  },
+  {
     id: "general.tabRows",
     page: "general",
     label: "set.general.tabRows",

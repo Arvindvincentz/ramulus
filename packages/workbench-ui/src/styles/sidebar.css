@@ -303,7 +303,7 @@
 }
 
 /* Sliding segmented control */
-.sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg {
+.sb .sb-top > .seg.lite.sb-seg {
   position: relative;
   display: flex;
   align-items: center;
@@ -341,7 +341,7 @@
     width 220ms var(--ease-expo);
 }
 
-.sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button {
+.sb .sb-top > .seg.lite.sb-seg button {
   position: relative;
   z-index: 1;
   flex: 1 1 auto;
@@ -363,19 +363,19 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button:hover {
+  .sb .sb-top > .seg.lite.sb-seg button:hover {
     color: var(--text);
   }
 }
 
-.sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button[aria-pressed="true"] {
+.sb .sb-top > .seg.lite.sb-seg button[aria-pressed="true"] {
   background: transparent;
   box-shadow: none;
   color: var(--text);
   font-weight: 500;
 }
 
-.sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg:not([data-thumb-ready="true"]) button[aria-pressed="true"] {
+.sb .sb-top > .seg.lite.sb-seg:not([data-thumb-ready="true"]) button[aria-pressed="true"] {
   background: var(--chrome-pill);
   box-shadow: var(--chrome-pill-shadow);
 }
@@ -386,7 +386,7 @@
   white-space: nowrap;
 }
 
-.sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button .num {
+.sb .sb-top > .seg.lite.sb-seg button .num {
   margin-left: 0;
   font-size: var(--text-micro);
   opacity: 0.72;
@@ -703,6 +703,11 @@
   .sbb[data-tree] .row:is([aria-current="true"], [aria-current="page"]):hover > .row-pill {
     background: var(--chrome-selection-hover);
   }
+}
+
+.sbb[data-tree] .row:is([data-context-menu-open], .menu-open) > .row-pill {
+  background: var(--chrome-selection-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--focus) 55%, transparent);
 }
 
 .sbb[data-tree] .row:focus-visible > .row-pill {
@@ -1204,6 +1209,7 @@
     color var(--motion-feedback) var(--ease-standard);
 }
 
+.sbb[data-tree] .row.sb-thread:focus-visible > .row-pill > .hov,
 .sbb[data-tree] .row.menu-open > .row-pill > .hov,
 .sbb[data-tree] .row > .row-pill > .hov:focus-within {
   grid-template-columns: 1fr;
@@ -1214,6 +1220,7 @@
   transition-delay: 0ms;
 }
 
+.sbb[data-tree] .row.sb-thread:focus-visible > .row-pill > .hov > .hov-in > *,
 .sbb[data-tree] .row.menu-open > .row-pill > .hov > .hov-in > *,
 .sbb[data-tree] .row > .row-pill > .hov:focus-within > .hov-in > * {
   opacity: 1;
@@ -1221,6 +1228,7 @@
   transition-delay: 0ms;
 }
 
+.sbb[data-tree] .row.sb-thread:not(.sb-thread-inline):focus-visible > .row-pill > .row-meta-slot,
 .sbb[data-tree] .row.menu-open > .row-pill > .row-meta-slot,
 .sbb[data-tree] .row > .row-pill:has(> .hov:focus-within) > .row-meta-slot {
   grid-template-columns: 0fr;
@@ -1310,7 +1318,7 @@
 @media (hover: hover) and (pointer: fine) {
   :root:not([data-hover="none"], [data-pointer="coarse"])
     .sbb[data-tree]
-    .row:focus-within:not(:hover, .menu-open)
+    .row:focus-within:not(:hover, .menu-open, .sb-thread:focus-visible)
     > .row-pill
     > .hov:not(:focus-within) {
     grid-template-columns: 0fr;
@@ -2265,11 +2273,11 @@
   .sb .sb-filter {
     height: 36px;
   }
-  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button {
+  .sb .sb-top > .seg.lite.sb-seg button {
     height: 28px;
     min-height: 28px;
   }
-  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button::after {
+  .sb .sb-top > .seg.lite.sb-seg button::after {
     inset: -8px 0;
   }
   .sb .sbb[data-tree] .sh .ibtn {
@@ -2333,11 +2341,11 @@
   .sb .sb-filter {
     height: 36px;
   }
-  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button {
+  .sb .sb-top > .seg.lite.sb-seg button {
     height: 28px;
     min-height: 28px;
   }
-  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button::after {
+  .sb .sb-top > .seg.lite.sb-seg button::after {
     inset: -8px 0;
   }
   .sb .sbb[data-tree] .sh .ibtn {
@@ -2415,7 +2423,7 @@
     opacity: 1;
     transform: none;
   }
-  .sbb[data-tree] .row > .row-pill > .hov > .hov-in > :not(:last-child) {
+  .sbb[data-tree] .row:not(.sb-thread-inline) > .row-pill > .hov > .hov-in > :not(:last-child) {
     display: none;
   }
   .sbb[data-tree] .row.menu-open > .row-pill > .row-meta-slot,
@@ -3368,6 +3376,180 @@
 @media (max-width: 1040px) {
   :root[data-form-factor="tablet"][data-pointer="coarse"] .sbb[data-tree="rails"] .ws-two .l2 > .ws-host,
   :root[data-form-factor="tablet"][data-pointer="coarse"] .sbb[data-tree="rails"] .ws-two .l2 > .br {
+    display: none;
+  }
+}
+
+/* Revealing a deep conversation must leave the view selector within reach. */
+.sb .sbb[data-sb-dest="workbench"] {
+  --wb-view-height: 30px;
+  scroll-padding-block-start: calc(var(--wb-view-height) + 12px);
+  scroll-padding-block-end: 14px;
+}
+.sb .sbb[data-tree] .sb-proj-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--glass-chrome);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  padding-inline: 0;
+  gap: 2px;
+}
+.wb-view-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--wb-view-height, 30px);
+  padding-inline: 8px 6px;
+  border-radius: var(--radius-pill);
+  margin-inline-end: auto;
+  font-size: var(--text-control);
+  letter-spacing: normal;
+  font-weight: 600;
+  color: var(--text);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.wb-view-menu > .i {
+  flex: none;
+  color: var(--secondary);
+}
+.wb-view-menu > .i:last-child {
+  transition: rotate var(--motion-feedback) var(--ease-standard);
+}
+.wb-view-menu[aria-expanded="true"] > .i:last-child {
+  rotate: 180deg;
+}
+.wb-view-menu:is(:active, [aria-expanded="true"]) {
+  background: var(--selection);
+}
+@media (hover: hover) and (pointer: fine) {
+  .wb-view-menu:hover {
+    background: var(--hover);
+  }
+}
+@media (pointer: coarse) {
+  .sb .sbb[data-sb-dest="workbench"] {
+    --wb-view-height: 42px;
+  }
+}
+.sbb[data-tree] .row.agent .lbl .s:has(.sb-agent-location) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+}
+.sb-agent-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  line-height: 1.3;
+  color: var(--secondary);
+  font-family: inherit;
+  font-size: var(--text-caption);
+}
+.sb-agent-location .i {
+  flex: none;
+}
+.sbb[data-tree] .row.agent.sb-thread > .row-pill {
+  padding-block: 6px;
+  padding-inline-start: 6px;
+  min-height: calc(var(--row-sidebar) + 8px);
+}
+.sbb[data-tree] .row.agent.sb-thread .lbl:has(.sb-agent-location, .sb-thread-time) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px;
+}
+.sbb[data-tree] .row.agent.sb-thread .lbl .s:has(.sb-agent-location, .sb-thread-time) {
+  grid-column: 1 / -1;
+  max-width: 100%;
+  font-family: inherit;
+}
+.sb-thread-time {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+.sb-thread-inline .s .sb-thread-time {
+  margin-inline-start: auto;
+  flex: none;
+  max-width: 52%;
+}
+.sb-thread-inline .s .sb-thread-time:only-child {
+  margin-inline-start: 0;
+  max-width: 100%;
+}
+.sbb[data-tree] .row.sb-thread-inline {
+  container: thread-row / inline-size;
+}
+.sbb[data-tree] .row.sb-thread-inline > .row-pill {
+  min-height: 44px;
+}
+.sbb[data-tree] .row.sb-thread-inline .lbl {
+  container: thread-label / inline-size;
+}
+/* Keep the execution location readable. Status marks and the disclosure stay available. */
+@container thread-label (width < 152px) {
+  .sb-thread-inline .s:has(.sb-agent-location) .sb-agent-sess-summary,
+  .sb-thread-inline .s:has(.sb-orch-pill) .sb-thread-time {
+    display: none;
+  }
+}
+@container thread-label (width < 120px) {
+  .sb-thread-inline .s:has(.sb-agent-location) .sb-thread-time,
+  .sb-thread-inline .s:has(.sb-orch-pill.is-in) .sb-agent-location {
+    display: none;
+  }
+}
+.sbb[data-tree] .row.sb-thread-inline .s .kid-count {
+  flex: none;
+  margin-inline-start: auto;
+}
+/* Reserve separate hit areas for disclosure, archive and more. */
+.sbb[data-tree] .row.sb-thread-inline .row-chev {
+  margin-inline-end: 6px;
+}
+.sbb[data-tree] .row.sb-thread-inline > .row-pill > .hov {
+  order: 1;
+  /* Leave the sidebar resize handle its own touch area. */
+  margin-inline-end: 4px;
+}
+.sbb[data-tree] .row.sb-thread-inline > .row-pill > .hov > .hov-in {
+  gap: max(12px, var(--space-3));
+}
+.sbb[data-tree] .row.sb-thread-inline > .row-pill > .hov .ibtn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+}
+.sbb[data-tree] .row.sb-thread-inline > .row-pill > .hov .ibtn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.sbb[data-tree] .row.sb-thread-inline .hov .ibtn .i {
+  width: 16px;
+  height: 16px;
+}
+/* On narrow sidebars, stack the disclosure under the mark. Both toggle the same branch. */
+@container thread-row (width < 260px) {
+  .sbb[data-tree] .row.sb-thread-inline > .row-pill > button.idtw {
+    align-self: flex-start;
+    margin-block-start: 2px;
+  }
+  .sbb[data-tree] .row.sb-thread-inline > .row-pill > .row-chev {
+    position: absolute;
+    inset-inline-start: 1px;
+    margin: 0;
+    bottom: 0;
+  }
+  .sbb[data-tree] .row.sb-thread-inline > .row-pill > .row-chev::after {
+    inset: -18px -2px 0 -1px;
+  }
+}
+@container thread-label (width < 100px) {
+  .sb-thread-inline .s:has(.sb-orch-pill) .kid-count {
     display: none;
   }
 }

@@ -22,6 +22,7 @@ import {
   type TextScale,
   type TypographyPrefs,
   visibleRailDests,
+  type WorkbenchView,
 } from "../state/ui-store.ts";
 
 export type OnboardingProfile = "desktop" | "tablet" | "phone" | "web-desktop";
@@ -828,6 +829,7 @@ export function AtmospherePreview({
 
 /** Interactive navigation preview with the destination menu and sidebar mode switch. */
 export function RailLayoutPreview({
+  view,
   profile,
   rail,
   dests,
@@ -839,6 +841,7 @@ export function RailLayoutPreview({
   trafficLights,
 }: {
   profile: OnboardingProfile;
+  view: WorkbenchView;
   rail: RailPrefs;
   dests: Readonly<Record<DestId, DestDef>>;
   companionAppearance: CompanionAppearance;
@@ -1033,9 +1036,22 @@ export function RailLayoutPreview({
 
             <div className="ob-rpv-body">
               <div className={isTablet ? "ob-rpv-t-sheet" : "ob-rpv-side"} aria-hidden={!showModeSwitch || undefined}>
-                <span className="ob-pv-row on">{t("ob.atmo.pvTask1")}</span>
-                <span className="ob-pv-row">{t("ob.atmo.pvTask2")}</span>
-                {!isTablet ? <span className="ob-pv-row">{t("ob.atmo.pvTask3")}</span> : null}
+                <div className="ob-view-example" data-view={view}>
+                  <b>
+                    <Icon name="folder" cls="xs" />
+                    Ramulus
+                  </b>
+                  <span className="ob-example-branch">
+                    <Icon name="branch" cls="xs" />
+                    fix/ci
+                  </span>
+                  <span className="ob-pv-row on">{t("ob.atmo.pvTask1")}</span>
+                  <span className="ob-example-branch">
+                    <Icon name="branch" cls="xs" />
+                    main
+                  </span>
+                  <span className="ob-pv-row">{t("ob.atmo.pvTask2")}</span>
+                </div>
                 {showModeSwitch ? (
                   <div className="ob-rpv-dock">
                     {!isTablet ? (
@@ -1070,14 +1086,16 @@ export function RailLayoutPreview({
                   <div className="ob-rpv-stage-bar">
                     <span className="ob-rpv-stage-tab">
                       <Icon name={activeStageIcon} cls="xs" />
-                      <span className="ell">{activeStageLabel}</span>
+                      <span className="ell">
+                        {activeDest === "workbench" ? t("ob.atmo.pvTask1") : activeStageLabel}
+                      </span>
                     </span>
                     {!rail.visible ? <span className="ob-rpv-wide-badge">+54px</span> : null}
                   </div>
                   <div className="ob-pv-user">{t("ob.atmo.pvUser")}</div>
                   <p className="ob-pv-asst">{t("ob.atmo.pvAgent")}</p>
                   <div className="ob-pv-comp">
-                    <span>{t("ob.atmo.pvPlaceholder")}</span>
+                    <span>{t("wb.view.exampleDraft")}</span>
                     <i />
                   </div>
                 </div>

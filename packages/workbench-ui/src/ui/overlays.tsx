@@ -541,13 +541,21 @@ function Popover({ entry, close, zIndex }: { entry: PopEntry; close: (silent?: b
     let lockedSide: "top" | "bottom" | null = null;
     const ro = new ResizeObserver(() => reposition(false));
     const bindAnchor = (node: HTMLElement) => {
-      if (opts.point || !node.isConnected) return;
+      if (!node.isConnected) return;
+      // A context menu can originate on a disclosure. Preserve its expanded state.
+      if (opts.point) {
+        if (opts.role === "menu") node.dataset.contextMenuOpen = "true";
+        return;
+      }
       node.setAttribute("aria-expanded", "true");
       node.closest(".row")?.classList.add("menu-open");
       ro.observe(node);
     };
     const unbindAnchor = (node: HTMLElement) => {
-      if (opts.point) return;
+      if (opts.point) {
+        if (opts.role === "menu") delete node.dataset.contextMenuOpen;
+        return;
+      }
       ro.unobserve(node);
       if (node.isConnected) {
         node.setAttribute("aria-expanded", "false");

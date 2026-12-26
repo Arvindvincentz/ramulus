@@ -214,8 +214,8 @@ Extend `worktree.create` ([packages/core/src/commands.ts](../../../packages/core
    - Derive `hostIds` from `sourceForProject(p.id)` in addition to workspaces so empty Projects retain Host attribution;
    - Keep explicit `Project.groupKey` as the durable cross-Host merge key, and add `suggestCompositeProjectLinks(projects, workspaces)` to suggest 1-click linking when unlinked Projects on different Hosts share a GitHub `owner/repo` (persisting a shared `groupKey` only upon explicit confirmation);
    - Add a `.dlg.wiz` **"Link across Hosts"** editor in `ProjectDetail` header menu and `CreateProjectDialog` (exposing `project.setGroupKey` in UI for the first time).
-2. **Dual Sidebar View Modes (Project-First Default + Host-Grouped Toggle)**:
-   - Unchanged when only 1 Host exists; when `>= 2` enabled Hosts exist, show a compact segmented toggle at the Sidebar top (device-local preference):
+2. **Sidebar grouping**
+   - When two or more Hosts are enabled, the list heading menu offers two grouping options. The device remembers this choice across Threads and Worktrees.
      - **`By Project` (default)**: consumes `compositeProjects` directly—merging identically linked Projects across macOS + Linux/Server under **one unified Project header** (showing compact per-Host online dots, e.g., `● Mac · ● Linux`), expanding into cleanly grouped per-Host repo/worktree sub-sections with crisp `<HostChip>` headers (eliminating noisy per-row `<hostName> ·` repetition);
      - **`By Host`**: refines `.sb-host-group` with live Host load capsules (`2 active`), route/RTT, and targeted per-Host `recheck(source.key)` (fixing the current bug where Retry triggers a global `recheck(undefined)`).
 3. **Cross-Host `ProjectDetail`**:

@@ -2215,10 +2215,10 @@ describe("responsive shell transitions and mobile-native UX", () => {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       const app = document.querySelector<HTMLElement>(".app")!;
 
-      // Tap the second agent card in Mobile Hub (scope not yet initialized) -> opens ONLY 1 tab (no sibling pre-seed!)
-      const cards = [...document.querySelectorAll<HTMLButtonElement>(".mob-agent-main")];
-      expect(cards.length).toBeGreaterThanOrEqual(2);
-      fireEvent.click(cards[1]!);
+      // Target two distinct conversations from w-main even as the Hub regroups or reorders cards.
+      const card = (id: string) =>
+        document.querySelector<HTMLButtonElement>(`.mob-agent-card[data-mobile-agent-id="${id}"] .mob-agent-main`)!;
+      fireEvent.click(card("a-test"));
       await waitFor(() => expect(app.dataset.mobileView).toBe("detail"));
 
       // Open MobileTabsSheet -> verifies only 1 open tab (no unrequested sibling), Current pill shown, AND Close button enabled!
@@ -2244,8 +2244,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       // Go back to Hub and open a second agent from the same workspace so we have 2 tabs open
       fireEvent.click(document.querySelector<HTMLButtonElement>(".mob-top .mob-back")!);
       await waitFor(() => expect(app.dataset.mobileView).toBe("hub"));
-      const cardsAgain = [...document.querySelectorAll<HTMLButtonElement>(".mob-agent-main")];
-      fireEvent.click(cardsAgain[0]!);
+      fireEvent.click(card("a-theme"));
       await waitFor(() => expect(app.dataset.mobileView).toBe("detail"));
 
       // Open MobileTabsSheet -> verify 2 tabs & "Close others" header pill works atomically

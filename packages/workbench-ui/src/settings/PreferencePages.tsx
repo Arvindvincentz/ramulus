@@ -36,6 +36,7 @@ import {
   type RailPresetId,
   useUi,
 } from "../state/ui-store.ts";
+import { chooseWorkbenchView } from "../state/workbench-view.ts";
 import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -166,6 +167,7 @@ export function General() {
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const showTouchPrefs = env.formFactor !== "desktop";
   const showOpenMode = env.formFactor !== "phone";
+  const tier = useFormTier();
   const mac = isMacPlatform();
 
   return (
@@ -244,6 +246,17 @@ export function General() {
             />
           </Row>
         ) : null}
+        <Row setting="wb.view" title={t("wb.view")}>
+          <Seg
+            label={t("wb.view")}
+            value={tier === "mobile" ? prefs.mobileWorkbenchView : (prefs.workbenchView ?? "worktrees")}
+            options={[
+              ["threads", t("wb.view.threads")],
+              ["worktrees", t("wb.view.worktrees")],
+            ]}
+            onChange={(view) => chooseWorkbenchView(api.ui, view, tier === "mobile")}
+          />
+        </Row>
         <Row setting="set.general.tabRows" title={t("set.general.tabRows")} sub={t("set.general.tabRowsSub")}>
           <Seg
             label={t("set.general.tabRows")}

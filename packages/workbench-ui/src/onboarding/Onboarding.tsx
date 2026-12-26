@@ -86,7 +86,9 @@ import {
   type UiDensity,
   useShortcutChord,
   useUi,
+  type WorkbenchView,
 } from "../state/ui-store.ts";
+import { chooseWorkbenchView } from "../state/workbench-view.ts";
 import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -94,6 +96,7 @@ import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePic
 import { canUseBrowserCameraQrScanner } from "../ui/qr-decode.ts";
 import { RangeSlider } from "../ui/RangeSlider.tsx";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
+import { WizardOptionCard, WizardOptionGroup } from "../ui/Wizard.tsx";
 import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } from "../workbench/DraftOrchPickers.tsx";
 import { useExecutorInventory } from "../workbench/use-executor-catalog.ts";
 import { useListScrollFade } from "../workbench/use-list-scroll-fade.ts";
@@ -275,6 +278,9 @@ export function Onboarding() {
   const resolvedInitialStep: StepId =
     initialStepPref === "connect" && steps.some((s) => s.id === "connect") ? "connect" : "welcome";
 
+  const returning = useUi((s) => s.onboarded);
+  const [phoneView, setPhoneView] = useState(prefs.mobileWorkbenchView);
+  const [draftView, setDraftView] = useState<WorkbenchView>(prefs.workbenchView ?? "worktrees");
   const [activeStepId, setActiveStepId] = useState<StepId>(resolvedInitialStep);
   const [seenSteps, setSeenSteps] = useState<ReadonlySet<StepId>>(
     () => new Set<StepId>(["welcome", resolvedInitialStep]),
@@ -326,7 +332,9 @@ export function Onboarding() {
   ]);
 
   const foundStepIndex = steps.findIndex((s) => s.id === activeStepId);
-  const stepIndex = Math.max(foundStepIndex, 0);
+  // Keep the original id while narrowing on Layout, so widening can resume it.
+  const stepIndex = foundStepIndex < 0 && activeStepId === "layout" ? steps.length - 1 : Math.max(foundStepIndex, 0);
+  const largeLayout = !isPhone && tier !== "mobile";
   const step = steps[stepIndex] ?? (steps[0] as StepDef);
   const lastIndex = steps.length - 1;
 
@@ -809,13 +817,56 @@ export function Onboarding() {
       size: prefs.typography.proseSize,
       density: densityLabel,
     }),
-    layout: layoutSummary,
+    layout: largeLayout ? [t(`wb.view.${draftView}`), layoutSummary].join(" · ") : layoutSummary,
   };
 
-  const handleStartChatting = () => {
-    finish(() => {
-      if (activeWorkspaces.length > 0) api.actions.newAgent();
-    });
+  const primaryAction = (): MessageKey => {
+    if (returning) return "wb.view.return";
+    if (isPhone && isHostConnected && phoneView === "worktrees") return "wb.view.openWorktrees";
+    if (!largeLayout) return isMobileRemote && !isHostConnected ? "ob.ready.enter" : "ob.ready.startChatting";
+    if (!connected) return "ob.ready.enter";
+    if (!activeWorkspaces.length) return "wb.openFolder";
+    return draftView === "worktrees" ? "wb.view.openWorktrees" : "wb.view.start";
+  };
+
+  const handleStartChatting = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const selected = activeWorkspaces.find((ws) => ws.id === api.ui.getState().ws);
+    const complete = (workspaceId?: string) =>
+      finish(() => {
+        if (isPhone) {
+          chooseWorkbenchView(api.ui, phoneView, true);
+          if (returning || phoneView === "worktrees") return api.go("workbench");
+        } else if (largeLayout && seenSteps.has("layout")) {
+          chooseWorkbenchView(api.ui, draftView);
+        }
+        if (returning) return;
+        if (!largeLayout) {
+          if (activeWorkspaces.length) api.actions.newAgent();
+          return;
+        }
+        if (!connected) return;
+        if (!activeWorkspaces.length) return api.actions.addWorkspace();
+        if (draftView === "threads") return api.actions.newAgent(workspaceId);
+        api.go("workbench");
+        api.ui.getState().set((s) => ({
+          ...(tier === "medium-sheet"
+            ? { sheet: true, rightSheet: false }
+            : { left: true, dockPriority: "left" as const }),
+          open: Object.fromEntries(
+            Object.entries(s.open).filter(([k]) => !k.startsWith("workbench:w:") && !k.startsWith("workbench:p:")),
+          ),
+        }));
+      });
+    if (largeLayout && !returning && connected && draftView === "threads" && !selected && activeWorkspaces.length > 1) {
+      api.overlays.menu(
+        event.currentTarget,
+        activeWorkspaces.map((ws) => ({
+          label: [ws.name, ws.branch !== ws.name && ws.branch].filter(Boolean).join(" · "),
+          icon: ws.branch ? "branch" : "folder",
+          run: () => complete(ws.id),
+        })),
+      );
+    } else complete(selected?.id ?? activeWorkspaces[0]?.id);
   };
 
   const handleConfigureProviders = () => {
@@ -1067,6 +1118,8 @@ export function Onboarding() {
 
               {step.id === "layout" ? (
                 <WorkspaceLayoutStep
+                  view={draftView}
+                  onViewChange={setDraftView}
                   profile={profile}
                   prefs={prefs}
                   setPrefs={setPrefs}
@@ -1084,6 +1137,18 @@ export function Onboarding() {
               {step.id === "ready" ? (
                 <ReadyStep
                   profile={profile}
+                  phoneViewOptions={
+                    isPhone ? (
+                      <div className="ob-phone-views">
+                        <h2>{t("wb.view.question")}</h2>
+                        <WorkbenchViewOptions
+                          view={phoneView}
+                          onViewChange={setPhoneView}
+                          onHapticSelect={hapticSelection}
+                        />
+                      </div>
+                    ) : null
+                  }
                   isMobileRemote={isMobileRemote}
                   isHostConnected={isHostConnected}
                   hasHardwareKeyboard={hasHardwareKeyboard}
@@ -1169,9 +1234,7 @@ export function Onboarding() {
                     : step.id === "connect" && !isHostConnected
                       ? "ob.connect.skip"
                       : step.id === "ready"
-                        ? isMobileRemote && !isHostConnected
-                          ? "ob.ready.enter"
-                          : "ob.ready.startChatting"
+                        ? primaryAction()
                         : "ob.next",
                 )}
               </span>
@@ -2261,7 +2324,39 @@ function TypographyStep({
 
 /* ── Step 4/5 (Desktop & Tablet): Navigation & Rail Layout Showcase ─────────── */
 
+function WorkbenchViewOptions({
+  view,
+  onViewChange,
+  onHapticSelect,
+}: {
+  view: WorkbenchView;
+  onViewChange: (view: WorkbenchView) => void;
+  onHapticSelect: () => void;
+}) {
+  const t = useT();
+  return (
+    <WizardOptionGroup label={t("wb.view")} layout="grid" cls="ob-views">
+      {(["threads", "worktrees"] as const).map((mode) => (
+        <WizardOptionCard
+          key={mode}
+          leading={<Icon name={mode === "threads" ? "annotate" : "branch"} />}
+          badge={t(mode === "threads" ? "wb.view.simple" : "wb.view.advanced")}
+          selected={view === mode}
+          onSelect={() => {
+            onHapticSelect();
+            onViewChange(mode);
+          }}
+          title={t(mode === "threads" ? "wb.view.byThread" : "wb.view.byWorktree")}
+          description={t(mode === "threads" ? "wb.view.threadHint" : "wb.view.treeHint")}
+        />
+      ))}
+    </WizardOptionGroup>
+  );
+}
+
 function WorkspaceLayoutStep({
+  view,
+  onViewChange,
   profile,
   prefs,
   setPrefs,
@@ -2274,6 +2369,8 @@ function WorkspaceLayoutStep({
   hasHardwareKeyboard,
   onHapticSelect,
 }: {
+  view: WorkbenchView;
+  onViewChange: (view: WorkbenchView) => void;
   profile: OnboardingProfile;
   prefs: Prefs;
   setPrefs: (p: Partial<Prefs>) => void;
@@ -2328,9 +2425,9 @@ function WorkspaceLayoutStep({
     <div className="ob-split ob-layout-split">
       <div className="ob-main">
         <div className="ob-h-row">
-          <h1 tabIndex={-1}>{t("ob.layout.title")}</h1>
+          <h1 tabIndex={-1}>{t("wb.view.question")}</h1>
         </div>
-        <p className="ob-lead">{t("ob.layout.lead")}</p>
+        <WorkbenchViewOptions view={view} onViewChange={onViewChange} onHapticSelect={onHapticSelect} />
 
         <div className="ob-sec-h">
           <span>{t("ob.layout.modeLabel")}</span>
@@ -2401,12 +2498,12 @@ function WorkspaceLayoutStep({
         </div>
 
         {rail.visible ? (
-          <>
-            <div className="ob-sec-h ob-layout-items-head">
-              <span>{t("ob.layout.itemsTitle")}</span>
-              <span className="tag ok">{t("ob.layout.itemsCount", { n: entryCount })}</span>
-            </div>
-
+          <Disclosure
+            variant="section"
+            className="ob-layout-items-head"
+            summary={t("ob.layout.itemsTitle")}
+            trailing={<span className="tag ok">{t("ob.layout.itemsCount", { n: entryCount })}</span>}
+          >
             <fieldset className="ob-rail-chips" aria-label={t("ob.layout.itemsTitle")}>
               <button
                 type="button"
@@ -2477,7 +2574,7 @@ function WorkspaceLayoutStep({
                 onClick={toggleGuide}
               />
             </div>
-          </>
+          </Disclosure>
         ) : (
           <div className="ob-norail-card">
             <div className="ob-norail-head">
@@ -2514,6 +2611,7 @@ function WorkspaceLayoutStep({
 
       <aside className="ob-pv ob-layout-pv" aria-label={t("ob.step.layout")}>
         <RailLayoutPreview
+          view={view}
           profile={profile}
           rail={rail}
           dests={dests}
@@ -2594,6 +2692,7 @@ function computeLocalRecommendedRouting(
 
 function ReadyStep({
   profile,
+  phoneViewOptions,
   isMobileRemote,
   isHostConnected,
   hasHardwareKeyboard,
@@ -2619,6 +2718,7 @@ function ReadyStep({
   onGoCompanion,
   onOpenCliAndSkills,
 }: {
+  phoneViewOptions: React.ReactNode;
   profile: OnboardingProfile;
   isMobileRemote: boolean;
   isHostConnected: boolean;
@@ -2736,6 +2836,7 @@ function ReadyStep({
 
       <div className="ob-ready-grid">
         <div className="ob-ready-col">
+          {phoneViewOptions}
           <div className="ob-list ob-sum">
             {reviewRows.map((row) => (
               <button key={row.id} type="button" className="ob-row ob-sum-r" onClick={() => onJump(row.idx)}>

@@ -13,6 +13,7 @@
 - [Overview](product/overview.md) — what Ramulus is for
 - [Phase 1](product/phase-1.md) — scope and milestones of the first phase
 - [Work model](product/work-model.md) — Project → Workspace → Agent
+- [Threads and Worktrees](product/thread-worktree-views.md) — switch views on phones, tablets and desktops
 
 ## Architecture
 

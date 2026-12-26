@@ -444,6 +444,9 @@
   .mob-title-btn,
   .mob-tab-row,
   .mob-subagent-row,
+  .mob-tree-head,
+  .mob-tree-project-head,
+  .sbb .row,
   .mob-bnav,
   .mob-bnav-wrap,
   .rail,
@@ -594,7 +597,7 @@
 
 :root:is([data-hover="none"], [data-pointer="coarse"])
   .sbb[data-tree]
-  .row
+  .row:not(.sb-thread-inline)
   > .row-pill
   > .hov
   > .hov-in

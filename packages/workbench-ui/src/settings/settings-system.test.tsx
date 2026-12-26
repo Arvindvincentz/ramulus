@@ -334,6 +334,8 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
       "scrollDismissKeyboard",
       "showConnectionTips",
       "tabRows",
+      "workbenchView",
+      "mobileWorkbenchView",
       "permissions",
       "legacyPermissions",
     ]) {

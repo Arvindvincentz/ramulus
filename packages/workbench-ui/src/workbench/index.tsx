@@ -30,6 +30,7 @@ import type { DestDef, PaletteItem, TabInfo } from "../shell/types.ts";
 import { activeKey, allKeys, findPane } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import { type UiState, useShortcutChord, useUi } from "../state/ui-store.ts";
+import { locateConversation, workbenchView } from "../state/workbench-view.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
@@ -294,6 +295,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
         const tipParts = [agent.title, agentWs?.branch || agentWs?.name, remoteTag].filter(Boolean);
         return {
           title: agent.title,
+          location: rawBadge || agentWs?.branch || agentWs?.name,
           ...(rawBadge ? { badge: rawBadge } : {}),
           ...(tipParts.length > 1 ? { tip: tipParts.join(" · ") } : {}),
           mark: <AgentMark agent={agent} label={label.mark(agent)} stateLabel={label.state(agent)} />,
@@ -679,6 +681,7 @@ export function workbenchTabSlotFamily(key: string): string | null {
 
 function Crumb({ tabKey }: { tabKey: string | null }) {
   const api = useShell();
+  const tier = useFormTier();
   const t = useT();
   const executors = useHostTree((s) => s.executors);
   useEffect(() => {
@@ -725,6 +728,24 @@ function Crumb({ tabKey }: { tabKey: string | null }) {
   const wsPathTip = formatWorkspacePath(ws.path) || ws.path;
   const hideDupWsAvatar = crumb.duplicateWorkspaceAvatar && !crumb.foldBranchIntoWorkspace;
   const revealWs = () => {
+    if (tier !== "mobile" && workbenchView(api.ui.getState()) === "threads") {
+      if (keyType(tabKey) === "agent") {
+        locateConversation(api.ui, tier === "medium-sheet");
+        return;
+      }
+      if (project) {
+        api.ui.getState().set((s) => ({
+          ...(tier === "medium-sheet"
+            ? { sheet: true, rightSheet: false }
+            : { left: true, dockPriority: "left" as const }),
+          open: { ...s.open, [`threads:p:${project.id}`]: true },
+        }));
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(`.sbb .row[data-node="p:${CSS.escape(project.id)}"]`)?.focus(),
+        );
+        return;
+      }
+    }
     api.ui.getState().set((s) => ({
       left: true,
       sheet: true,
@@ -985,7 +1006,8 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
   const api = useShell();
   const t = useT();
   const tier = useFormTier();
-  const hideInlineArchive = tier === "mobile" || tier === "medium-sheet";
+  const view = useUi((s) => (tier === "mobile" ? s.prefs.mobileWorkbenchView : workbenchView(s)));
+  const showInlineArchive = view === "threads" || (tier !== "mobile" && tier !== "medium-sheet");
   const archiveKbd = useShortcutChord("archive-agent");
   const agent = useStableAgent(tabKey && keyType(tabKey) === "agent" ? keyArg(tabKey) : undefined);
   const archiveWhy = useHostTree((s) => (agent ? archiveBlockReason(t, agent, s) : false));
@@ -999,7 +1021,7 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
     archiveWhy || (archiveWillStop ? `${archiveLabel} · ${t("agent.archiveSubActive")}` : archiveLabel);
   return (
     <>
-      {!hideInlineArchive ? (
+      {showInlineArchive ? (
         <button
           type="button"
           className="ibtn"
@@ -1022,7 +1044,10 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
         aria-label={t("agent.actions")}
         aria-haspopup="menu"
         onClick={(e) =>
-          api.overlays.menu(e.currentTarget, agentMenuItems(api, agent, { surface: "topbar" }), { align: "end" })
+          api.overlays.menu(e.currentTarget, agentMenuItems(api, agent, { surface: "topbar" }), {
+            align: "end",
+            toggle: true,
+          })
         }
       >
         <Icon name="more" cls="sm" />

@@ -605,10 +605,14 @@ export function observeArchivedAgentTabs(
       if (nextStash) stashPatch.newDraftStash = nextStash;
     }
     const openPatch: Partial<UiState> = {};
+    if (s.mobileScopeId && deletedWsIds.has(s.mobileScopeId)) openPatch.mobileScopeId = null;
     if (deletedWsIds.size > 0 || deletedProjectIds.size > 0) {
       const nextOpen = pruneRecord(s.open, (foldKey) => {
         if (foldKey.startsWith("workbench:w:")) return !deletedWsIds.has(foldKey.slice("workbench:w:".length));
         if (foldKey.startsWith("workbench:p:")) return !deletedProjectIds.has(foldKey.slice("workbench:p:".length));
+        if (foldKey.startsWith("mobile:w:")) return !deletedWsIds.has(foldKey.slice("mobile:w:".length));
+        if (foldKey.startsWith("mobile:p:")) return !deletedProjectIds.has(foldKey.slice("mobile:p:".length));
+        if (foldKey.startsWith("threads:p:")) return !deletedProjectIds.has(foldKey.slice("threads:p:".length));
         return true;
       });
       if (nextOpen) openPatch.open = nextOpen;
@@ -635,6 +639,7 @@ export function observeArchivedAgentTabs(
       !closedChanged &&
       !stashPatch.newDraftStash &&
       !openPatch.open &&
+      openPatch.mobileScopeId === undefined &&
       Object.keys(orphanPatch).length === 0
     ) {
       return;
@@ -1318,8 +1323,11 @@ export function createShellApi(o: {
           ...(open ? { dockPriority: "right" as const, sheet: false, browsing: null } : {}),
         }));
       } else {
-        get().set(() => ({
+        get().set((s) => ({
           rightSheet: open,
+          ...(open && tier === "mobile" && s.mobileView === "hub" && s.mobileTab === "workbench" && s.mobileScopeId
+            ? { ws: s.mobileScopeId, inspectedWorktreeId: null }
+            : {}),
           ...(open ? { sheet: false, browsing: null } : {}),
         }));
       }

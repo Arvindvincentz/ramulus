@@ -1385,6 +1385,7 @@ export function agentMenuItems(
       ...(parentItem ? [parentItem] : []),
       renameItem,
       pinItem,
+      archiveItem,
       { sep: true },
       ...identity,
       { sep: true },
@@ -1396,9 +1397,7 @@ export function agentMenuItems(
         run: () => void copyAgentContext(api, a),
       },
       agentExportMenuItem(api, a),
-      { sep: true },
-      ...(stopItem ? [stopItem] : []),
-      archiveItem,
+      ...(stopItem ? [{ sep: true as const }, stopItem] : []),
     ];
   }
 
@@ -1436,6 +1435,7 @@ export function agentMenuItems(
     ...(parentItem ? [parentItem] : []),
     pinItem,
     renameItem,
+    archiveItem,
     { sep: true },
     ...identity,
     { sep: true },
@@ -1449,9 +1449,7 @@ export function agentMenuItems(
       ...(from?.paneId ? { paneId: from.paneId } : {}),
       foldedNativeAction: isSidebar ? agentNativeCopyItem(api, a) : undefined,
     }),
-    { sep: true },
-    ...(stopItem ? [stopItem] : []),
-    archiveItem,
+    ...(stopItem ? [{ sep: true as const }, stopItem] : []),
   ];
 }
 

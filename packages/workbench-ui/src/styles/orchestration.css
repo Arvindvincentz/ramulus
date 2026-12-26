@@ -1301,13 +1301,6 @@
 }
 
 /* ── Cross-Host project groups ── */
-.sb-group-mode {
-  padding: 0 0 6px;
-  --seg-h: 24px;
-}
-.sb-group-mode > .seg.lite.sb-seg {
-  margin-top: 0;
-}
 .sb-host-group {
   position: relative;
 }

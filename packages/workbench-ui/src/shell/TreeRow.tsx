@@ -16,9 +16,10 @@ import {
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { getActiveCssZoom, ShellContext } from "./context.ts";
-import { triggerHaptic } from "./environment.ts";
+import { isTouchContextMenu, triggerHaptic } from "./environment.ts";
 import type { Rail } from "./rails.ts";
 import { parseTabKeyMention, useTouchDragLongPress } from "./touch-drag.ts";
+import { openKeyboardMenu } from "./use-press-menu.ts";
 
 export const TAB_DRAG_TYPE = "application/x-ramulus-tab";
 
@@ -278,8 +279,22 @@ export const TreeRow = memo(function TreeRow(p: TreeRowProps) {
       : undefined,
     onDragEnd: isDraggable ? p.onDragEnd : undefined,
     onClick: click,
-    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => treeRowKeyDown(event, p),
-    onContextMenu: p.onContextMenu,
+    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+      if (p.onLongPress && event.target === event.currentTarget) {
+        openKeyboardMenu(event, (anchor, point) => p.onLongPress?.(point, anchor));
+        if (event.defaultPrevented) return;
+      }
+      treeRowKeyDown(event, p);
+    },
+    onContextMenu:
+      p.onContextMenu &&
+      ((event: MouseEvent<HTMLDivElement>) => {
+        if (p.onLongPress && isTouchContextMenu(event.nativeEvent)) {
+          event.preventDefault();
+          return;
+        }
+        p.onContextMenu?.(event);
+      }),
     onPointerEnter: p.onPointerEnter,
     onPointerLeave: p.onPointerLeave,
     onPointerDown: (event: RPointerEvent<HTMLDivElement>) => {

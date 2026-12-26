@@ -13,6 +13,7 @@
 - [概览](product/overview.md) — Ramulus 的用途
 - [第一阶段](product/phase-1.md) — 第一阶段的范围与里程碑
 - [工作模型](product/work-model.md) — Project → Workspace → Agent
+- [对话与工作树视图](product/thread-worktree-views.md) — 手机、平板和电脑的视图切换与首次使用
 
 ## 架构
 

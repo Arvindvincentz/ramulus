@@ -284,6 +284,15 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     expect(touchCss).toContain("@media (prefers-reduced-transparency: reduce)");
   });
 
+  it("exempts inline thread actions from rules that hide all but the last touch shortcut", () => {
+    // The archive button can be present in the DOM but hidden by any of these layers.
+    const shellCss = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    for (const css of [shellCss, sidebarCss, touchCss]) {
+      const collapsed = css.matchAll(/([^{}]*\.hov-in\s*>\s*:not\(:last-child\))\s*\{[^{}]*display:\s*none/g);
+      for (const [, selector] of collapsed) expect(selector).toContain(".row:not(.sb-thread-inline)");
+    }
+  });
+
   it("keeps sidebar worktree creator shortcuts borderless, aligned, and 44px-padded on coarse pointers without bloating rows", () => {
     // Base creator shortcut stays transparent at rest, sizes its mark explicitly, and dims only the mark when archived
     expect(sidebarCss).not.toContain("--owner-target: 44px;");

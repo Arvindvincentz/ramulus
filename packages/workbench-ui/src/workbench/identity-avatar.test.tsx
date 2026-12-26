@@ -342,7 +342,9 @@ describe("Project & Worktree identity avatars", () => {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => expect(store.getState().connection).toBe("live"));
 
-      // Horizontal Workspace Quick-Rail is shown in "All Workspaces" Hub view.
+      // Threads shows the horizontal workspace rail in the All Workspaces Hub.
+      fireEvent.click(await screen.findByRole("button", { name: "工作台视图 · 工作树" }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^对话/ }));
       await waitFor(() => expect(document.querySelector(".mob-ws-rail")).not.toBeNull());
       expect(document.querySelectorAll(".mob-ws-rail .mob-ws-chip").length).toBeGreaterThanOrEqual(3);
 

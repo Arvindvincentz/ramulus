@@ -634,7 +634,7 @@ export function SidebarInlineEmpty({
   text: ReactNode;
   actionLabel?: string;
   actionIcon?: IconName;
-  onAction?: () => void;
+  onAction?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   err?: boolean;
   rails?: { cls: string; g: number; path: boolean }[];
 }) {

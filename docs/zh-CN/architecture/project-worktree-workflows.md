@@ -230,10 +230,10 @@ Git 在磁盘上将所有 Worktree 扁平挂在同一 `gitCommonDir` 下，而 R
    - 修复空 Project 丢失 `hostIds` 的缺陷（同时从 `sourceForProject(p.id)` 推导 `hostIds`）；
    - 保留 `Project.groupKey` 作为跨 Host 强绑定键，并新增轻量客户端建议层 `suggestCompositeProjectLinks(projects, workspaces)`：当两台 Host 上存在未设 `groupKey` 但共享同一 GitHub `owner/repo` 的 Project 时，在 UI 中提供一键「关联为同一跨 Host Project」（写入共同 `groupKey` 持久化，绝不静默强合）。
    - 提供操作者 UI 设置/解除 `groupKey`：在 `ProjectDetail` 头部菜单与 `CreateProjectDialog` 增加「跨 Host 关联（Link across Hosts）」`.dlg.wiz` 选择器。
-2. **侧边栏双视图模式（默认 Project 聚合优先 + 一键切回按 Host）**：
-   - 仅单 Host 时维持极简原样；当存在 `>= 2` 个已启用 Host 时，侧边栏顶部提供紧凑二段切换（设备本地偏好持久化）：
+2. **侧边栏分组**
+   - 启用两个及以上 Host 时，列表标题菜单会提供两种分组方式。设备会记住选择，对话和工作树视图共用这一偏好。
      - **`按项目`（默认推荐）**：直接消费 `compositeProjects`！同一个跨 Host Project（如 Mac 和 Linux 上的 `ramulus`）合并为**一个 Project 标题行**（右侧以紧凑 Host 状态圆点组显示涉及主机，例如 `● Mac · ● Linux`），展开后按 Host 或按仓库家族清晰分组列出每台主机上的仓库与多级 Worktree 树（每组带轻量 `<HostChip>` 标识与在线/重连态，去掉如今每行重复前缀 `<hostName> ·` 的视觉噪音）；
-     - **`按主机`**：保留并打磨 `.sb-host-group` 视图，在每个 Host 分组头新增实时负载胶囊（如 `2 运行中` + 路由/RTT + 单主机精准重试 `recheck(source.key)`，修复当前点击重试触发全量 `recheck(undefined)` 的 Bug）。
+     - **`按 Host`**：保留并打磨 `.sb-host-group` 视图，在每个 Host 分组头新增实时负载胶囊（如 `2 运行中` + 路由/RTT + 单主机精准重试 `recheck(source.key)`，修复当前点击重试触发全量 `recheck(undefined)` 的 Bug）。
 3. **跨 Host `ProjectDetail` 升级**：
    - `ProjectDetail` 接受 `CompositeProject`（支持单 Host Project 退化）：
      - Hero 区展示所有关联 Host 胶囊（可一键筛选 `全部主机 | Mac | Linux`）、跨主机统计（`2 台主机 · 3 个仓库 · 4 个工作树`）与「跨 Host 关联管理」按钮；

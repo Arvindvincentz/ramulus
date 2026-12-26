@@ -121,10 +121,15 @@ function isLowBandwidthMode(v: unknown): v is LowBandwidthMode {
   return typeof v === "string" && (LOW_BANDWIDTH_MODES as readonly string[]).includes(v);
 }
 export const AGENT_SORTS = ["created", "recent", "attention", "name", "manual"] as const;
+export type WorkbenchView = "threads" | "worktrees";
 export type AgentSort = (typeof AGENT_SORTS)[number];
 export const DEFAULT_AGENT_SORT: AgentSort = "created";
 function isAgentSort(v: unknown): v is AgentSort {
   return typeof v === "string" && (AGENT_SORTS as readonly string[]).includes(v);
+}
+
+function isThreadSort(v: unknown): v is UiState["threadSort"] {
+  return isAgentSort(v) && v !== "manual";
 }
 
 export const DISPLAY_ZOOM_MIN = 0.5;
@@ -571,6 +576,10 @@ export interface Prefs {
   webLinks: "auto" | "internal" | "external";
   /** Maximum visible rows in each pane's tab strip on this device. */
   tabRows: 1 | 2 | 3;
+  /** Window-local. An unset choice keeps the existing tree on upgrade. */
+  workbenchView: WorkbenchView | null;
+  /** The phone Hub remembers its own presentation across resizes. */
+  mobileWorkbenchView: WorkbenchView;
   /** Close Workbench conversation tabs when their Agent is archived. */
   closeTabsOnArchive: boolean;
   /** Default action of the send key while an Agent is running (Settings › General). */
@@ -985,6 +994,8 @@ export interface UiState {
   changeTab: Record<string, "changes" | "commits">;
   wbStatus: StatusFilter;
   wbSort: AgentSort;
+  threadSort: Exclude<AgentSort, "manual">;
+  workbenchPeek: WorkbenchView | null;
   showArchived: boolean;
   drafts: Record<string, string>;
   /** Persisted inline mention tokens keyed by composer target so atomic pills survive tab switches & reloads. */
@@ -1048,8 +1059,8 @@ export interface UiState {
   mobileReturnTab: MobileTabId | null;
   /** Session-only: mobile Master–Detail depth (`hub` list vs `detail` stage). */
   mobileView: MobileViewMode;
-  /** Session-only: show all Workspaces in Mobile Workbench Hub vs active Workspace only. */
-  mobileScopeAll: boolean;
+  /** Session-only Hub filter. Opening a linked conversation can change ws without changing this scope. */
+  mobileScopeId: string | null;
   /** Session-only: open Settings page id. */
   settings: string | null;
   /** Session-only: optional target `data-setting` anchor to scroll & highlight inside Settings. */
@@ -1107,6 +1118,8 @@ export function defaultPrefs(nativeGlass = false): Prefs {
     openMode: "split",
     webLinks: "auto",
     tabRows: 2,
+    workbenchView: null,
+    mobileWorkbenchView: "worktrees",
     closeTabsOnArchive: true,
     sendBusy: "steer",
     sendKey: "enter",
@@ -1407,6 +1420,11 @@ export function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): P
     locale,
     openMode: isOpenMode(p.openMode) ? p.openMode : fallback.openMode,
     webLinks: p.webLinks === "external" || p.webLinks === "internal" ? p.webLinks : "auto",
+    workbenchView: p.workbenchView === "threads" || p.workbenchView === "worktrees" ? p.workbenchView : null,
+    mobileWorkbenchView:
+      p.mobileWorkbenchView === "threads" || p.mobileWorkbenchView === "worktrees"
+        ? p.mobileWorkbenchView
+        : fallback.mobileWorkbenchView,
     tabRows: p.tabRows === 1 || p.tabRows === 2 || p.tabRows === 3 ? p.tabRows : fallback.tabRows,
     closeTabsOnArchive: typeof p.closeTabsOnArchive === "boolean" ? p.closeTabsOnArchive : fallback.closeTabsOnArchive,
     sendBusy,
@@ -1847,12 +1865,13 @@ type ExcludedUiKeys =
   | "sheet"
   | "rightSheet"
   | "inspectedWorktreeId"
+  | "workbenchPeek"
   | "dockPriority"
   | "browsing"
   | "mobileTab"
   | "mobileReturnTab"
   | "mobileView"
-  | "mobileScopeAll"
+  | "mobileScopeId"
   | "settings"
   | "settingsTarget"
   | "draftAccountRequest"
@@ -1882,6 +1901,7 @@ const PERSISTED_KEY_MAP: Record<PersistedKey, true> = {
   changeTab: true,
   wbStatus: true,
   wbSort: true,
+  threadSort: true,
   showArchived: true,
   submissions: true,
   planSubmissions: true,
@@ -2095,6 +2115,8 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
       p.changeTab && typeof p.changeTab === "object" && !Array.isArray(p.changeTab)
         ? Object.fromEntries(Object.entries(p.changeTab).filter(([, v]) => v === "changes" || v === "commits"))
         : current.changeTab,
+    workbenchPeek: null,
+    threadSort: isThreadSort(p.threadSort) ? p.threadSort : current.threadSort,
     wbSort: isAgentSort(p.wbSort) ? p.wbSort : current.wbSort,
     sbw: typeof p.sbw === "number" && Number.isFinite(p.sbw) ? Math.max(232, p.sbw) : current.sbw,
     rbw: typeof p.rbw === "number" && Number.isFinite(p.rbw) ? Math.max(248, p.rbw) : current.rbw,
@@ -2158,7 +2180,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     mobileTab: mobileTabForDest(dest),
     mobileReturnTab: null,
     mobileView: current.mobileView,
-    mobileScopeAll: true,
+    mobileScopeId: null,
     settings: null,
     settingsTarget: null,
     palette: null,
@@ -2230,6 +2252,8 @@ export function createUiStore(
     changeTab: {},
     wbStatus: "all",
     wbSort: DEFAULT_AGENT_SORT,
+    threadSort: "recent",
+    workbenchPeek: null,
     showArchived: false,
     drafts: loadPersistedDrafts(storageKey),
     draftTokens: loadPersistedDraftTokens(storageKey),
@@ -2268,7 +2292,7 @@ export function createUiStore(
       (window.innerWidth < 720 || (window.innerWidth <= 900 && window.innerHeight <= 500))
         ? "hub"
         : "detail",
-    mobileScopeAll: true,
+    mobileScopeId: null,
     settings: null,
     settingsTarget: null,
     palette: null,
@@ -2281,6 +2305,9 @@ export function createUiStore(
         const patch = fn(s);
         let nextPatch = patch;
         if (patch.prefs && patch.prefs !== s.prefs) {
+          if (s.workbenchPeek && patch.prefs.workbenchView !== s.prefs.workbenchView) {
+            nextPatch = { ...nextPatch, workbenchPeek: null };
+          }
           if (patch.prefs.prefsUpdatedAt === s.prefs.prefsUpdatedAt && !syncedPrefsEqual(s.prefs, patch.prefs)) {
             nextPatch = { ...nextPatch, prefs: { ...patch.prefs, prefsUpdatedAt: Date.now() } };
           }
@@ -2485,6 +2512,8 @@ export function createUiStore(
         openMode: cur.prefs.openMode,
         webLinks: cur.prefs.webLinks,
         tabRows: cur.prefs.tabRows,
+        workbenchView: cur.prefs.workbenchView,
+        mobileWorkbenchView: cur.prefs.mobileWorkbenchView,
         rail: {
           ...(pendingPrefs.rail ?? merged.prefs.rail),
           visible: cur.prefs.rail.visible,

@@ -74,6 +74,41 @@ it("reports elapsed DND deadlines without altering the stored deadline", () => {
   expect(reply.changes?.[0]).toMatchObject({ stored: p.notifications.dndUntil, effective: "off", reason: "expired" });
 });
 
+it("reports the active layout and resets the large-screen choice without overwriting the phone", () => {
+  const { next, reply } = evaluateSettings(
+    defaultPrefs(),
+    query({ "general.workbenchView": "threads", "general.mobileWorkbenchView": "threads" }),
+    { ...env, sync: true },
+  );
+  expect(reply.sync).toBe("local_only");
+  expect(reply.changes?.[0]).toMatchObject({ scope: "window", before: "default", effective: "threads" });
+  expect(reply.changes?.[1]).toMatchObject({ scope: "window", stored: "threads", effective: null });
+  const reset = evaluateSettings(
+    next!,
+    { target: "example", action: "reset", items: [{ key: "general.workbenchView" }] },
+    env,
+  );
+  expect(reset.next?.workbenchView).toBeNull();
+  expect(reset.reply.changes?.[0]).toMatchObject({ stored: "default", effective: "worktrees" });
+  const phone = evaluateSettings(
+    reset.next!,
+    {
+      target: "example",
+      action: "get",
+      items: [{ key: "general.workbenchView" }, { key: "general.mobileWorkbenchView" }],
+    },
+    { ...env, compact: true },
+  );
+  expect(phone.reply.changes?.map(({ effective }) => effective)).toEqual([null, "threads"]);
+  const resetPhone = evaluateSettings(
+    reset.next!,
+    { target: "example", action: "reset", items: [{ key: "general.mobileWorkbenchView" }] },
+    { ...env, compact: true },
+  );
+  expect(resetPhone.next?.mobileWorkbenchView).toBe("worktrees");
+  expect(resetPhone.reply.changes?.[0]).toMatchObject({ stored: "worktrees", effective: "worktrees" });
+});
+
 it("reads every registered scalar without exposing adjacent private data", () => {
   const fields = preferenceFields.filter((f) => !f.key.startsWith("desktop.") && !f.key.startsWith("browser."));
   const p = defaultPrefs();
