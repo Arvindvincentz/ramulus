@@ -2106,7 +2106,7 @@
 :root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
 :root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
   margin-inline: calc(-1 * var(--dlg-sheet-px, 16px) - var(--sal)) calc(-1 * var(--dlg-sheet-px, 16px) - var(--sar));
-  padding: 10px calc(var(--dlg-sheet-px, 16px) + var(--sar)) calc(12px + var(--sab))
+  padding: 10px calc(var(--dlg-sheet-px, 16px) + var(--sar)) calc(2px + var(--mob-bottom-pad, calc(10px + var(--sab))))
     calc(var(--dlg-sheet-px, 16px) + var(--sal));
 }
 

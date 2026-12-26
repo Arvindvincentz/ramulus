@@ -1725,6 +1725,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <FloatHeader api={api} identity={floating} title={desktopWindow.title} />
           ) : seats.compact ? (
             <>
+              {env.runtime === "pwa-standalone" && (env.os === "ios" || env.os === "ipados") ? (
+                <div className="mob-ios-status-shield" aria-hidden="true" />
+              ) : null}
               {windowsDesktop && !displayFullscreen ? <AppMenuButton native /> : null}
               <LazyMobileTopBar
                 stacked={!!pageSlide || (swipingBack && !!stackTab)}

@@ -2486,4 +2486,45 @@ describe("responsive shell transitions and mobile-native UX", () => {
       client.dispose();
     }
   });
+
+  it("mounts the opaque fixed iOS status-bar shield only on compact iOS standalone PWAs", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const prevUa = navigator.userAgent;
+    const prevStandalone = (navigator as Navigator & { standalone?: boolean }).standalone;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      setViewport(430, 932);
+      // Normal desktop/browser UA must NOT mount the iOS PWA status shield.
+      const first = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      expect(document.querySelector(".mob-ios-status-shield")).toBeNull();
+      first.unmount();
+
+      // iPhone standalone PWA must mount the real DOM status-bar shield.
+      Object.defineProperty(navigator, "userAgent", {
+        value:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(document.querySelector(".mob-ios-status-shield")).not.toBeNull());
+      const shield = document.querySelector<HTMLElement>(".mob-ios-status-shield");
+      expect(shield?.getAttribute("aria-hidden")).toBe("true");
+      expect(document.documentElement.dataset.os).toBe("ios");
+      expect(document.documentElement.dataset.runtime).toBe("pwa-standalone");
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { value: prevUa, configurable: true });
+      if (prevStandalone === undefined) {
+        delete (navigator as Navigator & { standalone?: boolean }).standalone;
+      } else {
+        Object.defineProperty(navigator, "standalone", { value: prevStandalone, configurable: true });
+      }
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
 });

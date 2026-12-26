@@ -1,6 +1,6 @@
-// Scrollable GFM table card with sticky header, Markdown copy and TSV (Excel/Sheets) copy.
+// Scrollable GFM table card with sticky header, edge-scroll hints, Markdown copy and TSV (Excel/Sheets) copy.
 import type { Tokens } from "marked";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
@@ -15,6 +15,13 @@ function tableToTsv(token: Tokens.Table): string {
   return lines.join("\n");
 }
 
+interface HorizontalFadeState {
+  left: boolean;
+  right: boolean;
+}
+
+const EDGE_EPSILON_PX = 2;
+
 export const RichTable = memo(
   function RichTable({
     token,
@@ -27,7 +34,18 @@ export const RichTable = memo(
   }) {
     const t = useT();
     const [copiedMode, setCopiedMode] = useState<"md" | "tsv" | null>(null);
+    const [fade, setFade] = useState<HorizontalFadeState>({ left: false, right: false });
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const tableRef = useRef<HTMLTableElement | null>(null);
+
+    const syncEdgeFade = useCallback((el: HTMLElement | null) => {
+      if (!el) return;
+      const overflow = el.scrollWidth - el.clientWidth;
+      const nextLeft = overflow > EDGE_EPSILON_PX && el.scrollLeft > EDGE_EPSILON_PX;
+      const nextRight = overflow > EDGE_EPSILON_PX && el.scrollLeft + el.clientWidth < el.scrollWidth - EDGE_EPSILON_PX;
+      setFade((cur) => (cur.left === nextLeft && cur.right === nextRight ? cur : { left: nextLeft, right: nextRight }));
+    }, []);
 
     useEffect(
       () => () => {
@@ -37,6 +55,14 @@ export const RichTable = memo(
         }
       },
       [],
+    );
+
+    const handleScroll = useCallback(
+      (event: UIEvent<HTMLDivElement>) => {
+        clipTableBody(event);
+        syncEdgeFade(event.currentTarget);
+      },
+      [syncEdgeFade],
     );
 
     const doCopy = useCallback(
@@ -88,8 +114,19 @@ export const RichTable = memo(
       return { headers, rows };
     }, [token]);
 
+    useEffect(() => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      syncEdgeFade(scroller);
+      if (typeof ResizeObserver === "undefined") return;
+      const ro = new ResizeObserver(() => syncEdgeFade(scroller));
+      ro.observe(scroller);
+      if (tableRef.current) ro.observe(tableRef.current);
+      return () => ro.disconnect();
+    }, [syncEdgeFade]);
+
     return (
-      <div className="rich-card rich-table">
+      <div className="rich-card rich-table" data-cols={tableModel.headers.length}>
         <div className="rich-card-head rich-table-head">
           <span className="rich-card-meta num">
             {token.header.length} × {token.rows.length}
@@ -103,25 +140,17 @@ export const RichTable = memo(
             <span>{t("rich.table.copyTsv")}</span>
           </button>
         </div>
-        <div className="rich-table-scroll" onScroll={clipTableBody}>
-          <table>
-            <thead>
-              <tr>
-                {tableModel.headers.map((cell) => (
-                  <th
-                    key={cell.key}
-                    style={cell.align ? { textAlign: cell.align } : undefined}
-                    // biome-ignore lint/security/noDangerouslySetInnerHtml: cell html sanitized via DOMPurify
-                    dangerouslySetInnerHTML={{ __html: renderCellHtml(cell.text) }}
-                  />
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {tableModel.rows.map((row) => (
-                <tr key={row.key}>
-                  {row.cells.map((cell) => (
-                    <td
+        <div
+          className="rich-table-frame"
+          data-fade-left={fade.left ? "true" : undefined}
+          data-fade-right={fade.right ? "true" : undefined}
+        >
+          <div ref={scrollRef} className="rich-table-scroll" onScroll={handleScroll}>
+            <table ref={tableRef}>
+              <thead>
+                <tr>
+                  {tableModel.headers.map((cell) => (
+                    <th
                       key={cell.key}
                       style={cell.align ? { textAlign: cell.align } : undefined}
                       // biome-ignore lint/security/noDangerouslySetInnerHtml: cell html sanitized via DOMPurify
@@ -129,9 +158,23 @@ export const RichTable = memo(
                     />
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {tableModel.rows.map((row) => (
+                  <tr key={row.key}>
+                    {row.cells.map((cell) => (
+                      <td
+                        key={cell.key}
+                        style={cell.align ? { textAlign: cell.align } : undefined}
+                        // biome-ignore lint/security/noDangerouslySetInnerHtml: cell html sanitized via DOMPurify
+                        dangerouslySetInnerHTML={{ __html: renderCellHtml(cell.text) }}
+                      />
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     );

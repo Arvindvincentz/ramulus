@@ -332,6 +332,38 @@ describe("Step 6 rich rendering primitives", () => {
     expect(onOpenFile).toHaveBeenCalledWith("src/ui/app.ts", 19);
   });
 
+  it("tracks RichTable column count and horizontal scroll edge fades across wide tables", () => {
+    const md = [
+      "| 检查项 | Nightly | Stable | 结论 |",
+      "| --- | --- | --- | --- |",
+      "| `/invite` & `/pair` | `HTTP 200` | `HTTP 200` | 正常 |",
+      "| `/device` | `HTTP 404` | `HTTP 200` | 缺白名单 |",
+    ].join("\n");
+    const { container } = render(wrap(<Markdown text={md} />));
+    const card = container.querySelector<HTMLElement>(".rich-table")!;
+    const frame = container.querySelector<HTMLElement>(".rich-table-frame")!;
+    const scroll = container.querySelector<HTMLElement>(".rich-table-scroll")!;
+    expect(card.dataset.cols).toBe("4");
+
+    Object.defineProperty(scroll, "clientWidth", { value: 360, configurable: true });
+    Object.defineProperty(scroll, "scrollWidth", { value: 840, configurable: true });
+
+    scroll.scrollLeft = 0;
+    fireEvent.scroll(scroll);
+    expect(frame.dataset.fadeLeft).toBeUndefined();
+    expect(frame.dataset.fadeRight).toBe("true");
+
+    scroll.scrollLeft = 200;
+    fireEvent.scroll(scroll);
+    expect(frame.dataset.fadeLeft).toBe("true");
+    expect(frame.dataset.fadeRight).toBe("true");
+
+    scroll.scrollLeft = 480;
+    fireEvent.scroll(scroll);
+    expect(frame.dataset.fadeLeft).toBe("true");
+    expect(frame.dataset.fadeRight).toBeUndefined();
+  });
+
   it("persists draft material metadata with ephemeral blob URLs stripped and downgrades interrupted uploads", () => {
     const key = "ramulus.test.materials.v1";
     const writer = new DebouncedMaterialsWriter(key, 0);

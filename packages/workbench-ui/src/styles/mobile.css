@@ -22,7 +22,11 @@
     color-mix(in srgb, var(--surface) var(--mob-status-mid, 28%), transparent) 54%,
     transparent
   );
-  --mob-bnav-h: 56px;
+  /* Keep the floating 5-tab pill plump (~6.55:1 width-to-height, matching ~375–397dp Android
+     phones) across all portrait phone widths from 375pt iPhone SE/mini through 440pt Pro Max,
+     instead of stretching into a flat 7.5:1 strip on wider displays. */
+  --mob-bnav-h: clamp(56px, calc(min(420px, var(--vp-w, 100vw) - 16px) / 6.55), 64px);
+  --mob-bottom-pad: max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)));
   --mob-glass-bg: var(--glass-bnav);
   --mob-glass-bg-strong: var(--glass-pop);
   --mob-glass-blur: var(--glass-blur);
@@ -34,6 +38,24 @@
     0 2px 6px color-mix(in srgb, #121c17 5%, transparent), 0 10px 26px -8px color-mix(in srgb, #121c17 13%, transparent);
   --mob-glass-lens-bg: var(--selection);
   --mob-glass-lens-shadow: 0 1px 3px color-mix(in srgb, #121c17 8%, transparent), inset 0 1px 0 var(--glass-pill-rim);
+}
+
+/* iOS standalone PWAs sample the top fixed edge for system scroll-edge blur; preserve the full
+   OS status-bar / Dynamic Island safe area instead of trimming 5px into that system blur band. */
+:root[data-tier="mobile"]:is([data-os="ios"], [data-os="ipados"])[data-runtime="pwa-standalone"] {
+  --mob-top-pad-t: max(6px, var(--sat-eff));
+}
+
+/* On Face ID / Dynamic Island iPhones (--sab = 34px), scale bottom clearance proportionally
+   with the pill height (~0.54x --mob-bnav-h, matching Android's ~31dp / 0.55x rhythm and
+   ~3.6% of viewport height across mini, standard, Pro, and Pro Max iPhones) without double-
+   adding +10px on top of 34px or crushing the pill onto the Home Indicator. */
+:root[data-tier="mobile"][data-os="ios"] {
+  --mob-bottom-pad: max(
+    10px,
+    min(calc(var(--sab) + 2px), max(24px, calc(var(--mob-bnav-h) * 0.54))),
+    calc(4px + var(--sab-corner))
+  );
 }
 
 :root[data-tier="mobile"][data-appearance="dark"] {
@@ -87,6 +109,15 @@
 }
 .app[data-tier="mobile"][data-keyboard-viewport] {
   position: fixed;
+}
+/* On iOS/iPadOS standalone PWAs, WebKit's innerHeight / visualViewport.height / 100dvh can
+   under-report the standalone canvas height (leaving a blank bottom chin beneath .app or staying
+   shrunk after keyboard dismissal). Anchor to bottom: 0 while the soft keyboard is closed so the
+   shell fills the physical bottom edge cleanly while preserving keyboard-fitted height while typing. */
+:root:is([data-os="ios"], [data-os="ipados"])[data-runtime="pwa-standalone"]:not([data-kb-open="true"])
+  .app[data-tier="mobile"][data-keyboard-viewport] {
+  bottom: 0;
+  height: auto;
 }
 .app[data-tier="mobile"][data-keyboard-viewport] .mob-bnav-wrap {
   position: absolute;
@@ -394,6 +425,26 @@
   height: var(--mob-top-pad-t);
   background: linear-gradient(to bottom, var(--surface) 1px, transparent);
   pointer-events: none;
+}
+
+/* Real DOM fixed sampler strip for iOS 26+ standalone PWAs (LocalFrameView::fixedContainerEdges):
+   width >= 90%, height > 10px (even when env(safe-area-inset-top) is 0px without black-translucent),
+   and opaque computed background-color so WebKit's top-center hit-test at y=4px takes the fast path,
+   tints the status bar to --surface, and suppresses the system scroll-edge blur over .mob-top.
+   background-clip: text keeps the empty strip visually transparent over floating glass pills. */
+.mob-ios-status-shield {
+  position: fixed;
+  inset: 0 0 auto;
+  height: calc(12px / var(--css-zoom, 1));
+  background-color: var(--surface);
+  -webkit-background-clip: text;
+  background-clip: text;
+  pointer-events: none;
+  z-index: calc(var(--z-tooltip, 99) + 1);
+}
+
+.app[data-tier="mobile"][data-computer-immersive="true"] > .mob-ios-status-shield {
+  display: none;
 }
 
 .mob-top[data-floating="true"] {
@@ -1217,8 +1268,8 @@ button.mob-title-btn:active {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(var(--mob-top-total) + 6px) calc(14px + var(--sar)) calc(var(--mob-bnav-h) + var(--sab-eff) + 28px)
-    calc(14px + var(--sal));
+  padding: calc(var(--mob-top-total) + 6px) calc(14px + var(--sar))
+    calc(var(--mob-bnav-h) + var(--mob-bottom-pad) + 18px) calc(14px + var(--sal));
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -1229,8 +1280,8 @@ button.mob-title-btn:active {
     rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
     rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
-    #000 calc(100% - var(--sab-eff) - 26px),
-    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
+    #000 calc(100% - var(--mob-bottom-pad) - 16px),
+    rgb(0 0 0 / 0.28) calc(100% - max(0px, calc(var(--mob-bottom-pad) - 4px))),
     transparent 100%
   );
   mask-image: linear-gradient(
@@ -1240,8 +1291,8 @@ button.mob-title-btn:active {
     rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
     rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
-    #000 calc(100% - var(--sab-eff) - 26px),
-    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
+    #000 calc(100% - var(--mob-bottom-pad) - 16px),
+    rgb(0 0 0 / 0.28) calc(100% - max(0px, calc(var(--mob-bottom-pad) - 4px))),
     transparent 100%
   );
 }
@@ -2782,12 +2833,12 @@ button.mob-title-btn:active {
   padding-bottom: max(
     calc(
       var(--mob-bnav-h) +
-      max(calc(10px + var(--sab)), calc(4px + var(--sab-corner))) +
+      var(--mob-bottom-pad) +
       10px -
       max(0px, var(--kb-inset, 0px) + var(--kb-viewport-loss, 0px))
     ),
     calc(var(--create-keyboard-gap, 10px) + var(--kb-inset, 0px)),
-    calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
+    calc(var(--mob-bottom-pad) - var(--kb-viewport-loss, 0px)),
     var(--create-keyboard-gap, 10px)
   );
 }
@@ -2902,8 +2953,8 @@ button.mob-title-btn:active {
 
 /* ── More & Settings Hub ─────────────────────────────────────────────────── */
 .mob-more > .mob-hub-scroll {
-  padding: calc(var(--mob-top-total) + 8px) calc(14px + var(--sar)) calc(var(--mob-bnav-h) + var(--sab-eff) + 34px)
-    calc(14px + var(--sal));
+  padding: calc(var(--mob-top-total) + 8px) calc(14px + var(--sar))
+    calc(var(--mob-bnav-h) + var(--mob-bottom-pad) + 24px) calc(14px + var(--sal));
   gap: 10px;
 }
 
@@ -3705,7 +3756,7 @@ button.mob-title-btn:active {
   position: fixed;
   left: calc(var(--sal) + max(8px, var(--corner-bl-x)));
   right: calc(var(--sar) + max(8px, var(--corner-br-x)));
-  bottom: max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)));
+  bottom: var(--mob-bottom-pad);
   z-index: var(--z-bnav, 45);
   display: flex;
   justify-content: center;
@@ -3723,8 +3774,8 @@ button.mob-title-btn:active {
   position: absolute;
   left: calc(-1 * (var(--sal) + max(8px, var(--corner-bl-x))));
   right: calc(-1 * (var(--sar) + max(8px, var(--corner-br-x))));
-  bottom: calc(-1 * max(calc(10px + var(--sab)), calc(4px + var(--sab-corner))));
-  height: calc(var(--mob-bnav-h) + var(--sab-eff) + 28px);
+  bottom: calc(-1 * var(--mob-bottom-pad));
+  height: calc(var(--mob-bnav-h) + var(--mob-bottom-pad) + 18px);
   background: linear-gradient(
     to top,
     color-mix(in srgb, var(--surface) 38%, transparent) 0%,
@@ -3795,7 +3846,7 @@ button.mob-title-btn:active {
   min-width: 0;
   max-width: 420px;
   height: var(--mob-bnav-h);
-  padding: 4px;
+  padding: clamp(4px, calc(var(--mob-bnav-h) * 0.075), 5px);
   border-radius: var(--radius-pill);
   background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
@@ -3848,7 +3899,7 @@ button.mob-title-btn:active {
   justify-content: center;
   gap: 2px;
   color: var(--secondary);
-  font-size: var(--text-micro);
+  font-size: calc(clamp(11px, calc(var(--mob-bnav-h) * 0.196), 12.5px) * var(--text-scale, 1));
   letter-spacing: -0.01em;
   font-weight: 500;
   transition:
@@ -3901,8 +3952,8 @@ button.mob-title-btn:active {
 
 .mob-create-orb {
   position: relative;
-  width: 42px;
-  height: 42px;
+  width: calc(var(--mob-bnav-h) - 14px);
+  height: calc(var(--mob-bnav-h) - 14px);
   border-radius: var(--radius-round);
   background: color-mix(in oklab, var(--mob-glass-lens-bg) 46%, transparent);
   border: 1px solid color-mix(in oklab, var(--mob-glass-border) 36%, transparent);
@@ -3919,8 +3970,8 @@ button.mob-title-btn:active {
 }
 
 .mob-create-orb > .i {
-  width: 19px;
-  height: 19px;
+  width: clamp(19px, calc(var(--mob-bnav-h) * 0.34), 22px);
+  height: clamp(19px, calc(var(--mob-bnav-h) * 0.34), 22px);
   stroke-width: 1.85;
 }
 
@@ -3967,15 +4018,15 @@ button.mob-title-btn:active {
 
 .mob-btab-ic {
   position: relative;
-  width: 22px;
-  height: 22px;
+  width: clamp(22px, calc(var(--mob-bnav-h) * 0.39), 25px);
+  height: clamp(22px, calc(var(--mob-bnav-h) * 0.39), 25px);
   display: inline-grid;
   place-items: center;
 }
 
 .mob-btab-ic > .i {
-  width: 18px;
-  height: 18px;
+  width: clamp(18px, calc(var(--mob-bnav-h) * 0.325), 21px);
+  height: clamp(18px, calc(var(--mob-bnav-h) * 0.325), 21px);
   stroke-width: 1.85;
 }
 
@@ -5075,16 +5126,11 @@ button.mob-title-btn:active {
    (zero per-frame padding/margin reflow, zero post-settle horizontal width snap, zero blur flicker). */
 .app[data-tier="mobile"] .dock {
   padding: 6px calc(var(--sar) + max(12px, var(--corner-br-x)))
-    max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)), calc(10px + var(--kb-inset, 0px)))
-    calc(var(--sal) + max(12px, var(--corner-bl-x)));
+    max(var(--mob-bottom-pad), calc(10px + var(--kb-inset, 0px))) calc(var(--sal) + max(12px, var(--corner-bl-x)));
 }
 .app[data-tier="mobile"]:where([data-keyboard-viewport])
   .dock:not(.mob-create-stage:not([data-sending]) > .dock, .newwrap > .dock) {
-  padding-bottom: max(
-    calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
-    calc(4px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
-    10px
-  );
+  padding-bottom: max(calc(var(--mob-bottom-pad) - var(--kb-viewport-loss, 0px)), 10px);
 }
 .app:not([data-tier="mobile"], [data-keyboard-viewport]) .dock:not(.newwrap > .dock),
 .app:not([data-keyboard-viewport]) .new-agent-scroll {
@@ -5590,6 +5636,14 @@ button.mob-title-btn:active {
   --mob-top-h: 42px;
   --mob-top-total: calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) + var(--mob-top-pad-b));
   --mob-bnav-h: 42px;
+  --mob-bottom-pad: max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)));
+}
+:root[data-tier="mobile"][data-os="ios"][data-short-viewport] {
+  --mob-bottom-pad: max(
+    6px,
+    min(calc(var(--sab) + 2px), max(14px, calc(var(--mob-bnav-h) * 0.45))),
+    calc(2px + var(--sab-corner))
+  );
 }
 :where(:root[data-short-viewport]) {
   .app[data-tier="mobile"] .mob-title-subrow {
@@ -5604,7 +5658,7 @@ button.mob-title-btn:active {
     font-size: var(--text-caption);
   }
   .app[data-tier="mobile"] .mob-bnav-wrap {
-    bottom: max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)));
+    bottom: var(--mob-bottom-pad);
   }
   .app[data-tier="mobile"] .mob-bnav-dock {
     width: min(560px, 100%);
@@ -5724,16 +5778,11 @@ button.mob-title-btn:active {
   }
   .app[data-tier="mobile"] .dock {
     padding: 4px calc(var(--sar) + max(10px, var(--corner-br-x)))
-      max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)), calc(6px + var(--kb-inset, 0px)))
-      calc(var(--sal) + max(10px, var(--corner-bl-x)));
+      max(var(--mob-bottom-pad), calc(6px + var(--kb-inset, 0px))) calc(var(--sal) + max(10px, var(--corner-bl-x)));
   }
   .app[data-tier="mobile"]:where([data-keyboard-viewport])
     .dock:not(.mob-create-stage:not([data-sending]) > .dock, .newwrap > .dock) {
-    padding-bottom: max(
-      calc(6px + var(--sab) - var(--kb-viewport-loss, 0px)),
-      calc(2px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
-      6px
-    );
+    padding-bottom: max(calc(var(--mob-bottom-pad) - var(--kb-viewport-loss, 0px)), 6px);
   }
   .app[data-tier="mobile"]
     .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]) {

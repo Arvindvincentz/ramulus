@@ -197,15 +197,59 @@
 }
 
 /* ── GFM Rich Table ── */
+.rich-table {
+  container-name: richtable;
+  container-type: inline-size;
+}
 .rich-table-head {
   min-height: 32px;
   padding: 4px 10px 4px 14px;
+}
+.rich-table-frame {
+  position: relative;
+}
+.rich-table-frame::before,
+.rich-table-frame::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+.rich-table-frame::before {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--text) 5%, var(--stage-panel)) 0%,
+    color-mix(in oklab, var(--stage-panel) 84%, transparent) 44%,
+    transparent 100%
+  );
+}
+.rich-table-frame::after {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    color-mix(in oklab, var(--text) 5%, var(--stage-panel)) 0%,
+    color-mix(in oklab, var(--stage-panel) 84%, transparent) 44%,
+    transparent 100%
+  );
+}
+.rich-table-frame[data-fade-left="true"]::before,
+.rich-table-frame[data-fade-right="true"]::after {
+  opacity: 1;
 }
 /* Keep default overscroll-behavior: auto so vertical/diagonal scrolling chains to .scroll
    even when the table fits within max-height or reaches its internal top/bottom edge. */
 .rich-table-scroll {
   overflow: auto;
   max-height: 440px;
+}
+:where(:root[data-tier="mobile"]) .rich-table-scroll {
+  max-height: clamp(220px, calc(var(--vp-h, 100dvh) * 0.6), 560px);
 }
 .rich-table table {
   width: 100%;
@@ -234,6 +278,11 @@
   vertical-align: top;
   overflow-wrap: break-word;
 }
+/* Override .prose-a's `overflow-wrap: anywhere` inside table cells so short inline code
+   tokens (e.g. `/invite`, `/device`) never collapse min-content width and split mid-word. */
+.rich-table :is(th, td) code {
+  overflow-wrap: break-word;
+}
 .rich-table tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -243,6 +292,42 @@
 @media (hover: hover) and (pointer: fine) {
   .rich-table tbody tr:hover {
     background: var(--hover);
+  }
+}
+@container richtable (max-width: 560px) {
+  .rich-table thead th {
+    padding: 7px 10px;
+    white-space: normal;
+    overflow-wrap: break-word;
+    vertical-align: top;
+  }
+  .rich-table tbody td {
+    padding: 7px 10px;
+  }
+  /* On narrow cards (phones & compact splits), let 3+ column tables size naturally up to
+     balanced per-column ceilings so short tables (like 3-col summaries) still fit cleanly
+     without scrolling while dense multi-column tables scroll horizontally instead of
+     crushing col 1 into 3-char vertical strips. */
+  .rich-table:not([data-cols="1"], [data-cols="2"]) table {
+    width: max-content;
+    min-width: 100%;
+  }
+  .rich-table:not([data-cols="1"], [data-cols="2"]) :is(th, td) {
+    min-width: 4rem;
+    max-width: 15rem;
+  }
+  .rich-table:not([data-cols="1"], [data-cols="2"]) :is(th, td):first-child {
+    min-width: 4.5rem;
+    max-width: 9.5rem;
+  }
+  .rich-table:is([data-cols="1"], [data-cols="2"]) :is(th, td):first-child {
+    min-width: 5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rich-table-frame::before,
+  .rich-table-frame::after {
+    transition: none;
   }
 }
 
