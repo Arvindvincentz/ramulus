@@ -1,4 +1,4 @@
-/* Companion Workspace & Memory (3-Tier Browser, Compaction Diff & Rollback, Inbox Dropzone),
+/* Companion Workspace & Memory (Notes, History & Inbox),
    Matters Panorama (MATTER.md, Linked Workers/Delegations/Agents), Triggers & Webhook Audit,
    and Full-Stage Turn Trace Detail View. */
 
@@ -59,9 +59,6 @@
 @media (hover: hover) and (pointer: fine) {
   .companion-matter-item:hover {
     border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
-  }
-  .companion-compaction-pane {
-    scrollbar-gutter: stable;
   }
 }
 
@@ -143,26 +140,10 @@
   }
 }
 
-/* ── 2. Three-Tier Memory & Compaction Diff ───────────────────────────────── */
-.companion-memory-health {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 18px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border);
-  background:
-    radial-gradient(60% 100% at 100% 0%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 70%),
-    var(--raised);
-  box-shadow: var(--elevation-raised);
-}
-
-.companion-memory-health-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+/* ── 2. Private memory ───────────────────────────────────────────────────── */
+.input.companion-memory-search {
+  width: min(100%, 240px);
+  min-width: 0;
 }
 
 .companion-memory-list {
@@ -211,45 +192,23 @@
   gap: 5px;
 }
 
-.companion-compaction-diff {
+.companion-memory-entry,
+.companion-memory-version {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-memory-entry p {
+  margin: 0;
+  white-space: pre-line;
+  font-size: var(--text-control);
+  line-height: var(--leading-prose);
+}
+
+.companion-memory-version {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 10px;
-}
-
-.companion-compaction-pane {
-  padding: 10px 12px;
-  border-radius: var(--radius-nav);
-  border: 1px solid var(--hairline);
-  background: var(--code-fill);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  max-height: 220px;
-  overflow: auto;
-}
-
-.companion-compaction-pane.is-old {
-  background: var(--diff-removed-fill);
-  color: var(--diff-removed-text);
-}
-
-.companion-compaction-pane.is-new {
-  background: var(--diff-added-fill);
-  color: var(--diff-added-text);
-}
-
-.companion-secret-alert {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklab, var(--status-error) 38%, var(--border));
-  background: color-mix(in oklab, var(--status-error) 9%, var(--raised));
-  color: var(--status-error);
-  font-size: var(--text-caption);
+  gap: 3px;
+  font-size: var(--text-nav);
 }
 
 /* ── 3. Inbox Dropzone ────────────────────────────────────────────────────── */
@@ -284,6 +243,25 @@
 }
 
 /* ── 4. Triggers & Webhook Audit ──────────────────────────────────────────── */
+.companion-compaction-pane {
+  padding: 10px 12px;
+  border-radius: var(--radius-nav);
+  border: 1px solid var(--hairline);
+  background: var(--code-fill);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-compaction-pane {
+    scrollbar-gutter: stable;
+  }
+}
+
 .companion-trigger-groups {
   display: flex;
   flex-direction: column;
@@ -700,7 +678,6 @@
 }
 
 @container pane (max-width: 520px) {
-  .companion-compaction-diff,
   .companion-linked-grid {
     grid-template-columns: minmax(0, 1fr);
   }

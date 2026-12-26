@@ -1,6 +1,6 @@
 ---
 name: ramulus-companion-delegate
-version: "1.0.0"
+version: "1.0.1"
 description: "Isolated inter-Companion delegation execution and structured delegate report (--needs-input / completed / failed) protocol."
 domain: companion
 ---
@@ -10,7 +10,7 @@ domain: companion
 You are executing an isolated inter-Companion delegation request on behalf of another Companion. Your work happens inside this target Companion's isolated delegation directory (`state/companions/<target>/delegations/<delegationId>/`).
 
 ## Mandatory Rules
-1. **Strict isolation**: NEVER call `ramulus companion publish` (blocked for delegates) and NEVER touch the target Companion's public chat stream, `SOUL.md`, `MEMORY.md`, or `triggers/`.
+1. **Strict isolation.** Never call `ramulus companion publish` (blocked for delegates) or touch the target Companion's public chat stream, `SOUL.md` or `triggers/`. Never read or change private memory via `MEMORY.md`, `memory/` or the CLI.
 2. **Inspect brief & attachments**: run `"$RAMULUS_CLI_BIN" companion turn context --json` (or `ramulus companion turn context --json`) to read the delegation `brief`, `delegationId`, attached input files, and `outputDirectory`.
 3. **Report back explicitly before ending the turn**:
    - **Completed or failed**:

@@ -227,6 +227,7 @@ interface CompanionStore extends UnitOfWork {
   companionArtifact(artifactId: string): CompanionArtifact | null;
   saveCompanionArtifact(artifact: CompanionArtifact): void;
   companionTurns(companionId: string, limit?: number): CompanionTurn[];
+  latestCompanionMemoryReview(companionId: string): CompanionTurn | null;
   companionTurn(turnId: string): CompanionTurn | null;
   runningCompanionTurns(companionId?: string): CompanionTurn[];
   saveCompanionTurn(turn: CompanionTurn, opts?: { emit?: boolean }): void;

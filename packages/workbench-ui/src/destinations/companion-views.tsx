@@ -200,6 +200,8 @@ export function CompanionTabRender({ tabKey, paneId, hidden }: { tabKey: string;
     case "companion-triggers":
       return <CompanionTriggersView companionRef={companionRef} />;
     case "companion-memory":
+      // A missing private memory target must never fall back to another Companion.
+      if (tabCompanionId && tabCompanionId !== companionRef?.companionId) return <CompanionEmptySanctuary />;
       return <CompanionWorkspaceMemoryView companionRef={companionRef} />;
     case "companion-market":
     case "companion-capabilities":

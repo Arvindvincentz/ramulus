@@ -14,6 +14,7 @@ import {
   BrowserRoutes,
   type Command,
   type CompanionGrantCap,
+  CompanionRoutes,
   type CompanionStreamPhase,
   type CompanionTokenPrincipal,
   type CompanionTokenWorkspaceGrant,
@@ -59,6 +60,7 @@ interface SessionTokenEntry {
 
 interface CompanionTurnTokenEntry {
   principal: CompanionTokenPrincipal;
+  memoryReview: boolean;
   token: string;
   hash: string;
   active: boolean;
@@ -569,6 +571,7 @@ export class AgentAccessService {
     companionId: string;
     turnId: string;
     role: CompanionTurnRole;
+    memoryReview?: boolean;
     workerId?: string | null;
     delegationId?: string | null;
     grantCap?: CompanionGrantCap | null;
@@ -599,6 +602,7 @@ export class AgentAccessService {
     const hash = hashToken(token);
     const entry: CompanionTurnTokenEntry = {
       principal,
+      memoryReview: input.memoryReview === true,
       token,
       hash,
       active: true,
@@ -617,6 +621,7 @@ export class AgentAccessService {
       companionId: string;
       turnId: string;
       role: CompanionTurnRole;
+      memoryReview?: boolean;
       workerId?: string | null;
       delegationId?: string | null;
       grantCap?: CompanionGrantCap | null;
@@ -654,10 +659,20 @@ export class AgentAccessService {
     };
     this.companionByTurn.delete(previousTurnId);
     entry.principal = nextPrincipal;
+    entry.memoryReview = input.memoryReview === true;
     entry.active = true;
     entry.expiresAt = now + this.sessionTtlMs;
     this.companionByTurn.set(input.turnId, entry);
     return nextPrincipal;
+  }
+
+  private activeCompanionToken(turnId: string): CompanionTurnTokenEntry | undefined {
+    const entry = this.companionByTurn.get(turnId);
+    return entry?.active && entry.expiresAt > this.now() ? entry : undefined;
+  }
+
+  isCompanionMemoryReview(turnId: string): boolean {
+    return this.activeCompanionToken(turnId)?.memoryReview === true;
   }
 
   setCompanionLifecycleHooks(hooks: {
@@ -2037,6 +2052,19 @@ export class AgentAccessService {
     cmd: Command,
   ): { status: 403 | 404 | 409; code: string; message: string } | null {
     const deny = (code: string, message: string, status: 403 | 404 | 409 = 403) => ({ status, code, message });
+    // The warm session may have rebound while the Host was reading the request body.
+    const entry = this.activeCompanionToken(principal.turnId);
+    if (entry?.principal !== principal) {
+      return deny("companion_scope_forbidden", "The Companion turn is no longer active");
+    }
+    if (
+      entry.memoryReview &&
+      cmd.type !== "companion.memory.write" &&
+      cmd.type !== "companion.memory.archive" &&
+      cmd.type !== "companion.turn.silence"
+    ) {
+      return deny("companion_scope_forbidden", "Memory review can only update memory or finish silently");
+    }
     const readOnly = isCompanionPrincipalReadOnly(principal);
     const isMainWritable = principal.role === "main" && !readOnly;
     const matchesCompanionId = (companionId: string) => companionId === principal.companionId;
@@ -2613,6 +2641,21 @@ export class AgentAccessService {
 
   /** Evaluates whether an HTTP route is permitted for a Companion turn token. */
   allowsCompanionRoute(principal: CompanionTokenPrincipal, method: string, path: string): boolean {
+    const entry = this.activeCompanionToken(principal.turnId);
+    if (entry?.principal !== principal) return false;
+    if (entry.memoryReview) {
+      if (method === "POST") return path === Routes.commands;
+      if (method !== "GET") return false;
+      if (path === Routes.context || /^\/api\/receipts\/[^/]+$/.test(path)) return true;
+      if (principal.role !== "main") return false;
+      const id = principal.companionId;
+      return (
+        path === CompanionRoutes.companionTurnContext(id) ||
+        path === CompanionRoutes.companionMemory(id) ||
+        path === CompanionRoutes.companionMemoryFile(id) ||
+        path === CompanionRoutes.companionMemoryRuns(id)
+      );
+    }
     const readOnly = isCompanionPrincipalReadOnly(principal);
     const isMain = principal.role === "main";
     const isMainWritable = isMain && !readOnly;
@@ -3007,7 +3050,8 @@ export class AgentAccessService {
         ? peers
         : [];
 
-    const allWorkspaces = workspace || companionPrincipal ? this.repo.workspaces() : [];
+    const memoryReview = companionPrincipal && this.isCompanionMemoryReview(companionPrincipal.turnId);
+    const allWorkspaces = workspace || (companionPrincipal && !memoryReview) ? this.repo.workspaces() : [];
     const workspaceProject = workspace ? this.repo.project(workspace.projectId) : null;
     const companionVisibleWorkspaces =
       companionPrincipal && companionPrincipal.role !== "delegate"
@@ -3019,7 +3063,7 @@ export class AgentAccessService {
       : companionPrincipal
         ? [...companionVisibleWsIds]
         : null;
-    const allProjects = agentPrincipal || companionPrincipal ? this.repo.projects() : [];
+    const allProjects = agentPrincipal || (companionPrincipal && !memoryReview) ? this.repo.projects() : [];
     const companionVisibleProjectIds = new Set(companionVisibleWorkspaces.map((w) => w.projectId));
     const visibleProjectIds = agentPrincipal
       ? allProjects.filter((proj) => this.projectVisible(agentPrincipal, proj.id)).map((proj) => proj.id)
@@ -3129,11 +3173,11 @@ export class AgentAccessService {
               : ["*"],
         depth: agentPrincipal ? agentPrincipal.depth : null,
         scopeFence: fence,
-        computerScope: this.computerEnabled ? (companionPrincipal?.computerScope ?? null) : null,
+        computerScope: this.computerEnabled && !memoryReview ? (companionPrincipal?.computerScope ?? null) : null,
         specId: fence?.kind === "spec" ? (fence.specId ?? null) : null,
       },
       runtimeSurfaces: (() => {
-        const companionIsMain = companionPrincipal?.role === "main";
+        const companionIsMain = companionPrincipal?.role === "main" && !memoryReview;
         const companionActorId = companionPrincipal ? `companion:${companionPrincipal.companionId}` : null;
         const canSeeTerminals = agentPrincipal
           ? true

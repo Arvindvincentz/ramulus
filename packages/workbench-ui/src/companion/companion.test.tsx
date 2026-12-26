@@ -45,6 +45,7 @@ import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
 import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
+import { CompanionWorkspaceMemoryView } from "./CompanionWorkspaceMemoryView.tsx";
 import { createTailMotion } from "./companion-tail-motion.ts";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
 import {
@@ -151,6 +152,331 @@ function mountWithShell(
 
   return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, setRtab, openSettings };
 }
+
+describe("Companion memory", () => {
+  const companionId = "companion-ramulus";
+
+  it("does not fetch or count legacy proposals in Overview, while keeping permissions, questions and delegation", async () => {
+    function Overview() {
+      const count = companionDestination.right!.useCount!("overview");
+      return (
+        <>
+          <output>{count}</output>
+          <CompanionPanel tab="overview" />
+        </>
+      );
+    }
+    const ctx = mountWithShell(
+      () => <Overview />,
+      "en",
+      (fixture) => {
+        vi.spyOn(fixture.companion!, "memory");
+        vi.spyOn(fixture.companion!, "permissions").mockResolvedValue([
+          {
+            requestId: "approval",
+            companionId,
+            turnId: "pt-ram-1",
+            action: "Write file",
+            detail: null,
+            toolName: null,
+            command: null,
+            allowAlways: false,
+            createdAt: 1,
+          },
+        ]);
+      },
+    );
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    await act(async () => {
+      await ctx.host.loadCompanionMessages!(companionId);
+    });
+    await within(needs).findByText("审阅发布前中英文文档对齐");
+    expect(within(needs).getByText(/w-renderer/)).toBeTruthy();
+    expect(within(needs).getByText("Allow once")).toBeTruthy();
+    expect(ctx.fixture.companion!.memory).not.toHaveBeenCalled();
+    const before = ctx.container.querySelector("output")!.textContent;
+    await act(async () => {
+      const old = await ctx.host.loadCompanionHotMemory!(companionId);
+      expect(old?.pendingConflicts).toHaveLength(1);
+    });
+    expect(ctx.container.querySelector("output")!.textContent).toBe(before);
+    expect(needs.querySelector(".companion-sec-count")?.textContent).toBe("3");
+    expect(ctx.container.textContent).not.toMatch(/Memory needs confirmation|发布窗口规则存在冲突/);
+    const link = screen.getByRole("button", { name: "Memory" });
+    expect(link.textContent).toBe("Memory");
+  });
+
+  it("shows active notes first, keeps legacy proposals out of history and restores an applied snapshot", async () => {
+    const ctx = mountWithShell(
+      () => <CompanionWorkspaceMemoryView />,
+      "en",
+      (fixture) => {
+        vi.spyOn(fixture.companion!, "memory");
+      },
+    );
+    const note = await screen.findByRole("article", { name: "发布窗口约定" });
+    expect(note.textContent).toContain("周五晚间");
+    expect(note.textContent).not.toMatch(/release-policy\.md|9×|\d+ B/);
+    expect(ctx.container.textContent).not.toMatch(/发布窗口规则存在冲突|需确认后再覆盖|needs_confirmation|Hot memory/);
+    expect(screen.queryByText(/Memory Archive/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    expect(screen.getByText(/Memory Archive/)).toBeTruthy();
+    expect(screen.queryByText("发布窗口约定")).toBeNull();
+    expect(ctx.fixture.companion!.memory).toHaveBeenCalledTimes(1);
+    const history = screen.getByText("Version history").closest("details")!;
+    expect(history.open).toBe(false);
+    fireEvent.click(history.querySelector("summary")!);
+    const command = vi.spyOn(ctx.host, "command");
+    fireEvent.click(within(history).getByText("Restore"));
+    await screen.findByText("Restore the previous version?");
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("Restore"));
+    await waitFor(() => expect(screen.queryByText("Version history")).toBeNull());
+    expect(command.mock.calls[0]?.slice(0, 2)).toEqual([
+      "companion.memory.rollback",
+      { companionId, runId: "mrun-ram-silent-1" },
+    ]);
+  });
+
+  it("recovers after a failed read without listing empty core templates or credential previews", async () => {
+    const ctx = mountWithShell(
+      () => <CompanionWorkspaceMemoryView />,
+      "en",
+      (fixture) => {
+        const client = fixture.companion!;
+        const memory = client.memory.bind(client);
+        vi.spyOn(client, "memory")
+          .mockRejectedValueOnce(new Error("Failed to fetch"))
+          .mockImplementationOnce(async (id) => {
+            const data = await memory(id);
+            const core = data.files.find((file) => file.tier === "hot")!;
+            return {
+              ...data,
+              hotContent: "# Memory\n## Topics\n- [Example](memory/example.md) — Sample",
+              files: [core],
+            };
+          })
+          .mockImplementationOnce(async (id) => {
+            const data = await memory(id);
+            const note = data.files.find((file) => file.tier === "warm")!;
+            return {
+              ...data,
+              files: [{ ...note, secretWarning: "redacted", title: "Private title", summary: "Private preview" }],
+            };
+          });
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByText(/Try saying/);
+    expect(screen.queryByRole("article")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("article", { name: "This note may contain credentials" });
+    expect(ctx.container.textContent).not.toMatch(/Private title|Private preview/);
+  });
+
+  it("edits just the core preferences and leaves the topic index intact", async () => {
+    const ctx = mountWithShell(() => <CompanionWorkspaceMemoryView />, "en");
+    const note = await screen.findByRole("article", { name: "Core preferences" });
+    expect(note.textContent).toContain("回复直接给结论");
+    expect(note.textContent).not.toContain("release-policy.md");
+    fireEvent.click(within(note).getByRole("button", { name: "Edit" }));
+    const content = await screen.findByRole("textbox", { name: "Content" });
+    expect((content as HTMLTextAreaElement).value).toContain("09:00");
+    expect((content as HTMLTextAreaElement).value).not.toMatch(/##|\.md/);
+    fireEvent.change(content, { target: { value: "- Brief replies" } });
+    const command = vi.spyOn(ctx.host, "command");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Memory saved");
+    expect(command.mock.calls[0]?.[1]).toMatchObject({
+      relPath: "MEMORY.md",
+      content: expect.stringMatching(/- Brief replies[\s\S]*memory\/release-policy\.md/),
+    });
+  });
+
+  it("keeps edits in the dialog until the Host applies them, even after a legacy accepted proposal", async () => {
+    const ctx = mountWithShell(() => <CompanionWorkspaceMemoryView />, "en");
+    const note = await screen.findByRole("article", { name: "发布窗口约定" });
+    fireEvent.click(within(note).getByRole("button", { name: "Edit" }));
+    const content = await screen.findByRole("textbox", { name: "Content" });
+    expect((content as HTMLTextAreaElement).value).toContain("周五晚间");
+    fireEvent.change(screen.getByDisplayValue("发布窗口约定"), { target: { value: "Morning releases" } });
+    fireEvent.change(content, { target: { value: "Prefer morning releases." } });
+    const command = vi.spyOn(ctx.host, "command").mockResolvedValueOnce({
+      commandId: "legacy",
+      status: "accepted",
+      result: { status: "needs_confirmation", runId: "legacy" },
+      error: null,
+      at: 1,
+    });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain("wasn’t saved");
+    expect(screen.queryByText("Memory saved")).toBeNull();
+    expect(screen.getByDisplayValue("Prefer morning releases.")).toBe(content);
+    fireEvent.click(save);
+    await screen.findByText("Memory saved");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(note).getByText("Prefer morning releases.")).toBeTruthy();
+    expect(command.mock.calls.map(([type]) => type)).toEqual(["companion.memory.write", "companion.memory.write"]);
+    expect(command.mock.calls[1]?.[1]).toMatchObject({
+      companionId,
+      relPath: "memory/release-policy.md",
+      title: "Morning releases",
+      indexSummary: "Morning releases",
+      pinned: true,
+    });
+  });
+
+  it("cancels a late editor on tab switch and accepts an unchanged save without refetching", async () => {
+    function MemoryTab() {
+      const [hidden, setHidden] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setHidden(!hidden)}>
+            Switch
+          </button>
+          <TabVisibilityContext.Provider value={hidden}>
+            <CompanionWorkspaceMemoryView />
+          </TabVisibilityContext.Provider>
+        </>
+      );
+    }
+    const ctx = mountWithShell(() => <MemoryTab />, "en");
+    const note = await screen.findByRole("article", { name: "发布窗口约定" });
+    const client = ctx.fixture.companion!;
+    const file = await client.memoryFile(companionId, "memory/release-policy.md");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.spyOn(client, "memoryFile").mockImplementationOnce(async () => {
+      await pending;
+      return file;
+    });
+    const edit = within(note).getByRole("button", { name: "Edit" });
+    fireEvent.click(edit);
+    fireEvent.click(screen.getByText("Switch"));
+    expect(read.mock.calls[0]?.[2]?.aborted).toBe(true);
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByText("Switch"));
+    await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(edit);
+    const save = await screen.findByRole("button", { name: "Save" });
+    const memory = vi.spyOn(client, "memory");
+    vi.spyOn(ctx.host, "command").mockResolvedValueOnce({
+      commandId: "unchanged",
+      status: "accepted",
+      result: { status: "noop" },
+      error: null,
+      at: 1,
+    });
+    fireEvent.click(save);
+    await screen.findByText("Memory saved");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(memory).not.toHaveBeenCalled();
+  });
+
+  it("shares a manual refresh with an arriving memory revision and reloads same-revision archive changes", async () => {
+    let update!: () => void;
+    let archive!: () => void;
+    const edited = new Promise<void>((resolve) => {
+      update = resolve;
+    });
+    const removed = new Promise<void>((resolve) => {
+      archive = resolve;
+    });
+    const ctx = mountWithShell(
+      () => <CompanionWorkspaceMemoryView />,
+      "en",
+      (fixture) => {
+        vi.spyOn(fixture, "observe").mockImplementation(async function* (since, signal, open) {
+          open?.();
+          await edited;
+          yield {
+            type: "companion.memory.updated" as const,
+            seq: since + 1,
+            companionId,
+            memoryRevision: "new",
+            changedFiles: ["memory/release-policy.md"],
+          };
+          await removed;
+          yield {
+            type: "companion.memory.updated" as const,
+            seq: since + 2,
+            companionId,
+            memoryRevision: "new",
+            changedFiles: ["memory/.archive/2026-12.md"],
+          };
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        });
+      },
+    );
+    await screen.findByRole("article", { name: "发布窗口约定" });
+    const current = ctx.host.getState().companionHotMemory![companionId]!.overview!;
+    const next = { ...current, memoryRevision: "new" };
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const memory = vi
+      .spyOn(ctx.fixture.companion!, "memory")
+      .mockImplementationOnce(async () => {
+        await pending;
+        return next;
+      })
+      .mockResolvedValue({ ...next, files: next.files.filter((f) => f.tier !== "archive") });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    update();
+    await waitFor(() => expect(ctx.host.getState().companionMemoryUpdates?.[companionId]?.archiveChanged).toBe(false));
+    await act(async () => finish());
+    expect(memory).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    expect(screen.getByText(/Memory Archive/)).toBeTruthy();
+    archive();
+    await waitFor(() => expect(screen.queryByText(/Memory Archive/)).toBeNull());
+    expect(memory).toHaveBeenCalledTimes(2);
+  });
+
+  it("localizes failed saves, keeps the draft and supports adding and forgetting one note", async () => {
+    const ctx = mountWithShell(() => <CompanionWorkspaceMemoryView />, "zh-CN");
+    await screen.findByText("发布窗口约定");
+    fireEvent.click(screen.getByRole("button", { name: "添加记忆" }));
+    const content = await screen.findByRole("textbox", { name: "内容" });
+    const title = screen.getByRole("textbox", { name: "名称" });
+    fireEvent.change(title, { target: { value: "发布窗口约定" } });
+    fireEvent.change(content, { target: { value: "简短回答" } });
+    const command = vi.spyOn(ctx.host, "command").mockResolvedValueOnce({
+      commandId: "rejected",
+      status: "rejected",
+      result: null,
+      error: { code: "secret_rejected", message: "raw warning" },
+      at: 1,
+    });
+    const save = screen.getByRole("button", { name: "保存" });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain("已有同名记忆");
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: "写作偏好" } });
+    fireEvent.click(save);
+    await screen.findByText(/请移除密码/);
+    expect(screen.getByDisplayValue("简短回答")).toBe(content);
+    fireEvent.click(save);
+    const note = await screen.findByRole("article", { name: "写作偏好" });
+    expect(note.textContent).toContain("简短回答");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(note).getByText("遗忘"));
+    await screen.findByText("忘记「写作偏好」？");
+    expect(command.mock.calls).toHaveLength(2);
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("遗忘"));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "写作偏好" })).toBeNull());
+    expect(screen.getByText("发布窗口约定")).toBeTruthy();
+    expect(command.mock.calls[2]?.slice(0, 2)).toEqual([
+      "companion.memory.delete",
+      { companionId, relPath: "memory/写作偏好.md" },
+    ]);
+  });
+});
 
 it("localizes the default opening without replacing custom greetings or addressing renamed companions as Ramulus", () => {
   const { name, greeting, tone } = DEFAULT_COMPANION_PERSONA;
@@ -963,9 +1289,12 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "work" } }));
     await screen.findByText("发出的委派");
 
-    // Memory & Watches tab exposes strictly private Memory + 4 KiB budget + friendly Watches directly.
+    // The Memory panel previews private notes without a storage meter or legacy confirmation prompts.
     ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "memory" } }));
     await screen.findByText("仅此伙伴私有");
+    const memories = await screen.findByRole("region", { name: "记忆" });
+    await within(memories).findByText("发布窗口约定");
+    expect(memories.textContent).not.toMatch(/MEMORY\.md|记忆变动需确认|发布窗口规则存在冲突|9×/);
 
     // Files: reuses Workbench `<FilesPanel>` directly on virtual `companionfs_<companionId>` and opens files into Companion Stage tabs.
     ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "files" } }));

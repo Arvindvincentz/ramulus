@@ -144,35 +144,21 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
     expect(overBudget.status).toBe("rejected");
     expect(overBudget.error?.code).toBe("hot_budget_exceeded");
 
-    // 6. Contradiction hold + explicit conflict resolution
-    const baseRule = await cmd("companion.memory.write", {
-      companionId: primaryId,
-      tier: "warm",
-      topic: "style-rule",
+    // 6. Explicit corrections are applied immediately, with the original recoverable.
+    const baseRule = { companionId: primaryId, tier: "warm", topic: "style-rule" };
+    await cmd("companion.memory.write", {
+      ...baseRule,
       content: "- Always run pnpm typecheck locally before committing.",
     });
-    expect(baseRule.status).toBe("accepted");
-    const contradicting = await cmd("companion.memory.write", {
-      companionId: primaryId,
-      tier: "warm",
-      topic: "style-rule",
+    const correction = await cmd("companion.memory.write", {
+      ...baseRule,
       content: "- Never run pnpm typecheck locally before committing.",
     });
-    expect(contradicting.status).toBe("accepted");
-    expect(contradicting.result!.status).toBe("needs_confirmation");
-    const conflictRunId = contradicting.result!.runId!;
-    const conflictId = contradicting.result!.conflictId!;
-    // Existing file stays untouched until user confirms
-    expect(readFileSync(join(companionDir, "memory", "style-rule.md"), "utf8")).toContain("Always run pnpm typecheck");
-
-    const resolved = await cmd("companion.memory.resolve_conflict", {
-      companionId: primaryId,
-      runId: conflictRunId,
-      conflictId,
-      decision: "accept_proposed",
-    });
-    expect(resolved.status).toBe("accepted");
-    expect(readFileSync(join(companionDir, "memory", "style-rule.md"), "utf8")).toContain("Never run pnpm typecheck");
+    expect(correction.result?.status).toBe("applied");
+    const ruleFile = join(companionDir, "memory", "style-rule.md");
+    expect(readFileSync(ruleFile, "utf8")).toContain("Never run pnpm typecheck");
+    await cmd("companion.memory.rollback", { companionId: primaryId, runId: correction.result!.runId });
+    expect(readFileSync(ruleFile, "utf8")).toContain("Always run pnpm typecheck");
 
     // 7. Symlink escaping Companion workspace boundary inside memory/ is blocked on read/list
     const outsideFile = join(dir, "outside-secret.md");
@@ -203,6 +189,103 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
     writeFileSync(join(companionDir, "SOUL.md"), "# Soul\nToken: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n", "utf8");
     const companionCfg = host.companion.getCompanion(primaryId)!;
     expect(() => host.companion.sync.syncWorkspace(companionCfg, host.companion.getDefaults())).toThrow(/secret/i);
+  });
+
+  it("saves overlapping rules, rejects sensitive index metadata and retires old proposals without applying stale content", async () => {
+    const { host, cmd, http } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    const input = { companionId, topic: "reports", tier: "warm" };
+    const first = "- Always make a backup before sending reports.";
+    const second = "- Never include passwords when sending logs, even if they make debugging easier.";
+    const relPath = "memory/reports.md";
+    const read = () => host.companion.memory.readFile(companionId, relPath);
+    await cmd("companion.memory.write", { ...input, content: first });
+    const appended = await cmd("companion.memory.write", { ...input, content: second, mode: "append" });
+    expect(appended.result?.status).toBe("applied");
+    const before = read();
+    expect(before.body).toBe(`${first}\n\n${second}`);
+    const repeat = await cmd("companion.memory.write", { ...input, content: before.body });
+    expect(repeat.result?.status).toBe("noop");
+    const rejected = await cmd("companion.memory.write", {
+      ...input,
+      content: "Changed",
+      indexSummary: "Bearer abcdefghijklmnopqrstuvwxyz123456",
+    });
+    expect(rejected.error?.code).toBe("secret_rejected");
+    expect(read().content).toBe(before.content);
+    expect(JSON.stringify(host.companion.memory.overview(companionId))).not.toContain(
+      "abcdefghijklmnopqrstuvwxyz123456",
+    );
+
+    const ids = { companionId, runId: "legacy-run", conflictId: "legacy-proposal" };
+    host.repo.write(() =>
+      host.repo.saveCompanionMemoryRun({
+        companionId,
+        runId: ids.runId,
+        status: "needs_confirmation",
+        kind: "write",
+        createdAt: Date.now(),
+        summary: "Old conflict",
+        snapshotId: null,
+        changedFiles: [],
+        archivedFiles: [],
+        conflicts: [
+          {
+            conflictId: ids.conflictId,
+            kind: "contradiction",
+            title: "Old conflict",
+            summary: "Old conflict",
+            status: "pending",
+            relPath,
+            existingSnippet: first,
+            proposedSnippet: second,
+            proposedContent: before.content,
+          },
+        ],
+      }),
+    );
+    await cmd("companion.memory.write", { ...input, mode: "append", content: "- Timezone is UTC." });
+    const overview = await (await http(CompanionRoutes.companionMemory(companionId))).json();
+    expect(overview).toMatchObject({ pendingConflicts: [] });
+    for (const view of [overview, await (await http(CompanionRoutes.companionMemoryRuns(companionId))).json()]) {
+      expect(JSON.stringify(view)).not.toMatch(/needs_confirmation|proposedContent/);
+    }
+    const stale = await cmd("companion.memory.resolve_conflict", { ...ids, decision: "accept_proposed" });
+    expect(stale.error?.code).toBe("invalid_state");
+    expect(read().body).toContain("Timezone is UTC");
+    const keep = await cmd("companion.memory.resolve_conflict", { ...ids, decision: "keep_existing" });
+    expect(keep.result?.status).toBe("noop");
+    expect(read().body).toContain("Timezone is UTC");
+  });
+
+  it("drops stale index hints on replacement and checks the whole snapshot before restoring it", async () => {
+    const { dir, host, cmd } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    const note = { companionId, topic: "morning" };
+    const memory = host.companion.memory;
+    const overview = () => memory.overview(companionId);
+    await cmd("companion.memory.write", {
+      ...note,
+      content: "Use Japanese.\nShow three points.",
+      indexSummary: "Use Japanese",
+    });
+    const forget = await cmd("companion.memory.write", { ...note, content: "Show three points." });
+    expect(overview().hotContent).toContain("Show three points.");
+    expect(overview().hotContent).not.toContain("Japanese");
+    const { runId, snapshotId } = forget.result!;
+    const folder = join(dir, "host", "state", "companions", companionId, "memory-snapshots", snapshotId!);
+    rmSync(join(folder, "file-1.md"));
+    const failed = await cmd("companion.memory.rollback", { companionId, runId });
+    expect(failed.error?.code).toBe("not_found");
+    expect(memory.readFile(companionId, "memory/morning.md").body).toBe("Show three points.");
+    expect(overview().recentRuns.find((run) => run.runId === runId)?.status).toBe("applied");
+    // Deleting an unindexed file used to snapshot the index too. Never replace unrelated edits.
+    await cmd("companion.memory.write", { companionId, topic: "local", content: "Draft" });
+    const removed = await cmd("companion.memory.delete", { companionId, relPath: "memory/local.md" });
+    await cmd("companion.memory.write", { companionId, tier: "hot", mode: "append", content: "Another preference" });
+    await cmd("companion.memory.rollback", { companionId, runId: removed.result!.runId });
+    expect(overview().hotContent).toContain("Another preference");
+    expect(memory.readFile(companionId, "memory/local.md").body).toBe("Draft");
   });
 
   it("executes deterministic hard-expiry sweep + silent organize + atomic memory-snapshots rollback without changing runtimeRevision", async () => {
@@ -269,7 +352,7 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
     expect(afterOrganize.runtimeRevision).toBe(runtimeRevBefore);
     expect(afterOrganize.memoryRevision).not.toBe(memoryRevBefore);
 
-    // Memory run appears in /memory/runs API (with pinned_edit confirmation hold for expired pinned audit.md)
+    // Expired pinned notes stay put without creating a confirmation task.
     const runsRes = await http(CompanionRoutes.companionMemoryRuns(primaryId));
     expect(runsRes.status).toBe(200);
     const runs = (await runsRes.json()) as Array<{
@@ -279,8 +362,8 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
       conflicts: Array<{ kind: string; relPath: string }>;
     }>;
     const foundRun = runs.find((r) => r.runId === runId);
-    expect(foundRun?.status).toBe("needs_confirmation");
-    expect(foundRun?.conflicts.some((c) => c.kind === "pinned_edit" && c.relPath === "memory/audit.md")).toBe(true);
+    expect(foundRun?.status).toBe("applied");
+    expect(foundRun?.conflicts).toEqual([]);
 
     // 1-click Rollback restores expired file cleanly and preserves runtimeRevision
     const rbRes = await cmd("companion.memory.rollback", { companionId: primaryId, runId });

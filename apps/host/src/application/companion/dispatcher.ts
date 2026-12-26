@@ -85,6 +85,15 @@ const PRIORITY_RANK: Record<CompanionPriority, number> = {
   P4: 4,
 };
 
+export interface MemoryReview {
+  automatic: boolean;
+  revision: string;
+}
+
+function isMemoryReview(turn: Pick<CompanionTurn, "sourceKind" | "priority">): boolean {
+  return turn.sourceKind === "internal_wake" && turn.priority === "P4";
+}
+
 const DELTA_COALESCE_MS = 16;
 const DEFAULT_PRIVATE_WAKE_COALESCE_MS = 250;
 
@@ -155,6 +164,7 @@ async function openTurnSession(pending: Promise<AgentSession>, signal: AbortSign
 }
 
 interface QueuedTask {
+  review?: MemoryReview;
   taskKey: string;
   workerReports?: WorkerUpdate[];
   companionId: string;
@@ -200,6 +210,7 @@ interface PendingPermissionEntry {
 }
 
 interface ActiveTurnRuntime {
+  review?: MemoryReview;
   workerFollowUp?: string;
   turnId: string;
   companionId: string;
@@ -298,9 +309,7 @@ export class CompanionDispatcher {
   private onDelegateTurnFinished:
     | ((delegationId: string, status: CompanionTurn["status"], error: string | null) => void)
     | null = null;
-  private onMemoryTurnLifecycle:
-    | ((companionId: string, trigger: "chat_turn" | "idle_close" | "matter_resolved") => void)
-    | null = null;
+  private onMemoryIdle: ((companionId: string) => void) | null = null;
 
   constructor(options: {
     repo: CommandStore;
@@ -472,6 +481,7 @@ export class CompanionDispatcher {
       executor: ExecutorId;
       readOnly: boolean;
       allowCompanionMcp: boolean;
+      autoMemoryExtract: boolean;
     },
   ): {
     library: StartOptions["library"];
@@ -547,6 +557,7 @@ export class CompanionDispatcher {
         JSON.stringify({
           role: opts.role,
           readOnly: opts.readOnly,
+          autoMemoryExtract: opts.allowCompanionMcp && opts.autoMemoryExtract,
           l0Bootstrap: adoption.l0Bootstrap ?? "",
           skills: adoption.skills.map((s) => `${s.name}:${s.digest ?? ""}`),
           servers: servers.map((s) => ({
@@ -567,6 +578,12 @@ export class CompanionDispatcher {
     // Intentionally excluded from `digest` so memory edits NEVER invalidate warm sessions or nativeRef.
     let effectiveL0 = adoption.l0Bootstrap ?? "";
     if (opts.role === "main" && opts.allowCompanionMcp) {
+      const policy = opts.readOnly
+        ? "Read only. Do not change memory."
+        : opts.autoMemoryExtract
+          ? "Automatic memory on. Save durable preferences and corrections in this turn. Skip one-time requests."
+          : "Automatic memory off. Only save, update or forget details the user explicitly asks you to change. Do not infer additional changes.";
+      effectiveL0 += `\n\nPrivate memory: ${policy} Recall relevant topics on demand. Use the Companion memory CLI and verify explicit changes before replying.`;
       try {
         const hot = this.sync.readSafeHotMemory(companion.workspacePath);
         if (hot.content) {
@@ -921,6 +938,7 @@ export class CompanionDispatcher {
     priority: CompanionPriority;
     sourceKind: CompanionTurnSourceKind;
     promptText: string;
+    review?: "manual" | "automatic";
     workerReports?: WorkerUpdate[];
     triggerId?: string | null;
     triggerRunId?: string | null;
@@ -964,7 +982,7 @@ export class CompanionDispatcher {
       sessionResetReason: null,
       runtimeRevision: synced.runtimeRevision,
       memoryRevision: synced.memoryRevision,
-      inputPreview: input.promptText.slice(0, 400),
+      inputPreview: input.review ? "Private memory review" : input.promptText.slice(0, 400),
       traceRelPath: `traces/${turnId}.jsonl`,
       toolCount: 0,
       error: null,
@@ -985,6 +1003,7 @@ export class CompanionDispatcher {
       priority: input.priority,
       sourceKind: input.sourceKind,
       promptText: input.promptText,
+      ...(input.review ? { review: { automatic: input.review === "automatic", revision: synced.memoryRevision } } : {}),
       ...(input.workerReports ? { workerReports: input.workerReports } : {}),
       attachments: [],
       untrustedSource,
@@ -1002,24 +1021,54 @@ export class CompanionDispatcher {
     this.onDelegateTurnFinished = cb;
   }
 
-  attachMemoryLifecycleCallback(
-    cb: ((companionId: string, trigger: "chat_turn" | "idle_close" | "matter_resolved") => void) | null,
-  ): void {
-    this.onMemoryTurnLifecycle = cb;
+  attachMemoryIdleCallback(cb: (companionId: string) => void): void {
+    this.onMemoryIdle = cb;
   }
 
-  enqueueInternalWake(input: {
-    companionId: string;
-    priority: CompanionPriority;
-    promptText: string;
-    inputPreview?: string;
-  }): { turnId: string } {
+  private memoryReview(companionId: string) {
+    const matches = (turn: ActiveTurnRuntime | QueuedTask) => turn.companionId === companionId && !!turn.review;
+    return this.queue.find(matches) ?? Array.from(this.activeTurns.values()).find(matches);
+  }
+
+  cancelMemoryReview(companionId: string): void {
+    const review = this.memoryReview(companionId);
+    if (review) {
+      void this.cancelTurn({
+        type: "companion.turn.cancel",
+        commandId: newId("cmd"),
+        companionId,
+        turnId: review.turnId,
+      }).catch(() => {});
+    }
+  }
+
+  cancelAutomaticReviews(): void {
+    for (const task of [...this.queue, ...this.activeTurns.values()]) {
+      if (task.review?.automatic) this.cancelMemoryReview(task.companionId);
+    }
+  }
+
+  activeMemoryReview(turnId: string): MemoryReview {
+    const turn = this.activeTurns.get(turnId);
+    if (
+      !turn?.review ||
+      turn.abortController.signal.aborted ||
+      (turn.review.automatic && !this.registry.getDefaults().autoMemoryExtract)
+    ) {
+      throw new CommandError("invalid_state", "Memory review is no longer active");
+    }
+    return turn.review;
+  }
+
+  enqueueMemoryReview(companionId: string, promptText: string, review: "manual" | "automatic"): string | null {
+    if (this.closed || this.memoryReview(companionId)) return null;
     return this.enqueueMainTurn({
-      companionId: input.companionId,
-      priority: input.priority,
+      companionId,
+      priority: "P4",
       sourceKind: "internal_wake",
-      promptText: input.promptText,
-    });
+      promptText,
+      review,
+    }).turnId;
   }
 
   getCapacityCounts(): { active: number; queued: number } {
@@ -1196,6 +1245,9 @@ export class CompanionDispatcher {
     const prev = this.repo.companionTurn(cmd.turnId);
     if (!prev || prev.companionId !== cmd.companionId) {
       throw new CommandError("not_found", `Companion turn not found: ${cmd.turnId}`);
+    }
+    if (isMemoryReview(prev)) {
+      throw new CommandError("invalid_state", "Start a new memory review instead of replaying old context");
     }
     if (prev.status === "queued" || prev.status === "running") {
       throw new CommandError("invalid_state", "Turn is already running or queued");
@@ -1686,6 +1738,7 @@ export class CompanionDispatcher {
   // ── Priority Queue Scheduler ──
 
   private enqueueTurn(input: {
+    review?: MemoryReview;
     companionId: string;
     role: "main" | "worker" | "delegate";
     workerId?: string;
@@ -1707,7 +1760,13 @@ export class CompanionDispatcher {
     workerOverride?: { executor?: ExecutorId | null; model?: string | null; effort?: string | null };
     onTurnDone?: (status: CompanionTurn["status"], error: string | null) => void;
   }): void {
+    // A queued or running review must yield even when it occupies this Companion's only Main slot.
+    if (input.role === "main" && (input.sourceKind === "chat" || input.sourceKind === "cli")) {
+      this.cancelMemoryReview(input.companionId);
+    }
+
     const task: QueuedTask = {
+      ...(input.review ? { review: input.review } : {}),
       ...(input.workerReports ? { workerReports: input.workerReports } : {}),
       taskKey:
         input.role === "main"
@@ -1799,6 +1858,7 @@ export class CompanionDispatcher {
 
   private async runTurn(
     input: {
+      review?: MemoryReview;
       companionId: string;
       role: "main" | "worker" | "delegate";
       workerId?: string;
@@ -1837,6 +1897,7 @@ export class CompanionDispatcher {
     const traceFile = join(tracesDir, `${turnId}.jsonl`);
 
     const activeRuntime: ActiveTurnRuntime = {
+      ...(input.review ? { review: input.review } : {}),
       turnId,
       companionId,
       role,
@@ -1961,6 +2022,13 @@ export class CompanionDispatcher {
 
     try {
       const synced = this.sync.syncWorkspace(companion, defaults);
+      if (
+        input.review &&
+        (synced.memoryRevision !== input.review.revision || (input.review.automatic && !defaults.autoMemoryExtract))
+      ) {
+        turnStatus = "cancelled";
+        return;
+      }
       const runtimeRevisionChanged = synced.runtimeRevision !== companion.runtimeRevision;
       const memoryRevisionChanged = synced.memoryRevision !== companion.memoryRevision;
       if (runtimeRevisionChanged) {
@@ -2008,6 +2076,7 @@ export class CompanionDispatcher {
         executor: resolved.executor,
         readOnly: resolved.permissionMode === "read-only",
         allowCompanionMcp,
+        autoMemoryExtract: defaults.autoMemoryExtract,
       });
       const configHash = allowCompanionMcp
         ? this.computeMainSessionConfigHash(resolved, synced.runtimeRevision, companionLibrary.digest)
@@ -2074,6 +2143,7 @@ export class CompanionDispatcher {
       let sessionTokenEnv: Record<string, string> | undefined;
       if (warm) {
         const rebound = this.agentAccess.rebindCompanionTurn(warm.tokenTurnId, {
+          memoryReview: !!input.review,
           companionId,
           turnId,
           role,
@@ -2102,6 +2172,7 @@ export class CompanionDispatcher {
       if (!warm) {
         turnSignal.throwIfAborted();
         const issued = this.agentAccess.issueCompanionToken({
+          memoryReview: !!input.review,
           companionId,
           turnId,
           role,
@@ -2299,6 +2370,16 @@ export class CompanionDispatcher {
         }
         warm.memoryRevision = synced.memoryRevision;
         warm.memoryFileHashes = { ...synced.memoryFileHashes };
+      }
+      if (
+        !defaults.autoMemoryExtract &&
+        allowCompanionMcp &&
+        resolved.permissionMode !== "read-only" &&
+        (input.sourceKind === "chat" || input.sourceKind === "cli")
+      ) {
+        // Native sessions retain prior messages. A later request to save one fact does not
+        // consent to storing an earlier preference, even when both concern the same topic.
+        effectivePromptText = `[Automatic memory off. Only change memory when this message explicitly requests it. Apply exactly the requested detail to the saved file. Never add other facts from earlier chat, even on the same topic.]\n\n${effectivePromptText}`;
       }
       const resolvedAttachments = this.resolveTurnAttachments(input.attachments);
       const turnInput: TurnInput = {
@@ -2818,9 +2899,24 @@ export class CompanionDispatcher {
           const postMem = this.sync.computeMemorySnapshot(companion.workspacePath);
           warm.memoryRevision = postMem.memoryRevision;
           warm.memoryFileHashes = { ...postMem.memoryFileHashes };
-          if (postMem.memoryRevision !== companion.memoryRevision) {
-            companion = { ...companion, memoryRevision: postMem.memoryRevision, updatedAt: this.now() };
-            this.repo.write(() => this.repo.saveCompanion(companion));
+          if (postMem.memoryRevision !== synced.memoryRevision) {
+            // The CLI may already have saved this revision. Preserve concurrent edits and the
+            // native reference we just persisted, even when Main edited the file directly.
+            this.repo.write(() => {
+              const current = this.repo.companion(companionId);
+              if (
+                current &&
+                current.workspacePath === companion.workspacePath &&
+                current.memoryRevision !== postMem.memoryRevision
+              ) {
+                this.repo.saveCompanion({ ...current, memoryRevision: postMem.memoryRevision, updatedAt: this.now() });
+                this.repo.emitCompanionMemoryUpdated(
+                  companionId,
+                  postMem.memoryRevision,
+                  Object.keys(postMem.memoryFileHashes),
+                );
+              }
+            });
           }
         } catch {
           // ignore unreadable workspace after turn
@@ -2891,9 +2987,14 @@ export class CompanionDispatcher {
           warm.idleTimer = setTimeout(() => {
             if (warmMap.get(warmKey) === capturedWarm && !capturedWarm.busy && !capturedWarm.closing) {
               capturedWarm.idleTimer = null;
-              if (role === "main") {
+              if (
+                role === "main" &&
+                turnStatus === "completed" &&
+                defaults.autoMemoryExtract &&
+                (input.sourceKind === "chat" || input.sourceKind === "cli")
+              ) {
                 try {
-                  this.onMemoryTurnLifecycle?.(companionId, "idle_close");
+                  this.onMemoryIdle?.(companionId);
                 } catch {
                   // best-effort silent organize hook
                 }
@@ -2937,19 +3038,8 @@ export class CompanionDispatcher {
         thoughtDurationMs: thoughtDurationMs > 0 ? thoughtDurationMs : null,
         lastEventAt,
         fallbackText,
+        ...(input.review ? { reviewedRevision: input.review.revision } : {}),
       });
-
-      if (
-        role === "main" &&
-        turnStatus === "completed" &&
-        (input.sourceKind === "chat" || input.sourceKind === "cli")
-      ) {
-        try {
-          this.onMemoryTurnLifecycle?.(companionId, "chat_turn");
-        } catch {
-          // best-effort silent organize hook
-        }
-      }
 
       if (role === "worker" && workerId) {
         this.finalizeWorkerTurn(workerId, turnStatus, turnError, endTs, input.workerFollowUp);
@@ -2972,6 +3062,7 @@ export class CompanionDispatcher {
       thoughtDurationMs?: number | null;
       lastEventAt?: number | null;
       fallbackText?: string | null;
+      reviewedRevision?: string;
     },
   ): void {
     this.repo.write(() => {
@@ -2995,6 +3086,10 @@ export class CompanionDispatcher {
         : null;
       const updatedTurn: CompanionTurn = {
         ...turn,
+        // Include edits made through this review's own token. A later user edit is a new revision.
+        ...(outcome.status === "completed" && outcome.reviewedRevision
+          ? { memoryRevision: outcome.reviewedRevision }
+          : {}),
         status: outcome.status,
         publicDelivery,
         toolCount: outcome.toolCount,

@@ -14,7 +14,7 @@
 - **触发器（`src/triggers.ts`）**：纯 `triggers/<slug>.yaml` 解析/序列化器、明文密钥防护、结构化过滤谓词以及白名单字段提取。
 - **公开进度（`src/messages.ts`）** 供 Host 投递和工作台显示共同判定普通进度。所有已发布的消息都留在对话里。发布普通进度后，仍需给出最终答复。
 - **失败分类（`src/failure.ts`）**：纯函数 `classifyCompanionFailure()`，将原始执行器与运行时错误映射为结构化 `CompanionFailureCode` 及解析出的重试延迟。
-- **记忆（`src/memory.ts`）**：**严格单 Companion 私有的三层 Markdown 记忆**纯规则模块（`MEMORY.md` `<= 4 KiB`、`memory/<topic>.md` `<= 16 KiB`、`memory/.archive/YYYY-MM.md`）：YAML frontmatter 解析与序列化（`title`、`updated`、`pinned`、`expires`）、安全相对路径与符号链接越界校验、密钥扫描及字节预算约束。记忆严格归属单个 Companion 实例私有——绝不跨 Companion 或与 Workbench Agent 共享，也不写入内联 HTML 注释或后端子串索引（由 L0 `MEMORY.md` 注入 + 原生 Agentic Search 自主检索）。
+- **记忆（`src/memory.ts`）**：**严格单 Companion 私有的三层 Markdown 记忆**纯规则模块（`MEMORY.md` `<= 4 KiB`、`memory/<topic>.md` `<= 16 KiB`、`memory/.archive/YYYY-MM.md`）：YAML frontmatter 解析与序列化（`title`、`updated`、`pinned`、`expires`）、安全相对路径与符号链接越界校验、密钥扫描及字节预算约束。记忆严格归属单个 Companion 实例私有——绝不跨 Companion 或与 Workbench Agent 共享，也不写入内联 HTML 注释或后端子串索引（由 L0 `MEMORY.md` 注入 + 原生 Agentic Search 自主检索）。伙伴结合对话上下文理解[私有记忆](../../docs/zh-CN/product/companion-memory.md)里的偏好。规则库检查凭据、置顶内容修改和大幅删除，不再用词语重叠推断矛盾。
 - **入口**：`src/index.ts`
 - **Workspace 依赖**：`@ramulus/core`
 

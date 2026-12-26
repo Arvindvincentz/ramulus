@@ -239,6 +239,8 @@ Encrypted backups save Agent permission settings, Host preferences, usage settin
 
 ## Companion conversations
 
+[Private memory](../../docs/en/product/companion-memory.md) uses the active Main turn for conversational edits. `autoMemoryExtract` controls automatic capture and idle reviews. Expiry runs locally. Only changed memory near capacity warrants a model review. The latest private `P4` turn stores the queue time and reviewed revision so the 24-hour limit and duplicate check survive Host restarts. `autoMemoryEveryNTurns` still round-trips for compatibility and has no scheduling effect. Historical `needs_confirmation` proposals lack a base revision. Reads show only changes already applied. The Host rejects `accept_proposed` on those records and still accepts dismissal. Memory files and recovery snapshots stay in place.
+
 Hosts advertising `companion-model-pins-v1` resolve an unassigned Companion model from the executor’s explicit pin in `user_preferences` at dispatch. Individual and role settings and explicit worker requests take precedence. Removing the pin restores the executor default without rewriting Companion records. The optional `mainFast` and `workerFast` fields on `companion.defaults.update` accept a boolean or `null` to clear the override.
 
 When Main starts a Worker in chat or CLI, the Host uses the turn bound to the token to identify its latest public message. Follow-ups and status changes preserve the link. Private wakes pair each follow-up with the report from that Worker turn so Main can verify the answer without repeating the original result. If the turn ends with only a checkpoint, `latestProgress` retains it and `reportSummary` stays empty.

@@ -79,16 +79,6 @@ function useCompanionPanelCount(tab: string): number {
   const pendingPermissions = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
   );
-  const pendingMemoryConflicts = useCompanionSlice(companionId, (s) =>
-    companionId
-      ? (s.companionMemoryRuns?.[companionId] ?? []).reduce(
-          (sum, run) =>
-            sum +
-            (run.status === "needs_confirmation" ? run.conflicts.filter((c) => c.status === "pending").length : 0),
-          0,
-        )
-      : 0,
-  );
   const activeWorkCount = (activeCompanion?.activeWorkerCount ?? 0) + (activeCompanion?.activeDelegationCount ?? 0);
   const companionGrants = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionConfigs?.[companionId]?.workspaceGrants ?? null) : null,
@@ -119,7 +109,7 @@ function useCompanionPanelCount(tab: string): number {
         .length,
   );
   if (tab === "overview" || tab === "activity")
-    return (activeCompanion?.blockingCount ?? 0) + pendingPermissions + pendingMemoryConflicts + workspaceAlertCount;
+    return (activeCompanion?.blockingCount ?? 0) + pendingPermissions + workspaceAlertCount;
   if (tab === "work") return activeWorkCount;
   if (tab === "capabilities") return computerAlertCount;
   if (tab === "files") return 0;

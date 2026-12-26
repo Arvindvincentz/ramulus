@@ -8,7 +8,7 @@
 //   editing memory NEVER resets warm native sessions or clears `nativeRef`.
 // - Sidecar access heat (`companion_memory_stats` in SQLite) updated passively with zero Markdown writes.
 // - Silent-first automation with atomic rollback snapshots (`state/companions/<id>/memory-snapshots/<snapId>/`);
-//   surfaces confirmation conflicts ONLY on major rule contradictions, pinned-file / mass-deletion risks, or secrets.
+//   guarded maintenance keeps the existing memory when a change would be destructive.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -35,7 +35,6 @@ import {
 import type {
   CommandOf,
   CompanionInstanceConfig,
-  CompanionMemoryConflict,
   CompanionMemoryFileContent,
   CompanionMemoryOverview,
   CompanionMemoryRun,
@@ -45,7 +44,7 @@ import type {
 import { newId } from "../../util/ids.ts";
 import { CommandError } from "../command-error.ts";
 import type { CommandStore } from "../ports.ts";
-import type { CompanionDispatcher } from "./dispatcher.ts";
+import type { CompanionDispatcher, MemoryReview } from "./dispatcher.ts";
 import type { CompanionRegistryService } from "./registry.ts";
 import {
   assertCompanionPathContained,
@@ -68,7 +67,21 @@ interface SnapshotManifest {
   files: SnapshotFileManifestEntry[];
 }
 
-const SILENT_ORGANIZE_COOLDOWN_MS = 10 * 60_000; // 10 minutes between silent P4 runs
+const AUTO_REVIEW_INTERVAL_MS = 24 * 60 * 60_000;
+const MANUAL_REVIEW_COOLDOWN_MS = 10 * 60_000; // Existing CLI behavior unless --force is set.
+
+// Old proposals contain whole files but no base revision. Keep the original history on disk,
+// without offering a stale replacement to a client (including clients predating quiet memory).
+function memoryHistory(run: CompanionMemoryRun): CompanionMemoryRun {
+  if (run.status !== "needs_confirmation") return run;
+  const applied = run.changedFiles.length > 0;
+  return {
+    ...run,
+    status: applied ? "applied" : "noop",
+    summary: applied ? `Updated ${run.changedFiles.join(", ")}` : "Kept existing memory",
+    conflicts: [],
+  };
+}
 
 function isoDateFromMs(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -99,9 +112,7 @@ export class CompanionMemoryService {
   private readonly dispatcher: CompanionDispatcher;
   private readonly dataDir: string;
   private readonly now: () => number;
-  /** In-memory cooldown & turn counter for silent P4 auto-extraction per Companion. */
-  private readonly lastAutoExtractAt = new Map<string, number>();
-  private readonly substantiveTurnsSinceExtract = new Map<string, number>();
+  private readonly idleChecks = new Map<string, { revision: string | null; day: string; retryAt?: number }>();
 
   constructor(options: {
     repo: CommandStore;
@@ -123,8 +134,14 @@ export class CompanionMemoryService {
    * Refreshes ONLY `memoryRevision` (soft sync) — NEVER touches `runtimeRevision`,
    * NEVER resets warm sessions, and NEVER clears `nativeRef`.
    */
-  private refreshMemoryRevision(companion: CompanionInstanceConfig, changedFiles: string[]): string {
+  private refreshMemoryRevision(
+    companion: CompanionInstanceConfig,
+    changedFiles: string[],
+    review?: MemoryReview,
+  ): string {
     const snap = this.sync.computeMemorySnapshot(companion.workspacePath);
+    if (review) review.revision = snap.memoryRevision;
+    else this.dispatcher.cancelMemoryReview(companion.companionId);
     if (snap.memoryRevision !== companion.memoryRevision) {
       const updated: CompanionInstanceConfig = {
         ...companion,
@@ -142,6 +159,13 @@ export class CompanionMemoryService {
       });
     }
     return snap.memoryRevision;
+  }
+
+  private checkReviewRevision(companion: CompanionInstanceConfig, review?: MemoryReview) {
+    if (review && this.sync.computeMemorySnapshot(companion.workspacePath).memoryRevision !== review.revision) {
+      this.dispatcher.cancelMemoryReview(companion.companionId);
+      throw new CommandError("invalid_state", "Memory changed during review");
+    }
   }
 
   private createSnapshot(companion: CompanionInstanceConfig, runId: string, relPaths: readonly string[]): string {
@@ -303,14 +327,7 @@ export class CompanionMemoryService {
       return a.relPath.localeCompare(b.relPath);
     });
 
-    const recentRuns = this.repo.companionMemoryRuns(companionId, 30);
-    const pendingConflicts: CompanionMemoryConflict[] = [];
-    for (const run of recentRuns) {
-      if (run.status !== "needs_confirmation") continue;
-      for (const c of run.conflicts) {
-        if (c.status === "pending") pendingConflicts.push(c);
-      }
-    }
+    const recentRuns = this.repo.companionMemoryRuns(companionId, 30).map(memoryHistory);
 
     return {
       companionId,
@@ -322,7 +339,7 @@ export class CompanionMemoryService {
       memoryRevision: companion.memoryRevision,
       files,
       recentRuns,
-      pendingConflicts,
+      pendingConflicts: [],
     };
   }
 
@@ -382,12 +399,13 @@ export class CompanionMemoryService {
 
   listRuns(companionId: string): CompanionMemoryRun[] {
     this.registry.checkAvailability(companionId, { throwIfUnavailable: true });
-    return this.repo.companionMemoryRuns(companionId, 50);
+    return this.repo.companionMemoryRuns(companionId, 50).map(memoryHistory);
   }
 
   /** Writes or updates `MEMORY.md` or `memory/<topic>.md` with secret gate, size budget, snapshot & soft revision sync. */
-  write(cmd: CommandOf<"companion.memory.write">): Record<string, string> {
+  write(cmd: CommandOf<"companion.memory.write">, review?: MemoryReview): Record<string, string> {
     const companion = this.registry.checkAvailability(cmd.companionId, { throwIfUnavailable: true });
+    this.checkReviewRevision(companion, review);
     if (companion.status === "archived") {
       throw new CommandError("archived", "Companion is archived");
     }
@@ -401,7 +419,7 @@ export class CompanionMemoryService {
       throw new CommandError("invalid_path", `Invalid writable memory path: ${rawTarget}`);
     }
 
-    const scan = scanMemorySecrets(cmd.content);
+    const scan = scanMemorySecrets([cmd.content, cmd.title, cmd.indexSummary, ...(cmd.indexKeywords ?? [])].join("\n"));
     if (!scan.ok) {
       const blockedRun: CompanionMemoryRun = {
         runId: newId("mrun"),
@@ -412,18 +430,7 @@ export class CompanionMemoryService {
         changedFiles: [],
         archivedFiles: [],
         snapshotId: null,
-        conflicts: [
-          {
-            conflictId: newId("mcnf"),
-            kind: "secret_rejected",
-            relPath,
-            title: `Secret rejected in ${relPath}`,
-            summary: scan.reason,
-            existingSnippet: "",
-            proposedSnippet: "[redacted]",
-            status: "pending",
-          },
-        ],
+        conflicts: [],
         createdAt: this.now(),
       };
       this.repo.write(() => this.repo.saveCompanionMemoryRun(blockedRun));
@@ -469,7 +476,12 @@ export class CompanionMemoryService {
         mergedFm.title = memoryTitleFromContent(relPath, mergedBody);
       }
       if (cmd.expires === null) delete mergedFm.expires;
-      nextContent = renderMemoryFrontmatter(mergedFm, mergedBody);
+      const unchanged =
+        prevParsed.body === mergedBody &&
+        prevParsed.frontmatter.title === mergedFm.title &&
+        Boolean(prevParsed.frontmatter.pinned) === Boolean(mergedFm.pinned) &&
+        prevParsed.frontmatter.expires === mergedFm.expires;
+      nextContent = unchanged ? prevText : renderMemoryFrontmatter(mergedFm, mergedBody);
       const bytes = utf8ByteLength(nextContent);
       if (bytes > COMPANION_WARM_MEMORY_MAX_BYTES) {
         throw new CommandError(
@@ -479,81 +491,52 @@ export class CompanionMemoryService {
       }
     }
 
-    const finalScan = scanMemorySecrets(nextContent);
-    if (!finalScan.ok) {
-      throw new CommandError("secret_rejected", finalScan.reason);
+    const risk = detectMemoryChangeRisk({ relPath, prevContent: prevText, nextContent, automated: !!review });
+    if (risk) {
+      throw new CommandError(risk.kind, risk.summary);
     }
 
-    // Check for major direct hard-rule contradiction before blindly overwriting
-    if (prevText.trim()) {
-      const risk = detectMemoryChangeRisk({
-        relPath,
-        prevContent: prevText,
-        nextContent,
-        automated: false,
-      });
-      if (risk && risk.kind === "contradiction") {
-        const runId = newId("mrun");
-        const conflictId = newId("mcnf");
-        const run: CompanionMemoryRun = {
-          runId,
-          companionId: companion.companionId,
-          kind: "write",
-          status: "needs_confirmation",
-          summary: risk.summary,
-          changedFiles: [],
-          archivedFiles: [],
-          snapshotId: null,
-          conflicts: [
-            {
-              conflictId,
-              kind: "contradiction",
-              relPath,
-              title: risk.title,
-              summary: risk.summary,
-              existingSnippet: risk.existingSnippet,
-              proposedSnippet: risk.proposedSnippet,
-              proposedContent: nextContent,
-              status: "pending",
-            },
-          ],
-          createdAt: this.now(),
-        };
-        this.repo.write(() => this.repo.saveCompanionMemoryRun(run));
-        return {
-          status: "needs_confirmation",
-          runId,
-          conflictId,
-          relPath,
-        };
-      }
-    }
-
-    const changedFiles = [relPath];
+    const changedFiles = nextContent !== prevText ? [relPath] : [];
     let updatedHot: string | null = null;
-    if (relPath !== "MEMORY.md" && cmd.indexSummary?.trim()) {
+    if (relPath !== "MEMORY.md" && (cmd.indexSummary?.trim() || (prevText && nextContent !== prevText))) {
       const hotTarget = assertCompanionPathContained(companion.workspacePath, "MEMORY.md", { allowMissing: true });
       const prevHot =
         existsSync(hotTarget.absPath) && statSync(hotTarget.absPath).isFile()
           ? readFileSync(hotTarget.absPath, "utf8")
           : renderDefaultMemoryMd();
-      const candidateHot = upsertMemoryIndexEntry(prevHot, {
-        relPath,
-        topic: inferMemoryTopic(relPath),
-        summary: cmd.indexSummary.trim(),
-        ...(cmd.indexKeywords?.length ? { keywords: cmd.indexKeywords } : {}),
-      });
-      if (utf8ByteLength(candidateHot) <= COMPANION_HOT_MEMORY_MAX_BYTES) {
-        updatedHot = candidateHot;
-        changedFiles.push("MEMORY.md");
+      // A replaced topic must never leave a forgotten detail in the injected index.
+      const unlinked = removeMemoryIndexEntry(prevHot, relPath);
+      if (cmd.indexSummary?.trim() || unlinked !== prevHot) {
+        const candidate = upsertMemoryIndexEntry(prevHot, {
+          relPath,
+          topic: inferMemoryTopic(relPath),
+          summary:
+            cmd.indexSummary?.trim() ||
+            extractMemorySummary(nextContent) ||
+            memoryTitleFromContent(relPath, nextContent),
+          ...(cmd.indexKeywords?.length ? { keywords: cmd.indexKeywords } : {}),
+        });
+        const nextHot = utf8ByteLength(candidate) <= COMPANION_HOT_MEMORY_MAX_BYTES ? candidate : unlinked;
+        if (nextHot !== prevHot) {
+          const scan = scanMemorySecrets(nextHot);
+          if (!scan.ok) throw new CommandError(scan.code, scan.reason);
+          updatedHot = nextHot;
+          changedFiles.push("MEMORY.md");
+        }
       }
+    }
+
+    if (changedFiles.length === 0) {
+      return { status: "noop", relPath, memoryRevision: companion.memoryRevision ?? "" };
     }
 
     const runId = newId("mrun");
     const snapshotId = this.createSnapshot(companion, runId, changedFiles);
 
-    mkdirSync(dirname(target.absPath), { recursive: true });
-    atomicWriteText(target.absPath, nextContent);
+    if (nextContent !== prevText) {
+      mkdirSync(dirname(target.absPath), { recursive: true });
+      atomicWriteText(target.absPath, nextContent);
+    }
     if (updatedHot !== null) {
       const hotTarget = assertCompanionPathContained(companion.workspacePath, "MEMORY.md", { allowMissing: true });
       atomicWriteText(hotTarget.absPath, updatedHot);
@@ -572,7 +555,7 @@ export class CompanionMemoryService {
       createdAt: this.now(),
     };
     this.repo.write(() => this.repo.saveCompanionMemoryRun(run));
-    const memoryRevision = this.refreshMemoryRevision(companion, changedFiles);
+    const memoryRevision = this.refreshMemoryRevision(companion, changedFiles, review);
 
     return {
       status: "applied",
@@ -623,14 +606,20 @@ export class CompanionMemoryService {
   }
 
   /** Moves a warm topic file to `memory/.archive/YYYY-MM.md` and cleans up its `MEMORY.md` index row. */
-  archive(cmd: CommandOf<"companion.memory.archive">): Record<string, string> {
+  archive(cmd: CommandOf<"companion.memory.archive">, review?: MemoryReview): Record<string, string> {
     const companion = this.registry.checkAvailability(cmd.companionId, { throwIfUnavailable: true });
+    this.checkReviewRevision(companion, review);
     const relPath = normalizeMemoryPath(cmd.relPath);
     if (!relPath) {
       throw new CommandError("invalid_path", `Only warm memory/<topic>.md files can be archived: ${cmd.relPath}`);
     }
     const target = assertCompanionPathContained(companion.workspacePath, relPath, { allowMissing: false });
     const prev = readFileSync(target.absPath, "utf8");
+    if (review && parseMemoryFrontmatter(prev).frontmatter.pinned) {
+      throw new CommandError("pinned_edit", "Leave pinned memory in place during maintenance");
+    }
+    const scan = scanMemorySecrets([prev, cmd.reason].join("\n"));
+    if (!scan.ok) throw new CommandError(scan.code, scan.reason);
     const month = isoDateFromMs(this.now()).slice(0, 7);
     const archiveRelPath = `memory/.archive/${month}.md`;
     const archiveTarget = assertCompanionPathContained(companion.workspacePath, archiveRelPath, { allowMissing: true });
@@ -671,7 +660,7 @@ export class CompanionMemoryService {
         createdAt: this.now(),
       }),
     );
-    const memoryRevision = this.refreshMemoryRevision(companion, changedFiles);
+    const memoryRevision = this.refreshMemoryRevision(companion, changedFiles, review);
     return { runId, snapshotId, archivedFile: relPath, archiveRelPath, memoryRevision };
   }
 
@@ -735,7 +724,7 @@ export class CompanionMemoryService {
     const warmFiles = this.listMemoryFilesOnDisk(companion.workspacePath, "warm");
 
     const expiredFiles: Array<{ relPath: string; rawText: string }> = [];
-    const conflicts: CompanionMemoryConflict[] = [];
+    let skippedSecrets = 0;
     const unindexedWarm: Array<{ relPath: string; title: string; summary: string }> = [];
 
     const hotTarget = assertCompanionPathContained(companion.workspacePath, "MEMORY.md", { allowMissing: true });
@@ -746,50 +735,16 @@ export class CompanionMemoryService {
 
     // Check hot memory for secrets
     const hotScan = scanMemorySecrets(prevHot);
-    if (!hotScan.ok) {
-      conflicts.push({
-        conflictId: newId("mcnf"),
-        kind: "secret_rejected",
-        relPath: "MEMORY.md",
-        title: "Secret detected in MEMORY.md",
-        summary: hotScan.reason,
-        existingSnippet: "(contains sensitive credential)",
-        proposedSnippet: "Remove secret before L0 context injection can resume.",
-        status: "pending",
-      });
-    }
+    if (!hotScan.ok) skippedSecrets++;
 
     for (const wf of warmFiles) {
-      const scan = scanMemorySecrets(wf.rawText);
-      if (!scan.ok) {
-        conflicts.push({
-          conflictId: newId("mcnf"),
-          kind: "secret_rejected",
-          relPath: wf.relPath,
-          title: `Secret detected in ${wf.relPath}`,
-          summary: scan.reason,
-          existingSnippet: "(contains sensitive credential)",
-          proposedSnippet: "Clean up sensitive credential from this memory file.",
-          status: "pending",
-        });
+      if (!scanMemorySecrets(wf.rawText).ok) {
+        skippedSecrets++;
         continue;
       }
       const parsed = parseMemoryFrontmatter(wf.rawText);
       if (isMemoryFileExpired(parsed.frontmatter, today)) {
-        if (parsed.frontmatter.pinned) {
-          conflicts.push({
-            conflictId: newId("mcnf"),
-            kind: "pinned_edit",
-            relPath: wf.relPath,
-            title: `Expired pinned note: ${memoryTitleFromContent(wf.relPath, wf.rawText)}`,
-            summary: `Pinned file expired on ${parsed.frontmatter.expires}; confirm before archiving.`,
-            existingSnippet: extractMemorySummary(wf.rawText),
-            proposedSnippet: `Archive to ${archiveRelPath}`,
-            status: "pending",
-          });
-        } else {
-          expiredFiles.push({ relPath: wf.relPath, rawText: wf.rawText });
-        }
+        if (!parsed.frontmatter.pinned) expiredFiles.push({ relPath: wf.relPath, rawText: wf.rawText });
       } else if (!prevHot.includes(`(${wf.relPath})`)) {
         unindexedWarm.push({
           relPath: wf.relPath,
@@ -827,13 +782,15 @@ export class CompanionMemoryService {
       for (const ef of expiredFiles) {
         const title = memoryTitleFromContent(ef.relPath, ef.rawText);
         archiveText = appendToArchiveMarkdown(archiveText, month, ef.relPath, title, ef.rawText, "expired");
-        const efTarget = assertCompanionPathContained(companion.workspacePath, ef.relPath, { allowMissing: true });
-        if (existsSync(efTarget.absPath)) unlinkSync(efTarget.absPath);
         nextHot = removeMemoryIndexEntry(nextHot, ef.relPath);
         archivedFiles.push(ef.relPath);
         changedFiles.push(ef.relPath);
       }
       atomicWriteText(archiveTarget.absPath, archiveText);
+      for (const ef of expiredFiles) {
+        const target = assertCompanionPathContained(companion.workspacePath, ef.relPath, { allowMissing: false });
+        unlinkSync(target.absPath);
+      }
       changedFiles.push(archiveRelPath);
     }
 
@@ -858,23 +815,25 @@ export class CompanionMemoryService {
     const summaryParts: string[] = [];
     if (archivedFiles.length > 0) summaryParts.push(`Archived ${archivedFiles.length} expired note(s)`);
     if (nextHot !== prevHot) summaryParts.push("Synced MEMORY.md index");
-    if (conflicts.length > 0) summaryParts.push(`${conflicts.length} item(s) need attention`);
+    if (skippedSecrets) summaryParts.push("Skipped sensitive memory");
+
+    const memoryRevision =
+      changedFiles.length > 0
+        ? this.refreshMemoryRevision(companion, [...new Set(changedFiles)])
+        : (companion.memoryRevision ?? "");
 
     // Optionally schedule low-priority P4 silent LLM semantic consolidation when requested
     let queuedTurnId: string | null = null;
     if (cmd.mode === "extract") {
-      queuedTurnId = this.enqueueSilentExtractTurn(companion, { force: cmd.force, reason: "manual_organize" });
+      const last = cmd.force ? null : this.repo.latestCompanionMemoryReview(companion.companionId);
+      if (!last || this.now() - last.queuedAt >= MANUAL_REVIEW_COOLDOWN_MS) {
+        queuedTurnId = this.enqueueReview(companion.companionId, "manual");
+      }
       if (queuedTurnId) summaryParts.push("Queued silent P4 consolidation");
     }
 
     const runStatus: CompanionMemoryRun["status"] =
-      conflicts.length > 0
-        ? conflicts.every((c) => c.kind === "secret_rejected")
-          ? "blocked_secret"
-          : "needs_confirmation"
-        : changedFiles.length > 0 || queuedTurnId
-          ? "applied"
-          : "noop";
+      changedFiles.length > 0 || queuedTurnId ? "applied" : skippedSecrets ? "blocked_secret" : "noop";
 
     const run: CompanionMemoryRun = {
       runId,
@@ -885,136 +844,100 @@ export class CompanionMemoryService {
       changedFiles: [...new Set(changedFiles)],
       archivedFiles,
       snapshotId,
-      conflicts,
+      conflicts: [],
       createdAt: this.now(),
     };
     this.repo.write(() => this.repo.saveCompanionMemoryRun(run));
-
-    const memoryRevision =
-      changedFiles.length > 0
-        ? this.refreshMemoryRevision(companion, [...new Set(changedFiles)])
-        : (companion.memoryRevision ?? "");
 
     return {
       runId,
       status: run.status,
       archivedCount: String(archivedFiles.length),
-      conflictCount: String(conflicts.length),
+      conflictCount: "0",
       ...(snapshotId ? { snapshotId } : {}),
       ...(queuedTurnId ? { queuedTurnId } : {}),
       memoryRevision,
     };
   }
 
-  /**
-   * Called passively by CompanionDispatcher / Matter resolution when substantive progress completes.
-   * Runs 0-LLM expiry sweep immediately and schedules a quiet P4 silent extraction only when thresholds
-   * and cooldown are met.
-   */
-  maybeScheduleSilentOrganize(
-    companionId: string,
-    trigger: "chat_turn" | "idle_close" | "matter_resolved",
-  ): { swept: boolean; queuedTurnId: string | null } {
+  /** Inspect saved notes after a foreground conversation. Never collect chat excerpts for maintenance. */
+  onIdle(companionId: string): void {
     const defaults = this.registry.getDefaults();
-    if (!defaults.autoMemoryExtract) return { swept: false, queuedTurnId: null };
+    if (!defaults.autoMemoryExtract) return;
     const companion = this.repo.companion(companionId);
-    if (!companion || companion.status !== "active") return { swept: false, queuedTurnId: null };
-
-    // 1. Always run deterministic 0-LLM hard-expiry sweep silently if any expired file exists
-    let swept = false;
-    try {
-      const today = isoDateFromMs(this.now());
-      const warmFiles = this.listMemoryFilesOnDisk(companion.workspacePath, "warm");
-      const hasExpired = warmFiles.some((f) => {
-        const parsed = parseMemoryFrontmatter(f.rawText);
-        return !parsed.frontmatter.pinned && isMemoryFileExpired(parsed.frontmatter, today);
-      });
-      if (hasExpired) {
-        this.organize({
-          type: "companion.memory.organize",
-          commandId: newId("cmd"),
-          companionId,
-          mode: "sweep",
-          force: false,
-        });
-        swept = true;
-      }
-
-      if (trigger === "chat_turn") {
-        const nextCount = (this.substantiveTurnsSinceExtract.get(companionId) ?? 0) + 1;
-        this.substantiveTurnsSinceExtract.set(companionId, nextCount);
-      }
-
-      const count = this.substantiveTurnsSinceExtract.get(companionId) ?? 0;
-      const hotBytes = (() => {
-        try {
-          const hot = assertCompanionPathContained(companion.workspacePath, "MEMORY.md", { allowMissing: true });
-          return existsSync(hot.absPath) ? statSync(hot.absPath).size : 0;
-        } catch {
-          return 0;
-        }
-      })();
-      const warmNearCap = warmFiles.some((f) => utf8ByteLength(f.rawText) >= COMPANION_WARM_MEMORY_WARN_BYTES);
-      const shouldExtract =
-        trigger === "matter_resolved" ||
-        (trigger === "idle_close" && count >= 2) ||
-        count >= defaults.autoMemoryEveryNTurns ||
-        hotBytes >= COMPANION_HOT_MEMORY_WARN_BYTES ||
-        warmNearCap;
-
-      if (!shouldExtract) return { swept, queuedTurnId: null };
-      const queuedTurnId = this.enqueueSilentExtractTurn(companion, { force: false, reason: trigger });
-      if (queuedTurnId) {
-        this.substantiveTurnsSinceExtract.set(companionId, 0);
-      }
-      return { swept, queuedTurnId };
-    } catch {
-      return { swept, queuedTurnId: null };
+    if (
+      !companion ||
+      companion.status !== "active" ||
+      (companion.permissionMode ?? defaults.permissionMode) === "read-only"
+    ) {
+      return;
     }
+
+    const now = this.now();
+    const day = isoDateFromMs(now);
+    const checked = this.idleChecks.get(companionId);
+    if (
+      checked &&
+      checked.revision === companion.memoryRevision &&
+      checked.day === day &&
+      (checked.retryAt === undefined || now < checked.retryAt)
+    )
+      return;
+
+    // A new UTC day can expire a note even if no one has edited the files.
+    let expired = false;
+    let largeTopic = false;
+    for (const file of this.listMemoryFilesOnDisk(companion.workspacePath, "warm")) {
+      const { frontmatter } = parseMemoryFrontmatter(file.rawText);
+      if (frontmatter.pinned) continue;
+      if (isMemoryFileExpired(frontmatter, day)) expired = true;
+      else if (utf8ByteLength(file.rawText) >= COMPANION_WARM_MEMORY_WARN_BYTES && scanMemorySecrets(file.rawText).ok) {
+        largeTopic = true;
+      }
+    }
+
+    let revision = companion.memoryRevision;
+    if (expired) {
+      const result = this.organize({
+        type: "companion.memory.organize",
+        commandId: newId("cmd"),
+        companionId,
+        mode: "sweep",
+        force: false,
+      });
+      revision = result.memoryRevision ?? revision;
+    }
+
+    const hot = this.sync.readSafeHotMemory(companion.workspacePath);
+    if (largeTopic || (!hot.secretWarning && hot.bytes >= COMPANION_HOT_MEMORY_WARN_BYTES)) {
+      // A persisted turn covers Host restarts. Count cancelled and failed attempts towards the interval.
+      const last = this.repo.latestCompanionMemoryReview(companionId);
+      if (!last || last.status !== "completed" || last.memoryRevision !== revision) {
+        const retryAt = last ? last.queuedAt + AUTO_REVIEW_INTERVAL_MS : 0;
+        if (now < retryAt) {
+          this.idleChecks.set(companionId, { revision, day, retryAt });
+          return;
+        }
+        this.enqueueReview(companionId, "automatic");
+      }
+    }
+    this.idleChecks.set(companionId, { revision, day });
   }
 
-  private enqueueSilentExtractTurn(
-    companion: CompanionInstanceConfig,
-    opts: { force: boolean; reason: string },
-  ): string | null {
-    const nowMs = this.now();
-    const lastAt = this.lastAutoExtractAt.get(companion.companionId) ?? 0;
-    if (!opts.force && nowMs - lastAt < SILENT_ORGANIZE_COOLDOWN_MS) {
-      return null;
-    }
-    this.lastAutoExtractAt.set(companion.companionId, nowMs);
+  clearIdleCheck(companionId: string): void {
+    this.idleChecks.delete(companionId);
+  }
 
-    const recentMessages = this.repo.companionMessages(companion.companionId, { limit: 16 }).messages;
-    const digestLines = recentMessages
-      .filter((m) => m.role !== "system" && m.intent !== "progress")
-      .slice(-10)
-      .map((m) => `[${m.role}] ${m.text.slice(0, 400).replace(/\s+/g, " ")}`)
-      .join("\n");
-
+  private enqueueReview(companionId: string, mode: "manual" | "automatic"): string | null {
     const promptText = [
-      `[Silent P4 Private Memory Consolidation — trigger: ${opts.reason}]`,
-      "Review recent private conversation context alongside YOUR private `MEMORY.md` and `memory/*.md`.",
-      "Apply silent-first four-keep / four-reject memory hygiene:",
-      "1. Persist only durable user preferences, recurring workflows, stable conventions, or long-horizon facts via `ramulus companion memory write`.",
-      "2. Keep `MEMORY.md` <= 4 KiB as concise core preferences + topic index; move detailed notes into `memory/<topic>.md` with clean YAML frontmatter (`title`, `updated`, `pinned`, `expires`) and zero HTML comments.",
-      "3. Archive stale or obsolete topic files via `ramulus companion memory archive`.",
-      "4. Stay completely silent to the user (`ramulus companion turn silence --id <opId> --reason 'silent_memory_extract'`) UNLESS you discover a major direct contradiction with a pinned/core rule or a credential leak that requires user confirmation.",
-      digestLines ? `\nRecent conversation excerpt:\n${digestLines}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    try {
-      const turn = this.dispatcher.enqueueInternalWake({
-        companionId: companion.companionId,
-        priority: "P4",
-        promptText,
-        inputPreview: `Silent memory consolidation (${opts.reason})`,
-      });
-      return turn.turnId;
-    } catch {
-      return null;
-    }
+      `[Silent P4 Private Memory Consolidation — trigger: ${mode === "automatic" ? "capacity" : "manual_organize"}]`,
+      "Use only this Companion's existing private memory. Do not infer or add facts from chat, prior turns or external sources.",
+      "Use the Companion memory CLI to merge duplicates, keep the core index short, and archive obsolete unpinned topics.",
+      "Preserve unrelated details. Never restore forgotten facts, credentials, one-off tasks or raw logs.",
+      "Leave pinned, uncertain or destructive changes alone. If there is nothing useful to change, do nothing.",
+      'Finish privately with `"$RAMULUS_CLI_BIN" companion turn silence --reason silent_memory_extract`. Do not publish or ask for confirmation.',
+    ].join("\n");
+    return this.dispatcher.enqueueMemoryReview(companionId, promptText, mode);
   }
 
   /** Restores all snapshotted files from a prior memory run (1-click rollback). */
@@ -1037,28 +960,36 @@ export class CompanionMemoryService {
       throw new CommandError("not_found", `Memory snapshot manifest missing: ${run.snapshotId}`);
     }
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as SnapshotManifest;
-    if (manifest.companionId !== companion.companionId) {
-      throw new CommandError("forbidden", "Snapshot belongs to another Companion");
+    if (
+      manifest.companionId !== companion.companionId ||
+      manifest.runId !== run.runId ||
+      manifest.snapshotId !== run.snapshotId
+    ) {
+      throw new CommandError("forbidden", "Snapshot does not match this memory run");
     }
 
-    const restoredFiles: string[] = [];
-    for (const entry of manifest.files) {
-      const target = assertCompanionPathContained(companion.workspacePath, entry.filePath, { allowMissing: true });
-      if (entry.existed) {
-        const backupPath = join(snapDir, entry.backupRelPath);
-        if (existsSync(backupPath)) {
-          atomicWriteText(target.absPath, readFileSync(backupPath, "utf8"));
-          restoredFiles.push(entry.filePath);
-        }
-      } else if (existsSync(target.absPath)) {
-        unlinkSync(target.absPath);
-        restoredFiles.push(entry.filePath);
+    // Older snapshots sometimes included an unchanged index. Restore only the actual edits,
+    // and validate the complete backup before replacing anything.
+    const restore = run.changedFiles.map((filePath) => {
+      const entry = manifest.files.find((file) => file.filePath === filePath);
+      if (!entry || !/^file-\d+\.md$/.test(entry.backupRelPath)) {
+        throw new CommandError("not_found", "Incomplete memory snapshot");
       }
+      const target = assertCompanionPathContained(companion.workspacePath, filePath, { allowMissing: true });
+      const backup = join(snapDir, entry.backupRelPath);
+      if (entry.existed && !existsSync(backup)) throw new CommandError("not_found", "Missing memory backup");
+      return { filePath, target, content: entry.existed ? readFileSync(backup, "utf8") : null };
+    });
+    const restoredFiles: string[] = [];
+    for (const { filePath, target, content } of restore) {
+      if (content !== null) atomicWriteText(target.absPath, content);
+      else if (existsSync(target.absPath)) unlinkSync(target.absPath);
+      restoredFiles.push(filePath);
     }
 
     const nowMs = this.now();
     const updatedRun: CompanionMemoryRun = {
-      ...run,
+      ...memoryHistory(run),
       status: "rolled_back",
       resolvedAt: nowMs,
     };
@@ -1067,7 +998,7 @@ export class CompanionMemoryService {
       companionId: companion.companionId,
       kind: "rollback",
       status: "applied",
-      summary: `Rolled back: ${run.summary}`,
+      summary: `Rolled back: ${memoryHistory(run).summary}`,
       changedFiles: restoredFiles,
       archivedFiles: [],
       snapshotId: null,
@@ -1089,78 +1020,18 @@ export class CompanionMemoryService {
     };
   }
 
-  /** Resolves a major pending memory conflict (contradiction, pinned edit, mass delete, or secret warning). */
+  /** Old clients can still dismiss an alert. Never replay an unversioned proposal over live files. */
   resolveConflict(cmd: CommandOf<"companion.memory.resolve_conflict">): Record<string, string> {
-    const companion = this.registry.checkAvailability(cmd.companionId, { throwIfUnavailable: true });
+    this.registry.checkAvailability(cmd.companionId, { throwIfUnavailable: true });
     const run = this.repo.companionMemoryRun(cmd.runId);
-    if (!run || run.companionId !== companion.companionId) {
-      throw new CommandError("not_found", `Memory run not found: ${cmd.runId}`);
+    if (!run || run.companionId !== cmd.companionId || !run.conflicts.some((c) => c.conflictId === cmd.conflictId)) {
+      throw new CommandError("not_found", "Memory proposal not found");
     }
-    const targetConflict = run.conflicts.find((c) => c.conflictId === cmd.conflictId);
-    if (!targetConflict) {
-      throw new CommandError("not_found", `Conflict not found: ${cmd.conflictId}`);
+    if (cmd.decision === "accept_proposed" || run.status !== "needs_confirmation") {
+      throw new CommandError("invalid_state", "Memory proposal expired. Read the current memory before editing.");
     }
-
-    let snapshotId = run.snapshotId;
-    const changedFiles = [...run.changedFiles];
-
-    if (cmd.decision === "accept_proposed") {
-      if (targetConflict.kind === "secret_rejected") {
-        throw new CommandError("secret_rejected", "Cannot accept content flagged by secret scanner");
-      }
-      if (targetConflict.kind === "pinned_edit" && !targetConflict.proposedContent) {
-        // Archive the expired pinned note
-        this.archive({
-          type: "companion.memory.archive",
-          commandId: newId("cmd"),
-          companionId: companion.companionId,
-          relPath: targetConflict.relPath,
-          reason: "user_confirmed_expired_pinned",
-        });
-      } else if (targetConflict.proposedContent) {
-        const scan = scanMemorySecrets(targetConflict.proposedContent);
-        if (!scan.ok) throw new CommandError("secret_rejected", scan.reason);
-        const target = assertCompanionPathContained(companion.workspacePath, targetConflict.relPath, {
-          allowMissing: true,
-        });
-        snapshotId = this.createSnapshot(companion, run.runId, [targetConflict.relPath]);
-        mkdirSync(dirname(target.absPath), { recursive: true });
-        atomicWriteText(target.absPath, targetConflict.proposedContent);
-        if (!changedFiles.includes(targetConflict.relPath)) changedFiles.push(targetConflict.relPath);
-      }
-    }
-
-    const nextConflicts = run.conflicts.map((c) =>
-      c.conflictId === cmd.conflictId
-        ? {
-            ...c,
-            status:
-              cmd.decision === "accept_proposed"
-                ? ("accepted_proposed" as const)
-                : cmd.decision === "keep_existing"
-                  ? ("kept_existing" as const)
-                  : ("dismissed" as const),
-          }
-        : c,
-    );
-    const hasPending = nextConflicts.some((c) => c.status === "pending");
-    const updatedRun: CompanionMemoryRun = {
-      ...run,
-      status: hasPending ? "needs_confirmation" : "applied",
-      snapshotId,
-      changedFiles,
-      conflicts: nextConflicts,
-      resolvedAt: hasPending ? null : this.now(),
-    };
-    this.repo.write(() => this.repo.saveCompanionMemoryRun(updatedRun));
-    const memoryRevision = this.refreshMemoryRevision(companion, changedFiles);
-
-    return {
-      runId: updatedRun.runId,
-      conflictId: cmd.conflictId,
-      decision: cmd.decision,
-      status: updatedRun.status,
-      memoryRevision,
-    };
+    const retired = memoryHistory(run);
+    this.repo.write(() => this.repo.saveCompanionMemoryRun({ ...retired, resolvedAt: this.now() }));
+    return { runId: run.runId, conflictId: cmd.conflictId, decision: cmd.decision, status: retired.status };
   }
 }

@@ -3,6 +3,7 @@ import type {
   CompanionDelegation,
   CompanionInstanceConfig,
   CompanionMatter,
+  CompanionMemoryOverview,
   CompanionMemoryRun,
   CompanionMemoryTopicFile,
   CompanionNotificationDelivery,
@@ -1566,6 +1567,95 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
 });
 
 // ── 4. Multi-Host HostDirectory: companionsByHost, allCompanions, primaryCompanion, capacity & Client Secure Relay
+
+describe("Companion memory reads", () => {
+  it("discards overtaken responses before persistence and only shares reads within one Host and Companion", async () => {
+    const snapshot = makeSnapshot("a");
+    const id = "companion-a";
+    const cache = createClientCacheStorage({ disableIdb: true });
+    const save = vi.spyOn(cache, "putCompanionHotMemory");
+    const data = (companionId: string, text: string): CompanionMemoryOverview => ({
+      companionId,
+      hotPath: "MEMORY.md",
+      hotContent: text,
+      hotBytes: text.length,
+      hotLimitBytes: 4096,
+      hotSecretWarning: null,
+      memoryRevision: text,
+      files: [],
+      recentRuns: [],
+      pendingConflicts: [],
+    });
+    let update!: () => void;
+    const edited = new Promise<void>((resolve) => {
+      update = resolve;
+    });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const client = createHostClient({ baseUrl: "https://a.invalid" });
+    const get = vi
+      .spyOn(client.companion!, "memory")
+      .mockImplementationOnce(async () => {
+        await pending;
+        return data(id, "old");
+      })
+      .mockImplementation(async (key) => data(key, "new"));
+    const store = createHostStore(
+      {
+        ...client,
+        snapshot: async () => snapshot,
+        async *observe(since, signal, open) {
+          open?.();
+          await edited;
+          yield {
+            type: "companion.memory.updated",
+            seq: since + 1,
+            companionId: id,
+            memoryRevision: "new",
+            changedFiles: ["MEMORY.md"],
+          };
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        },
+      },
+      { cachedTree: snapshot, cache },
+    );
+    const otherClient = createHostClient({ baseUrl: "https://b.invalid" });
+    vi.spyOn(otherClient.companion!, "memory").mockResolvedValue(data(id, "other"));
+    const other = createHostStore(otherClient, { cachedTree: makeSnapshot("b"), cache });
+    try {
+      store.start();
+      await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+      const first = store.loadCompanionHotMemory!(id);
+      const shared = store.loadCompanionHotMemory!(id);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect((await other.loadCompanionHotMemory!(id))?.hotContent).toBe("other");
+      expect((await store.loadCompanionHotMemory!("second"))?.companionId).toBe("second");
+      update();
+      await vi.waitFor(() => expect(store.getState().companionMemoryUpdates?.[id]?.archiveChanged).toBe(false));
+      release();
+      expect((await first)?.hotContent).toBe("new");
+      expect((await shared)?.hotContent).toBe("new");
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(save.mock.calls.map(([scope, record]) => [scope.hostId, record.companionId, record.markdown])).toEqual([
+        ["b", id, "other"],
+        ["a", "second", "new"],
+        ["a", id, "new"],
+      ]);
+      expect(store.getState().companionHotMemory?.[id]?.markdown).toBe("new");
+      expect(other.getState().companionHotMemory?.[id]?.markdown).toBe("other");
+      await cache.purgeScope({ hostId: "a", dataEpoch: "ep-1", grantId: null });
+      expect(store.getState().companionHotMemory?.[id]).toBeUndefined();
+      expect(store.getState().companionMemoryUpdates?.[id]).toBeUndefined();
+      expect(other.getState().companionHotMemory?.[id]?.markdown).toBe("other");
+    } finally {
+      store.stop();
+      other.stop();
+      cache.close();
+    }
+  });
+});
 
 describe("HostDirectory Companion projections, GET /api/capacity, and Client Secure Relay", () => {
   it("publishes trigger runs only to the affected Companion and publishes shared defaults to the tree", async () => {

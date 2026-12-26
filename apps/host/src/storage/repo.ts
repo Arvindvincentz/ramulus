@@ -2064,6 +2064,17 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     );
   }
 
+  latestCompanionMemoryReview(companionId: string): CompanionTurn | null {
+    const row = this.db
+      .stmt<[string], DataRow>(
+        `SELECT data FROM companion_turns
+         WHERE companion_id = ? AND priority = 'P4' AND json_extract(data, '$.sourceKind') = 'internal_wake'
+         ORDER BY queued_at DESC, turn_id DESC LIMIT 1`,
+      )
+      .get(companionId);
+    return this.parseRow<CompanionTurn>(row, "companion_turns");
+  }
+
   companionTurn(turnId: string): CompanionTurn | null {
     const r = this.db.stmt<[string], DataRow>("SELECT data FROM companion_turns WHERE turn_id = ?").get(turnId);
     return this.parseRow<CompanionTurn>(r, "companion_turns");

@@ -24,6 +24,7 @@ import {
   getCompanionSpecies,
   getCompanionTemplateIconMeta,
   isMemoryFileExpired,
+  memoryPreferenceSection,
   memoryTitleFromContent,
   normalizeMemoryFilePath,
   normalizeMemoryPath,
@@ -270,6 +271,11 @@ describe("@ramulus/companion three-tier memory & write gate", () => {
 
     // MEMORY.md topic index upsert & remove
     const baseHot = renderDefaultMemoryMd();
+    expect(memoryPreferenceSection(baseHot)?.content).toBe("");
+    const prefs = memoryPreferenceSection(baseHot)?.replace("- Brief replies");
+    expect(memoryPreferenceSection(prefs ?? "")?.content).toBe("- Brief replies");
+    expect(memoryPreferenceSection(prefs ?? "")?.replace("")).toBe(baseHot);
+    expect(memoryPreferenceSection("# Custom layout\n- User-owned notes")).toBeNull();
     const withTopic = upsertMemoryIndexEntry(baseHot, {
       relPath: "memory/workflow.md",
       topic: "workflow",
@@ -329,15 +335,21 @@ describe("@ramulus/companion three-tier memory & write gate", () => {
       })?.kind,
     ).toBe("mass_delete");
 
-    // High-risk: direct polarity contradiction on core rule
-    expect(
-      detectMemoryChangeRisk({
-        relPath: "MEMORY.md",
-        prevContent: "- Always run pnpm typecheck locally on Mac.\n",
-        nextContent: "- Never run pnpm typecheck locally on Mac.\n",
-        automated: false,
-      })?.kind,
-    ).toBe("contradiction");
+    // The language of the rules never decides whether a file may be saved.
+    const backup = "- Always make a backup before sending reports.";
+    const logs = "- Never include passwords when sending logs, even if they make debugging easier.";
+    const both = `${backup}\n${logs}`;
+    for (const [prevContent, nextContent] of [
+      [backup, both],
+      [both, both],
+      [both, `${both}\n- Timezone is UTC.`],
+      [backup, backup.replace("Always", "Never")],
+      ["- 默认使用中文回复", "- 禁止使用中文回复"],
+    ] as const) {
+      for (const automated of [true, false]) {
+        expect(detectMemoryChangeRisk({ relPath: "MEMORY.md", prevContent, nextContent, automated })).toBeNull();
+      }
+    }
   });
 });
 

@@ -289,6 +289,8 @@ export interface HostState {
   companionTriggers?: Readonly<Record<string, readonly CompanionTriggerRule[]>>;
   companionTriggerRuns?: Readonly<Record<string, readonly CompanionTriggerRun[]>>;
   companionMemoryRuns?: Readonly<Record<string, readonly CompanionMemoryRun[]>>;
+  /** Archive changes can leave the prompt's memoryRevision unchanged. */
+  companionMemoryUpdates?: Readonly<Record<string, { seq: number; archiveChanged: boolean }>>;
   companionNotifications?: Readonly<Record<string, readonly CompanionNotificationDelivery[]>>;
   companionOutbox?: Readonly<Record<string, readonly CompanionOutboxItem[]>>;
   companionDrafts?: Readonly<Record<string, CompanionLocalDraft>>;
@@ -340,6 +342,7 @@ export const COMPANION_DETAIL_KEYS = [
   "companionTriggers",
   "companionTriggerRuns",
   "companionMemoryRuns",
+  "companionMemoryUpdates",
   "companionConfigs",
   "companionHotMemory",
   "companionNotifications",
@@ -595,6 +598,7 @@ const initial: HostState = {
   companionTriggers: {},
   companionTriggerRuns: {},
   companionMemoryRuns: {},
+  companionMemoryUpdates: {},
   companionNotifications: {},
   companionOutbox: {},
   companionDrafts: {},
@@ -1310,6 +1314,7 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
         companionTriggers: omitKey(s.companionTriggers, e.companionId),
         companionTriggerRuns: omitKey(s.companionTriggerRuns, e.companionId),
         companionMemoryRuns: omitKey(s.companionMemoryRuns, e.companionId),
+        companionMemoryUpdates: omitKey(s.companionMemoryUpdates, e.companionId),
         companionNotifications: omitKey(s.companionNotifications, e.companionId),
         companionOutbox: omitKey(s.companionOutbox, e.companionId),
         companionDrafts: omitKey(s.companionDrafts, e.companionId),
@@ -1538,16 +1543,24 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       };
     }
     case "companion.memory.updated": {
-      const prevCompanions = s.companions ?? [];
-      const nextCompanions = prevCompanions.map((c) =>
-        c.companionId === e.companionId ? { ...c, memoryRevision: e.memoryRevision } : c,
-      );
+      const changed = s.companions.find((c) => c.companionId === e.companionId);
+      const companions =
+        changed && changed.memoryRevision !== e.memoryRevision
+          ? s.companions.map((c) => (c === changed ? { ...c, memoryRevision: e.memoryRevision } : c))
+          : s.companions;
       const prevConfigs = s.companionConfigs ?? {};
       const curCfg = prevConfigs[e.companionId];
       return {
         ...s,
-        companions: nextCompanions,
-        ...(curCfg
+        companions,
+        companionMemoryUpdates: {
+          ...s.companionMemoryUpdates,
+          [e.companionId]: {
+            seq: e.seq,
+            archiveChanged: e.changedFiles.some((path) => path.startsWith("memory/.archive/")),
+          },
+        },
+        ...(curCfg && curCfg.memoryRevision !== e.memoryRevision
           ? { companionConfigs: { ...prevConfigs, [e.companionId]: { ...curCfg, memoryRevision: e.memoryRevision } } }
           : {}),
       };
@@ -2842,6 +2855,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const companionLoadingOlder = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const companionLoadingNewer = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const companionDetailReads = new Map<string, { draftChanged: boolean }>();
+  const companionMemoryReads = new Map<string, Promise<CompanionMemoryOverview | null>>();
   // A Talk view, inspector and turn details can all mount on the same frame.
   // Share overlapping reads and overlay the durable events observed while each GET is in flight.
   const companionTurnReads = new Map<
@@ -4758,6 +4772,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       return;
     }
     companionDetailReads.clear();
+    companionMemoryReads.clear();
     for (const timer of awaitingCompanionEcho.values()) clearTimeout(timer);
     awaitingCompanionEcho.clear();
     for (const release of releaseSend.values()) release();
@@ -4856,7 +4871,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       conversationReadAnchors.clear();
       selectedConversations.clear();
       const touched = Object.keys(state.conversations);
-      const touchedCompanions = Object.keys(state.companionConversations ?? {});
+      const touchedCompanions = [
+        ...new Set([
+          ...Object.keys(state.companionConversations ?? {}),
+          ...Object.keys(state.companionHotMemory ?? {}),
+          ...Object.keys(state.companionMemoryRuns ?? {}),
+          ...Object.keys(state.companionMemoryUpdates ?? {}),
+        ]),
+      ];
       if (touched.length > 0 || touchedCompanions.length > 0 || Object.keys(state.changesByWorkspace).length > 0) {
         set(
           {
@@ -4867,6 +4889,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             companionDrafts: {},
             companionMatters: {},
             companionHotMemory: {},
+            companionMemoryRuns: {},
+            companionMemoryUpdates: {},
             changesByWorkspace: {},
           },
           { convIds: touched, companionIds: touchedCompanions, treeChanged: true },
@@ -6426,6 +6450,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               ) {
                 if (e.type === "companion.removed") {
                   cancelCompanionReads(e.companionId);
+                  companionMemoryReads.delete(e.companionId);
                   companionTurnReads.delete(e.companionId);
                   companionWorkerReads.delete(e.companionId);
                   companionPermissionReads.delete(e.companionId);
@@ -8454,35 +8479,64 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       );
       return matters;
     },
-    async loadCompanionHotMemory(companionId) {
-      if (!client.companion) return null;
-      const overview = await client.companion.memory(companionId);
+    loadCompanionHotMemory(companionId) {
+      const api = client.companion;
+      if (!api || disposed) return Promise.resolve(null);
+      const pending = companionMemoryReads.get(companionId);
+      if (pending) return pending;
       const scope = currentScope();
-      const record: CachedCompanionHotMemoryRecord = {
-        scope: scope ? cacheScopeKey(scope) : "anon",
-        companionId,
-        markdown: overview.hotContent,
-        overview,
-        updatedAt: Date.now(),
-        cachedAt: Date.now(),
+      const key = scope ? cacheScopeKey(scope) : "anon";
+      // Share the GET across both views, command completion and SSE. If a change
+      // overtakes it, only a response covering that change may enter either cache.
+      const read = async (): Promise<CompanionMemoryOverview | null> => {
+        const update = state.companionMemoryUpdates?.[companionId];
+        const runs = state.companionMemoryRuns?.[companionId];
+        const revision = state.companions.find((c) => c.companionId === companionId)?.memoryRevision;
+        const overview = await api.memory(companionId);
+        const active = currentScope();
+        if (
+          disposed ||
+          companionMemoryReads.get(companionId) !== done ||
+          (active ? cacheScopeKey(active) : "anon") !== key ||
+          overview.companionId !== companionId
+        )
+          return null;
+
+        const latest = state.companionMemoryUpdates?.[companionId];
+        const currentRuns = state.companionMemoryRuns?.[companionId];
+        const currentRevision = state.companions.find((c) => c.companionId === companionId)?.memoryRevision;
+        if (revision !== currentRevision && overview.memoryRevision !== currentRevision) return read();
+        const newerRuns = currentRuns === runs ? [] : (currentRuns?.filter((run) => !runs?.includes(run)) ?? []);
+        if (
+          newerRuns.some((run) => !overview.recentRuns.some((r) => r.runId === run.runId && r.status === run.status))
+        ) {
+          return read();
+        }
+        // With no new revision or matching run, an archive update needs a fresh read.
+        if (latest !== update && latest?.archiveChanged && revision === currentRevision && !newerRuns.length)
+          return read();
+
+        const updatedAt = Date.now();
+        const record = { companionId, markdown: overview.hotContent, overview, updatedAt };
+        if (scope) void cache.putCompanionHotMemory?.(scope, record);
+        set(
+          {
+            ...state,
+            companionHotMemory: {
+              ...state.companionHotMemory,
+              [companionId]: { ...record, scope: key, cachedAt: updatedAt },
+            },
+            companionMemoryRuns: { ...state.companionMemoryRuns, [companionId]: overview.recentRuns },
+          },
+          { companionIds: [companionId], treeChanged: false },
+        );
+        return overview;
       };
-      if (scope) {
-        void cache.putCompanionHotMemory?.(scope, {
-          companionId,
-          markdown: record.markdown,
-          overview: record.overview,
-          updatedAt: record.updatedAt,
-        });
-      }
-      set(
-        {
-          ...state,
-          companionHotMemory: { ...(state.companionHotMemory ?? {}), [companionId]: record },
-          companionMemoryRuns: { ...(state.companionMemoryRuns ?? {}), [companionId]: overview.recentRuns },
-        },
-        { companionIds: [companionId], treeChanged: false },
-      );
-      return overview;
+      const done = read().finally(() => {
+        if (companionMemoryReads.get(companionId) === done) companionMemoryReads.delete(companionId);
+      });
+      companionMemoryReads.set(companionId, done);
+      return done;
     },
     async loadCompanionDelegations(companionId) {
       if (!client.companion) return [];
@@ -8607,7 +8661,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async loadCompanionMemoryRuns(companionId) {
       if (!client.companion) return [];
+      const before = state.companionMemoryRuns?.[companionId];
+      const generation = cacheReadGeneration;
       const runs = await client.companion.memoryRuns(companionId);
+      if (disposed || generation !== cacheReadGeneration) return [];
+      const current = state.companionMemoryRuns?.[companionId];
+      if (current !== before) return [...(current ?? [])];
       set(
         { ...state, companionMemoryRuns: { ...(state.companionMemoryRuns ?? {}), [companionId]: runs } },
         { companionIds: [companionId], treeChanged: false },

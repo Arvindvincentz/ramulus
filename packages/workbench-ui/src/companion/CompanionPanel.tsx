@@ -47,6 +47,7 @@ import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
+import { SurfacePending } from "../ui/SurfacePending.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
 import { InspectorLoading } from "../workbench/InspectorLoading.tsx";
@@ -741,7 +742,6 @@ function ActivityOverview({
   const { turns, activeTurn, cancelTurn } = turnState;
   const { activeWorkers: liveWorkers, stopWorker } = useCompanionWorkers(companion.companionId);
   const { delegations, targets, replyDelegation, cancelDelegation } = delegationState;
-  const { runs: memoryRuns, resolveMemoryConflict } = useCompanionMemory(companion.companionId);
   const { permissions, answerPermission } = useCompanionPermissions(companion.companionId);
   const runtimeLabel = useCompanionEffectiveRuntimeLabel(companion, activeTurn ?? null);
 
@@ -752,18 +752,9 @@ function ActivityOverview({
   const liveDelegations = delegations.filter(
     (d) => d.status === "pending_delivery" || d.status === "accepted" || d.status === "running",
   );
-  const pendingMemConflicts = useMemo(
-    () =>
-      memoryRuns
-        .filter((r) => r.status === "needs_confirmation")
-        .flatMap((r) =>
-          r.conflicts.filter((c) => c.status === "pending").map((c) => ({ runId: r.runId, conflict: c })),
-        ),
-    [memoryRuns],
-  );
   const recentTurns = useMemo(() => recentCompanionTurns(turns).slice(0, 5), [turns]);
 
-  const needsCount = permissions.length + questions.length + waiting.length + pendingMemConflicts.length;
+  const needsCount = permissions.length + questions.length + waiting.length;
   const progressCount = (activeTurn ? 1 : 0) + liveWorkers.length + liveDelegations.length;
 
   const openGraph = (coordinationId: string | null) => {
@@ -792,7 +783,7 @@ function ActivityOverview({
           <PanelRow
             icon="sparkles"
             title={t("companion.panel.memoryTriggers")}
-            meta={pendingMemConflicts.length || <Icon name="chev" cls="xs" />}
+            meta={<Icon name="chev" cls="xs" />}
             onClick={() => openPanel("memory")}
           />
           <PanelRow
@@ -856,31 +847,6 @@ function ActivityOverview({
                   onCancel={cancelDelegation}
                   onOpenArtifact={(relPath) => openFile(relPath, { companionId: companion.companionId })}
                 />
-              ))}
-              {pendingMemConflicts.map(({ runId, conflict }) => (
-                <div key={conflict.conflictId} className="companion-mem-conflict-mini">
-                  <div className="companion-mem-conflict-mini-copy">
-                    <span className="companion-mem-conflict-tag">{t("companion.panel.memoryConflictTitle")}</span>
-                    <b className="ell">{conflict.title}</b>
-                    <span className="dim">{conflict.summary}</span>
-                  </div>
-                  <div className="companion-mem-conflict-mini-acts">
-                    <button
-                      type="button"
-                      className="btn xs ghost"
-                      onClick={() => void resolveMemoryConflict(runId, conflict.conflictId, "keep_existing")}
-                    >
-                      {t("common.cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn xs primary"
-                      onClick={() => void resolveMemoryConflict(runId, conflict.conflictId, "accept_proposed")}
-                    >
-                      {t("common.confirm")}
-                    </button>
-                  </div>
-                </div>
               ))}
             </div>
           </section>
@@ -1558,24 +1524,14 @@ function CompanionMemoryTriggersPane({ companion }: { companion: CompanionSummar
   const t = useT();
   const locale = useLocale();
   const { setView, openFile } = useCompanionActions();
-  const { overview, files, runs, organizeMemory, rollbackMemoryRun, resolveMemoryConflict } = useCompanionMemory(
-    companion.companionId,
-  );
+  const { files, loading, error, refresh } = useCompanionMemory(companion);
+  const current = files.filter((file) => file.tier !== "archive");
   const {
     triggers,
     enableTrigger,
     testTrigger,
     refresh: refreshTriggers,
   } = useCompanionTriggers(companion.companionId);
-  const [organizing, setOrganizing] = useState(false);
-
-  const hotUsed = overview?.hotBytes ?? 0;
-  const hotLimit = overview?.hotLimitBytes ?? 4096;
-  const hotPct = Math.min(100, Math.round((hotUsed / Math.max(1, hotLimit)) * 100));
-  const latestAppliedRun = runs.find((r) => r.status === "applied" && Boolean(r.snapshotId)) ?? null;
-  const pendingConflicts = runs
-    .filter((r) => r.status === "needs_confirmation")
-    .flatMap((r) => r.conflicts.filter((c) => c.status === "pending").map((c) => ({ runId: r.runId, conflict: c })));
 
   return (
     <div className="companion-activity">
@@ -1589,111 +1545,42 @@ function CompanionMemoryTriggersPane({ companion }: { companion: CompanionSummar
             <span className="companion-private-pill">{t("companion.panel.memoryPrivateBadge")}</span>
           </div>
 
-          <div className="companion-mem-budget">
-            <div className="companion-mem-budget-row">
-              <span className="mono">MEMORY.md</span>
-              <span className="num dim">
-                {hotUsed} / {hotLimit} B ({hotPct}%)
-              </span>
-            </div>
-            <div className="companion-mem-bar">
-              <div
-                className="companion-mem-bar-fill"
-                data-warn={hotPct >= 85 ? "true" : undefined}
-                style={{ width: `${hotPct}%` }}
-              />
-            </div>
-          </div>
-
-          {pendingConflicts.length > 0 ? (
-            <div className="companion-sec-body">
-              {pendingConflicts.map(({ runId, conflict }) => (
-                <div key={conflict.conflictId} className="companion-mem-conflict-mini">
-                  <div className="companion-mem-conflict-mini-copy">
-                    <span className="companion-mem-conflict-tag">{t("companion.panel.memoryConflictTitle")}</span>
-                    <b className="ell">{conflict.title}</b>
-                    <span className="dim">{conflict.summary}</span>
-                  </div>
-                  <div className="companion-mem-conflict-mini-acts">
-                    <button
-                      type="button"
-                      className="btn xs ghost"
-                      onClick={() => void resolveMemoryConflict(runId, conflict.conflictId, "keep_existing")}
-                    >
-                      {t("common.cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn xs primary"
-                      onClick={() => void resolveMemoryConflict(runId, conflict.conflictId, "accept_proposed")}
-                    >
-                      {t("common.confirm")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {latestAppliedRun ? (
-            <div className="companion-mem-lastrun">
-              <div className="companion-mem-lastrun-copy">
-                <span className="dim">{t("companion.panel.memoryLatestRun")}</span>
-                <span className="ell">{latestAppliedRun.summary}</span>
-              </div>
-              <button
-                type="button"
-                className="btn xs ghost"
-                onClick={() => void rollbackMemoryRun(latestAppliedRun.runId)}
-              >
-                <Icon name="undo" cls="xs" />
-                <span>{t("companion.panel.undoRun")}</span>
-              </button>
-            </div>
-          ) : null}
-
           <div className="companion-sec-body">
-            {files.length === 0 ? (
+            {error ? (
+              <div className="notice err" role="alert">
+                <span>{error}</span>
+                <button type="button" className="btn xs ghost" disabled={loading} onClick={() => void refresh()}>
+                  {t("common.retry")}
+                </button>
+              </div>
+            ) : null}
+            {current.length === 0 && loading ? (
+              <SurfacePending variant="lines" labelKey="file.loading" />
+            ) : current.length === 0 && !error ? (
               <p className="companion-quiet-note">{t("companion.memory.emptyTitle")}</p>
             ) : (
-              files
+              current
                 .slice(0, 8)
-                .map((f) => (
+                .map((file) => (
                   <PanelRow
-                    key={f.relPath}
-                    icon={f.tier === "hot" ? "spark" : f.pinned ? "pin" : "read"}
-                    iconTone={f.secretWarning ? "error" : f.tier === "hot" ? "brand" : "muted"}
-                    title={f.title || f.topic}
-                    subtitle={f.summary || f.relPath}
-                    meta={f.accessCount > 0 ? `${f.accessCount}×` : undefined}
-                    onClick={() => openFile(f.relPath, { companionId: companion.companionId })}
+                    key={file.relPath}
+                    icon={file.tier === "hot" ? "spark" : file.pinned ? "pin" : "read"}
+                    iconTone={file.secretWarning ? "error" : file.tier === "hot" ? "brand" : "muted"}
+                    title={file.title}
+                    subtitle={file.summary}
+                    onClick={() => openFile(file.relPath, { companionId: companion.companionId })}
                   />
                 ))
             )}
           </div>
-
-          <div className="companion-pane-toolbar is-inline">
-            <button
-              type="button"
-              className="btn xs ghost"
-              disabled={organizing}
-              onClick={() => {
-                setOrganizing(true);
-                void organizeMemory("sweep").finally(() => setOrganizing(false));
-              }}
-            >
-              <Icon name="spark" cls="xs" />
-              <span>{t("companion.memory.compact.run")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn xs"
-              onClick={() => setView("workspace", { companionId: companion.companionId })}
-            >
-              <span>{t("companion.view.workspace")}</span>
-              <Icon name="chev" cls="xs" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="companion-sec-more"
+            onClick={() => setView("workspace", { companionId: companion.companionId })}
+          >
+            <span>{t("companion.memory.manage")}</span>
+            <Icon name="chev" cls="xs" />
+          </button>
         </section>
 
         <section className="companion-panel-card" aria-label={t("companion.view.triggers")}>

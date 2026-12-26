@@ -1,176 +1,161 @@
-import { SurfacePending } from "../ui/SurfacePending.tsx";
 import "./companion-dest-styles.ts";
-import type { CompanionMemoryRun, CompanionMemoryTier, CompanionMemoryTopicFile, CompanionRef } from "@ramulus/core";
-import { useMemo, useRef, useState } from "react";
+import { memoryPreferenceSection, normalizeMemoryPath, renderDefaultMemoryMd } from "@ramulus/companion";
+import type {
+  CompanionMemoryFileContent,
+  CompanionMemoryRun,
+  CompanionMemoryTopicFile,
+  CompanionRef,
+  CompanionSummary,
+} from "@ramulus/core";
+import { formatDate, formatDateTime, formatList } from "@ramulus/i18n/runtime";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatUserError } from "../errors.ts";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { useShell } from "../shell/context.ts";
-import { WizardFooter, WizardSection } from "../ui/Wizard.tsx";
+import { useShell, useTabHidden } from "../shell/context.ts";
+import { newId } from "../state/ui-store.ts";
+import { Disclosure } from "../ui/Disclosure.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
+import { SurfacePending } from "../ui/SurfacePending.tsx";
+import { WizardFooter, WizardSection, WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
-import {
-  rawCompanionId,
-  resolveCompanionFromList,
-  useCompanionActions,
-  useCompanionMemory,
-  useCompanionSummary,
-  useCompanionsDirectory,
-} from "./use-companion.ts";
+import { sameCompanionRef, useCompanionActions, useCompanionMemory, useCompanionsDirectory } from "./use-companion.ts";
 
-const HOT_MEMORY_BUDGET_BYTES = 4096;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KiB`;
-}
+type Memory = ReturnType<typeof useCompanionMemory>;
 
 function WriteMemoryDialog({
-  initialTier,
-  initialTopic,
-  initialTitle,
-  initialContent,
-  initialPinned,
-  initialExpires,
-  initialRelPath,
-  onSave,
+  file,
+  loaded,
+  memory,
+  core,
   onClose,
+  onSaved,
 }: {
-  initialTier: "hot" | "warm";
-  initialTopic?: string | undefined;
-  initialTitle?: string | undefined;
-  initialContent?: string | undefined;
-  initialPinned?: boolean | undefined;
-  initialExpires?: string | undefined;
-  initialRelPath?: string | undefined;
-  onSave: (input: {
-    tier: "hot" | "warm";
-    topic?: string;
-    relPath?: string;
-    title?: string;
-    content: string;
-    pinned?: boolean;
-    expires?: string | null;
-    indexSummary?: string;
-  }) => Promise<boolean>;
+  file: CompanionMemoryTopicFile | undefined;
+  loaded: CompanionMemoryFileContent | null;
+  memory: Memory;
+  core: boolean;
   onClose: () => void;
+  onSaved: () => void;
 }) {
   const t = useT();
-  const [memTier, setMemTier] = useState<"hot" | "warm">(initialTier);
-  const [topic, setTopic] = useState(initialTopic ?? "");
-  const [title, setTitle] = useState(initialTitle ?? "");
-  const [content, setContent] = useState(initialContent ?? "");
-  const [pinned, setPinned] = useState(Boolean(initialPinned));
-  const [expires, setExpires] = useState(initialExpires ?? "");
-  const [indexSummary, setIndexSummary] = useState("");
+  const [title, setTitle] = useState(loaded?.frontmatter.title ?? file?.title ?? "");
+  const preferences = core ? memoryPreferenceSection(loaded?.content ?? renderDefaultMemoryMd()) : null;
+  const [content, setContent] = useState(preferences?.content ?? (core ? loaded?.content : loaded?.body) ?? "");
+  const [pinned, setPinned] = useState(loaded?.frontmatter.pinned ?? false);
+  const [expires, setExpires] = useState(loaded?.frontmatter.expires ?? "");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const canSave = Boolean(content.trim() && (memTier === "hot" || topic.trim() || initialRelPath));
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) alertRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
+
+  const canSave = Boolean((core || title.trim()) && (content.trim() || preferences?.content));
+  const save = async () => {
+    if (!canSave || busy) return;
+    const name = title.trim();
+    // Keep the existing path on rename. Never use a new note to replace a namesake.
+    const relPath = file?.relPath ?? (core ? "MEMORY.md" : (normalizeMemoryPath(name) ?? `memory/${newId("note")}.md`));
+    if (
+      !file &&
+      memory.overview?.files.some(
+        (f) => f.relPath.toLowerCase() === relPath.toLowerCase() || (!core && f.tier === "warm" && f.title === name),
+      )
+    ) {
+      setError(t("companion.memory.duplicateName"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const failure = await memory.writeMemory({
+      tier: core ? "hot" : "warm",
+      relPath,
+      mode: "replace",
+      content: preferences ? preferences.replace(content) : content.trim(),
+      ...(!core ? { title: name, indexSummary: name, pinned, expires: expires || null } : {}),
+    });
+    if (failure) {
+      setError(failure);
+      setBusy(false);
+      return;
+    }
+    onSaved();
+    onClose();
+  };
 
   return (
-    <div className="wiz-form">
+    <form
+      className="wiz-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
       <div className="wiz-body">
-        {!initialRelPath ? (
-          <WizardSection title={t("companion.memory")}>
-            <fieldset className="seg" aria-label={t("companion.memory")}>
-              {(["hot", "warm"] as const).map((tierOpt) => (
-                <button
-                  key={tierOpt}
-                  type="button"
-                  aria-pressed={memTier === tierOpt}
-                  onClick={() => setMemTier(tierOpt)}
-                >
-                  {t(`companion.memory.tier.${tierOpt}`)}
-                </button>
-              ))}
-            </fieldset>
+        {!core ? (
+          <WizardSection title={t("common.name")}>
+            <input
+              className="input"
+              aria-label={t("common.name")}
+              placeholder={t("companion.memory.namePlaceholder")}
+              value={title}
+              maxLength={160}
+              disabled={busy}
+              onChange={(event) => setTitle(event.target.value)}
+            />
           </WizardSection>
         ) : null}
-
-        {memTier === "warm" ? (
-          <>
-            <WizardSection title={t("companion.memory.namePlaceholder")}>
-              <input
-                className="input"
-                value={topic}
-                disabled={Boolean(initialRelPath)}
-                placeholder="release-policy"
-                onChange={(e) => setTopic(e.target.value)}
-              />
-            </WizardSection>
-            <WizardSection title={t("common.name")}>
-              <input
-                className="input"
-                value={title}
-                placeholder={topic || "Topic title"}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </WizardSection>
-          </>
-        ) : null}
-
-        <WizardSection title={t("companion.memory.contentPlaceholder")}>
+        <WizardSection title={t("companion.memory.content")}>
           <textarea
-            className="input mono"
+            className="input"
+            aria-label={t("companion.memory.content")}
             rows={8}
             value={content}
-            placeholder={memTier === "hot" ? "# Memory\n\n## Core Preferences\n- ..." : "- Clean Markdown notes..."}
-            onChange={(e) => setContent(e.target.value)}
+            disabled={busy}
+            placeholder={t("companion.memory.contentPlaceholder")}
+            onChange={(event) => setContent(event.target.value)}
           />
         </WizardSection>
-
-        {memTier === "warm" ? (
-          <WizardSection title={t("companion.memory.pinned")}>
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--text-nav)" }}>
-                <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-                <span>{t("companion.memory.pin")}</span>
-              </label>
+        {!core ? (
+          <Disclosure variant="section" summary={t("companion.memory.options")} bodyClassName="companion-memory-list">
+            <WizardToggleList>
+              <WizardToggleRow
+                icon="pin"
+                title={t("companion.memory.pin")}
+                checked={pinned}
+                disabled={busy}
+                onChange={setPinned}
+              />
+            </WizardToggleList>
+            <WizardSection title={t("companion.memory.expiresOn")}>
               <input
                 className="input"
                 type="date"
-                style={{ width: 170 }}
                 value={expires}
-                aria-label="expires"
-                onChange={(e) => setExpires(e.target.value)}
+                aria-label={t("companion.memory.expiresOn")}
+                disabled={busy}
+                onChange={(event) => setExpires(event.target.value)}
               />
-              {!initialRelPath ? (
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 180 }}
-                  value={indexSummary}
-                  placeholder="MEMORY.md index summary (optional)"
-                  onChange={(e) => setIndexSummary(e.target.value)}
-                />
-              ) : null}
-            </div>
-          </WizardSection>
+            </WizardSection>
+          </Disclosure>
+        ) : null}
+        {error ? (
+          <div ref={alertRef} className="notice err" role="alert">
+            {error}
+          </div>
         ) : null}
       </div>
-
       <WizardFooter
         onCancel={onClose}
-        primaryType="button"
+        cancelDisabled={busy}
         primaryLabel={t("common.save")}
-        primaryDisabled={!canSave || busy}
-        onPrimary={() => {
-          if (!canSave) return;
-          setBusy(true);
-          void onSave({
-            tier: memTier,
-            ...(memTier === "warm" && topic.trim() ? { topic: topic.trim() } : {}),
-            ...(initialRelPath ? { relPath: initialRelPath } : {}),
-            ...(memTier === "warm" && title.trim() ? { title: title.trim() } : {}),
-            content: content.trim(),
-            ...(memTier === "warm" ? { pinned, expires: expires.trim() || null } : {}),
-            ...(memTier === "warm" && indexSummary.trim() ? { indexSummary: indexSummary.trim() } : {}),
-          })
-            .then((ok) => {
-              if (ok) onClose();
-            })
-            .finally(() => setBusy(false));
-        }}
+        primaryDisabled={!canSave}
+        primaryBusy={busy}
       />
-    </div>
+    </form>
   );
 }
 
@@ -179,120 +164,152 @@ export interface CompanionWorkspaceMemoryViewProps {
 }
 
 export function CompanionWorkspaceMemoryView({ companionRef }: CompanionWorkspaceMemoryViewProps) {
+  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
+  const companion = companionRef
+    ? allCompanions.find((item) => sameCompanionRef(companionRef, item))
+    : primaryCompanion;
+  return companion ? (
+    <MemoryPage
+      key={JSON.stringify([companion.hostId, companion.dataEpoch, companion.companionId])}
+      companion={companion}
+    />
+  ) : null;
+}
+
+function MemoryPage({ companion }: { companion: CompanionSummary }) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const conn = useConnectionOverview();
-
-  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
-  const summaryState = useCompanionSummary(companionRef);
-  const companion =
-    summaryState.companion ??
-    resolveCompanionFromList(allCompanions, companionRef, primaryCompanion?.companionId) ??
-    null;
-  const companionId = companion?.companionId ?? (companionRef ? rawCompanionId(companionRef.companionId) : null);
+  const { companionId } = companion;
   const { exec, openFile, openPanel } = useCompanionActions();
-
-  const [tier, setTier] = useState<CompanionMemoryTier | "all">("all");
+  const memory = useCompanionMemory(companion);
+  const { overview, files, snapshots, loading, error, refresh } = memory;
+  const [archived, setArchived] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [draggingInbox, setDraggingInbox] = useState(false);
-  const [secretError, setSecretError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [busyOrganize, setBusyOrganize] = useState(false);
-
+  const [busy, setBusy] = useState(false);
   const inboxInputRef = useRef<HTMLInputElement>(null);
+  const hidden = useTabHidden();
+  const editorRead = useRef<AbortController | null>(null);
 
-  const {
-    overview,
-    files,
-    runs,
-    loading: memLoading,
-    error: memError,
-    refresh: refreshMem,
-    readMemoryFile,
-    writeMemory,
-    pinMemory,
-    archiveMemory,
-    deleteMemory,
-    organizeMemory,
-    rollbackMemoryRun,
-    resolveMemoryConflict,
-  } = useCompanionMemory(companionId, tier !== "all" ? { tier } : undefined);
+  useLayoutEffect(() => {
+    if (hidden) return;
+    return () => editorRead.current?.abort();
+  }, [hidden]);
 
-  const visibleFiles = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    if (!q) return files;
-    return files.filter((f) => `${f.relPath} ${f.topic} ${f.title} ${f.summary}`.toLowerCase().includes(q));
-  }, [files, filterText]);
-
-  const hotUsedBytes = overview?.hotBytes ?? 0;
-  const hotLimitBytes = overview?.hotLimitBytes ?? HOT_MEMORY_BUDGET_BYTES;
-  const hotRatio = Math.min(1, hotUsedBytes / Math.max(1, hotLimitBytes));
-  const hotPct = Math.min(100, Math.round(hotRatio * 100));
-
-  const runsWithPendingConflicts = useMemo(
-    () => runs.filter((r) => r.status === "needs_confirmation" && r.conflicts.some((c) => c.status === "pending")),
-    [runs],
+  const q = filterText.trim().toLowerCase();
+  const visibleFiles = files.filter(
+    (file) =>
+      (file.tier === "archive") === archived &&
+      (!q || `${file.relPath} ${file.topic} ${file.title} ${file.summary}`.toLowerCase().includes(q)),
   );
+  const disabled = !conn.online || busy || !overview || loading || Boolean(error);
 
-  const openWriteMemoryDialog = async (existing?: CompanionMemoryTopicFile) => {
-    let initialContent = "";
-    let initialTitle = existing?.title ?? "";
-    let initialPinned = existing?.pinned ?? false;
-    let initialExpires = existing?.expires ?? "";
-    if (existing) {
+  const openEditor = async (file?: CompanionMemoryTopicFile, core = file?.tier === "hot") => {
+    setErrorMsg(null);
+    let loaded: CompanionMemoryFileContent | null = null;
+    if (file) {
+      const request = new AbortController();
+      editorRead.current = request;
+      setBusy(true);
       try {
-        const loaded = await readMemoryFile(existing.relPath);
-        if (loaded) {
-          initialContent = existing.tier === "hot" ? loaded.content : loaded.body;
-          initialTitle = loaded.frontmatter.title ?? existing.title;
-          initialPinned = Boolean(loaded.frontmatter.pinned);
-          initialExpires = loaded.frontmatter.expires ?? "";
+        loaded = await memory.readMemoryFile(file.relPath, request.signal);
+        if (request.signal.aborted) return;
+        if (!loaded) {
+          setErrorMsg(t("companion.actionRequiresHost"));
+          return;
         }
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        if (!request.signal.aborted) setErrorMsg(formatUserError(err, t));
         return;
+      } finally {
+        editorRead.current = null;
+        setBusy(false);
       }
     }
-
     api.overlays.dialog(
       (close) => (
         <WriteMemoryDialog
-          initialTier={existing ? (existing.tier === "hot" ? "hot" : "warm") : tier === "hot" ? "hot" : "warm"}
-          initialTopic={existing?.topic}
-          initialTitle={initialTitle}
-          initialContent={initialContent}
-          initialPinned={initialPinned}
-          initialExpires={initialExpires}
-          initialRelPath={existing?.relPath}
+          file={file}
+          loaded={loaded}
+          memory={memory}
+          core={core}
           onClose={close}
-          onSave={async (input) => {
-            setSecretError(null);
-            setErrorMsg(null);
-            const res = await writeMemory(input);
-            if (res.error) {
-              if (res.error.toLowerCase().includes("secret")) {
-                setSecretError(t("companion.memory.secretBlocked"));
-              } else {
-                setErrorMsg(res.error);
-              }
-              return false;
-            }
-            return true;
+          onSaved={() => {
+            setArchived(false);
+            setFilterText("");
+            api.overlays.toast(t("companion.memory.saved"), { kind: "ok" });
           }}
         />
       ),
-      { title: existing ? existing.relPath : t("companion.memory.upsert"), cls: "wiz" },
+      { title: core ? t("companion.memory.tier.hot") : file ? file.title : t("companion.memory.new"), cls: "wiz" },
     );
   };
 
-  const handleOrganize = async (mode: "sweep" | "extract") => {
-    setBusyOrganize(true);
+  const run = async (action: () => Promise<string | null>) => {
+    setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await organizeMemory(mode, mode === "extract");
-      if (res.error) setErrorMsg(res.error);
+      const failure = await action();
+      if (failure) api.overlays.toast(failure, { kind: "err" });
     } finally {
-      setBusyOrganize(false);
+      setBusy(false);
+    }
+  };
+
+  const forget = async (file: CompanionMemoryTopicFile) => {
+    if (
+      await api.overlays.confirm({
+        title: t("companion.memory.deleteConfirm", { title: file.title }),
+        body: t("companion.memory.deleteBody"),
+        ok: t("companion.memory.forget"),
+        danger: true,
+      })
+    ) {
+      await run(() => memory.deleteMemory(file.relPath));
+    }
+  };
+
+  const showActions = (anchor: HTMLElement, file: CompanionMemoryTopicFile) => {
+    const items: MenuItem[] = [
+      {
+        label: t("context.drawer.openFile"),
+        icon: "file",
+        sub: file.relPath,
+        run: () => openFile(file.relPath, { companionId }),
+      },
+    ];
+    if (file.tier === "warm") {
+      items.push(
+        {
+          label: file.pinned ? t("companion.memory.unpin") : t("companion.memory.pin"),
+          icon: "pin",
+          disabled,
+          run: () => void run(() => memory.pinMemory(file.relPath, !file.pinned)),
+        },
+        {
+          label: t("companion.matters.archive"),
+          icon: "archive",
+          disabled,
+          run: () => void run(() => memory.archiveMemory(file.relPath)),
+        },
+      );
+    }
+    api.overlays.menu(anchor, items, { align: "end" });
+  };
+
+  const restore = async (snapshot: CompanionMemoryRun) => {
+    if (
+      await api.overlays.confirm({
+        title: t("companion.memory.restoreConfirm"),
+        body: t("companion.memory.restoreBody", { files: formatList(snapshot.changedFiles, locale) }),
+        ok: t("companion.memory.compact.rollback"),
+        danger: true,
+      })
+    ) {
+      await run(() => memory.rollbackMemoryRun(snapshot.runId));
     }
   };
 
@@ -333,13 +350,11 @@ export function CompanionWorkspaceMemoryView({ companionRef }: CompanionWorkspac
         if (res.error) setErrorMsg(res.error);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : t("companion.err.uploadFailed"));
+      setErrorMsg(formatUserError(err, t));
     } finally {
       if (inboxInputRef.current) inboxInputRef.current.value = "";
     }
   };
-
-  if (!companion) return null;
 
   return (
     <div className="companion-doc-scroll">
@@ -347,290 +362,204 @@ export function CompanionWorkspaceMemoryView({ companionRef }: CompanionWorkspac
         {!conn.online ? (
           <CompanionOfflineBanner message={conn.tipText || conn.statusText || t("companion.hostOfflineBanner")} />
         ) : null}
-
         <header className="companion-page-head">
           <div>
             <div className="eyebrow">
               <Icon name="lock" cls="xs" />
-              <span>{t("companion.view.workspace")}</span>
+              <span>{t("companion.panel.memoryPrivateBadge")}</span>
             </div>
             <h1>{t("companion.memory")}</h1>
             <p className="lead">{t("companion.memory.lead")}</p>
           </div>
           <div className="companion-page-head-acts">
-            <button type="button" className="btn sm" onClick={() => void refreshMem()}>
-              <Icon name="reload" cls="xs" />
-              <span>{t("companion.action.refresh")}</span>
+            <button
+              type="button"
+              className="ibtn"
+              aria-label={t("companion.action.refresh")}
+              data-tip={t("companion.action.refresh")}
+              disabled={loading || busy}
+              onClick={() => void refresh()}
+            >
+              <Icon name="reload" cls="sm" />
             </button>
-            <button type="button" className="btn primary sm" onClick={() => void openWriteMemoryDialog()}>
+            <button type="button" className="btn primary sm" disabled={disabled} onClick={() => void openEditor()}>
               <Icon name="plus" cls="xs" />
-              <span>{t("companion.memory.upsert")}</span>
+              <span>{t("companion.memory.new")}</span>
             </button>
           </div>
         </header>
-
-        {overview?.hotSecretWarning || secretError ? (
-          <div className="companion-secret-alert" role="alert">
-            <Icon name="shield" cls="xs" />
-            <span style={{ flex: 1 }}>{secretError ?? overview?.hotSecretWarning}</span>
-            {secretError ? (
-              <button type="button" className="btn xs ghost" onClick={() => setSecretError(null)}>
-                {t("common.close")}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {errorMsg || memError ? (
+        {errorMsg || error ? (
           <div className="notice err" role="alert">
-            <span>{errorMsg ?? memError}</span>
-            {errorMsg ? (
-              <button type="button" className="btn xs ghost" onClick={() => setErrorMsg(null)}>
-                {t("common.close")}
-              </button>
-            ) : null}
+            <span>{errorMsg ?? error}</span>
+            <button
+              type="button"
+              className="btn xs ghost"
+              disabled={loading}
+              onClick={() => {
+                setErrorMsg(null);
+                void refresh();
+              }}
+            >
+              {t("common.retry")}
+            </button>
           </div>
         ) : null}
 
-        {/* 1. L1 Hot Memory Health Card & Silent-First Organize */}
-        <section className="companion-memory-health">
-          <div className="companion-memory-health-top">
-            <div>
-              <h2>{t("companion.memory.hotBudget", { used: hotUsedBytes, limit: hotLimitBytes })}</h2>
-              <span className="muted" style={{ fontSize: "var(--text-caption)" }}>
-                MEMORY.md ({formatBytes(hotUsedBytes)} / 4.0 KiB)
-              </span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span className={`tag num${hotRatio >= 1 ? " err" : hotRatio >= 0.8 ? " att" : " ok"}`}>
-                {formatBytes(hotUsedBytes)} / 4.0 KiB ({hotPct}%)
-              </span>
-              <button
-                type="button"
-                className="btn sm"
-                disabled={busyOrganize}
-                onClick={() => void handleOrganize("sweep")}
-              >
-                {t("companion.memory.compact.dryRun")}
+        <section className="companion-card" aria-label={t("companion.memory")} aria-busy={busy || loading}>
+          <div className="companion-section-head">
+            <fieldset className="seg" aria-label={t("companion.memory")}>
+              <button type="button" aria-pressed={!archived} onClick={() => setArchived(false)}>
+                {t("companion.memory.current")}
               </button>
-              <button
-                type="button"
-                className="btn sm primary"
-                disabled={busyOrganize}
-                onClick={() => void handleOrganize("extract")}
-              >
-                <Icon name="spark" cls="xs" />
-                <span>{t("companion.memory.compact.run")}</span>
+              <button type="button" aria-pressed={archived} onClick={() => setArchived(true)}>
+                {t("companion.memory.tier.archive")}
               </button>
-            </div>
-          </div>
-
-          <div className="companion-budget-track">
-            <div
-              className="companion-budget-fill"
-              data-status={hotRatio >= 1 ? "over_100" : hotRatio >= 0.8 ? "warn_80" : "ok"}
-              style={{ width: `${hotPct}%` }}
+            </fieldset>
+            <input
+              type="search"
+              className="input companion-memory-search"
+              aria-label={t("companion.memory.search")}
+              value={filterText}
+              placeholder={t("companion.memory.search")}
+              onChange={(e) => setFilterText(e.target.value)}
             />
           </div>
-        </section>
-
-        {/* 2. Major Contradiction / Risk Confirmation Cards (Quiet: ONLY shown when attention needed) */}
-        {runsWithPendingConflicts.length > 0 ? (
-          <section className="companion-card">
-            <div className="companion-section-head">
-              <h2>
-                {t("companion.memory.compact.conflicts", {
-                  n: runsWithPendingConflicts.reduce(
-                    (n, r) => n + r.conflicts.filter((c) => c.status === "pending").length,
-                    0,
-                  ),
-                })}
-              </h2>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {runsWithPendingConflicts.map((run) =>
-                run.conflicts
-                  .filter((c) => c.status === "pending")
-                  .map((conflict) => (
-                    <div key={conflict.conflictId} className="companion-memory-entry is-pinned">
-                      <div className="companion-memory-entry-top">
-                        <div>
-                          <b>{conflict.title}</b>
-                          <div className="muted mono" style={{ fontSize: "var(--text-caption)" }}>
-                            {conflict.relPath}
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <button
-                            type="button"
-                            className="btn xs"
-                            onClick={() => void resolveMemoryConflict(run.runId, conflict.conflictId, "keep_existing")}
-                          >
-                            {t("companion.memory.compact.keepExisting")}
-                          </button>
-                          {conflict.kind !== "secret_rejected" ? (
-                            <button
-                              type="button"
-                              className="btn xs primary"
-                              onClick={() =>
-                                void resolveMemoryConflict(run.runId, conflict.conflictId, "accept_proposed")
-                              }
-                            >
-                              {t("companion.memory.compact.acceptIncoming")}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="btn xs ghost"
-                            onClick={() => void resolveMemoryConflict(run.runId, conflict.conflictId, "dismiss")}
-                          >
-                            {t("common.close")}
-                          </button>
-                        </div>
-                      </div>
-                      <p className="muted" style={{ fontSize: "var(--text-caption)" }}>
-                        {conflict.summary}
-                      </p>
-                      <div className="companion-compaction-diff">
-                        <pre className="companion-compaction-pane is-old">{conflict.existingSnippet}</pre>
-                        <pre className="companion-compaction-pane is-new">{conflict.proposedSnippet}</pre>
-                      </div>
-                    </div>
-                  )),
-              )}
-            </div>
-          </section>
-        ) : null}
-
-        {/* 3. Private Three-Tier Markdown Memory Browser */}
-        <section className="companion-card">
-          <div className="companion-section-head">
-            <h2>{t("companion.memory")}</h2>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <div className="seg">
-                {(["all", "hot", "warm", "archive"] as const).map((tierVal) => (
-                  <button key={tierVal} type="button" aria-pressed={tier === tierVal} onClick={() => setTier(tierVal)}>
-                    {tierVal === "all" ? t("companion.studio.cat.all") : t(`companion.memory.tier.${tierVal}`)}
-                  </button>
-                ))}
-              </div>
-              <input
-                className="input"
-                style={{ width: 200, height: 32 }}
-                value={filterText}
-                placeholder={t("companion.memory.search")}
-                onChange={(e) => setFilterText(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {memLoading && visibleFiles.length === 0 ? (
+          {loading && !overview ? (
             <SurfacePending variant="lines" labelKey="file.loading" />
           ) : visibleFiles.length === 0 ? (
-            <div className="empty-note">{t("companion.memory.emptyBody")}</div>
+            overview ? (
+              <div className="empty-note">
+                {t(q || archived ? "companion.search.noMatches" : "companion.memory.emptyBody")}
+              </div>
+            ) : null
           ) : (
             <div className="companion-memory-list">
               {visibleFiles.map((file) => (
-                <article key={file.relPath} className={`companion-memory-entry${file.pinned ? " is-pinned" : ""}`}>
+                <article
+                  key={file.relPath}
+                  aria-label={file.title}
+                  className={`companion-memory-entry${file.pinned ? " is-pinned" : ""}`}
+                >
                   <div className="companion-memory-entry-top">
                     <div className="companion-memory-badges">
+                      {file.secretWarning ? <Icon name="shield" cls="xs" /> : null}
                       <b>{file.title}</b>
-                      <span className="tag">{t(`companion.memory.tier.${file.tier}`)}</span>
-                      {file.pinned ? <span className="tag ok">{t("companion.memory.pinned")}</span> : null}
-                      {file.expires ? <span className="tag att">exp {file.expires}</span> : null}
-                      <span className="tag num">{formatBytes(file.sizeBytes)}</span>
-                      {file.accessCount > 0 ? <span className="tag num">{file.accessCount}×</span> : null}
-                      {file.secretWarning ? <span className="tag err">secret</span> : null}
+                      {file.pinned ? <span className="tag">{t("companion.memory.pinned")}</span> : null}
+                      {file.expires ? (
+                        <span className="tag">
+                          {t("companion.memory.expires", {
+                            date: formatDate(new Date(`${file.expires}T00:00:00`), locale),
+                          })}
+                        </span>
+                      ) : null}
                     </div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      {file.tier === "warm" ? (
+                    <div className="companion-page-head-acts">
+                      {file.tier !== "archive" ? (
                         <button
                           type="button"
                           className="btn xs ghost"
-                          onClick={() => void pinMemory(file.relPath, !file.pinned)}
+                          disabled={disabled}
+                          onClick={() => void openEditor(file)}
                         >
-                          <Icon name="pin" cls="xs" />
-                          <span>{file.pinned ? t("companion.memory.unpin") : t("companion.memory.pin")}</span>
-                        </button>
-                      ) : null}
-                      {file.tier !== "archive" ? (
-                        <button type="button" className="btn xs ghost" onClick={() => void openWriteMemoryDialog(file)}>
-                          <Icon name="edit" cls="xs" />
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="btn xs ghost"
-                        onClick={() => openFile(file.relPath, { companionId: companion.companionId })}
-                      >
-                        <Icon name="file" cls="xs" />
-                      </button>
-                      {file.tier === "warm" ? (
-                        <button type="button" className="btn xs ghost" onClick={() => void archiveMemory(file.relPath)}>
-                          <Icon name="archive" cls="xs" />
+                          {t("common.edit")}
                         </button>
                       ) : null}
                       {file.tier !== "hot" ? (
                         <button
                           type="button"
-                          className="btn xs danger ghost"
-                          onClick={() => void deleteMemory(file.relPath)}
+                          className="btn xs ghost"
+                          disabled={disabled}
+                          onClick={() => void forget(file)}
                         >
-                          <Icon name="trash" cls="xs" />
+                          {t("companion.memory.forget")}
                         </button>
                       ) : null}
+                      {file.tier === "warm" ? (
+                        <button
+                          type="button"
+                          className="ibtn sm"
+                          aria-label={t("common.more")}
+                          data-tip={t("common.more")}
+                          onClick={(event) => showActions(event.currentTarget, file)}
+                        >
+                          <Icon name="more" cls="xs" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ibtn sm"
+                          aria-label={t("context.drawer.openFile")}
+                          data-tip={t("context.drawer.openFile")}
+                          onClick={() => openFile(file.relPath, { companionId })}
+                        >
+                          <Icon name="file" cls="xs" />
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="muted mono" style={{ fontSize: "var(--text-caption)" }}>
-                    {file.relPath}
-                    {file.updated ? ` · ${file.updated}` : ""}
-                  </div>
-                  {file.summary ? (
-                    <p style={{ fontSize: "var(--text-nav)", lineHeight: 1.5, marginTop: 4 }}>{file.summary}</p>
-                  ) : null}
+                  {file.summary ? <p>{file.summary}</p> : null}
                 </article>
               ))}
             </div>
           )}
         </section>
 
-        {/* 4. Silent Consolidation & Write History with 1-Click Rollback */}
-        {runs.length > 0 ? (
-          <section className="companion-card">
-            <div className="companion-section-head">
-              <h2>{t("companion.memory.compact.title")}</h2>
-              <span className="tag num">{runs.length}</span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {runs.slice(0, 10).map((run: CompanionMemoryRun) => (
-                <div key={run.runId} className="companion-card is-subtle" style={{ padding: 12 }}>
-                  <div className="companion-section-head">
-                    <div>
-                      <b>{run.summary}</b>
-                      <div className="muted" style={{ fontSize: "var(--text-caption)" }}>
-                        {run.kind} · {run.status}
-                        {run.changedFiles.length > 0 ? ` · ${run.changedFiles.join(", ")}` : ""}
-                      </div>
-                    </div>
-                    {run.snapshotId && run.status === "applied" ? (
-                      <button type="button" className="btn xs" onClick={() => void rollbackMemoryRun(run.runId)}>
-                        <Icon name="undo" cls="xs" />
-                        <span>{t("companion.memory.compact.rollback")}</span>
-                      </button>
-                    ) : null}
-                  </div>
+        {snapshots.length > 0 ? (
+          <Disclosure variant="card" summary={t("companion.memory.history")} bodyClassName="companion-memory-list">
+            {snapshots.map((snapshot) => (
+              <div key={snapshot.runId} className="companion-memory-entry-top">
+                <div className="companion-memory-version">
+                  <b>{formatDateTime(snapshot.createdAt, locale)}</b>
+                  <span className="muted">{formatList(snapshot.changedFiles, locale)}</span>
                 </div>
-              ))}
-            </div>
-          </section>
+                <button type="button" className="btn xs" disabled={disabled} onClick={() => void restore(snapshot)}>
+                  <Icon name="undo" cls="xs" />
+                  <span>{t("companion.memory.compact.rollback")}</span>
+                </button>
+              </div>
+            ))}
+          </Disclosure>
         ) : null}
 
-        {/* 5. Companion Directory Shortcuts & inbox/ Dropzone */}
-        <section className="companion-card">
+        <Disclosure variant="card" summary={t("common.more")} bodyClassName="companion-memory-list">
+          <div className="companion-page-head-acts">
+            {!files.some((file) => file.tier === "hot") ? (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={disabled}
+                onClick={() =>
+                  void openEditor(
+                    overview?.files.find((file) => file.tier === "hot"),
+                    true,
+                  )
+                }
+              >
+                {t("companion.memory.tier.hot")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn sm"
+              disabled={disabled}
+              onClick={() => void run(() => memory.organizeMemory("sweep"))}
+            >
+              {t("companion.memory.sweep")}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={disabled}
+              onClick={() => void run(() => memory.organizeMemory("extract"))}
+            >
+              <Icon name="spark" cls="xs" />
+              <span>{t("companion.memory.compact.run")}</span>
+            </button>
+          </div>
           <div className="companion-section-head">
             <div>
               <h2>{t("companion.inspector.fileTree")}</h2>
-              <span className="muted mono" style={{ fontSize: "var(--text-caption)" }}>
+              <span className="muted mono" style={{ fontSize: "var(--text-caption)", overflowWrap: "anywhere" }}>
                 {companion.workspacePath}
               </span>
             </div>
@@ -706,7 +635,7 @@ export function CompanionWorkspaceMemoryView({ companionRef }: CompanionWorkspac
               </span>
             </div>
           </label>
-        </section>
+        </Disclosure>
       </div>
     </div>
   );

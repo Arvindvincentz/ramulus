@@ -269,13 +269,17 @@ export function createCompanionHostModule(options: {
   const buildDefaultStage23Hooks = (): CompanionStage23Hooks => ({
     handleCommand: async (cmd, ctx) => {
       const principal: CompanionTokenPrincipal | null | undefined = ctx.companionPrincipal;
+      const review =
+        principal && options.agentAccess.isCompanionMemoryReview(principal.turnId)
+          ? dispatcher.activeMemoryReview(principal.turnId)
+          : undefined;
       switch (cmd.type) {
         case "companion.memory.write":
-          return memory.write(cmd);
+          return memory.write(cmd, review);
         case "companion.memory.pin":
           return memory.pin(cmd);
         case "companion.memory.archive":
-          return memory.archive(cmd);
+          return memory.archive(cmd, review);
         case "companion.memory.delete":
           return memory.deleteFile(cmd);
         case "companion.memory.organize":
@@ -412,13 +416,12 @@ export function createCompanionHostModule(options: {
     },
   });
 
-  dispatcher.attachMemoryLifecycleCallback((companionId, trigger) => {
-    memory.maybeScheduleSilentOrganize(companionId, trigger);
-  });
+  dispatcher.attachMemoryIdleCallback((companionId) => memory.onIdle(companionId));
 
   registry.attachLifecycleCallbacks({
     onCompanionSessionInvalidate: (companionId, reason) => dispatcher.invalidateCompanionSession(companionId, reason),
     onCompanionTeardown: (companionId) => {
+      memory.clearIdleCheck(companionId);
       dispatcher.teardownCompanion(companionId);
       triggers.cleanupCompanionTriggers(companionId);
       delegation.cleanupCompanionDelegations(companionId);
@@ -563,6 +566,7 @@ export function createCompanionHostModule(options: {
       switch (cmd.type) {
         case "companion.defaults.update": {
           const updated = defaults.update(cmd.patch);
+          if (!updated.autoMemoryExtract) dispatcher.cancelAutomaticReviews();
           return { hostId: updated.hostId, updatedAt: String(updated.updatedAt) };
         }
         case "companion.create":
@@ -657,7 +661,6 @@ export function createCompanionHostModule(options: {
         }
         case "companion.matter.resolve": {
           const m = publication.resolveMatter(cmd);
-          memory.maybeScheduleSilentOrganize(cmd.companionId, "matter_resolved");
           return { matterId: m.matterId, status: m.status };
         }
         case "companion.matter.archive": {

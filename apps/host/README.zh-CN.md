@@ -239,6 +239,8 @@ Agent 权限偏好保存在 Host SQLite 中，通过快照和 `host.permissions.
 
 ## 伙伴对话
 
+[私有记忆](../../docs/zh-CN/product/companion-memory.md)由主会话当轮更新。`autoMemoryExtract` 控制自动记忆和空闲整理。过期归档在本地完成。只有记忆内容发生变化且文件快满时，才会自动调用模型整理。最近一次私有 `P4` 整理记录中保存了入队时间和记忆版本，Host 重启后仍会遵守 24 小时间隔并跳过已整理的版本。为兼容旧版，Host 仍读写 `autoMemoryEveryNTurns`，调度不再使用它。旧的 `needs_confirmation` 提案没有基准版本，查询只展示已生效的修改。Host 拒绝对这些提案执行 `accept_proposed`，仍允许关闭提示。记忆文件与恢复快照原样保留。
+
 声明 `companion-model-pins-v1` 的 Host 在分派任务时，如果伙伴尚未指定模型，会使用 `user_preferences` 中相应执行器的固定配置。单个伙伴、角色设置和显式的工作任务请求优先。取消固定后恢复执行器默认值，伙伴记录保持不变。`companion.defaults.update` 新增可选字段 `mainFast` 和 `workerFast`，传入布尔值可设置加速选项，传入 `null` 可清除该选项。
 
 聊天或 CLI 中的主会话启动 Worker 时，Host 根据当前令牌绑定的轮次记录该轮最近一条公开消息的 ID。后续指令和状态变更沿用这个关联。私下唤醒主会话时，每条追问都会与对应 Worker 轮次的回报一起传递，方便主会话核对追问的答案，避免重复之前的结果。若轮次结束时只收到阶段性回报，`latestProgress` 保留进度，`reportSummary` 留空。
