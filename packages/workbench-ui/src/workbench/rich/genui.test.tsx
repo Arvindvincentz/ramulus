@@ -2990,6 +2990,48 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
+  it("keeps report button styles off generated gallery and playback controls", async () => {
+    const html = [
+      "<style>.report button{border:1px solid red;border-radius:999px;padding:4px 9px;background:red}</style>",
+      '<div class="report"><button type="button">Report link</button>',
+      '<div data-rm-disclosure data-title="Summary"></div>',
+      "<div data-rm-showcase>",
+      '<figure data-rm-shot data-src="data:image/png;base64,AAAA"></figure>'.repeat(4),
+      "</div>",
+      '<div data-rm-video="data:video/mp4;base64,AAAA"></div>',
+      '<div data-rm-audio="data:audio/wav;base64,AAAA"></div></div>',
+    ].join("");
+    const doc = buildGenuiSrcDoc(html, {
+      nonce: "report-buttons",
+      inline: true,
+      snapshot: readRamulusVisualSnapshot(),
+    });
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = doc.match(/<style>[\s\S]*?<\/style>/i)![0] + html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(document.querySelector(".rm-audio-inline")).toBeTruthy());
+      const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+      expect(style(".report > button").borderRadius).toBe("999px");
+      expect(style(".rm-disc-btn").borderTopWidth).toBe("0px");
+      expect(style(".rm-sc-thumb").borderRadius).toBe("12px");
+      expect(style(".rm-sc-thumb:last-child").padding).toBe("4px");
+      for (const selector of [
+        ".rm-sc-pager button",
+        ".rm-media-hud .is-primary",
+        ".rm-media-hud .is-expand",
+        ".rm-audio-inline .is-primary",
+      ]) {
+        expect(style(selector).borderTopWidth, selector).toBe("0px");
+        expect(style(selector).padding, selector).toBe("0px");
+      }
+      expect(style(".rm-media-hud .is-expand").backgroundColor).toBe("transparent");
+      expect(style(".rm-media-tools .rm-seg button").borderTopWidth).toBe("0px");
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("keeps the viewport gutter out of inline sizing and restores it at the height limit", () => {
     const opts = { nonce: "fit-width", snapshot: readRamulusVisualSnapshot() };
     const markup = '<div class="rm-card" data-rm-showcase></div>';

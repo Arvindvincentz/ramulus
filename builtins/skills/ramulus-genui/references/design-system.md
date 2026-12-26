@@ -23,6 +23,20 @@ GenUI surfaces receive Ramulus tokens, Liquid Glass styles, icons, and `genui-ki
 - **Controls**: `.rm-btn` (`.is-primary`, `.is-ghost`, `.is-sm`), `.rm-seg` (`button[aria-pressed="true"]`), `.rm-tabs` + `.rm-tab[aria-selected="true"]`, `.rm-input`, `.rm-select`, `.rm-range`, `.rm-pill`, `.rm-badge` (`.is-ok`, `.is-warn`, `.is-err`, `.is-info`, `.is-accent`), `.rm-progress` (`<div class="rm-progress"><i style="width:68%"></i></div>`)
 - **Rich content**: `.rm-table-wrap > table.rm-table` (plain `<table>` and `marked` `.rm-md` tables auto-wrap into a responsive scroll shell with `.rm-table`; `<ul>`/`<ol>`/checklists, `<dl>`, and inline `<code>` inherit zero-specificity Ramulus styling automatically), `.rm-list` (`.is-cards` / `.is-centered`, with `<li/>` or `.rm-list-item` `[data-interactive="true"]` → `.rm-list-icon` `[.is-ok|.is-warn|.is-err|.is-info|.is-accent]` or `.rm-list-num` + `.rm-list-body` > `.rm-list-title` + `.rm-list-desc` + `.rm-list-end`), `.rm-disc-group`, `.rm-callout` (`.is-tip`, `.is-warn`, `.is-err`), `.rm-chip`, `.rm-mermaid`, `.rm-math`, `.rm-math-block`, `.rm-md`, `.rm-timeline > .rm-step` (`.is-ok|.is-active|.is-warn|.is-err` with `.rm-step-head`/`.rm-step-title`/`.rm-step-time`/`.rm-step-desc`), `.rm-kv > .rm-kv-row > (.rm-kv-k + .rm-kv-v)` (auto-stacks cleanly on phones and narrow panes `≤520px`)
 
+## Scope custom styles
+
+GenUI inserts widget controls into your card. A rule like `.report button` can add rounded borders to every thumbnail and playback control in the report. Similarly, `.report img` can resize gallery previews.
+
+Keep the native `.rm-btn` styling and add a dedicated class to align only the reset button at the end of the row.
+
+```html
+<style>.report-action { margin-inline-start: auto; }</style>
+<form class="rm-row">
+  <label><input type="checkbox"> Failures only</label>
+  <button type="reset" class="rm-btn report-action">Reset filters</button>
+</form>
+```
+
 ## Native Ramulus icons (127 built-in, zero external dependencies)
 - **Declarative HTML (preferred)**: `<i data-rm-ic="check" data-size="14"></i>`, `<i data-rm-ic="branch"></i>`, `<i data-rm-ic="compare"></i>` — auto-hydrates on initial load **and** after dynamic JS `innerHTML` updates (via live `MutationObserver`).
 - **Programmatic JS (returns an SVG HTML string, NOT a DOM Node)**: `window.ramulus.icon("compare", { size: 16, label: "Open diff" })` — interpolate into HTML templates or assign via `el.innerHTML = ...` / `el.outerHTML = ...` / `insertAdjacentHTML`. **Never** pass the return value to `el.replaceWith()`, `el.appendChild()`, `el.append()`, or `el.textContent`, which insert escaped literal `<svg ...>` source text. (Common names: `check`, `checks`, `sparkles`, `spark`, `bolt`, `info`, `file`, `folder`, `branch`, `commit`, `compare`, `diagram`, `spec`, `wiki`, `suites`, `palette`, `sun`, `moon`, `sliders`, `server`, `agent`, `clock`, `target`, `shield`, `code`, `play`, `pause`, `arrowR`, `download`, `copy`; list all via `window.ramulus.iconNames()`).
