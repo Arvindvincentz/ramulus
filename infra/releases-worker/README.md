@@ -29,7 +29,9 @@ Each Worker instance reuses a validated index only within the current 15-second 
 
 The edge cache stores immutable manifests, Web catalogs, Web files and complete desktop feeds by SHA-256 for up to one day. Both Workers verify each cached object against its authorized digest before use. A cache miss or damaged copy requires a fresh verified read. A withdrawal makes the old manifest ineligible as soon as the index changes. Installer downloads and partial responses still stream through the proxy.
 
-Both Workers retry each GitHub read once after 250 ms if the connection fails or a 502, 503 or 504 response has no `Retry-After` header. Redirect and content validation failures stop the request.
+Both Workers retry a GitHub read after 250 ms if the connection fails or a 502, 503 or 504 response has no `Retry-After` header or specifies zero seconds. If both raw index paths fail this way, the Worker waits another 250 ms and requests the same file from the GitHub Contents API on `main` in the same slot. This last read is anonymous and subject to API limits. It must pass the same index checks. Assets get only one retry. A positive or unrecognized backoff, unexpected redirect or invalid content stops recovery.
+
+The Nightly and stable/beta public probes retry transient GET failures at most twice per read and three times across the probe. They respect server delays up to 60 seconds. A longer or unrecognized delay fails the probe. Retries preserve the original byte range and redirect policy. They never repeat a distribution step.
 
 Both Workers read the [Nightly distribution repository](https://github.com/ramulus-ai/nightly) without credentials. No R2 or additional Cloudflare write token is required. The publisher reads back each draft asset and checks SHA-256 before publishing an immutable prerelease. It then updates `nightly/index.json` on main using the previous blob SHA as a precondition. The tag belongs to the distribution repository. The manifest and release notes identify the source revision.
 

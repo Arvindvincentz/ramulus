@@ -6,21 +6,24 @@ const repo = "ramulus-ai/nightly";
 export function githubDownloads(transport = fetch, now = Date.now) {
   // Only retain validated data in an isolate. Never share a fetch promise or response stream across requests.
   let index;
-  // Retry a failed read once, before any response bytes have been passed to the client.
-  // Never retry validation failures or ignore an upstream backoff request.
-  async function request(url, init, retryUrl = url) {
-    let response;
-    try {
-      response = await transport(url, init);
-    } catch {
-      // A transport failure has no HTTP status or response body.
-    }
-    if (response) {
-      if (![502, 503, 504].includes(response.status) || response.headers.has("retry-after")) return response;
+  // Only retry before forwarding bytes. GitHub's raw CDN can return Retry-After: 0
+  // when its backend is saturated. Respect any positive or unknown backoff.
+  async function request(url, init, retryUrl = url, fallback) {
+    const attempts = [[url, init], [retryUrl, init]];
+    if (fallback) attempts.push(fallback);
+    for (const [i, [target, options]] of attempts.entries()) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 250));
+      if (i === attempts.length - 1) return transport(target, options);
+      let response;
+      try {
+        response = await transport(target, options);
+      } catch {
+        continue;
+      }
+      const after = response.headers.get("retry-after");
+      if (![502, 503, 504].includes(response.status) || (after !== null && !/^0+$/.test(after))) return response;
       await response.body?.cancel();
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    return transport(retryUrl, init);
   }
 
   async function read(key, { range, head = false, expected } = {}) {
@@ -32,8 +35,13 @@ export function githubDownloads(transport = fetch, now = Date.now) {
         return { json: async () => value };
       }
       const raw = (ref) => `https://raw.githubusercontent.com/${repo}/${ref}/${indexKey}?slot=${slot}`;
-      // Both paths select the same branch. Retry on a distinct GitHub edge cache key.
-      const res = await request(raw("main"), { redirect: "manual", cache: "no-store" }, raw("refs/heads/main"));
+      // Both raw paths can share a saturated backend. Reserve the quota-limited
+      // anonymous Contents API for a last read of the same branch in the same slot.
+      const init = { redirect: "manual", cache: "no-store" };
+      const res = await request(raw("main"), init, raw("refs/heads/main"), [
+        `https://api.github.com/repos/${repo}/contents/${indexKey}?ref=main&slot=${slot}`,
+        { ...init, headers: { accept: "application/vnd.github.raw+json", "user-agent": "ramulus-nightly" } },
+      ]);
       if (res.status === 404) return null;
       if (res.status !== 200) throw Error("Nightly index unavailable");
       const value = validateIndex(await res.json());

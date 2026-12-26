@@ -18,6 +18,7 @@ import { mergePublication } from "./release-cloudflare.mjs";
 import { compatibilityFiles } from "./release-desktop-compat.mjs";
 import { planRollout } from "./release-policy.mjs";
 import { probeRelease, verifyFeed } from "./release-probe.mjs";
+import { probeReader } from "./release-probe-read.mjs";
 import { checkRegistryPackage, isAlreadyPublishedConflict, waitForPublishedPackages } from "./release-publish-npm.mjs";
 
 function populateReleaseDir(dir, version, includeDesktop = true) {
@@ -510,6 +511,48 @@ test("mobile attachment refreshes the draft digest even when only TestFlight cha
   assert.ok(readFileSync(sums, "utf8").includes(`${sha256File(apk)}  Ramulus-1.0.0-android.apk`));
   writeFileSync(previous, `${first}${first}`);
   assert.throws(() => refreshChecksums(previous, dir), /Malformed/);
+});
+
+test("release health retries only the failed GET and still rejects an unexpected published tag", async (t) => {
+  const manifest = publicationFixture(t).build("1.0.0");
+  const waits = [];
+  const calls = [];
+  const busy = new Response("busy", { status: 503, headers: { "retry-after": "0" } });
+  const request = (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 1) return busy;
+    if (calls.length === 2) throw new DOMException("timeout", "TimeoutError");
+    return Response.json(manifest);
+  };
+  await assert.rejects(
+    probeRelease("stable", "v1.0.1", request, (ms) => waits.push(ms)),
+    /Unexpected published tag/,
+  );
+  assert.equal(busy.bodyUsed, true);
+  assert.deepEqual(waits, [1000, 2000]);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(({ url, options }) => url === calls[0].url && options.redirect === "error"));
+  assert.equal(new Set(calls.map(({ options }) => options.signal)).size, 3);
+});
+
+test("public reads bound per-object and total retries and never cut short an upstream deadline", async () => {
+  const waits = [];
+  const wait = (ms) => waits.push(ms);
+  const busy = probeReader(() => new Response(null, { status: 502 }), wait);
+  for (const name of ["first", "second", "third"]) await assert.rejects(busy(name), /HTTP 502/);
+  assert.deepEqual(waits, [1000, 2000, 1000]);
+  waits.length = 0;
+  for (const [status, after] of [
+    [503, "61"],
+    [504, "unknown"],
+    [429, "60"],
+  ]) {
+    const read = probeReader(() => new Response(null, { status, headers: { "retry-after": after } }), wait);
+    await assert.rejects(read("index"), new RegExp(`HTTP ${status}`));
+  }
+  const redirect = probeReader(() => Response.redirect("https://example.org/", 302), wait);
+  assert.equal((await redirect("installer", { redirect: "manual" })).status, 302);
+  assert.deepEqual(waits, []);
 });
 
 test("published update metadata must contain all platforms and match what the Desktop provider reads", async (t) => {

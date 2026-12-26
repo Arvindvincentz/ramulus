@@ -10,15 +10,19 @@ import {
 } from "../infra/releases-worker/nightly.mjs";
 import { hostedNightlyOrigin } from "../infra/releases-worker/nightly-web-assets.mjs";
 import { sha256 } from "./release-nightly-store.mjs";
+import { ProbeReadError, probeReader } from "./release-probe-read.mjs";
 
 class OlderPublicManifest extends Error {}
 
-export async function checkPublicNightly({ version, sha, digest }, fetchImpl = fetch) {
+export function checkPublicNightly(receipt, fetchImpl = fetch) {
+  return check(receipt, probeReader(fetchImpl));
+}
+
+async function check({ version, sha, digest }, read) {
   const get = async (url, range) => {
-    const res = await fetchImpl(url, {
+    const res = await read(url, {
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
       ...(range ? { headers: { range } } : {}),
     });
     if (res.status !== (range ? 206 : 200)) throw Error(`Unexpected HTTP ${res.status} for ${url}`);
@@ -79,13 +83,14 @@ export async function checkPublicNightly({ version, sha, digest }, fetchImpl = f
 }
 
 export async function probePublicNightly(receipt, fetchImpl = fetch, wait = delay) {
+  const read = probeReader(fetchImpl, wait);
   for (let attempt = 1; ; attempt++) {
     try {
-      await checkPublicNightly(receipt, fetchImpl);
+      await check(receipt, read);
       return;
     } catch (error) {
       // Allow up to three minutes of backoff only for a valid older manifest.
-      if (attempt >= (error instanceof OlderPublicManifest ? 9 : 5)) throw error;
+      if (error instanceof ProbeReadError || attempt >= (error instanceof OlderPublicManifest ? 9 : 5)) throw error;
       await wait(5000 * attempt);
     }
   }

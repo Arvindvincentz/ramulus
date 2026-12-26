@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   DESKTOP_TARGET_SUFFIXES,
   GITHUB_DOWNLOADS,
@@ -8,6 +9,7 @@ import {
   validateChannelsManifest,
 } from "./release-channels.mjs";
 import { compatibilityFiles } from "./release-desktop-compat.mjs";
+import { probeReader } from "./release-probe-read.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 const origin = "https://releases.ramulus.dev";
@@ -32,9 +34,10 @@ export function verifyFeed(desktop, suffix, feed) {
   });
 }
 
-export async function probeRelease(channel, expected, request = fetch) {
+export async function probeRelease(channel, expected, request = fetch, wait = delay) {
+  const get = probeReader(request, wait);
   const read = async (url, options) => {
-    const response = await request(url, { signal: AbortSignal.timeout(20000), ...options });
+    const response = await get(url, options);
     if (!response.ok) throw new Error(`Release probe failed (${response.status}) for ${url}`);
     return response;
   };
@@ -80,7 +83,7 @@ export async function probeRelease(channel, expected, request = fetch) {
   }
   for (const [target, file] of Object.entries(targets)) {
     const path = `${origin}/download/${channel}/${target}`;
-    const redirect = await request(path, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+    const redirect = await get(path, { redirect: "manual" }, 15_000);
     await redirect.body?.cancel();
     if (redirect.status !== 302 || redirect.headers.get("location") !== file.url)
       throw new Error(`Wrong release redirect for ${target}`);

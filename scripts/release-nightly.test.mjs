@@ -120,6 +120,46 @@ test("public probe waits for an older index but never accepts a stale or mismatc
   assert.equal(waits.length, 4);
 });
 
+test("public probe respects Worker backoff and resumes the same range without replaying earlier reads", async (t) => {
+  const { build, get, bucket } = await fixture(t);
+  const receipt = await (await build(1, { hostedWeb: true })).publish();
+  const waits = [];
+  const ranges = [];
+  let manifests = 0;
+  const busy = new Response("busy", { status: 503, headers: { "retry-after": "60" } });
+  const transport = (url, init) => {
+    if (url === `${nightlyOrigin}manifest.json`) manifests++;
+    if (init.headers?.range && ranges.length < 2) {
+      ranges.push([url, init]);
+      if (ranges.length === 1) return busy;
+    }
+    if (new URL(url).origin === hostedNightlyOrigin)
+      return webWorker.fetch(new Request(url, init), { NIGHTLY_STORE: bucket });
+    return get(url, init);
+  };
+  await probePublicNightly(receipt, transport, (ms) => waits.push(ms));
+  assert.deepEqual(waits, [60_000]);
+  assert.equal(busy.bodyUsed, true);
+  assert.equal(manifests, 2);
+  assert.equal(ranges[0][0], ranges[1][0]);
+  assert.notEqual(ranges[0][1].signal, ranges[1][1].signal);
+  for (const [, init] of ranges) {
+    assert.equal(init.headers.range, "bytes=0-0");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+  }
+});
+
+test("Nightly propagation retries cannot bypass a long server backoff", async () => {
+  let reads = 0;
+  const request = () => {
+    reads++;
+    return new Response(null, { status: 503, headers: { "retry-after": "120" } });
+  };
+  await assert.rejects(probePublicNightly({}, request, assert.fail), /HTTP 503/);
+  assert.equal(reads, 1);
+});
+
 test("Nightly shares a verified pointer for hosted Web, downloads and rollback", async (t) => {
   const { build, root, store, get, bucket } = await fixture(t);
   const { RAMULUS_URLS } = await import("../packages/core/src/official-urls.ts");
@@ -977,15 +1017,45 @@ test("Nightly retries a transient read once and preserves the pinned range and r
   assert.equal(calls[1].init.redirect, "manual");
 });
 
-test("Nightly index retries stop after one transient failure and respect explicit backoff", async () => {
+test("Nightly reads the same public index via the Contents API only when both raw paths are busy", async () => {
+  let now = 0;
+  const calls = [];
+  const pointer = { schema: 1, sequence: 1, pending: [], history: [], garbage: [] };
+  const store = githubDownloads(
+    async (url, init) => {
+      calls.push(url);
+      assert.equal(init.redirect, "manual");
+      assert.equal(init.cache, "no-store");
+      if (url.startsWith("https://raw.githubusercontent.com/"))
+        return new Response("Backend.max_conn reached", { status: 503, headers: { "retry-after": "0" } });
+      assert.deepEqual(init.headers, { accept: "application/vnd.github.raw+json", "user-agent": "ramulus-nightly" });
+      return Response.json(now ? { ...pointer, history: null } : pointer);
+    },
+    () => now,
+  );
+  assert.deepEqual(await (await store.get(indexKey)).json(), pointer);
+  assert.deepEqual(await (await store.get(indexKey)).json(), pointer);
+  assert.deepEqual(calls, [
+    "https://raw.githubusercontent.com/ramulus-ai/nightly/main/nightly/index.json?slot=0",
+    "https://raw.githubusercontent.com/ramulus-ai/nightly/refs/heads/main/nightly/index.json?slot=0",
+    "https://api.github.com/repos/ramulus-ai/nightly/contents/nightly/index.json?ref=main&slot=0",
+  ]);
+  now = 15_000;
+  await assert.rejects(store.get(indexKey), /Invalid Nightly index/);
+  assert.equal(calls.length, 6);
+  assert.ok(calls.slice(3).every((url) => url.endsWith("?slot=1") || url.endsWith("&slot=1")));
+});
+
+test("Nightly index retries stop at the API fallback and respect explicit backoff", async () => {
   for (const [failure, expected] of [
     [
       () => {
         throw Error("connection closed");
       },
-      2,
+      3,
     ],
-    [() => new Response(null, { status: 502 }), 2],
+    [() => new Response(null, { status: 502 }), 3],
+    [() => new Response(null, { status: 503, headers: { "retry-after": "invalid" } }), 1],
     [() => new Response(null, { status: 503, headers: { "retry-after": "60" } }), 1],
     [() => new Response(null, { status: 403 }), 1],
   ]) {
