@@ -15,6 +15,7 @@ import { activeKey } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import {
   browserSessionMenuItems,
@@ -469,7 +470,12 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
       >
         <div className="sess-item-row">
           <button type="button" className="sess-item-main" onClick={() => openSession(item)}>
-            <span className="sess-item-ic" data-tone={item.tone} aria-hidden="true">
+            <span
+              ref={item.tone === "acting" ? trackMotionVisibility : undefined}
+              className="sess-item-ic"
+              data-tone={item.tone}
+              aria-hidden="true"
+            >
               {item.kind === "browser" && item.browser?.favicon ? (
                 <SafeFavicon src={item.browser.favicon} fallback={item.icon} className="sess-item-fav" />
               ) : (

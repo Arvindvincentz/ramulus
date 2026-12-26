@@ -33,6 +33,7 @@ import { type UiState, useShortcutChord, useUi } from "../state/ui-store.ts";
 import { locateConversation, workbenchView } from "../state/workbench-view.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
 import {
@@ -151,7 +152,13 @@ function terminalMarkState(runtime: TerminalRuntime): TerminalMarkState {
 
 function TerminalMark({ state, label }: { state: TerminalMarkState; label: string }) {
   return (
-    <span className="tmark" data-state={state} role="img" aria-label={label}>
+    <span
+      ref={state === "starting" || state === "working" ? trackMotionVisibility : undefined}
+      className="tmark"
+      data-state={state}
+      role="img"
+      aria-label={label}
+    >
       <Icon name="term" cls="sm" />
       {state !== "idle" && state !== "exited" ? <span className="tdot" aria-hidden="true" /> : null}
     </span>

@@ -307,11 +307,11 @@
   border-radius: var(--radius-round);
   border: 1.25px solid currentColor;
   opacity: 0;
-  animation: sess-dot-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) 2;
 }
 
 .sess-item-ic[data-tone="acting"] .sess-item-dot::after {
   color: var(--status-live);
+  animation: var(--live-animation, sess-dot-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) infinite);
 }
 
 .sess-item-ic[data-tone="attention"] .sess-item-dot {
@@ -320,6 +320,7 @@
 
 .sess-item-ic[data-tone="attention"] .sess-item-dot::after {
   color: var(--status-attention);
+  animation: sess-dot-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) 2;
 }
 
 .sess-item-ic[data-tone="error"] .sess-item-dot {
@@ -918,7 +919,7 @@
 @media (prefers-reduced-motion: reduce) {
   .sess-item.is-fresh,
   .sess-item.is-fresh .sess-item-ic,
-  .sess-item-ic .sess-item-dot::after {
+  .sess-item-ic[data-tone] .sess-item-dot::after {
     animation: none;
   }
 }

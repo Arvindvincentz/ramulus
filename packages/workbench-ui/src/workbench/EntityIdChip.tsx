@@ -7,6 +7,7 @@ import { ExecLogo, Icon } from "../icons.tsx";
 import { nativeReferenceUri, rememberReference } from "../model/entity-copy.ts";
 import { copyClientText } from "../platform-io.ts";
 import { ShellContext } from "../shell/context.ts";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { InlineTokenIcon, type InlineTokenIconKind } from "./inline-token-icons.tsx";
 
@@ -175,7 +176,13 @@ export function EntityIdChip({
     <>
       <span className="im-ico" aria-hidden="true">
         {executor ? <ExecLogo executor={executor} /> : <InlineTokenIcon kind={icon} />}
-        {statusTone ? <span className="im-status-dot" data-tone={statusTone} /> : null}
+        {statusTone ? (
+          <span
+            ref={statusTone === "run" ? trackMotionVisibility : undefined}
+            className="im-status-dot"
+            data-tone={statusTone}
+          />
+        ) : null}
       </span>
       <span className="im-lbl">{label}</span>
       {badge ? <span className="im-badge">{badge}</span> : null}

@@ -80,6 +80,7 @@ import {
   type RoutedGraphEdge,
 } from "./model/delegation-graph.ts";
 import { openWorkspaceFile, openWorkspaceFileLink } from "./model/file-navigation.ts";
+import { OrchestrationDot, RunningSegment } from "./OrchestrationStatus.tsx";
 import { usePageHidden, useWindowInactive } from "./use-now.ts";
 
 const MIN_SCALE = 0.42;
@@ -1992,9 +1993,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                 {counts.done > 0 ? (
                   <span className="orch-progress-seg is-ok" style={{ flexGrow: counts.done }} />
                 ) : null}
-                {counts.running > 0 ? (
-                  <span className="orch-progress-seg is-run" style={{ flexGrow: counts.running }} />
-                ) : null}
+                {counts.running > 0 ? <RunningSegment count={counts.running} /> : null}
                 {counts.blocked > 0 ? (
                   <span className="orch-progress-seg is-att" style={{ flexGrow: counts.blocked }} />
                 ) : null}
@@ -2499,7 +2498,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                         ) : (
                           <ExecLogo executor={node.executor} />
                         )}
-                        <span className={`orch-corner-dot is-${tone}${isRunning ? " is-pulse" : ""}`} />
+                        <OrchestrationDot tone={tone} running={isRunning} />
                       </span>
                       <div className="graph-node-title-wrap">
                         <span className="graph-node-title ell" title={node.title}>
@@ -2771,7 +2770,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                                   <ExecLogo executor={node.executor} />
                                 );
                               })()}
-                              <span className={`orch-corner-dot is-${tone}${isRunning ? " is-pulse" : ""}`} />
+                              <OrchestrationDot tone={tone} running={isRunning} />
                             </span>
                             <strong className="ell">{node.title}</strong>
                             <span className={`orch-pill is-${tone}`}>

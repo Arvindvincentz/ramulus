@@ -3009,10 +3009,10 @@ select.input.sm {
     inset: 0;
     pointer-events: none;
     user-select: none;
-    /* Keep the duplicate glyphs outside the clip once the highlight settles. */
+    /* Keep duplicate glyphs outside the clip while the highlight is disabled. */
     transform: translateX(-100%);
     mask-image: linear-gradient(105deg, transparent 15%, black 46% 54%, transparent 85%);
-    animation: shimmer calc(2 * var(--motion-activity)) linear 2;
+    animation: var(--live-animation, shimmer calc(2 * var(--motion-activity)) linear infinite);
   }
   .shine > [data-label]::before {
     content: attr(data-label);
@@ -3020,7 +3020,7 @@ select.input.sm {
     overflow: hidden;
     text-overflow: ellipsis;
     color: color-mix(in oklab, var(--text) 80%, var(--status-running));
-    animation: shimmer calc(2 * var(--motion-activity)) linear 2 reverse;
+    animation: var(--live-animation, shimmer calc(2 * var(--motion-activity)) linear infinite reverse);
   }
 }
 

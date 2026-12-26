@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Glyph } from "../icons.tsx";
 import { TabVisibilityContext } from "../shell/context.ts";
+import { OrchestrationDot, RunningSegment } from "../workbench/OrchestrationStatus.tsx";
 import { setWindowInactive } from "../workbench/use-now.ts";
 import { useSettledActivity } from "../workbench/use-settled-activity.ts";
 import {
@@ -12,6 +13,7 @@ import {
   useSmoothStream,
   useSmoothStreamFrame,
 } from "../workbench/use-smooth-stream.ts";
+import { Collapsible } from "./Collapsible.tsx";
 
 afterEach(() => {
   cleanup();
@@ -257,6 +259,45 @@ it("observes only running marks, shares one observer, and clears stale clipping 
   unmount();
   expect(unobserve).toHaveBeenCalledWith(b);
   expect(disconnect).toHaveBeenCalledTimes(1);
+});
+
+it("releases running indicators on completion and after an interrupted collapse finishes", () => {
+  vi.useFakeTimers();
+  const observe = vi.fn();
+  const unobserve = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = observe;
+      unobserve = unobserve;
+      disconnect = disconnect;
+    },
+  );
+  const card = (open: boolean, running: boolean) => (
+    <Collapsible open={open}>
+      <OrchestrationDot tone={running ? "run" : "ok"} running={running} />
+      {running && <RunningSegment count={2} />}
+    </Collapsible>
+  );
+  const { container, rerender } = render(card(true, true));
+  expect(observe).toHaveBeenCalledTimes(2);
+  const dot = container.querySelector(".orch-corner-dot");
+  rerender(card(false, true));
+  rerender(card(true, true));
+  act(() => vi.advanceTimersByTime(350));
+  expect(container.querySelector(".orch-corner-dot")).toBe(dot);
+  expect(unobserve).not.toHaveBeenCalled();
+  rerender(card(true, false));
+  expect(unobserve).toHaveBeenCalledTimes(2);
+  expect(disconnect).toHaveBeenCalledTimes(1);
+  expect(container.querySelector(".is-pulse")).toBeNull();
+  rerender(card(true, true));
+  rerender(card(false, true));
+  act(() => vi.advanceTimersByTime(350));
+  expect(container.querySelector(".orch-corner-dot")).toBeNull();
+  expect(unobserve).toHaveBeenCalledTimes(4);
+  expect(disconnect).toHaveBeenCalledTimes(2);
 });
 
 it("drops the live activity delay when hidden and shows the latest phase immediately on return", () => {

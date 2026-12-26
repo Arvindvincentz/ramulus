@@ -3663,7 +3663,7 @@ img.wm {
 .tmark[data-state="starting"] .tdot,
 .tmark[data-state="working"] .tdot {
   background: var(--status-running);
-  animation: tdot-pulse 1.2s ease-in-out 3;
+  animation: var(--live-animation, tdot-pulse 1.2s ease-in-out infinite);
 }
 .tmark[data-state="unread"] .tdot {
   background: var(--brand-accent);
@@ -3966,6 +3966,9 @@ img.wm {
 :root[data-window-inactive="true"] *,
 :root[data-window-inactive="true"] *::before,
 :root[data-window-inactive="true"] *::after {
+  /* Release live loops and their compositor layers. Other animations pause
+     so revealing a panel doesn't replay its entrance or attention cues. */
+  --live-animation: none;
   animation-play-state: paused !important;
   will-change: auto !important;
 }

@@ -28,12 +28,12 @@ import { InlineAgentQuestion } from "./InlineAgentQuestion.tsx";
 import { formatCompactDuration, verbKey } from "./labels.ts";
 import { localizePermissionOption, pendingApprovalText } from "./model/approval-guidance.ts";
 import { activityOf } from "./model/entries.ts";
+import { type CardTone, OrchestrationDot, RunningSegment } from "./OrchestrationStatus.tsx";
 import { parsePathWithLocation } from "./rich/workspace-href.ts";
 import type { ThreadActions } from "./Thread.tsx";
 import { useNow } from "./use-now.ts";
 import { useObserveAgent } from "./use-observed-agents.ts";
 
-type CardTone = "ok" | "run" | "att" | "err" | "muted";
 type DisplayAssignmentStatus = AssignmentStatus | "awaiting_approval" | "awaiting_question" | "idle" | "interrupted";
 
 const MAX_VISIBLE_BATCH_ROWS = 5;
@@ -743,7 +743,7 @@ export function DelegationCard({
         <header className="orch-head">
           <span className={`orch-exec-tile is-${tone}`} aria-hidden="true">
             <ExecLogo executor={item.executor} />
-            <span className={`orch-corner-dot is-${tone}${isRunning ? " is-pulse" : ""}`} />
+            <OrchestrationDot tone={tone} running={isRunning} />
           </span>
           <div className="orch-head-copy">
             <div className="orch-title-row">
@@ -903,9 +903,7 @@ export function DelegationCard({
           {total > 0 ? (
             <div className="orch-progress-track" aria-hidden="true">
               {doneCount > 0 ? <span className="orch-progress-seg is-ok" style={{ flexGrow: doneCount }} /> : null}
-              {runningCount > 0 ? (
-                <span className="orch-progress-seg is-run" style={{ flexGrow: runningCount }} />
-              ) : null}
+              {runningCount > 0 ? <RunningSegment count={runningCount} /> : null}
               {attnCount > 0 ? <span className="orch-progress-seg is-att" style={{ flexGrow: attnCount }} /> : null}
               {failedCount > 0 ? <span className="orch-progress-seg is-err" style={{ flexGrow: failedCount }} /> : null}
               {total - doneCount - runningCount - attnCount - failedCount > 0 ? (
@@ -973,7 +971,7 @@ export function DelegationCard({
             <div key={item.assignmentId} className="orch-deleg-row" data-tone={rowTone}>
               <span className="orch-exec-dot" aria-hidden="true">
                 <ExecLogo executor={item.executor} />
-                <span className={`orch-corner-dot is-${rowTone}${isRunning ? " is-pulse" : ""}`} />
+                <OrchestrationDot tone={rowTone} running={isRunning} />
               </span>
               <div className="orch-deleg-main">
                 <div className="orch-deleg-top">
@@ -1845,7 +1843,7 @@ export function SubagentCard({
           {row.executor ? (
             <span className={`orch-exec-tile is-${row.tone}`} aria-hidden="true">
               <ExecLogo executor={row.executor} />
-              <span className={`orch-corner-dot is-${row.tone}${row.isRunning ? " is-pulse" : ""}`} />
+              <OrchestrationDot tone={row.tone} running={row.isRunning} />
             </span>
           ) : (
             <span className={`orch-tile is-${row.tone}`} aria-hidden="true">
@@ -1977,9 +1975,7 @@ export function SubagentCard({
           {total > 0 ? (
             <div className="orch-progress-track" aria-hidden="true">
               {doneCount > 0 ? <span className="orch-progress-seg is-ok" style={{ flexGrow: doneCount }} /> : null}
-              {runningCount > 0 ? (
-                <span className="orch-progress-seg is-run" style={{ flexGrow: runningCount }} />
-              ) : null}
+              {runningCount > 0 ? <RunningSegment count={runningCount} /> : null}
               {failedCount > 0 ? <span className="orch-progress-seg is-err" style={{ flexGrow: failedCount }} /> : null}
               {total - doneCount - runningCount - failedCount > 0 ? (
                 <span
@@ -1998,7 +1994,7 @@ export function SubagentCard({
             {row.executor ? (
               <span className="orch-exec-dot" aria-hidden="true">
                 <ExecLogo executor={row.executor} />
-                <span className={`orch-corner-dot is-${row.tone}${row.isRunning ? " is-pulse" : ""}`} />
+                <OrchestrationDot tone={row.tone} running={row.isRunning} />
               </span>
             ) : (
               <span className={`orch-tile is-${row.tone}`} aria-hidden="true">

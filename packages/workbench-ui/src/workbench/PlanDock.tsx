@@ -8,6 +8,7 @@ import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { ActivitySection } from "./ActivitySection.tsx";
 import { planProgress } from "./model/entries.ts";
 import { ThreadIcon } from "./ThreadIcons.tsx";
@@ -17,9 +18,11 @@ import "./plan-dock.css";
 export function PlanChecklist({
   entries,
   className = "todo",
+  executing = false,
 }: {
   entries: ItemOf<"plan">["entries"];
   className?: string;
+  executing?: boolean;
 }) {
   const prevStatusesRef = useRef<string[] | null>(null);
   const prevStatuses = prevStatusesRef.current;
@@ -45,7 +48,7 @@ export function PlanChecklist({
               {x.status === "completed" ? (
                 <Icon name="check" />
               ) : x.status === "in_progress" ? (
-                <span className="bx-pulse" aria-hidden="true" />
+                <span ref={executing ? trackMotionVisibility : undefined} className="bx-pulse" aria-hidden="true" />
               ) : null}
             </span>
             <span className="todo-txt">{x.text}</span>
@@ -149,7 +152,7 @@ export function PlanDock({
       </button>
       <Collapsible open={open} className="plan-dock-collapse">
         <div id={panelId} ref={scrollRef} className="plan-dock-scroll">
-          <PlanChecklist entries={item.entries} className="todo plan-dock-list" />
+          <PlanChecklist entries={item.entries} className="todo plan-dock-list" executing={executing} />
         </div>
       </Collapsible>
     </ActivitySection>

@@ -11,6 +11,7 @@ import { Icon } from "../icons.tsx";
 import { useWorkspaceFiles } from "../model/workspace-files.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { type SwipeAction, SwipeableRow } from "../ui/SwipeableRow.tsx";
 import { formatCompactToast } from "./ContextRing.tsx";
 import { LazyComposerEditor as ComposerEditor } from "./LazyComposerEditor.tsx";
@@ -576,7 +577,7 @@ export function FollowUpQueue({
                         {index === 0 && held ? (
                           <Icon name="pause" cls="xs" />
                         ) : index === 0 && running ? (
-                          <span className="queue-dot is-live" />
+                          <span ref={trackMotionVisibility} className="queue-dot is-live" />
                         ) : (
                           <span className="q-dot-quiet" />
                         )}

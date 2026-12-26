@@ -863,7 +863,7 @@ a.inline-material.is-entity:active {
 }
 .inline-material .im-status-dot[data-tone="run"] {
   background: var(--status-running);
-  animation: rm-entity-pulse var(--motion-activity) ease-in-out 2;
+  animation: var(--live-animation, rm-entity-pulse var(--motion-activity) ease-in-out infinite);
 }
 .inline-material .im-status-dot[data-tone="ok"] {
   background: var(--status-accepted);
@@ -3886,6 +3886,11 @@ button.compact-pill:active {
 .live .live-activity > b {
   flex: none;
 }
+/* Retire stale nested calls and closing dock content with their owner. */
+.cm-wrap:not([data-status="running"]),
+section[data-activity="closing"] {
+  --live-animation: none;
+}
 /* A cached tool or reasoning row may still carry its last live status. */
 .conv[data-executing="false"] .shine > [data-label],
 .conv[data-executing="false"] .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
@@ -3893,6 +3898,7 @@ button.compact-pill:active {
 }
 .conv[data-executing="false"] .ti.is-live,
 .conv[data-executing="false"] .ti.is-live > .ti-layer,
+.conv[data-executing="false"] .cm-st.is-running::after,
 .conv[data-executing="false"] .tool-ico[data-running="true"]::after,
 .conv[data-executing="false"] .todo li.cur .bx-pulse,
 .conv[data-executing="false"] .stopb::before {
@@ -4035,44 +4041,45 @@ button.compact-pill:active {
 .ti.is-live {
   contain: strict;
 }
-/* Animate the outer layers briefly on entry. Live color, elapsed time and
-   incoming output continue to indicate work between activity changes. */
+/* Only animate outer layers of active icons. Keep the SVG drawings static. */
 .ti.is-live svg * {
   animation: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .ti-work.is-live > .ti-chrono-rotor {
-    animation: ti-spin calc(2 * var(--motion-activity)) linear 2;
+    animation: var(--live-animation, ti-spin calc(2 * var(--motion-activity)) linear infinite);
   }
   .ti-think.is-live > .ti-spark {
-    animation: ti-star-breathe 2.6s cubic-bezier(0.45, 0, 0.55, 1) 2;
+    animation: var(--live-animation, ti-star-breathe 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite);
   }
   .ti-think.is-live > .ti-mote-a,
   .ti-think.is-live > .ti-mote-b {
-    animation:
-      ti-spin 6.4s linear 1,
-      ti-mote-twinkle calc(2 * var(--motion-activity)) ease-in-out 2;
+    animation: var(
+      --live-animation,
+      ti-spin 6.4s linear infinite,
+      ti-mote-twinkle calc(2 * var(--motion-activity)) ease-in-out infinite
+    );
   }
   .ti-think.is-live > .ti-mote-b {
     animation-delay: 0s, var(--motion-activity);
   }
   .ti-execute.is-live > .ti-prompt,
   .ti-code.is-live > .ti-prompt {
-    animation: ti-prompt-nudge 1.5s ease-in-out 2;
+    animation: var(--live-animation, ti-prompt-nudge 1.5s ease-in-out infinite);
   }
   .ti-execute.is-live > .ti-cursor,
   .ti-code.is-live > .ti-cursor {
-    animation: ti-cursor-pulse 1.3s ease-in-out 2;
+    animation: var(--live-animation, ti-cursor-pulse 1.3s ease-in-out infinite);
   }
   .cm-st.is-running::after {
-    animation: ti-cursor-pulse 1.2s ease-in-out 2;
+    animation: var(--live-animation, ti-cursor-pulse 1.2s ease-in-out infinite);
   }
   /* Anchor each line to its left edge in the shared 18-unit viewBox. */
   .ti-read.is-live > .ti-scan-1,
   .ti-read.is-live > .ti-scan-2,
   .ti-read.is-live > .ti-scan-3 {
     transform-origin: 34% center;
-    animation: ti-scan-sweep calc(1.5 * var(--motion-activity)) ease-in-out 2;
+    animation: var(--live-animation, ti-scan-sweep calc(1.5 * var(--motion-activity)) ease-in-out infinite);
   }
   .ti-read.is-live > .ti-scan-2 {
     animation-delay: calc(2 * var(--motion-feedback));
@@ -4084,7 +4091,7 @@ button.compact-pill:active {
   .ti-reply.is-live > .ti-quill-2,
   .ti-reply.is-live > .ti-quill-3 {
     transform-origin: 18% center;
-    animation: ti-scan-sweep 1.45s ease-in-out 2;
+    animation: var(--live-animation, ti-scan-sweep 1.45s ease-in-out infinite);
   }
   .ti-reply.is-live > .ti-quill-2 {
     animation-delay: var(--motion-overlay);
@@ -4093,24 +4100,24 @@ button.compact-pill:active {
     animation-delay: calc(2 * var(--motion-overlay));
   }
   .ti-search.is-live {
-    animation: ti-lens-sweep 2.4s ease-in-out 2;
+    animation: var(--live-animation, ti-lens-sweep 2.4s ease-in-out infinite);
   }
   .ti-search.is-live > .ti-lens-dot {
-    animation: ti-mote-twinkle 1.5s ease-in-out 2;
+    animation: var(--live-animation, ti-mote-twinkle 1.5s ease-in-out infinite);
   }
   .ti-edit.is-live > .ti-nib,
   .ti-write.is-live > .ti-nib {
-    animation: ti-nib-glide 1.75s ease-in-out 2;
+    animation: var(--live-animation, ti-nib-glide 1.75s ease-in-out infinite);
   }
   .ti-edit.is-live > .ti-inkline,
   .ti-write.is-live > .ti-inkline {
     transform-origin: 16.67% center;
-    animation: ti-ink-draw 1.75s ease-in-out 2;
+    animation: var(--live-animation, ti-ink-draw 1.75s ease-in-out infinite);
   }
   .ti-fetch.is-live > .ti-wave-1,
   .ti-fetch.is-live > .ti-wave-2 {
     transform-origin: 66.67% 33.33%;
-    animation: ti-wave-ping 1.8s ease-out 2;
+    animation: var(--live-animation, ti-wave-ping 1.8s ease-out infinite);
   }
   .ti-fetch.is-live > .ti-wave-2 {
     animation-delay: 340ms;
@@ -4118,30 +4125,30 @@ button.compact-pill:active {
   .ti-agent.is-live > .ti-branch {
     stroke-dasharray: 2.2 1.8;
     transform-origin: 29% 42%;
-    animation: ti-dash-flow 1.4s ease-in-out 2;
+    animation: var(--live-animation, ti-dash-flow 1.4s ease-in-out infinite);
   }
   .ti-agent.is-live > .ti-agent-node {
     transform-origin: 71% 74%;
-    animation: ti-star-breathe 1.8s ease-in-out 2;
+    animation: var(--live-animation, ti-star-breathe 1.8s ease-in-out infinite);
   }
   .ti-cluster.is-live > .ti-orbit {
-    animation: ti-spin calc(4 * var(--motion-activity)) linear 1;
+    animation: var(--live-animation, ti-spin calc(4 * var(--motion-activity)) linear infinite);
   }
   .ti-mcp.is-live > .ti-orbit,
   .ti-other.is-live > .ti-orbit {
-    animation: ti-spin 5.2s linear 1;
+    animation: var(--live-animation, ti-spin 5.2s linear infinite);
   }
   .ti-cluster.is-live > .ti-core,
   .ti-mcp.is-live > .ti-core,
   .ti-other.is-live > .ti-core {
-    animation: ti-star-breathe calc(2 * var(--motion-activity)) ease-in-out 2;
+    animation: var(--live-animation, ti-star-breathe calc(2 * var(--motion-activity)) ease-in-out infinite);
   }
   .ti-sending.is-live > .ti-launch {
-    animation: ti-launch-rise 1.45s cubic-bezier(0.45, 0, 0.55, 1) 2;
+    animation: var(--live-animation, ti-launch-rise 1.45s cubic-bezier(0.45, 0, 0.55, 1) infinite);
   }
   .ti-plan.is-live,
   .ti-waiting.is-live {
-    animation: ti-whole-breathe 2.4s cubic-bezier(0.45, 0, 0.55, 1) 2;
+    animation: var(--live-animation, ti-whole-breathe 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite);
   }
   [data-tab-hidden="true"] .ti.is-live,
   [data-tab-hidden="true"] .ti.is-live *,
@@ -4335,13 +4342,13 @@ button.compact-pill:active {
       transparent 100%
     );
     opacity: 0;
-    animation: spine-pulse 2.2s cubic-bezier(0.45, 0, 0.55, 1) 2;
+    animation: var(--live-animation, spine-pulse 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite);
   }
   .tool-ico[data-running="true"]::after {
-    animation: running-dot-pulse 1.8s ease-in-out 2;
+    animation: var(--live-animation, running-dot-pulse 1.8s ease-in-out infinite);
   }
-  .todo li.cur .bx-pulse {
-    animation: running-dot-pulse 1.8s ease-in-out 2;
+  .plan-dock[data-executing="true"] .todo li.cur .bx-pulse {
+    animation: var(--live-animation, running-dot-pulse 1.8s ease-in-out infinite);
   }
   /* A burst can replace every line of the preview at once. Keep the
      retained log readable and accent only its newest line. */
@@ -4680,12 +4687,14 @@ button.compact-pill:active {
 }
 /* Only animate the two small marks. A hidden dock has no running animations. */
 @media (prefers-reduced-motion: no-preference) {
-  .jump-dock[data-visible="true"] .jump.is-att .jump-pulse,
-  .jump-dock[data-visible="true"] .jump.is-live .jump-pulse {
+  .jump-dock[data-visible="true"] .jump.is-att .jump-pulse {
     animation: running-dot-pulse 1.8s ease-in-out 2;
   }
+  .jump-dock[data-visible="true"] .jump.is-live .jump-pulse {
+    animation: var(--live-animation, running-dot-pulse 1.8s ease-in-out infinite);
+  }
   .jump-dock[data-visible="true"] .jump.is-live .i {
-    animation: jump-arrow-bob var(--motion-activity) ease-in-out 2;
+    animation: var(--live-animation, jump-arrow-bob var(--motion-activity) ease-in-out infinite);
   }
 }
 @keyframes jump-arrow-bob {
@@ -5253,7 +5262,7 @@ section[data-activity] {
   background: var(--status-running);
   pointer-events: none;
   opacity: 0;
-  animation: queue-dot-pulse 2.2s var(--ease-standard) 2;
+  animation: var(--live-animation, queue-dot-pulse 2.2s var(--ease-standard) infinite);
 }
 @keyframes queue-dot-pulse {
   0% {
@@ -6801,7 +6810,7 @@ section[data-activity] {
   border: 1.5px solid color-mix(in oklab, var(--status-running) 34%, transparent);
   pointer-events: none;
   opacity: 0.52;
-  animation: stopb-ring-breathe 2.2s var(--ease-standard) 2;
+  animation: var(--live-animation, stopb-ring-breathe 2.2s var(--ease-standard) infinite);
 }
 @keyframes stopb-ring-breathe {
   0%,

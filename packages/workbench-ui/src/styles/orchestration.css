@@ -72,7 +72,7 @@
   height: 6px;
   border-radius: var(--radius-round);
   background: currentColor;
-  animation: orch-pulse 1.5s ease-in-out infinite;
+  animation: var(--live-animation, orch-pulse 1.5s ease-in-out infinite);
 }
 @keyframes orch-pulse {
   0%,

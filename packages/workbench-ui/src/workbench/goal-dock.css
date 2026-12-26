@@ -87,7 +87,7 @@
 
 /* Goal state can stay active between turns. Only sweep quietly while the Agent is executing. */
 @media (prefers-reduced-motion: no-preference) and (not (forced-colors: active)) {
-  .conv[data-executing="true"] .goal-dock[data-state="active"]::after {
+  .goal-dock[data-executing="true"][data-state="active"]::after {
     content: "";
     position: absolute;
     pointer-events: none;
@@ -97,7 +97,7 @@
     height: 1.5px;
     background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--goal-ink) 58%, transparent), transparent);
     opacity: 0;
-    animation: goal-sweep calc(2.2 * var(--motion-activity)) linear 2;
+    animation: var(--live-animation, goal-sweep calc(2.2 * var(--motion-activity)) linear infinite);
   }
 }
 

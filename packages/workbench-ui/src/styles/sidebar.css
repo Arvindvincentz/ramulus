@@ -2523,7 +2523,7 @@
     background: color-mix(in oklab, var(--status-live) 14%, transparent);
     pointer-events: none;
     opacity: 0;
-    animation: sb-sess-breathe 2.2s ease-in-out 2;
+    animation: var(--live-animation, sb-sess-breathe 2.2s ease-in-out infinite);
   }
 }
 
@@ -2600,6 +2600,11 @@
     border-radius: var(--radius-round);
     border: 1.25px solid var(--sess-accent);
     opacity: 0;
+  }
+  .sb-sess-mark[data-tone="acting"] .sb-sess-dot::after {
+    animation: var(--live-animation, sb-sess-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) infinite);
+  }
+  .sb-sess-mark[data-tone="attention"] .sb-sess-dot::after {
     animation: sb-sess-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) 2;
   }
 }

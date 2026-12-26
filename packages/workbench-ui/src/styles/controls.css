@@ -1159,8 +1159,8 @@ button.pill:active:not(:disabled) {
 }
 
 /* ── 8. Living 9-State Status Glyphs (.st) ───────────────────────────────── */
-/* Rotate the badge and offset one HTML layer. The two fixed strokes overlap
-   during the opening turns, then rest as one distinct running arc. */
+/* Rotate the badge and offset one HTML layer. The fixed SVG strokes overlap
+   throughout each turn. Keep the arc distinct when motion is disabled. */
 .st[data-s="running"] {
   contain: strict;
 }
@@ -1171,10 +1171,10 @@ button.pill:active:not(:disabled) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .st[data-s="running"] {
-    animation: st-orbit var(--motion-activity) linear 4;
+    animation: var(--live-animation, st-orbit var(--motion-activity) linear infinite);
   }
   .st[data-s="running"] > .arc-tail {
-    animation: st-pursuit var(--motion-activity) ease-in-out 4 alternate;
+    animation: var(--live-animation, st-pursuit var(--motion-activity) ease-in-out infinite alternate);
   }
 }
 

@@ -63,6 +63,7 @@ import { workbenchPerfEnd, workbenchPerfStart } from "./perf-instrumentation.ts"
 import type { ShellApi } from "./shell/api.ts";
 import { ShellContext } from "./shell/context.ts";
 import { hoverCard } from "./ui/HoverCard.tsx";
+import { trackMotionVisibility } from "./ui/motion-visibility.ts";
 import { FileChipHoverPeek } from "./workbench/FileChipPeek.tsx";
 import { renderInlineTokenSvgHtml } from "./workbench/inline-token-icons.tsx";
 import { CodeBlock } from "./workbench/rich/CodeBlock.tsx";
@@ -2232,6 +2233,13 @@ const UnifiedHtmlBlock = memo(
       }
       prevHtmlRef.current = html;
     }, [html, instant, isLiveTail]);
+
+    // Inline chips in Markdown are HTML, so track the stable block once while
+    // it contains a running entity, even as the streaming tail changes.
+    const hasRunningEntity = !!entityIndex && html.includes('data-tone="run"');
+    useEffect(() => {
+      if (hasRunningEntity) return trackMotionVisibility(hostRef.current);
+    }, [hasRunningEntity]);
 
     useEffect(() => {
       if (isLiveTail || !needsInkFlattenRef.current || !html) return;

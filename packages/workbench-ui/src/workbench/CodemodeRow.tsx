@@ -9,6 +9,7 @@ import { Icon } from "../icons.tsx";
 import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { useHoverCard } from "../ui/HoverCard.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { ToolCallHoverPeek } from "./HoverPeeks.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import {
@@ -305,6 +306,7 @@ export const CodemodeRow = memo(function CodemodeRow({
       data-fresh={fresh ? "true" : undefined}
     >
       <button
+        ref={running ? trackMotionVisibility : undefined}
         type="button"
         className="tool cm-row"
         aria-expanded={hasDetailContent ? open : undefined}
@@ -350,7 +352,12 @@ export const CodemodeRow = memo(function CodemodeRow({
             {shownPeek.map((call) => {
               const dur = formatNestedDuration(call.durationMs);
               return (
-                <div key={call.id} className="cm-peek-row" data-status={call.status}>
+                <div
+                  key={call.id}
+                  ref={running && call.status === "running" ? trackMotionVisibility : undefined}
+                  className="cm-peek-row"
+                  data-status={call.status}
+                >
                   <NestedCallStatusMark status={call.status} />
                   <span className="cm-peek-name mono">{compactNestedToolName(call.name)}</span>
                   {call.summary ? <span className="cm-peek-arg ell mono">{call.summary}</span> : null}
@@ -384,7 +391,12 @@ export const CodemodeRow = memo(function CodemodeRow({
                         )
                       : null;
                     return (
-                      <li key={call.id} className="cm-call-item" data-status={call.status}>
+                      <li
+                        key={call.id}
+                        ref={running && call.status === "running" ? trackMotionVisibility : undefined}
+                        className="cm-call-item"
+                        data-status={call.status}
+                      >
                         <div className="cm-call-line">
                           <NestedCallStatusMark status={call.status} />
                           <span className="cm-call-ico" aria-hidden="true">
