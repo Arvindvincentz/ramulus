@@ -8044,6 +8044,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "リモートアクセス",
   "remoteAccess.tip": "暗号化 Relay、ローカル Wi-Fi、または Tailscale 経由でネットワークをまたいで接続します。",
   "remoteAccess.lanEnabled": "LAN 接続を許可",
+  "remoteAccess.setupLanHint": "ペアリング済みのデバイスが LAN または Tailscale IP 経由で直接接続できるようにします。",
+  "remoteAccess.tailscaleIpFound":
+    "Tailscale のアドレス範囲内に {ip} を検出しました。LAN を有効にするとこのアドレスで待ち受けます。",
+  "remoteAccess.tailscaleIpListening": "Tailscale のアドレス範囲内の {ip} で待ち受け中です。",
   "remoteAccess.lanEnabledSub": "同じ Wi-Fi またはローカルネットワーク上の信頼されたデバイスからの接続を受け入れます。",
   "remoteAccess.lanListening": "LAN でリッスン中",
   "remoteAccess.lanLoopbackOnly": "ループバックのみ",

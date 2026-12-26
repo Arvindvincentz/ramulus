@@ -282,6 +282,8 @@ import { createFixtureSpecs } from "./fixture-specs.ts";
 export interface FixtureClientOptions {
   /** Delay before each request resolves, in ms. Default 120. */
   latencyMs?: number;
+  /** A loopback-only Host before the first remote access decision. */
+  firstUseRemoteAccess?: boolean;
   /** Run the scripted streaming turn of the showcase Agent. Default true. */
   script?: boolean;
   /** Interval between scripted stream deltas, in ms. Default 90. */
@@ -6470,8 +6472,9 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
 
   let fixtureRemoteAccess: RemoteAccessStatus = {
     relaySetupPending: true,
+    lanSetupPending: options.firstUseRemoteAccess === true,
     config: {
-      lanEnabled: true,
+      lanEnabled: !options.firstUseRemoteAccess,
       lanOrigin: null,
       tailscaleOrigin: null,
       relayMode: "off",
@@ -6496,11 +6499,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       recommendedServeCommand: "tailscale serve --bg --https=8443 http://127.0.0.1:4317",
     },
     lan: {
-      listenHost: "0.0.0.0",
+      listenHost: options.firstUseRemoteAccess ? "127.0.0.1" : "0.0.0.0",
       port: 4317,
       lanIps: ["192.168.1.42", "100.64.0.10"],
       suggestedHttpUrls: ["http://192.168.1.42:4317", "http://100.64.0.10:4317"],
-      lanActive: true,
+      lanActive: !options.firstUseRemoteAccess,
     },
     relay: {
       state: "off",
@@ -7344,9 +7347,18 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         nextRelayMode === "official" ||
         (nextRelayMode === "self_hosted" &&
           Boolean(nextRelayUrl || patch.relayRegistrationToken || patch.relayAccessToken || prev.relayConfigured));
-      const nextLanEnabled = patch.lanEnabled ?? prev.lanEnabled;
+      const nextLanEnabled = patch.setupLan ?? patch.lanEnabled ?? prev.lanEnabled;
       fixtureRemoteAccess = {
         ...fixtureRemoteAccess,
+        lanSetupPending: Boolean(
+          fixtureRemoteAccess.lanSetupPending &&
+            patch.lanEnabled === undefined &&
+            patch.setupLan === undefined &&
+            !patch.declineRelaySetup &&
+            patch.relayMode === undefined &&
+            !patch.lanOrigin &&
+            !patch.tailscaleOrigin,
+        ),
         relaySetupPending: Boolean(
           fixtureRemoteAccess.relaySetupPending &&
             !patch.declineRelaySetup &&
@@ -7392,8 +7404,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       fixtureRemoteAccess = {
         ...fixtureRemoteAccess,
         relaySetupPending: false,
+        lanSetupPending: false,
+        lan: { ...fixtureRemoteAccess.lan, lanActive: input.setupLan ?? fixtureRemoteAccess.lan.lanActive },
         config: {
           ...fixtureRemoteAccess.config,
+          lanEnabled: input.setupLan ?? fixtureRemoteAccess.config.lanEnabled,
           relayMode: input.relayMode,
           relayUrl: targetUrl,
           relayConfigured: true,

@@ -7926,6 +7926,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "원격 액세스",
   "remoteAccess.tip": "암호화된 Relay, 로컬 Wi-Fi 또는 Tailscale을 통해 네트워크를 넘어 연결합니다.",
   "remoteAccess.lanEnabled": "LAN 연결 허용",
+  "remoteAccess.setupLanHint": "페어링된 기기가 LAN 또는 Tailscale IP로 직접 연결하도록 허용합니다.",
+  "remoteAccess.tailscaleIpFound":
+    "Tailscale 주소 범위에서 {ip}을(를) 찾았습니다. 이 주소로 연결을 받으려면 LAN을 켜세요.",
+  "remoteAccess.tailscaleIpListening": "Tailscale 주소 범위의 {ip}에서 연결을 기다리고 있습니다.",
   "remoteAccess.lanEnabledSub": "동일한 Wi-Fi 또는 로컬 네트워크의 신뢰할 수 있는 기기에서 연결을 수락합니다.",
   "remoteAccess.lanListening": "LAN에서 수신 대기 중",
   "remoteAccess.lanLoopbackOnly": "루프백 전용",

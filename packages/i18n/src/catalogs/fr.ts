@@ -8267,6 +8267,11 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "Accès distant",
   "remoteAccess.tip": "Connectez-vous à distance via Relay chiffré, Wi-Fi local ou Tailscale.",
   "remoteAccess.lanEnabled": "Autoriser les connexions LAN",
+  "remoteAccess.setupLanHint":
+    "Autoriser les appareils associés à se connecter directement par le réseau local ou une IP Tailscale.",
+  "remoteAccess.tailscaleIpFound":
+    "L’adresse {ip} fait partie de la plage Tailscale. Activez le réseau local pour écouter sur cette adresse.",
+  "remoteAccess.tailscaleIpListening": "Écoute sur {ip} dans la plage d’adresses Tailscale.",
   "remoteAccess.lanEnabledSub": "Accepte les connexions d’appareils de confiance sur le même Wi-Fi ou réseau local.",
   "remoteAccess.lanListening": "À l’écoute sur le LAN",
   "remoteAccess.lanLoopbackOnly": "Boucle locale uniquement",

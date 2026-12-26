@@ -78,6 +78,8 @@ export class RemoteAccessError extends Error {
 interface StoredRemoteAccessConfig {
   // Without an explicit preference, the listen address and LAN origin supply the default.
   lanEnabled: boolean | null;
+  // First-use setup never binds public interfaces, including after a network change.
+  lanPrivateOnly: boolean;
   lanOrigin: string | null;
   tailscaleOrigin: string | null;
   relayMode: RelayMode;
@@ -743,6 +745,7 @@ export class RemoteAccessService {
   private defaultStored(): StoredRemoteAccessConfig {
     return {
       lanEnabled: null,
+      lanPrivateOnly: false,
       lanOrigin: null,
       tailscaleOrigin: null,
       relayMode: "off",
@@ -767,6 +770,7 @@ export class RemoteAccessService {
           : defaults.relayMode;
       return {
         lanEnabled: typeof parsed.lanEnabled === "boolean" ? parsed.lanEnabled : defaults.lanEnabled,
+        lanPrivateOnly: parsed.lanPrivateOnly === true,
         lanOrigin: typeof parsed.lanOrigin === "string" ? parsed.lanOrigin : null,
         tailscaleOrigin: typeof parsed.tailscaleOrigin === "string" ? parsed.tailscaleOrigin : null,
         relayMode,
@@ -949,7 +953,7 @@ export class RemoteAccessService {
       if (parsed.success) pushUnique(tailscaleRoutes, parsed.data);
     }
     if (this.lanListenerActive && cfg.lanEnabled && this.boundPort > 0) {
-      const ips = this.boundLanIps ?? this.listLanIpsFn();
+      const ips = this.boundLanIps ?? this.lanListenerIps();
       let addedAutoLan = 0;
       let addedAutoTs = 0;
       for (const ip of ips) {
@@ -985,8 +989,13 @@ export class RemoteAccessService {
     this.onRoutesChanged?.(this.effectiveDirectRoutes());
   }
 
+  lanListenerIps(): string[] {
+    const ips = this.listLanIpsFn();
+    return this.readStored().lanPrivateOnly ? ips.filter(isPrivateOrLocalHostname) : ips;
+  }
+
   private lanInfo(): LanHostInfo {
-    const lanIps = this.boundLanIps?.slice() ?? this.listLanIpsFn();
+    const lanIps = this.boundLanIps?.slice() ?? this.lanListenerIps();
     const port = this.boundPort;
     const suggestedHttpUrls = port > 0 ? lanIps.map((ip) => `http://${ip}:${port}`) : [];
     return {
@@ -1034,6 +1043,7 @@ export class RemoteAccessService {
 
   async getStatus(options?: { fresh?: boolean }): Promise<RemoteAccessStatus> {
     const tailscale = await this.readTailscale(options?.fresh === true);
+    const stored = this.readStored();
     return {
       config: this.getConfig(),
       envLocked: this.envLocked(),
@@ -1041,27 +1051,54 @@ export class RemoteAccessService {
       lan: this.lanInfo(),
       relay: this.getRelayStatus(),
       officialRelayAvailable: isOfficialRelayAvailable(this.env),
-      relaySetupPending: this.relaySetupPending(),
+      relaySetupPending: this.relaySetupPending(stored),
+      lanSetupPending: this.lanSetupPending(stored),
     };
   }
 
-  private relaySetupPending(): boolean {
-    const stored = this.readStored();
+  private lanSetupPending(stored: StoredRemoteAccessConfig): boolean {
+    const locked = this.envLocked();
+    return (
+      isLoopbackBindHost(this.listenHost) &&
+      stored.lanEnabled === null &&
+      !stored.lanOrigin &&
+      !stored.tailscaleOrigin &&
+      !locked.lanOrigin &&
+      !locked.tailscaleOrigin &&
+      this.relayUnconfigured(stored)
+    );
+  }
+
+  private assertLanSetupPending(stored: StoredRemoteAccessConfig): void {
+    if (!this.lanSetupPending(stored)) {
+      throw new RemoteAccessError("lan_setup_changed", "Network settings changed. Review the current routes.", 409);
+    }
+  }
+
+  private relaySetupPending(stored = this.readStored()): boolean {
+    return isOfficialRelayAvailable(this.env) && this.relayUnconfigured(stored);
+  }
+
+  private relayUnconfigured(stored: StoredRemoteAccessConfig): boolean {
     return (
       !stored.relayChoiceMade &&
       stored.relayMode === "off" &&
       !stored.relayUrl &&
       !this.tokens.accessToken &&
       !this.tokens.registrationToken &&
-      !this.envLocked().relay &&
-      isOfficialRelayAvailable(this.env)
+      !this.envLocked().relay
     );
   }
 
-  private assertPendingSetup(input: RelayProvisionInput): void {
+  private assertPendingSetup(input: RelayProvisionInput, stored = this.readStored()): void {
+    if (input.setupLan !== undefined) {
+      if (!input.onlyIfPending)
+        throw new RemoteAccessError("invalid_lan_setup", "LAN setup requires first-use enrollment.");
+      this.assertLanSetupPending(stored);
+    }
     if (
       input.onlyIfPending &&
-      (input.relayMode !== "official" || input.relayUrl || input.enrollmentKey || !this.relaySetupPending())
+      (input.relayMode !== "official" || input.relayUrl || input.enrollmentKey || !this.relaySetupPending(stored))
     ) {
       throw new RemoteAccessError(
         "relay_setup_changed",
@@ -1195,8 +1232,8 @@ export class RemoteAccessService {
     }
 
     // Registration awaits the network. A later opt-out or manual setup wins.
-    this.assertPendingSetup(parsed);
     const current = this.readStored();
+    this.assertPendingSetup(parsed, current);
     const nextTokens: StoredRelayTokens = { registrationToken, accessToken };
     writeStoredRelayTokens(this.dataDir, nextTokens);
     this.tokens = nextTokens;
@@ -1204,6 +1241,7 @@ export class RemoteAccessService {
 
     const next: StoredRemoteAccessConfig = {
       ...current,
+      ...(parsed.setupLan !== undefined ? { lanEnabled: parsed.setupLan, lanPrivateOnly: parsed.setupLan } : {}),
       relayMode: parsed.relayMode,
       relayChoiceMade: true,
       relayUrl,
@@ -1222,6 +1260,7 @@ export class RemoteAccessService {
       quotaState: "ok",
       quotaResetAt: null,
     });
+    if (parsed.setupLan) await this.onLanEnabledChanged?.(true);
     if (this.onRelayConfigChanged) {
       await this.onRelayConfigChanged();
     }
@@ -1296,13 +1335,25 @@ export class RemoteAccessService {
     const patch = RemoteAccessConfigUpdate.parse(rawInput);
     const current = this.readStored();
     const locked = this.envLocked();
-    const updatesLan = patch.lanEnabled !== undefined || (patch.lanOrigin !== undefined && !locked.lanOrigin);
+    if (patch.setupLan !== undefined) {
+      if (patch.lanEnabled !== undefined || patch.lanOrigin !== undefined) {
+        throw new RemoteAccessError("invalid_lan_setup", "Choose either first-use or manual LAN settings.");
+      }
+      this.assertLanSetupPending(current);
+    }
+    const updatesLan =
+      patch.setupLan !== undefined ||
+      patch.lanEnabled !== undefined ||
+      (patch.lanOrigin !== undefined && !locked.lanOrigin);
     const wasLanEnabled = updatesLan ? this.getConfig().lanEnabled : undefined;
 
     const next: StoredRemoteAccessConfig = { ...current };
     let relayChanged = false;
 
-    if (patch.lanEnabled !== undefined) {
+    if (patch.setupLan !== undefined) {
+      next.lanEnabled = patch.setupLan;
+      next.lanPrivateOnly = patch.setupLan;
+    } else if (patch.lanEnabled !== undefined) {
       next.lanEnabled = patch.lanEnabled;
     }
     if (patch.allowNatTraversal !== undefined) next.allowNatTraversal = patch.allowNatTraversal;

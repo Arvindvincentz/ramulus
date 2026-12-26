@@ -8229,6 +8229,9 @@ export const de: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "Fernzugriff",
   "remoteAccess.tip": "Verbinde dich netzwerkübergreifend über verschlüsseltes Relay, lokales WLAN oder Tailscale.",
   "remoteAccess.lanEnabled": "LAN-Verbindungen erlauben",
+  "remoteAccess.setupLanHint": "Gekoppelte Geräte können sich direkt über LAN oder eine Tailscale-IP verbinden.",
+  "remoteAccess.tailscaleIpFound": "{ip} liegt im Tailscale-Adressbereich. Aktiviere LAN für diese Adresse.",
+  "remoteAccess.tailscaleIpListening": "Der Host lauscht auf {ip} im Tailscale-Adressbereich.",
   "remoteAccess.lanEnabledSub":
     "Verbindungen von vertrauenswürdigen Geräten im selben WLAN oder lokalen Netzwerk annehmen.",
   "remoteAccess.lanListening": "Im LAN erreichbar",

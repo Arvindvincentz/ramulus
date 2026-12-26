@@ -24,6 +24,8 @@ export const RemoteAccessConfig = z.object({
 export type RemoteAccessConfig = z.infer<typeof RemoteAccessConfig>;
 
 export const RemoteAccessConfigUpdate = z.object({
+  /** Confirm the first-use LAN switch only while the Host still has no saved choice. */
+  setupLan: z.boolean().optional(),
   lanEnabled: z.boolean().optional(),
   lanOrigin: z.string().trim().max(512).nullable().optional(),
   tailscaleOrigin: z.string().trim().max(512).nullable().optional(),
@@ -43,6 +45,8 @@ export const RelayProvisionInput = z.object({
   relayMode: z.enum(["official", "self_hosted"]),
   /** Only provision the managed default while first-use setup is still pending. */
   onlyIfPending: z.literal(true).optional(),
+  /** Apply the first-use LAN choice together with successful managed enrollment. */
+  setupLan: z.boolean().optional(),
   relayUrl: z.string().trim().max(512).nullable().optional(),
   enrollmentKey: z.string().trim().max(256).nullable().optional(),
 });
@@ -117,6 +121,8 @@ export const RemoteAccessStatus = z.object({
   officialRelayAvailable: z.boolean().optional(),
   /** Only an affirmative value permits default enrollment on confirmed pairing. */
   relaySetupPending: z.boolean().optional(),
+  /** Only an affirmative value permits preselecting LAN in the setup wizard. */
+  lanSetupPending: z.boolean().optional(),
 });
 export type RemoteAccessStatus = z.infer<typeof RemoteAccessStatus>;
 

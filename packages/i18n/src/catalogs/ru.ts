@@ -7964,6 +7964,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "Удалённый доступ",
   "remoteAccess.tip": "Подключайтесь из любой сети через зашифрованный Relay, локальный Wi-Fi или Tailscale.",
   "remoteAccess.lanEnabled": "Разрешить подключения по LAN",
+  "remoteAccess.setupLanHint":
+    "Разрешить сопряжённым устройствам подключаться напрямую по локальной сети или IP-адресу Tailscale.",
+  "remoteAccess.tailscaleIpFound":
+    "Обнаружен адрес {ip} из диапазона Tailscale. Включите локальную сеть, чтобы принимать подключения.",
+  "remoteAccess.tailscaleIpListening": "Хост принимает подключения на адресе {ip} из диапазона Tailscale.",
   "remoteAccess.lanEnabledSub": "Принимать подключения от доверенных устройств в той же сети Wi-Fi или локальной сети.",
   "remoteAccess.lanListening": "Прослушивание в LAN",
   "remoteAccess.lanLoopbackOnly": "Только loopback",

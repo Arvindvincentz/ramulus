@@ -42,7 +42,6 @@ import { createHostComputerDaemonManager } from "./computer/daemon-manager.ts";
 import { loadConfig } from "./config.ts";
 import { watchHostNetwork } from "./connections/network-watch.ts";
 import { configuredDirectRoutes, startConfiguredRelay } from "./connections/relay-runtime.ts";
-import { listLanIps } from "./connections/remote-access.ts";
 import type { DevChildMessage, DevParentMessage } from "./dev/protocol.ts";
 import { createComputerExtension } from "./extensions/computer.ts";
 import {
@@ -491,7 +490,7 @@ function syncLanListeners(enabled: boolean, attempt = 0): Promise<void> {
       };
       let targetIps: Set<string>;
       try {
-        targetIps = new Set(listLanIps());
+        targetIps = new Set(host.remoteAccess.lanListenerIps());
       } catch (err) {
         console.warn("[host] Could not enumerate LAN interfaces:", err);
         host.remoteAccess.setLanActive(lanListeners.size > 0, [...lanListeners.keys()]);

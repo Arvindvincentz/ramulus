@@ -8200,6 +8200,10 @@ export const es: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "Acceso remoto",
   "remoteAccess.tip": "Conéctate entre redes mediante Relay cifrado, Wi-Fi local o Tailscale.",
   "remoteAccess.lanEnabled": "Permitir conexiones LAN",
+  "remoteAccess.setupLanHint": "Permite conexiones directas de dispositivos vinculados por LAN o una IP de Tailscale.",
+  "remoteAccess.tailscaleIpFound":
+    "Se detectó {ip} en el rango de Tailscale. Activa la LAN para escuchar en esa dirección.",
+  "remoteAccess.tailscaleIpListening": "Escuchando en {ip} dentro del rango de Tailscale.",
   "remoteAccess.lanEnabledSub": "Acepta conexiones de dispositivos de confianza en la misma red Wi-Fi o red local.",
   "remoteAccess.lanListening": "Escuchando en LAN",
   "remoteAccess.lanLoopbackOnly": "Solo bucle local",

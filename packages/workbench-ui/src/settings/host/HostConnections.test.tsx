@@ -194,12 +194,12 @@ function Harness({
 }
 
 describe("account access after binding", () => {
-  it.each(["relay", "lan", "recover", "lan-retry"])(
+  it.each(["relay", "lan", "recover", "lan-retry", "both"])(
     "only applies the confirmed %s choice and remembers it",
     async (choice) => {
-      const client = createFixtureClient({ latencyMs: 0, script: false });
+      const client = createFixtureClient({ latencyMs: 0, script: false, firstUseRemoteAccess: choice === "both" });
       try {
-        await client.updateRemoteAccess!({ lanEnabled: false });
+        if (choice !== "both") await client.updateRemoteAccess!({ lanEnabled: false });
         const lan = choice.startsWith("lan");
         const status: CloudBindingStatus = {
           enabled: true,
@@ -269,6 +269,11 @@ describe("account access after binding", () => {
           });
         }
         await waitFor(() => expect(api.host.getState().host?.id).toBeTruthy());
+        if (choice === "both") {
+          expect(
+            (await screen.findByRole("switch", { name: "Allow LAN connections" })).getAttribute("aria-checked"),
+          ).toBe("true");
+        }
         if (lan) fireEvent.click(await screen.findByText("Enable Local Network (LAN) only"));
         fireEvent.click(await screen.findByText("Enable & finish"));
         if (lan) {
@@ -282,7 +287,13 @@ describe("account access after binding", () => {
           expect(update).toHaveBeenCalledTimes(1);
           await client.updateRemoteAccess!({ lanEnabled: false });
         } else {
-          await waitFor(() => expect(provision).toHaveBeenCalledWith({ relayMode: "official", onlyIfPending: true }));
+          await waitFor(() =>
+            expect(provision).toHaveBeenCalledWith({
+              relayMode: "official",
+              onlyIfPending: true,
+              ...(choice === "both" ? { setupLan: true } : {}),
+            }),
+          );
           if (choice === "recover") {
             fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
           }
@@ -1242,8 +1253,8 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
     );
   });
 
-  async function firstPairing(lanEnabled = true) {
-    const client = createFixtureClient({ latencyMs: 0, script: false });
+  async function firstPairing(lanEnabled: boolean | "pending" = true) {
+    const client = createFixtureClient({ latencyMs: 0, script: false, firstUseRemoteAccess: lanEnabled === "pending" });
     if (!lanEnabled) await client.updateRemoteAccess!({ lanEnabled: false });
     const provision = vi.fn(client.provisionRelay!);
     const update = vi.fn(client.updateRemoteAccess!);
@@ -1267,6 +1278,94 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
     await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
     return { client, read, provision, update, invite, toggle, submit };
   }
+
+  it("preselects both routes on a new Host without saving on open or cancel", async () => {
+    const { client, provision, update, invite, toggle } = await firstPairing("pending");
+    try {
+      const lan = screen.getByRole("switch", { name: "Allow LAN connections" });
+      expect(lan.getAttribute("aria-checked")).toBe("true");
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(lan);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(provision).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(invite).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it.each([true, false])("saves LAN %s with Relay in one request at confirmation", async (allowLan) => {
+    const { client, provision, update, invite, submit } = await firstPairing("pending");
+    try {
+      if (!allowLan) fireEvent.click(screen.getByRole("switch", { name: "Allow LAN connections" }));
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: true })));
+      expect(provision).toHaveBeenCalledWith({ relayMode: "official", onlyIfPending: true, setupLan: allowLan });
+      expect(update).not.toHaveBeenCalled();
+      expect((await client.getRemoteAccess!()).lan.lanActive).toBe(allowLan);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("warns before omitting LAN from an otherwise usable invitation and reuses the registered Relay", async () => {
+    const { client, provision, invite, submit } = await firstPairing("pending");
+    try {
+      provision.mockImplementationOnce(async (input) => {
+        const next = await client.provisionRelay!(input);
+        return { ...next, lan: { ...next.lan, lanActive: false, lanIps: [], suggestedHttpUrls: [] } };
+      });
+      fireEvent.click(submit);
+      expect(await screen.findByText(/No active LAN interface/)).toBeTruthy();
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: true })));
+      expect(provision).toHaveBeenCalledTimes(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("recovers a lost first-use response before retrying the invitation", async () => {
+    const { client, provision, invite, submit } = await firstPairing("pending");
+    try {
+      provision.mockImplementationOnce(async (input) => {
+        await client.provisionRelay!(input);
+        throw new Error("Lost response");
+      });
+      fireEvent.click(submit);
+      expect(await screen.findByText(/Lost response/)).toBeTruthy();
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: true })));
+      expect(provision).toHaveBeenCalledTimes(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("supports LAN alone and refuses to issue an empty invitation after a failed bind", async () => {
+    const { client, provision, update, invite, toggle, submit } = await firstPairing("pending");
+    try {
+      fireEvent.click(toggle);
+      expect(submit.hasAttribute("disabled")).toBe(false);
+      update.mockImplementationOnce(async (input) => {
+        const next = await client.updateRemoteAccess!(input);
+        return { ...next, lan: { ...next.lan, lanActive: false, lanIps: [], suggestedHttpUrls: [] } };
+      });
+      fireEvent.click(submit);
+      await waitFor(() => expect(update).toHaveBeenCalledWith({ setupLan: true, declineRelaySetup: true }));
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "Enable" }));
+      await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: false })));
+      expect(provision).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
 
   it("can cancel without saving when the managed relay would be the only route", async () => {
     const { client, provision, update, invite, toggle, submit } = await firstPairing(false);

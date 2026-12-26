@@ -42,12 +42,19 @@ import {
   WizardOptionCard,
   WizardOptionGroup,
   WizardStep,
+  WizardToggleList,
+  WizardToggleRow,
 } from "../../ui/Wizard.tsx";
 
 import { CommandLine } from "../controls.tsx";
 import { GitHubMark, GoogleMark } from "./cloud-signin-lazy.tsx";
 
-import { canOfferDefaultRelay, hasRelayRoute, primeRemoteAccessStatus } from "./remote-access-resource.ts";
+import {
+  canOfferDefaultLan,
+  canOfferDefaultRelay,
+  hasRelayRoute,
+  primeRemoteAccessStatus,
+} from "./remote-access-resource.ts";
 
 export { GitHubMark, GoogleMark };
 
@@ -501,7 +508,9 @@ function reachabilitySetup(api: ShellApi, status: RemoteAccessStatus) {
       !status.envLocked.relay &&
       status.officialRelayAvailable !== false &&
       Boolean(api.host.client.provisionRelay));
-  return { pending, offerRelay };
+  const offerLan = canOfferDefaultLan(api.host, status);
+  if (!offerRelay && status.lanSetupPending === false) return null;
+  return { pending, offerRelay, offerLan };
 }
 
 type ReachabilitySetup = NonNullable<ReturnType<typeof reachabilitySetup>>;
@@ -563,6 +572,7 @@ function PostBindReachabilityFlow({ close, setup }: { close: () => void; setup: 
   const t = useT();
   const [choice, setChoice] = useState<"relay" | "lan" | "later">(setup.offerRelay ? "relay" : "lan");
   const [busy, setBusy] = useState(false);
+  const [allowLan, setAllowLan] = useState(true);
   const [saved, setSaved] = useState<"relay" | "lan" | null>(null);
   const [doneKind, setDoneKind] = useState<"relay" | "lan" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -574,8 +584,14 @@ function PostBindReachabilityFlow({ close, setup }: { close: () => void; setup: 
     try {
       const client = api.host.client;
       if (choice === "later") {
-        if (setup.pending && client.updateRemoteAccess) {
-          primeRemoteAccessStatus(api.host, await client.updateRemoteAccess({ declineRelaySetup: true }));
+        if ((setup.pending || setup.offerLan) && client.updateRemoteAccess) {
+          primeRemoteAccessStatus(
+            api.host,
+            await client.updateRemoteAccess({
+              ...(setup.pending ? { declineRelaySetup: true } : {}),
+              ...(setup.offerLan ? { setupLan: false } : {}),
+            }),
+          );
         }
         close();
         return;
@@ -587,9 +603,10 @@ function PostBindReachabilityFlow({ close, setup }: { close: () => void; setup: 
           ? await client.provisionRelay?.({
               relayMode: "official",
               ...(setup.pending ? { onlyIfPending: true } : {}),
+              ...(setup.offerLan ? { setupLan: allowLan } : {}),
             })
           : await client.updateRemoteAccess?.({
-              lanEnabled: true,
+              ...(setup.offerLan ? { setupLan: true } : { lanEnabled: true }),
               ...(setup.pending ? { declineRelaySetup: true } : {}),
             });
       if (next) primeRemoteAccessStatus(api.host, next);
@@ -705,6 +722,18 @@ function PostBindReachabilityFlow({ close, setup }: { close: () => void; setup: 
             onSelect={() => setChoice("later")}
           />
         </WizardOptionGroup>
+        {setup.offerLan && choice === "relay" ? (
+          <WizardToggleList>
+            <WizardToggleRow
+              icon="server"
+              title={t("remoteAccess.lanEnabled")}
+              description={t("remoteAccess.setupLanHint")}
+              checked={allowLan}
+              disabled={busy}
+              onChange={setAllowLan}
+            />
+          </WizardToggleList>
+        ) : null}
       </WizardStep>
       <WizardFooter
         cancelLabel={t("common.cancel")}

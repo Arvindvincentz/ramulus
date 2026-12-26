@@ -111,6 +111,31 @@ function Harness({
 }
 
 describe("RemoteAccessCard, StepUpUnlockCard & WebLanQrPairCard", () => {
+  it.each([true, false])(
+    "distinguishes a Tailscale-range IP from CLI discovery with LAN listening %s",
+    async (active) => {
+      const status = makeRemoteStatus({
+        tailscale: { installed: false, running: false, dnsName: null, suggestedOrigin: null, httpsServeActive: false },
+        lan: {
+          listenHost: "127.0.0.1",
+          port: 4317,
+          lanActive: active,
+          lanIps: ["100.64.0.10"],
+          suggestedHttpUrls: ["http://100.64.0.10:4317"],
+        },
+      });
+      status.config.lanEnabled = active;
+      render(
+        <Harness clientPatch={{ getRemoteAccess: async () => status }}>
+          <RemoteAccessCard />
+        </Harness>,
+      );
+      fireEvent.click(await screen.findByText("Advanced network"));
+      expect(await screen.findByText(active ? /Listening on 100\.64\.0\.10/ : /Detected 100\.64\.0\.10/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Enable Tailscale HTTPS" })).toBeNull();
+    },
+  );
+
   it("saves the Host traversal policy independently of LAN and Relay registration", async () => {
     const status = makeRemoteStatus();
     status.config.allowNatTraversal = true;

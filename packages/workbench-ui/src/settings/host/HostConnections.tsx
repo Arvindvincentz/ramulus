@@ -21,6 +21,7 @@ import {
   type HostInvitation,
   HostRoute,
   type InvitePreview,
+  isTailscaleIpv4Hostname,
   type ManagementDomain,
   mayTrustDevice,
   normalizeShortInviteCode,
@@ -93,6 +94,7 @@ import { HostMaintenanceCard } from "./HostMaintenanceCard.tsx";
 import { HostQrCameraViewfinder, useHostQrCamera } from "./HostQrCamera.tsx";
 import {
   buildRelayRoutesJson,
+  canOfferDefaultLan,
   canOfferDefaultRelay,
   generateRelayTokenPair,
   hasRelayRoute,
@@ -3432,6 +3434,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
   const [routesExpanded, setRoutesExpanded] = useState(false);
   const [includeRelay, setIncludeRelay] = useState(true);
   const [allowCrossNetwork, setAllowCrossNetwork] = useState(true);
+  const [allowLan, setAllowLan] = useState(true);
   const [loadingRoutes, setLoadingRoutes] = useState(Boolean(api.host.client.getRemoteAccess));
   const [remoteStatus, setRemoteStatus] = useState<RemoteAccessStatus | null>(() => peekRemoteAccessStatus(api.host));
   const [enablingLan, setEnablingLan] = useState(false);
@@ -3582,6 +3585,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
   const relayLocked = Boolean(remoteStatus?.envLocked.relay);
   const canAutoProvisionRelay = Boolean(api.host.client.provisionRelay);
   const tsDiscovery = remoteStatus?.tailscale ?? null;
+  const tsIp = remoteStatus?.lan.lanIps.find(isTailscaleIpv4Hostname);
   const canEnableTailscale = Boolean(
     tailscaleOrigins.length === 0 &&
       tsDiscovery?.running &&
@@ -3601,8 +3605,10 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     tailscaleOrigins.length === 0 && tsDiscovery?.running && tsDiscovery.dnsName && !tsDiscovery.httpsServeActive,
   );
 
-  const offerDefaultRelay = target === "phone" && canOfferDefaultRelay(api.host, remoteStatus);
-  const setupOnSubmit = offerDefaultRelay && allowCrossNetwork && !relaySetupOpen;
+  const offerDefaultRelay = !relaySetupOpen && target === "phone" && canOfferDefaultRelay(api.host, remoteStatus);
+  const offerDefaultLan = !relaySetupOpen && target !== "guest" && canOfferDefaultLan(api.host, remoteStatus);
+  const setupRelay = offerDefaultRelay && allowCrossNetwork;
+  const setupOnSubmit = setupRelay || (offerDefaultLan && allowLan);
 
   // Live-poll Relay status while transitioning so 1-click setup reflects Connected immediately.
   const pollRouteStatus = relayConfigured && relayState === "connecting";
@@ -3940,17 +3946,26 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     setBusy(true);
     setError("");
     setCopiedKind(null);
+    const client = api.host.client;
+    const lanChoice = offerDefaultLan ? { setupLan: allowLan } : {};
+    let next: RemoteAccessStatus | undefined;
     try {
-      const client = api.host.client;
-      if (setupOnSubmit || retryRelay) {
+      if (setupRelay || retryRelay) {
         // Check the saved route on retry. Registering again would conflict with the saved choice.
-        const next = retryRelay
+        next = retryRelay
           ? await client.getRemoteAccess?.()
-          : await client.provisionRelay?.({ relayMode: "official", onlyIfPending: true });
-        if (next) {
-          primeRemoteAccessStatus(api.host, next);
-          setRemoteStatus(next);
-        }
+          : await client.provisionRelay?.({ relayMode: "official", onlyIfPending: true, ...lanChoice });
+      } else if ((offerDefaultLan || offerDefaultRelay) && client.updateRemoteAccess) {
+        next = await client.updateRemoteAccess({
+          ...lanChoice,
+          ...(offerDefaultRelay ? { declineRelaySetup: true } : {}),
+        });
+      }
+      if (next) {
+        primeRemoteAccessStatus(api.host, next);
+        setRemoteStatus(next);
+      }
+      if (setupRelay || retryRelay) {
         const sameRoute = retryRelay
           ? next?.config.relayMode === remoteStatus?.config.relayMode &&
             next?.config.relayUrl === remoteStatus?.config.relayUrl
@@ -3962,10 +3977,17 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
           setRoutesExpanded(true);
           return;
         }
-      } else if (offerDefaultRelay && !allowCrossNetwork && client.updateRemoteAccess) {
-        const next = await client.updateRemoteAccess({ declineRelaySetup: true });
-        primeRemoteAccessStatus(api.host, next);
-        setRemoteStatus(next);
+      }
+      // A Relay-only invitation would omit the LAN grant. Show the failed bind
+      // before the user decides whether to retry LAN or continue with Relay.
+      if (
+        lanChoice.setupLan &&
+        !extraOrigins.length &&
+        (!next?.config.lanEnabled || !next.lan.lanActive || !next.lan.lanIps.length)
+      ) {
+        setError(t("host.invite.lanNoInterface"));
+        setRoutesExpanded(true);
+        return;
       }
       const effectiveCapabilities = scopeMode === "full" ? capabilities : capabilities.filter((cap) => cap !== "admin");
       const narrowedIds =
@@ -3977,7 +3999,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
         workspaceIds: scopeMode === "selected_workspaces" ? selected : [],
         capabilities: effectiveCapabilities,
         ...(narrowedIds.length ? { agentDispatchWorkspaceIds: narrowedIds } : {}),
-        relay: effectiveRelayEnabled || setupOnSubmit || retryRelay,
+        relay: effectiveRelayEnabled || setupRelay || retryRelay,
         ...(extraOrigins.length ? { extraOrigins } : {}),
       });
       setInvite(created);
@@ -3985,6 +4007,14 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
       setStep(1);
       setHighest(1);
     } catch (err) {
+      // Reconcile a lost response or a concurrent change before offering another registration.
+      if (!next && (offerDefaultLan || offerDefaultRelay)) {
+        const current = await client.getRemoteAccess?.().catch(() => null);
+        if (current) {
+          primeRemoteAccessStatus(api.host, current);
+          setRemoteStatus(current);
+        }
+      }
       setError(formatUserError(err, t));
     } finally {
       setBusy(false);
@@ -4169,19 +4199,34 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
             </WizardOptionGroup>
           </div>
 
-          {offerDefaultRelay && !relaySetupOpen ? (
+          {offerDefaultLan || offerDefaultRelay ? (
             <WizardToggleList>
-              <WizardToggleRow
-                icon="globe"
-                title={t("host.invite.crossNetwork")}
-                description={t("host.invite.crossNetworkHint")}
-                checked={allowCrossNetwork}
-                disabled={busy || savingRelay || loadingRoutes}
-                onChange={(next) => {
-                  setAllowCrossNetwork(next);
-                  setError("");
-                }}
-              />
+              {offerDefaultLan ? (
+                <WizardToggleRow
+                  icon="server"
+                  title={t("remoteAccess.lanEnabled")}
+                  description={t("remoteAccess.setupLanHint")}
+                  checked={allowLan}
+                  disabled={busy || savingRelay || loadingRoutes}
+                  onChange={(next) => {
+                    setAllowLan(next);
+                    setError("");
+                  }}
+                />
+              ) : null}
+              {offerDefaultRelay ? (
+                <WizardToggleRow
+                  icon="globe"
+                  title={t("host.invite.crossNetwork")}
+                  description={t("host.invite.crossNetworkHint")}
+                  checked={allowCrossNetwork}
+                  disabled={busy || savingRelay || loadingRoutes}
+                  onChange={(next) => {
+                    setAllowCrossNetwork(next);
+                    setError("");
+                  }}
+                />
+              ) : null}
             </WizardToggleList>
           ) : null}
 
@@ -4389,7 +4434,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                         <span className="host-ladder-sub">{t("host.invite.routeLanSubOff")}</span>
                       )}
                     </div>
-                    {lanOrigins.length === 0 && api.host.client.updateRemoteAccess ? (
+                    {!offerDefaultLan && lanOrigins.length === 0 && api.host.client.updateRemoteAccess ? (
                       <div className="host-ladder-ctl">
                         <button
                           type="button"
@@ -4413,7 +4458,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
 
                   {/* Tier 2: Tailscale (HTTPS Serve + CGNAT 100.x auto-bundled) */}
                   <div
-                    className={`host-ladder-row${tailscaleOrigins.length > 0 ? " is-ready" : canEnableTailscale || tailscaleNeedsServe ? "" : " is-muted"}`}
+                    className={`host-ladder-row${tailscaleOrigins.length > 0 ? " is-ready" : tsIp || canEnableTailscale || tailscaleNeedsServe ? "" : " is-muted"}`}
                   >
                     <span className="host-ladder-ic" aria-hidden="true">
                       <Icon name="link" cls="sm" />
@@ -4424,7 +4469,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                         <span className={`set-status${tailscaleOrigins.length > 0 ? " ok" : ""}`}>
                           {tailscaleOrigins.length > 0
                             ? t("host.invite.routeReady")
-                            : canEnableTailscale || tailscaleNeedsServe
+                            : tsIp || canEnableTailscale || tailscaleNeedsServe
                               ? t("host.invite.routeOff")
                               : t("host.invite.routeNotDetected")}
                         </span>
@@ -4445,6 +4490,8 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                         <span className="host-ladder-sub">
                           {t("host.invite.routeTsSubNeedServe", { dnsName: tsDiscovery.dnsName })}
                         </span>
+                      ) : tsIp ? (
+                        <span className="host-ladder-sub">{t("remoteAccess.tailscaleIpFound", { ip: tsIp })}</span>
                       ) : (
                         <span className="host-ladder-sub">{t("host.invite.routeTsSubNone")}</span>
                       )}
@@ -5173,7 +5220,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
           stepLabel={t("wizard.stepOf", { current: step + 1, total: steps.length })}
           onCancel={close}
           cancelDisabled={busy}
-          primaryLabel={busy && setupOnSubmit ? t("remoteAccess.relayProvisioning") : t("host.createInvite")}
+          primaryLabel={busy && setupRelay ? t("remoteAccess.relayProvisioning") : t("host.createInvite")}
           primaryDisabled={cannotIssue}
         />
       )}

@@ -8138,6 +8138,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "remoteAccess.title": "Acesso remoto",
   "remoteAccess.tip": "Conecte-se entre redes via Relay criptografado, Wi-Fi local ou Tailscale.",
   "remoteAccess.lanEnabled": "Permitir conexões pela LAN",
+  "remoteAccess.setupLanHint":
+    "Permita conexões diretas de dispositivos pareados pela rede local ou por um IP do Tailscale.",
+  "remoteAccess.tailscaleIpFound": "O IP {ip} está na faixa do Tailscale. Ative a LAN para escutar nesse endereço.",
+  "remoteAccess.tailscaleIpListening": "Escutando em {ip} na faixa de endereços do Tailscale.",
   "remoteAccess.lanEnabledSub": "Aceita conexões de dispositivos confiáveis na mesma rede Wi-Fi ou rede local.",
   "remoteAccess.lanListening": "Ouvindo na LAN",
   "remoteAccess.lanLoopbackOnly": "Somente loopback",

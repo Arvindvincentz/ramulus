@@ -85,6 +85,18 @@ export function hasRelayRoute(status: RemoteAccessStatus): boolean {
   );
 }
 
+// An off switch alone cannot distinguish an untouched Host from a saved refusal.
+export function canOfferDefaultLan(host: HostStore, status: RemoteAccessStatus | null): boolean {
+  return Boolean(
+    status?.lanSetupPending &&
+      !status.config.lanEnabled &&
+      !status.lan.lanActive &&
+      !status.config.lanOrigin &&
+      !status.envLocked.lanOrigin &&
+      host.client.updateRemoteAccess,
+  );
+}
+
 // Older Hosts omit relaySetupPending. Never infer consent from an empty endpoint.
 export function canOfferDefaultRelay(host: HostStore, status: RemoteAccessStatus | null): boolean {
   return Boolean(

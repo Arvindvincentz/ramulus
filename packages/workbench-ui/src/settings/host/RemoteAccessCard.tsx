@@ -1,5 +1,6 @@
 // Visual Remote Access configuration, Web/H5 Step-Up Admin Unlock,
 // and One-Click Web/LAN QR Pairing Card.
+
 import type {
   BrowserSessionSummary,
   PairCode,
@@ -9,6 +10,7 @@ import type {
   StepUpStartResult,
   StepUpStatus,
 } from "@ramulus/core";
+import { isTailscaleIpv4Hostname } from "@ramulus/core";
 import { formatCountdown as formatLocalizedCountdown, type Locale } from "@ramulus/i18n/runtime";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatRelayRuntimeError, formatUserError } from "../../errors.ts";
@@ -1044,6 +1046,9 @@ export function RemoteAccessCard() {
   const officialRelayAvailable = status?.officialRelayAvailable !== false;
   const canAutoProvision = Boolean(client.provisionRelay);
   const lanListening = lan ? (lan.lanActive ?? !isLoopbackHost(lan.listenHost)) : false;
+  const tsIp = lan?.lanIps.find(isTailscaleIpv4Hostname);
+  const tsListening = Boolean(cfg?.lanEnabled && lanListening && tsIp);
+  const tsActive = ts?.httpsServeActive || cfg?.tailscaleOrigin || tsListening;
   const relayErrorMessage = relay?.error ? formatRelayRuntimeError(relay.error, t) : null;
   const isSelfHosted = cfg?.relayMode === "self_hosted";
   const isOfficial = cfg?.relayMode === "official";
@@ -1167,14 +1172,12 @@ export function RemoteAccessCard() {
                   <span className="remote-sum-k">{t("remoteAccess.summaryLan")}</span>
                   <b className="remote-sum-v">{t(lanListening ? "remoteAccess.statusOn" : "remoteAccess.statusOff")}</b>
                 </div>
-                <div
-                  className={`remote-sum-pill${ts.httpsServeActive || cfg.tailscaleOrigin ? " is-ok" : ts.running ? " is-att" : ""}`}
-                >
+                <div className={`remote-sum-pill${tsActive ? " is-ok" : ts.running || tsIp ? " is-att" : ""}`}>
                   <span className="remote-sum-dot" aria-hidden="true" />
                   <span className="remote-sum-k">{t("remoteAccess.summaryTailscale")}</span>
                   <b className="remote-sum-v">
                     {t(
-                      ts.httpsServeActive || cfg.tailscaleOrigin
+                      tsActive
                         ? "remoteAccess.statusOn"
                         : ts.running
                           ? "remoteAccess.tailscaleServeInactive"
@@ -1392,9 +1395,13 @@ export function RemoteAccessCard() {
                   sub={
                     ts.running && ts.dnsName
                       ? t("remoteAccess.tailscaleDetected", { dnsName: ts.dnsName })
-                      : ts.installed
-                        ? t("remoteAccess.tailscaleNotRunning")
-                        : t("remoteAccess.tailscaleNotInstalled")
+                      : tsIp
+                        ? t(tsListening ? "remoteAccess.tailscaleIpListening" : "remoteAccess.tailscaleIpFound", {
+                            ip: tsIp,
+                          })
+                        : ts.installed
+                          ? t("remoteAccess.tailscaleNotRunning")
+                          : t("remoteAccess.tailscaleNotInstalled")
                   }
                   extra={
                     ts.installed || cfg.tailscaleOrigin ? (
