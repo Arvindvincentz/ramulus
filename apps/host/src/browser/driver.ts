@@ -940,30 +940,39 @@ function formatHeadlessEarlyExit(code: number | null, signal: NodeJS.Signals | n
     : `Headless browser exited early (${details.join(", ")})`;
 }
 
-function cleanStaleSingletonLock(userDataDir: string): void {
-  if (process.platform === "win32") return;
-  const lockPath = join(userDataDir, "SingletonLock");
+/** Only a missing lock or a confirmed dead local owner permits cache maintenance. */
+export function chromiumProfileLock(userDataDir: string): "absent" | "stale" | "busy" {
+  if (process.platform === "win32") return "absent";
   try {
-    const target = readlinkSync(lockPath);
-    const dash = target.lastIndexOf("-");
-    if (dash <= 0) return;
-    const lockHost = target.slice(0, dash);
-    const pid = Number.parseInt(target.slice(dash + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0 || !isSameLocalHostname(lockHost, hostname())) return;
+    const target = readlinkSync(join(userDataDir, "SingletonLock"));
+    const match = /^(.+)-([1-9]\d*)$/.exec(target);
+    if (!match?.[1] || !isSameLocalHostname(match[1], hostname())) return "busy";
+    const pid = Number(match[2]);
+    if (!Number.isSafeInteger(pid)) return "busy";
     try {
       process.kill(pid, 0);
-      // Owning Chrome process is still alive — do not touch lock.
-      return;
+      return "busy";
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (code !== "ESRCH") return;
+      return (err as NodeJS.ErrnoException).code === "ESRCH" ? "stale" : "busy";
     }
-    rmSync(lockPath, { force: true });
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "busy";
+  }
+}
+
+function cleanStaleSingletonLock(userDataDir: string): void {
+  if (chromiumProfileLock(userDataDir) !== "stale") return;
+  try {
+    rmSync(join(userDataDir, "SingletonLock"), { force: true });
     rmSync(join(userDataDir, "SingletonSocket"), { force: true });
     rmSync(join(userDataDir, "SingletonCookie"), { force: true });
   } catch {
-    // No SingletonLock or not a symlink — nothing to clean.
+    // Let Chromium handle any remaining locks.
   }
+}
+
+export function browserProfileDirectoryName(profileId: string): string {
+  return profileId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "default";
 }
 
 export const DEFAULT_BROWSER_DISK_CACHE_BYTES = 64 * 1024 * 1024;
@@ -1006,6 +1015,8 @@ export class HeadlessCdpDriver implements BrowserDriver {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-background-networking",
+      // Avoid downloading separate copies of prediction models into every automation profile.
+      "--disable-optimization-guide-model-downloads-for-benchmarking",
       "--disable-sync",
       "--disable-gpu-sandbox",
       `--disk-cache-size=${DEFAULT_BROWSER_DISK_CACHE_BYTES}`,
@@ -1015,8 +1026,11 @@ export class HeadlessCdpDriver implements BrowserDriver {
   }
 
   private resolveUserDataDir(profileId: string): string {
-    const safe = profileId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "default";
-    return join(this.profilesDir, safe);
+    return join(this.profilesDir, browserProfileDirectoryName(profileId));
+  }
+
+  hasProfileProcess(profileId: string): boolean {
+    return this.launching.has(profileId) || this.browsers.has(profileId);
   }
 
   executablePath(refresh = false): string | null {

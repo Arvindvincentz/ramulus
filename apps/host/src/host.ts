@@ -2550,7 +2550,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       },
       async () => {
         try {
-          await browser.pruneInactiveProfileCaches();
+          await browser.pruneInactiveProfileCaches({ signal: maintenanceAbort.signal });
         } catch (error) {
           console.error("[host] browser profile cache prune failed:", error);
         }

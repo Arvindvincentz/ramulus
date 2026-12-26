@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -1021,6 +1021,30 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       expect(pruned.prunedProfiles).not.toContain("locked-prof");
       expect(fs.existsSync(join(lockedProfileDir, "Default", "Cache", "blob.bin"))).toBe(true);
     }
+  });
+
+  it("bounds aggregate cold caches, protecting live profiles and durable site data across reuse", async () => {
+    const driver = new StubBrowserDriver("headless_cdp");
+    const { host, home } = await bootHost(driver);
+    const actor = { kind: "local-operator", actorId: "user" } as const;
+    const root = join(home, "host", "browser-profiles");
+    const live = await host.browser.openSession({ profileId: "live", backend: "headless_cdp" }, actor);
+    const file = (id: string) => join(root, id, "Default", "Cache", "data");
+    for (const [i, id] of ["live", "old", "new", "recent"].entries()) {
+      const dir = join(root, id, "Default");
+      mkdirSync(join(dir, "Cache"), { recursive: true });
+      writeFileSync(file(id), "12345678");
+      utimesSync(file(id), 1000 + i, 1000 + i);
+      writeFileSync(join(dir, "Cookies"), "retain");
+    }
+    const limits = { maxProfileCacheBytes: 12, maxTotalCacheBytes: 16 };
+    expect(await host.browser.pruneInactiveProfileCaches(limits)).toEqual({ prunedProfiles: ["old"], bytesFreed: 8 });
+    expect(existsSync(file("old"))).toBe(false);
+    expect(readFileSync(join(root, "old", "Default", "Cookies"), "utf8")).toBe("retain");
+    for (const id of ["live", "new", "recent"]) expect(existsSync(file(id))).toBe(true);
+    expect(await host.browser.pruneInactiveProfileCaches(limits)).toEqual({ prunedProfiles: [], bytesFreed: 0 });
+    await host.browser.closeSession(live.id, actor);
+    expect(await host.browser.pruneInactiveProfileCaches(limits)).toEqual({ prunedProfiles: ["live"], bytesFreed: 8 });
   });
 
   it("forwards DesktopBrowserBridgeDriver raw input and downscaled screenshot options", async () => {

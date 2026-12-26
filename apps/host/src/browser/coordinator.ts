@@ -3,19 +3,8 @@
 // with instant human preemption, Agent safety fence (origin policy + password auto-handoff + rate limit),
 // structured DOM/AX snapshots with incremental diffs, console/network logs, and workspace dev-server discovery.
 import { createHash, randomBytes } from "node:crypto";
-import {
-  type Dirent,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { readdir, rm, stat } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import {
@@ -73,12 +62,13 @@ import {
   type BrowserDriverNavResult,
   type BrowserDriverViewportSpec,
   type BrowserScreencastFrame,
+  browserProfileDirectoryName,
   DesktopBrowserBridgeDriver,
   HeadlessCdpDriver,
   type HeadlessProcessLauncher,
-  isSameLocalHostname,
 } from "./driver.ts";
 import { browserLiveFrames } from "./live-frames.ts";
+import { BrowserProfileCache, type ProfileCacheLimits } from "./profile-cache.ts";
 import { buildBrowserSettleScript } from "./snapshot-script.ts";
 import { BrowserSocketFrames } from "./socket-frames.ts";
 import { BrowserVideo, browserVideoRoute } from "./video.ts";
@@ -143,61 +133,6 @@ const NAV_PATCH_ACTIVITY_DEBOUNCE_MS = 10_000;
 const DEFAULT_BROWSER_IDLE_HIBERNATE_MS = 5 * 60_000;
 const DEFAULT_BROWSER_TASK_IDLE_CLOSE_MS = 10 * 60_000;
 const DEFAULT_BROWSER_UNOWNED_TASK_IDLE_CLOSE_MS = 5 * 60_000;
-const DEFAULT_MAX_PROFILE_CACHE_BYTES = 256 * 1024 * 1024;
-const DISPOSABLE_PROFILE_CACHE_DIRS = [
-  join("Default", "Cache"),
-  join("Default", "Code Cache"),
-  join("Default", "GPUCache"),
-  join("Default", "DawnGraphiteCache"),
-  join("Default", "DawnWebGPUCache"),
-  "ShaderCache",
-  "GrShaderCache",
-  "GraphiteDawnCache",
-] as const;
-
-function hasLiveChromiumSingletonLock(profileDir: string): boolean {
-  if (process.platform === "win32") return false;
-  const lockPath = join(profileDir, "SingletonLock");
-  try {
-    const target = readlinkSync(lockPath);
-    const dash = target.lastIndexOf("-");
-    if (dash <= 0) return false;
-    const lockHost = target.slice(0, dash);
-    const pid = Number.parseInt(target.slice(dash + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0 || !isSameLocalHostname(lockHost, hostname())) return false;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (err) {
-      return (err as NodeJS.ErrnoException | null)?.code !== "ESRCH";
-    }
-  } catch {
-    return false;
-  }
-}
-
-async function dirSizeBytesAsync(dirPath: string): Promise<number> {
-  let total = 0;
-  let entries: Dirent[];
-  try {
-    entries = await readdir(dirPath, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const entry of entries) {
-    const full = join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      total += await dirSizeBytesAsync(full);
-    } else if (entry.isFile()) {
-      try {
-        total += (await stat(full)).size;
-      } catch {
-        // Ignore concurrently removed cache entry.
-      }
-    }
-  }
-  return total;
-}
 
 function isBackendUnavailableError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -321,6 +256,7 @@ export class BrowserCoordinator {
   private readonly isAgentWorkspaceVisibleFn: ((principal: AgentPrincipal, workspaceId: string) => boolean) | undefined;
 
   private readonly leases = new Map<string, ActiveBrowserLease>();
+  private readonly profileCache = new BrowserProfileCache();
   private readonly activeBackends = new Map<string, BrowserDriver>();
   private readonly snapshotRevisions = new Map<string, { revision: number; nodes: BrowserSnapshotNode[] }>();
   private readonly agentActionTimestamps = new Map<string, number[]>();
@@ -519,58 +455,26 @@ export class BrowserCoordinator {
     return { hibernated, closed };
   }
 
-  /**
-   * Prunes oversized disposable Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, shader caches)
-   * under `<dataDir>/browser-profiles/*` for profiles with NO active browser session or live Chrome lock.
-   * Never touches cookies, logins, history, local storage, or IndexedDB.
-   */
-  async pruneInactiveProfileCaches(
-    options: { maxProfileCacheBytes?: number } = {},
+  pruneInactiveProfileCaches(
+    options: ProfileCacheLimits = {},
   ): Promise<{ prunedProfiles: string[]; bytesFreed: number }> {
-    const maxBytes = Math.max(0, options.maxProfileCacheBytes ?? DEFAULT_MAX_PROFILE_CACHE_BYTES);
-    const profilesRoot = join(this.dataDir, "browser-profiles");
-    let entries: Dirent[];
-    try {
-      entries = await readdir(profilesRoot, { withFileTypes: true });
-    } catch {
-      return { prunedProfiles: [], bytesFreed: 0 };
-    }
-    const activeProfileIds = new Set<string>();
+    const busy = new Set<string>();
     for (const s of this.repo.browserSessions()) {
-      if (this.activeBackends.has(s.id) || (s.state !== "hibernated" && s.state !== "idle")) {
-        const safe = (s.profileId || "default").replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "default";
-        activeProfileIds.add(safe);
+      if (
+        this.activeBackends.has(s.id) ||
+        this.closingSessions.has(s.id) ||
+        this.leases.has(s.id) ||
+        (s.state !== "hibernated" && s.state !== "idle")
+      ) {
+        busy.add(browserProfileDirectoryName(s.profileId));
       }
     }
-    const prunedProfiles: string[] = [];
-    let bytesFreed = 0;
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      if (activeProfileIds.has(entry.name)) continue;
-      const profileDir = join(profilesRoot, entry.name);
-      if (hasLiveChromiumSingletonLock(profileDir)) continue;
-      const cacheTargets: Array<{ dir: string; bytes: number }> = [];
-      let profileCacheBytes = 0;
-      for (const rel of DISPOSABLE_PROFILE_CACHE_DIRS) {
-        const candidate = join(profileDir, rel);
-        const bytes = await dirSizeBytesAsync(candidate);
-        if (bytes > 0) {
-          cacheTargets.push({ dir: candidate, bytes });
-          profileCacheBytes += bytes;
-        }
-      }
-      if (profileCacheBytes <= maxBytes) continue;
-      for (const target of cacheTargets) {
-        try {
-          await rm(target.dir, { recursive: true, force: true });
-          bytesFreed += target.bytes;
-        } catch {
-          // Ignore individual busy cache files.
-        }
-      }
-      prunedProfiles.push(entry.name);
-    }
-    return { prunedProfiles, bytesFreed };
+    return this.profileCache.prune(
+      join(this.dataDir, "browser-profiles"),
+      (id) =>
+        busy.has(id) || (this.headlessDriver instanceof HeadlessCdpDriver && this.headlessDriver.hasProfileProcess(id)),
+      options,
+    );
   }
 
   private async selectDriver(
@@ -640,6 +544,8 @@ export class BrowserCoordinator {
     preferred?: BrowserBackendKind | "auto",
   ): Promise<{ driver: BrowserDriver; nav: BrowserDriverNavResult }> {
     const driver = await this.selectDriver(session, signal, preferred);
+    const pending = this.profileCache.beforeOpen(browserProfileDirectoryName(session.profileId));
+    if (pending) await pending;
     const nav = await driver.ensureSession(
       session.id,
       {
