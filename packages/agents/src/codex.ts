@@ -7,6 +7,7 @@ import {
   type AgentAdapter,
   type AgentCapabilities,
   type AgentEvent,
+  type AgentLiveObservation,
   type AgentProtocolLoginHandle,
   type AgentSession,
   type AuthMethodDescriptor,
@@ -1381,6 +1382,7 @@ class CodexSession implements AgentSession {
   }
   // Only the most recent steer can open a caption. A delta alone cannot
   // distinguish a new answer from an earlier message arriving late.
+  #liveObservationId: string | null = null;
   #steerBoundary: { inputId: string; echoed: boolean; messageId: string } | null = null;
   readonly #settledTurns = new Set<string>();
   #finishHydration: (() => void) | null = null;
@@ -1965,6 +1967,7 @@ class CodexSession implements AgentSession {
     this.#core.beginTurn();
     this.#turnUsage = { input: 0, output: 0, read: 0, write: 0, reasoning: 0 };
     this.#steerBoundary = null;
+    this.#liveObservationId = null;
     this.#terminalCandidates.clear();
     this.#turnId = null;
     this.#emittedTurnAnchor = null;
@@ -2061,6 +2064,27 @@ class CodexSession implements AgentSession {
       nativeTurnId: turnId,
       ...(this.#turnModel ? { runtimeModel: this.#turnModel } : {}),
     });
+  }
+
+  async observeLive({ text, image }: AgentLiveObservation): Promise<boolean> {
+    const turnId = this.#turnId;
+    if (!turnId || !this.#core.turnActive || this.#interruptWanted || this.#core.closing || this.#liveObservationId)
+      return false;
+    // Do not move the operator's correction boundary or stage passive frames on disk.
+    const id = randomUUID();
+    this.#liveObservationId = id;
+    const reply = await this.#call("turn/steer", {
+      threadId: this.#threadId,
+      expectedTurnId: turnId,
+      clientUserMessageId: id,
+      input: [
+        { type: "text", text: `[Live observation ${id}]\n${text}`, text_elements: [] },
+        { type: "image", url: `data:${image.mimeType};base64,${image.data}` },
+      ],
+    });
+    if (str(obj(reply).turnId) && obj(reply).turnId !== turnId)
+      throw new AgentError("protocol_error", "Unexpected Live turn");
+    return true;
   }
 
   async steer(input: TurnInput, options?: { inputItemId: string }): Promise<void> {
@@ -3483,7 +3507,19 @@ class CodexSession implements AgentSession {
         const boundary = this.#steerBoundary;
         if (method === "item/started" && eventTurnId === this.#turnId && notifThreadId === this.#threadId) {
           if (item.type === "userMessage" && "clientId" in item) this.#hasClientIds = true;
-          if (boundary && item.type === "userMessage") {
+          // Older servers can omit clientId. Only the unique marker in a
+          // root user item of this exact turn can substitute for it.
+          if (
+            this.#liveObservationId &&
+            item.type === "userMessage" &&
+            (item.clientId === this.#liveObservationId ||
+              (!item.clientId &&
+                (str(item.text) || contentText(item.content)).startsWith(
+                  `[Live observation ${this.#liveObservationId}]`,
+                )))
+          ) {
+            this.#liveObservationId = null;
+          } else if (boundary && item.type === "userMessage") {
             const matches = item.clientId === boundary.inputId;
             if (matches && !boundary.echoed) core.emit({ type: "turn.steerEcho", inputItemId: boundary.inputId });
             boundary.echoed = matches;

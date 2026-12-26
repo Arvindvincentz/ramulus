@@ -844,6 +844,45 @@ rl.on("line", (line) => {
     expect(events.of("question.requested")[1]?.requestId).not.toBe(request.requestId);
   });
 
+  it.each(["FAKE_STEER_BOUNDARY", "FAKE_STEER_CONTENT"])(
+    "attaches passive images to the active Codex turn without claiming an operator echo (%s)",
+    async (echo) => {
+      const { session, events, fx } = await open({ [echo]: "1" });
+      const view = { text: "Live view", image: { mimeType: "image/png" as const, data: "AQID" } };
+      expect(await session.observeLive!(view)).toBe(false);
+      await session.send(text("hang"));
+      await events.waitFor("permission.requested");
+      expect(await session.observeLive!(view)).toBe(true);
+      expect(await session.observeLive!(view)).toBe(true);
+      const frames = fx.inbound().filter((f) => f.method === "turn/steer");
+      expect(frames).toHaveLength(2);
+      expect(frames[0]?.params).toMatchObject({
+        expectedTurnId: expect.any(String),
+        clientUserMessageId: expect.any(String),
+        input: [
+          { type: "text", text: expect.stringContaining(view.text) },
+          { type: "image", url: "data:image/png;base64,AQID" },
+        ],
+      });
+      expect(events.of("turn.steerEcho")).toEqual([]);
+      await session.cancel();
+      await events.waitFor("turn.done");
+      expect(await session.observeLive!(view)).toBe(false);
+    },
+  );
+
+  it("coalesces Codex observations while preserving explicit steering", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("hang"));
+    await events.waitFor("permission.requested");
+    const view = { text: "Live view", image: { mimeType: "image/png" as const, data: "AQID" } };
+    expect(await session.observeLive!(view)).toBe(true);
+    expect(await session.observeLive!(view)).toBe(false);
+    await session.steer!(text("Operator correction"), { inputItemId: "manual" });
+    expect(fx.inbound().filter((f) => f.method === "turn/steer")).toHaveLength(2);
+    await session.cancel();
+  });
+
   it("links only a new message started after the native steer echo, even before the RPC returns", async () => {
     const { session, events, fx } = await open({ FAKE_STEER_BOUNDARY: "1" });
     await session.send(text("hang"));

@@ -805,8 +805,26 @@ export class AgentFailure extends Error {
   }
 }
 
+/** Only these native protocols accept protected pictures during an active turn. */
+export function supportsLiveObservations(
+  executor: string,
+  capabilities: Pick<AgentCapabilities, "steer" | "imageInput">,
+) {
+  return (executor === "codex" || executor === "pi") && capabilities.steer && capabilities.imageInput === true;
+}
+
+/** Protected, in-memory observation for the current native turn only. Never a new operator request. */
+export interface AgentLiveObservation {
+  /** Prioritize action outcomes over motion without overtaking operator instructions. */
+  hasActionResult?: boolean;
+  text: string;
+  image: { data: string; mimeType: "image/jpeg" | "image/png" | "image/webp" };
+}
+
 /** Implemented by each adapter in packages/agents and packages/engine. */
 export interface AgentSession {
+  /** False means the adapter is still consuming the previous observation. Do not queue stale images. */
+  observeLive?(observation: AgentLiveObservation): Promise<boolean>;
   readonly executor: ExecutorId;
   /** Native session reference, known once the Agent has created or resumed it. */
   nativeRef(): NativeRef | null;

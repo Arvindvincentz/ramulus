@@ -9,6 +9,7 @@ import type {
   ComputerSession,
   ComputerTarget,
 } from "@ramulus/core";
+import { supportsLiveObservations } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computerSnapshotScope, useComputerDestStore } from "../destinations/computer/store.ts";
@@ -714,10 +715,17 @@ export function ComputerWizard({
   ]
     .filter(Boolean)
     .join(" · ");
-  const recipient =
-    context?.agents.find((a) => a.id === agentId && a.workspaceId === workspaceId)?.title ??
-    liveDraft?.model ??
-    context?.executors.find((e) => e.id === liveDraft?.executor)?.name;
+  const selectedAgent = context?.agents.find((a) => a.id === agentId && a.workspaceId === workspaceId);
+  const requestedExecutor = selectedAgent?.executor ?? liveDraft?.executor;
+  const catalog =
+    context && workspaceId ? (api.host.executorsForWorkspace?.(workspaceId) ?? context.executors) : context?.executors;
+  const selectedExecutor = catalog?.find((e) => e.id === requestedExecutor);
+  const unsupported =
+    requestedExecutor &&
+    (!selectedExecutor || !supportsLiveObservations(requestedExecutor, selectedExecutor.capabilities));
+  const recipient = [
+    ...new Set([selectedExecutor?.name, selectedAgent?.title ?? liveDraft?.model].filter(Boolean)),
+  ].join(" · ");
   const isCheckingInitial = loading && !status;
   const daemonOffline = Boolean(status && !status.ready && !permsMissing);
   const driverMissing = status?.status === "not-installed" || status?.status === "unsupported";
@@ -975,7 +983,11 @@ export function ComputerWizard({
         left={
           context && step === 1 && targets.length > 0 ? (
             <p className="comp-live-disclosure" role="status">
-              {recipient ? t("computer.liveEntry.recipient", { agent: recipient }) : t("computer.liveEntry.noAgent")}
+              {unsupported
+                ? t("computer.liveTask.unsupported")
+                : recipient
+                  ? t("computer.liveEntry.recipient", { agent: recipient })
+                  : t("computer.liveEntry.noAgent")}
               {!isRemoteHost ? <> {t("computer.liveEntry.enable")}</> : null}
             </p>
           ) : null

@@ -352,6 +352,8 @@ export const Command = z
       computerSessionId: Id.nullable().optional(),
       /** Explicit operator request to attach a fresh frame from the identified Live run. */
       computerLiveRunId: Id.optional(),
+      /** Opt in to protected changes during this native Live turn. Older clients send explicit stills only. */
+      computerLiveFollow: z.boolean().optional(),
       /** Optional explicit peer Host IDs this Agent may dispatch cross-Host tasks to (operator only). */
       allowedPeerHostIds: z.array(Id).max(16).optional(),
       /** Optional coordination/assignment linkage when created through orchestration. */
@@ -498,6 +500,8 @@ export const Command = z
       agentId: Id,
       computerSessionId: Id.optional(),
       computerLiveRunId: Id.optional(),
+      /** Opt in to protected changes during this native Live turn. Older clients send explicit stills only. */
+      computerLiveFollow: z.boolean().optional(),
       /** A transfer may steer only the original, still-running turn. */
       computerBackgroundTurnId: Id.optional(),
       computerBackgroundTargetId: z.string().min(1).max(160).optional(),

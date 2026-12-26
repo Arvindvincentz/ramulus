@@ -1543,8 +1543,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Sharing enables Live on this computer if it’s off.",
   "computer.liveEntry.remoteDisabled": "Enable Live on the target computer before sharing.",
   "computer.liveEntry.enabled": "Live is now enabled. {reason}",
-  "computer.liveEntry.recipient": "In Standard mode, {agent} receives the screenshot.",
-  "computer.liveEntry.noAgent": "In Standard mode, choose an Agent before asking.",
+  "computer.liveEntry.recipient": "Standard mode shares this view with {agent}.",
+  "computer.liveEntry.noAgent": "Choose Codex or Pi for Standard mode.",
   "computer.liveEntry.start": "Start Live",
   "computer.liveEntry.resume": "Return to Live",
   "computer.liveEntry.choose": "Choose a Live session",
@@ -4946,9 +4946,9 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Current space",
   "computer.wizard.shareLive": "Share",
   "computer.wizard.liveGuideHint":
-    "Realtime shares this view with the model. Standard sends a screenshot per question. The Agent points and you control the computer.",
+    "Live shares this view with the model. During a task, Codex or Pi sees changes and action results. You control the computer.",
   "computer.wizard.liveActHint":
-    "Realtime shares this view with the model. Standard sends a screenshot per question. The Agent can click and type.",
+    "Live shares this view with the model. Codex or Pi can follow changes and action results, click and type alongside you.",
   "computer.wizard.liveStartFailed": "The session opened, but Live could not start. Try again from the toolbar.",
   "computer.wizard.startSession": "Open Session",
   "computer.wizard.noTargets": "No windows or displays found. Open a window, then refresh.",
@@ -12868,8 +12868,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "Background mode still runs quiet tasks separately. Live joins your real screen only when you want help.",
   "computer.liveWizard.engineHead": "Play right now — zero extra API keys needed",
-  "computer.liveWizard.engineSub":
-    "Standard Live mode automatically reuses your signed-in Agent, local voice, and click-through desktop rings.",
+  "computer.liveWizard.engineSub": "Standard Live uses Codex or Pi with local voice and desktop guides.",
   "computer.liveWizard.engineStandardTitle": "No extra API key needed — Standard Live Mode is ready now",
   "computer.liveWizard.engineStandardDesc":
     "Works out of the box with desktop guide circles, instant voice barge-in, and Agent collaboration.",
@@ -12886,9 +12885,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Look here — click-through guide works!",
   "computer.liveBar.testGuideSent": "Guide ring shown on screen for 3 seconds",
   "computer.liveTask.placeholder": "Ask about this window…",
+  "computer.liveTask.follow":
+    "Chat saves a protected image per request. During the task, Codex or Pi also receives view changes and action results. Earlier images may be resent.",
   "computer.liveTask.saved": "Each request saves a protected image in chat and may resend earlier images.",
   "computer.liveTask.pick": "Choose an Agent",
-  "computer.liveTask.unsupported": "This Agent cannot receive images. Choose another Agent.",
+  "computer.liveTask.unsupported": "Choose Codex or Pi with image input and steering.",
   "computer.liveTask.update": "Update the Host to send Live instructions.",
   "computer.liveTask.unknown": "Delivery unconfirmed. Retry this same instruction to check it.",
   "computer.liveTask.fallback": "Using Standard mode.",

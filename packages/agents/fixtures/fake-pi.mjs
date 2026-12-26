@@ -472,7 +472,12 @@ onFrames((frame) => {
       if (!process.env.FAKE_PI_DUPLICATE_FORK_ID) sessionId = `${sessionId}-fork-${frame.entryId}`;
       return respond(id, type, { text: "forked user prompt", cancelled: false });
     case "steer":
+      if (frame.message.startsWith("[Live observation") && frame.message.endsWith("echo")) {
+        send({ type: "message_start", message: { role: "user", content: [{ type: "text", text: frame.message }] } });
+      }
       return respond(id, type, { disposition: "queued" });
+    case "clear_queue":
+      return respond(id, type, { steering: [], followUp: [] });
     case "abort":
       abortId = id;
       finishAbort();

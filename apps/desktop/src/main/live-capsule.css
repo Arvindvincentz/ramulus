@@ -3,11 +3,11 @@
   --wash: color-mix(in srgb, var(--p-surface) calc(100% - var(--curve) * 23%), transparent);
   --edge: color-mix(in srgb, var(--p-text) 16%, transparent);
   --shadow: 0 1px 2px rgb(21 24 28 / 6%), 0 4px 9px -3px rgb(21 24 28 / 24%);
-  --danger: #d43241;
+  --menu-shift: -88px;
 }
 :root[data-appearance="dark"] {
   --wash: color-mix(in srgb, var(--p-surface) calc(100% - var(--curve) * 18%), transparent);
-  --danger: #ff7681;
+  --stop-ink: color-mix(in srgb, var(--danger) 58%, white);
 }
 * {
   box-sizing: border-box;
@@ -74,15 +74,18 @@ svg {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   height: 100vh;
   padding: 7px 10px 11px;
-  --enter-offset: 5px;
+  --enter-offset: 7px;
+  --origin: bottom;
 }
 :root[data-below="true"] #shell {
   flex-direction: column-reverse;
-  --enter-offset: -5px;
+  --enter-offset: -7px;
+  --origin: top;
+  --menu-shift: 88px;
 }
 .glass {
   flex: none;
@@ -113,9 +116,10 @@ svg {
 }
 .capsule {
   width: 100%;
-  height: 40px;
-  padding: 0 6px 0 5px;
-  gap: 4px;
+  height: 44px;
+  /* The clear leading edge stays in the native drag region. */
+  padding: 0 6px 0 15px;
+  gap: 5px;
 }
 :root[data-editing="true"] .capsule,
 :root[data-listening="true"] .capsule {
@@ -130,66 +134,56 @@ svg {
   align-items: center;
   flex: 1;
   min-width: 0;
-  padding-left: 7px;
-}
-.grip {
-  width: 10px;
-  margin-right: -6px;
-  flex: none;
-  height: 30px;
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  justify-content: center;
-}
-.grip i {
-  width: 2px;
-  height: 2px;
-  box-shadow:
-    0 4px currentColor,
-    0 -4px currentColor;
-  background: currentColor;
-  color: var(--ink);
-  border-radius: var(--radius-round);
-  opacity: 0.32;
+  position: relative;
+  height: 36px;
 }
 #btn-write {
   justify-content: flex-start;
   text-align: left;
   width: 100%;
-  height: 34px;
-  padding-inline: 2px;
-  border-radius: 8px;
+  height: 36px;
+  padding-inline: 0;
+  border-radius: var(--radius-control);
   font-size: 14px;
   color: var(--ink);
   letter-spacing: -0.015em;
 }
 #summary {
-  width: 24px;
-  color: var(--ink);
+  width: 28px;
+  height: 28px;
+  color: var(--p-secondary);
+  transition:
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+#summary:is(:focus-visible, [aria-expanded="true"]) {
+  color: var(--p-accent);
 }
 #summary svg {
   width: 16px;
   height: 16px;
-  flex: none;
-  transition: transform var(--motion-surface) var(--ease-standard);
+  stroke-width: 1.6;
 }
-:root[data-below="true"] #summary[aria-expanded="false"] svg,
-:root:not([data-below="true"]) #summary[aria-expanded="true"] svg {
-  transform: rotate(180deg);
+/* Fold through a horizontal stroke so a reversal never points sideways. */
+#summary path {
+  transition: d var(--motion-surface) var(--ease-standard);
+}
+:root[data-below="true"] #summary[aria-expanded="false"] path,
+:root:not([data-below="true"]) #summary[aria-expanded="true"] path {
+  d: path("M3 6L6.8 9.5Q8 10.6 9.2 9.5L13 6");
 }
 .editor {
-  display: none;
-  width: 100%;
-  height: 36px;
+  position: absolute;
+  inset: 0;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  visibility: hidden;
 }
 :root[data-editing="true"] .editor {
-  display: flex;
+  visibility: visible;
 }
 :root[data-editing="true"] #btn-write {
-  display: none;
+  visibility: hidden;
 }
 #field {
   flex: 1;
@@ -200,6 +194,7 @@ svg {
   outline: none;
   user-select: text;
   caret-color: var(--p-accent);
+  letter-spacing: -0.015em;
 }
 #field::placeholder {
   color: var(--p-secondary);
@@ -210,12 +205,30 @@ svg {
   border-radius: var(--radius-round);
 }
 #btn-send {
-  width: 30px;
+  width: 0;
   height: 30px;
+  visibility: hidden;
+  opacity: 0;
+  overflow: hidden;
+  transform: scale(0.75);
+  transition:
+    width var(--motion-surface) var(--ease-standard),
+    margin var(--motion-surface) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-spring),
+    opacity var(--motion-feedback) var(--ease-standard),
+    visibility var(--motion-feedback);
   color: var(--p-button-text);
   background: var(--p-button);
 }
+:root[data-editing="true"][data-has-text="true"] #btn-send {
+  width: 30px;
+  margin-inline-start: 6px;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
 #btn-send svg {
+  flex: none;
   width: 17px;
   height: 17px;
 }
@@ -239,7 +252,7 @@ svg {
   border-radius: var(--radius-pill);
   height: calc(9px + var(--level, 0) * 11px);
   background: currentColor;
-  transition: height 85ms linear;
+  transition: height var(--motion-feedback) linear;
 }
 #wave i:nth-child(2n) {
   height: calc(6px + var(--level, 0) * 8px);
@@ -259,8 +272,8 @@ svg {
   height: 22px;
 }
 .stop {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 11%, var(--p-surface));
+  color: var(--stop-ink, var(--danger));
+  background: color-mix(in srgb, currentColor 12%, var(--p-surface));
 }
 .stop:focus-visible,
 #btn-send:focus-visible {
@@ -278,38 +291,67 @@ svg {
   width: 32px;
   padding: 0;
 }
-#target {
+#controls .dock-row #btn-task {
   flex: 1;
-  margin: 4px 11px 2px;
+  justify-content: flex-start;
+  padding-inline: 10px;
+  gap: 5px;
   color: var(--ink);
-  font-size: 12px;
   font-weight: 550;
-  line-height: 18px;
 }
+#controls #btn-task svg {
+  width: 14px;
+}
+/* The first native paint must never expose a menu that is closing. */
 #controls[hidden] {
   display: none;
 }
+#controls[inert] {
+  /* Hide after the exit, but allow keyboard focus on the very first opening frame. */
+  --hide-delay: var(--motion-surface);
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  height: 0;
+  transform: translateY(var(--enter-offset)) scale(0.97);
+}
 #controls {
+  --row-height: 32px;
+  container-type: size;
+  position: absolute;
+  bottom: 63px;
   flex-direction: column;
   align-items: stretch;
   align-self: center;
-  width: min(250px, 100%);
-  border-radius: 22px;
+  width: min(288px, 100% - 20px);
+  border-radius: var(--radius-card);
   padding: 5px;
   gap: 2px;
   height: 81px;
+  overflow: clip;
   -webkit-app-region: no-drag;
-  transform-origin: 65% bottom;
-  --enter-offset: 3px;
+  /* Grow the rounded edge with the caption, anchored under the chevron. */
+  transform-origin: 5% var(--origin);
+  transition:
+    height var(--motion-surface) var(--ease-standard),
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-standard),
+    visibility 0s linear var(--hide-delay, 0s);
+}
+#controls > * {
+  flex: 1;
+  min-height: 0;
+  /* Tie the fade to the space for two rows, even when the user reverses mid-fold. */
+  opacity: calc((100cqh - var(--row-height)) / var(--row-height));
 }
 :root[data-below="true"] #controls {
-  transform-origin: 65% top;
-  --enter-offset: -3px;
+  top: 59px;
+  bottom: auto;
 }
 #controls button {
   gap: 9px;
   padding: 0 11px;
-  height: 32px;
+  height: var(--row-height);
   justify-content: flex-start;
   font-size: 13px;
   letter-spacing: -0.01em;
@@ -338,7 +380,7 @@ svg {
     color: var(--p-accent);
   }
   #summary:hover:enabled {
-    background: var(--hover);
+    color: var(--p-text);
   }
   #btn-write:hover:enabled {
     color: var(--p-text);
@@ -356,29 +398,52 @@ button[aria-busy="true"] svg {
 }
 .caption {
   max-width: 100%;
-  min-height: 29px;
-  max-height: 47px;
-  flex-shrink: 1;
-  border-radius: 19px;
-  padding: 0 14px;
-  font-size: 13px;
-  line-height: 18px;
+  width: var(--bubble-width, fit-content);
+  height: var(--bubble-height, auto);
+  padding-block: 6px;
+  border-radius: var(--radius-menu);
+  padding-inline: 15px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 19px;
   font-weight: 500;
+  transform-origin: center var(--origin);
+  transition:
+    translate var(--motion-surface) var(--ease-standard),
+    width var(--motion-surface) var(--ease-standard),
+    height var(--motion-surface) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-standard),
+    opacity var(--motion-feedback) var(--ease-standard),
+    visibility var(--motion-surface);
 }
-/* Keep the newest lines in view without JS layout reads on each delta. */
+:root[data-expanded="true"] .caption {
+  translate: 0 var(--menu-shift);
+}
+/* Constrain the text to the canvas, independent of the easing bubble. */
 #caption-text {
   display: flex;
+  flex: none;
   flex-direction: column;
   justify-content: flex-end;
-  min-width: 0;
-  max-height: 36px;
+  width: max-content;
+  max-width: calc(100vw - 52px);
+  max-height: 38px;
   overflow: hidden;
+  text-align: start;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  margin: 4px 0;
 }
 .caption[data-visible="false"] {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(var(--enter-offset)) scale(0.96);
+}
+@starting-style {
+  .caption[data-visible="true"] {
+    opacity: 0;
+    transform: translateY(var(--enter-offset)) scale(0.96);
+  }
 }
 #receipt {
   display: none;
@@ -394,7 +459,7 @@ button[aria-busy="true"] svg {
   flex-direction: column;
   flex: 1;
 }
-:root[data-stopped="true"] :is(.composer, #summary, .editor, #btn-mic, #btn-send, #controls, .grip, .caption) {
+:root[data-stopped="true"] :is(.composer, #summary, .editor, #btn-mic, #btn-send, #controls, .caption) {
   display: none;
 }
 :root[data-stopped="true"] .capsule {
@@ -430,23 +495,6 @@ button[aria-busy="true"] svg {
 }
 :root[data-status="unconfirmed"] .stop svg {
   display: none;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-    transform: translateY(var(--enter-offset, -3px)) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .caption[data-visible="true"],
-  .editor,
-  #controls {
-    animation: appear var(--motion-surface) var(--ease-spring);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

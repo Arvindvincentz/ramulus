@@ -6,6 +6,7 @@ import { type ComputerClient, type ComputerStatus, cacheScopeKey, type HostStore
 import type { CommandInput, ComputerTarget } from "@ramulus/core";
 import { create } from "zustand";
 import { clearSessionThumbnail, hostCanViewComputer } from "../../computer/host-helpers.ts";
+import { useLiveCapsule } from "../../computer/live-capsule.ts";
 import type { UiStore } from "../../state/ui-store.ts";
 
 type ComputerDestRoute = { view: "deck" } | { view: "session"; sessionId: string };
@@ -46,6 +47,14 @@ export interface HostComputerSnapshot {
 }
 
 const MAX_WARM_SESSIONS = 3;
+
+function keepRecent(ids: string[]) {
+  const owner = useLiveCapsule.getState().owner;
+  const recent = ids.slice(0, MAX_WARM_SESSIONS);
+  if (owner?.scope === "computer" && ids.includes(owner.sessionId) && !recent.includes(owner.sessionId))
+    recent[recent.length - 1] = owner.sessionId;
+  return recent;
+}
 
 export interface ComputerDestState {
   /** Only the explicit Composer selection, scoped to the new session. Never persist conversation text here. */
@@ -97,7 +106,7 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
 
   openSession(sessionId) {
     set((s) => {
-      const nextWarm = [sessionId, ...s.warmSessionIds.filter((id) => id !== sessionId)].slice(0, MAX_WARM_SESSIONS);
+      const nextWarm = keepRecent([sessionId, ...s.warmSessionIds.filter((id) => id !== sessionId)]);
       return {
         route: { view: "session", sessionId },
         warmSessionIds: nextWarm,
@@ -133,7 +142,7 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
       const liveDrafts = { ...s.liveDrafts };
       delete liveDrafts[fromId];
       const nextWarm = isViewingFrom
-        ? [toId, ...s.warmSessionIds.filter((id) => id !== fromId && id !== toId)].slice(0, MAX_WARM_SESSIONS)
+        ? keepRecent([toId, ...s.warmSessionIds.filter((id) => id !== fromId && id !== toId)])
         : s.warmSessionIds.map((id) => (id === fromId ? toId : id)).slice(0, MAX_WARM_SESSIONS);
       return {
         warmSessionIds: nextWarm,

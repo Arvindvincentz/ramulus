@@ -7,6 +7,7 @@ import {
   type ComputerLiveRunnerStatus,
   type ComputerSession,
   type ExecutorInfo,
+  supportsLiveObservations,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -85,8 +86,12 @@ export function useLiveTask({
       loop?.state !== "connecting",
   );
   const active = running && enabled;
+  const capsuleActive = running && followCapsule;
+  const available = enabled || followCapsule;
   const setup = session?.mode === "live" && !loop?.running;
   const standard = setup || loop?.effectiveProvider === "standard_agent";
+  const follow = loop?.standardFollow === true;
+  const sharingNotice = t(follow ? "computer.liveTask.follow" : "computer.liveTask.saved");
   const draft = useComputerDestStore((s) => (id ? s.liveDrafts[id] : undefined));
   const template = draft && draft.workspaceId === workspaceId ? draft : null;
   const [picked, setPicked] = useState<string | null>(null);
@@ -158,7 +163,9 @@ export function useLiveTask({
   const executor = agent?.executor ?? (!selected ? template?.executor : undefined);
   const executorInfo =
     standard && workspaceId && executor ? executorCatalog?.find((item) => item.id === executor) : undefined;
-  const unavailable = Boolean(executor && (!executorInfo || executorInfo.capabilities.imageInput !== true));
+  const unavailable = Boolean(
+    executor && (!executorInfo || !supportsLiveObservations(executor, executorInfo.capabilities)),
+  );
   const missing = !!selected && !agent;
   const model = standard
     ? [agent ? (agent.model ?? agent.executor) : (template?.model ?? executor), agent ? agent.effort : template?.effort]
@@ -176,7 +183,8 @@ export function useLiveTask({
   // remains a draft until the first Live instruction, so opening Live never
   // creates an empty Agent or overwrites a deliberate selection.
   useEffect(() => {
-    if (manualSelection.current || !setup || !enabled || !id || !workspaceId || bound || picked || template) return;
+    if (manualSelection.current || !standard || !available || !id || !workspaceId || bound || picked || template)
+      return;
     if (useComputerDestStore.getState().liveDrafts[id]) return;
     const liveDraft = defaultLiveDraft({
       workspaceId,
@@ -186,7 +194,7 @@ export function useLiveTask({
     });
     if (!liveDraft) return;
     useComputerDestStore.getState().setLiveDraft(id, liveDraft);
-  }, [api, bound, enabled, executorCatalog, id, permissionPrefs, picked, setup, template, workspaceId]);
+  }, [api, bound, available, executorCatalog, id, permissionPrefs, picked, standard, template, workspaceId]);
 
   const [directFor, setDirectFor] = useState<string | null>(null);
   useEffect(() => {
@@ -198,7 +206,22 @@ export function useLiveTask({
     return () => ac.abort();
   }, [setup, enabled, id, recipientReady, allowDirect, computer]);
   const canStart = !configuring && (recipientReady || (allowDirect && directFor === id));
-  const ready = active && !configuring && (standard ? recipientReady : !!computer.sendLiveInstruction);
+  const configured = !configuring && (standard ? recipientReady : !!computer.sendLiveInstruction);
+  const ready = active && configured;
+  const capsuleReady = capsuleActive && configured;
+
+  // Initial setup can precede the Agent projection or the executor catalog.
+  // Retry eligibility on those transitions, not on every level or status tick.
+  const warmed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!available || !run || !bound || !standard) {
+      warmed.current = null;
+      return;
+    }
+    const key = JSON.stringify([id, run, bound]);
+    if (warmed.current !== key && agent && executorInfo && warmLiveAgent(api.host, session, loop, bound))
+      warmed.current = key;
+  }, [api.host, available, run, id, bound, standard, agent, executorInfo, session, loop]);
   const awaitingVoiceAgent = Boolean(
     active &&
       standard &&
@@ -221,11 +244,11 @@ export function useLiveTask({
   }, [voiceCreate, active, standard, agent, awaitingVoiceAgent]);
   // The viewer may be the only open pane for this Agent. Subscribe before
   // sending so the Host forwards the deltas between durable message events.
-  // A visible capsule may follow an accepted answer while the main window
-  // is minimized. It never makes a hidden viewer ready to send or record.
-  const observe = standard && running && (enabled || (followCapsule && !!accepted));
-  useObserveAgent(api.host, observe ? (agent?.id ?? accepted?.agentId) : null);
-  const conversation = useConversation(observe ? accepted?.agentId : null);
+  // The visible desktop capsule can accept its own text and follow a reply.
+  // Field, microphone and remote input still require the visible viewer.
+  const observe = standard && running && available;
+  useObserveAgent(api.host, observe ? (agent?.id ?? accepted?.agentId) : null, followCapsule);
+  const conversation = useConversation(observe ? accepted?.agentId : null, false, followCapsule);
   const turn = accepted?.turnId ? conversation?.turns.find((item) => item.id === accepted.turnId) : undefined;
   // Host order is stable across clock skew and updates to an existing message.
   // A steer shares its turn with the previous response. Only stream when
@@ -309,7 +332,14 @@ export function useLiveTask({
     provisional = false,
   ): Promise<Delivery> => {
     const instruction = raw.trim();
-    if (!instruction || !run || !id || current.current.run !== run || current.current.id !== id || !active)
+    if (
+      !instruction ||
+      !run ||
+      !id ||
+      current.current.run !== run ||
+      current.current.id !== id ||
+      !(source === "capsule" ? capsuleActive : active)
+    )
       return "rejected";
     if (source === "voice" && !provisional) speaking.current = false;
     const original = retry.current;
@@ -321,7 +351,7 @@ export function useLiveTask({
     }
     if (
       waitingOnSpeech ||
-      (!ready && !(original?.command && api.host.recoverReceipt)) ||
+      (!configured && !(original?.command && api.host.recoverReceipt)) ||
       pending.current ||
       (!provisional && source === "voice" && (original || error || (inbox.current.length && !nextVoice)))
     ) {
@@ -375,7 +405,13 @@ export function useLiveTask({
     const unknown = () => retain("unknown", t("computer.liveTask.unknown"));
     try {
       if (standard) {
-        const context = { computerSessionId: id, computerLiveRunId: run, text: instruction, mentions: [] };
+        const context = {
+          computerSessionId: id,
+          computerLiveRunId: run,
+          ...(follow ? { computerLiveFollow: true } : {}),
+          text: instruction,
+          mentions: [],
+        };
         const command: CommandOf<"agent.send" | "agent.create"> | undefined =
           original?.command ??
           (agent
@@ -611,8 +647,8 @@ export function useLiveTask({
 
   function selectAgent(anchor: HTMLElement) {
     if (!workspaceId || !id || !currentRun()) return;
-    const available = (executorCatalog ?? api.host.getState().executors).filter(
-      (e) => e.capabilities.imageInput === true,
+    const available = (executorCatalog ?? api.host.getState().executors).filter((e) =>
+      supportsLiveObservations(e.id, e.capabilities),
     );
     const choices = (agents ?? []).filter(
       (a) =>
@@ -902,7 +938,7 @@ export function useLiveTask({
             </div>
           ) : null}
           {standard && !problem && !uncertain && !error && text.trim() ? (
-            <div className="comp-live-task-info">{t("computer.liveTask.saved")}</div>
+            <div className="comp-live-task-info">{sharingNotice}</div>
           ) : null}
         </div>
       </form>
@@ -936,9 +972,11 @@ export function useLiveTask({
   const progressLabel = progress();
   return {
     ready,
+    capsuleReady,
+    sharingNotice,
     canStart,
     modelPicker,
-    canSelectAgent: active && standard && !ready && !configuring,
+    canSelectAgent: capsuleActive && standard && !configured && !configuring,
     standard,
     needsRecipient: standard && (!recipientReady || unavailable || missing),
     hasError: Boolean(error),

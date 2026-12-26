@@ -304,15 +304,11 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(win.focus).not.toHaveBeenCalled();
       expect(ctrl.isVisible()).toBe(true);
 
-      expect(LIVE_CAPSULE_WIDTH).toBe(268);
-      expect(LIVE_CAPSULE_HEIGHT).toBe(58);
+      expect(LIVE_CAPSULE_WIDTH).toBe(340);
+      expect(LIVE_CAPSULE_HEIGHT).toBe(62);
 
-      // Bottom-center placement on primary display workArea (1440x875 starting at y=25, marginBottom=22).
-      expect(win.setPosition).toHaveBeenCalledWith(
-        Math.round((1440 - LIVE_CAPSULE_WIDTH) / 2),
-        25 + 875 - LIVE_CAPSULE_HEIGHT - 22,
-        false,
-      );
+      // Top center of the work area, with space beneath the system menu.
+      expect(win.setPosition).toHaveBeenCalledWith(Math.round((1440 - LIVE_CAPSULE_WIDTH) / 2), 25 + 10, false);
 
       // Strict popup, navigation, and permission lockdown.
       const popupPolicy = win.webContents.setWindowOpenHandler.mock.calls[0]?.[0] as
@@ -341,6 +337,43 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       ctrl.dispose();
     });
 
+    it("reveals once on the first ready event with the latest projection and never after hide", () => {
+      const ctrl = createLiveCapsuleController({
+        preloadPath: "/app/preload",
+        isQuitting: () => false,
+        onAction: vi.fn(),
+        BrowserWindowCtor: class {
+          constructor(opts: Electron.BrowserWindowConstructorOptions) {
+            const win = mocks.createWindowMock(opts);
+            win.webContents.isLoading.mockReturnValue(true);
+            Object.assign(this, win);
+          }
+        } as unknown as typeof Electron.BrowserWindow,
+      });
+      try {
+        ctrl.show({ sessionId: "alpha" });
+        ctrl.show({ sessionId: "alpha", transcript: "Ready" });
+        const win = mocks.windows[0]!;
+        expect(win.showInactive).not.toHaveBeenCalled();
+        for (const cb of win._wcListeners.get("did-finish-load") ?? []) cb();
+        for (const cb of win._listeners.get("ready-to-show") ?? []) cb();
+        ctrl.show({ sessionId: "alpha" });
+        expect(win.showInactive).toHaveBeenCalledOnce();
+        expect(win.webContents.send.mock.calls.at(-1)?.[1]).toMatchObject({
+          below: true,
+          state: { transcript: "Ready" },
+        });
+        ctrl.destroy();
+        ctrl.show({ sessionId: "beta" });
+        const next = mocks.windows[1]!;
+        ctrl.hide();
+        for (const cb of next._listeners.get("ready-to-show") ?? []) cb();
+        expect(next.showInactive).not.toHaveBeenCalled();
+      } finally {
+        ctrl.dispose();
+      }
+    });
+
     it("uses floating always-on-top without macOS workspace API on Windows/Linux", () => {
       const ctrl = createLiveCapsuleController({
         preloadPath: "/app/out/preload/index.cjs",
@@ -356,15 +389,15 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       ctrl.dispose();
     });
 
-    it("computes clamped bottom-center coordinates across primary, secondary, narrow, and short displays (with marginTop compatibility)", () => {
-      // Primary display workArea (1440x875 starting at y=25), default bottom-center marginBottom=22.
+    it("starts at top center across displays and honors explicit margins", () => {
+      // Primary display workArea (1440x875 starting at y=25), default top margin 10.
       expect(
         computeLiveCapsulePosition({
           workArea: { x: 0, y: 25, width: 1440, height: 875 },
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 586, y: 820 });
+      ).toEqual({ x: 550, y: 35 });
 
       // Secondary display workArea (1920x1080 starting at x=1440, y=0).
       expect(
@@ -373,16 +406,16 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 2266, y: 1000 });
+      ).toEqual({ x: 2230, y: 10 });
 
-      // Narrow display clamps cleanly to left margin while staying bottom-anchored.
+      // Narrow display clamps cleanly to left margin while staying top-anchored.
       expect(
         computeLiveCapsulePosition({
           workArea: { x: 0, y: 0, width: 330, height: 400 },
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 31, y: 320 });
+      ).toEqual({ x: 12, y: 10 });
 
       // Ultra-short display clamps top cleanly below menu bar instead of clipping negative.
       expect(
@@ -391,7 +424,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 378, y: 45 });
+      ).toEqual({ x: 342, y: 35 });
 
       // Explicit marginBottom override.
       expect(
@@ -399,7 +432,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           workArea: { x: 0, y: 25, width: 1440, height: 875 },
           marginBottom: 30,
         }),
-      ).toEqual({ x: 586, y: 812 });
+      ).toEqual({ x: 550, y: 808 });
 
       // Legacy marginTop-only parameter remains compatible when passed explicitly.
       expect(
@@ -409,7 +442,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           height: LIVE_CAPSULE_HEIGHT,
           marginTop: 14,
         }),
-      ).toEqual({ x: 586, y: 39 });
+      ).toEqual({ x: 550, y: 39 });
     });
 
     it("follows separate light, dark and reduced-transparency settings even during editing", () => {
@@ -437,15 +470,17 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
     });
     it("moves aside for a local window but stays put on a full-screen share", () => {
       const workArea = { x: 0, y: 0, width: 1440, height: 900 };
-      expect(
-        computeLiveCapsulePosition({ workArea, avoidBounds: { x: 400, y: 600, width: 600, height: 300 } }),
-      ).toEqual({ x: 1160, y: 820 });
-      expect(computeLiveCapsulePosition({ workArea, avoidBounds: workArea })).toEqual({ x: 586, y: 820 });
+      expect(computeLiveCapsulePosition({ workArea, avoidBounds: { x: 400, y: 0, width: 600, height: 300 } })).toEqual({
+        x: 1088,
+        y: 10,
+      });
+      expect(computeLiveCapsulePosition({ workArea, avoidBounds: workArea })).toEqual({ x: 550, y: 10 });
       expect(
         sanitizeLiveCapsuleStatePatch({ avoidBounds: { ...workArea, x: Number.NaN } }).avoidBounds,
       ).toBeUndefined();
     });
     it("keeps the composer anchored when opening tools, including after dragging to the top", () => {
+      vi.useFakeTimers();
       const onAction = vi.fn();
       let bounds = { x: 0, y: 0, width: LIVE_CAPSULE_WIDTH, height: LIVE_CAPSULE_HEIGHT };
       const setBounds = vi.fn((next: Electron.Rectangle) => {
@@ -474,34 +509,37 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         const action = mocks.ipcHandlers.get(LIVE_CAPSULE_INTERNAL_CHANNELS.action)!;
         const sender = { sender: w.webContents, senderFrame: w.webContents.mainFrame };
         const menu = { ...scope, kind: "controls", open: true };
-        const bottom = bounds.y + bounds.height;
+        const bottom = 900 - 22;
+        expect(bounds.y).toBe(35);
         expect(action(sender, { ...menu, liveRunId: "retired" })).toBe(false);
         expect(action(sender, { ...menu, open: 1 })).toBe(false);
         expect(action(sender, menu)).toBe(true);
-        expect(bounds.y + bounds.height).toBe(bottom);
-        expect(bounds.height).toBe(146);
+        expect(bounds.y).toBe(35);
+        expect(bounds.height).toBe(150);
         expect(onAction).not.toHaveBeenCalled();
         expect(w.focus).not.toHaveBeenCalled();
         ctrl.updateState({ transcript: "A short caption" });
-        expect(bounds.height).toBe(182);
-        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.height).toBe(210);
+        expect(bounds.y).toBe(35);
         ctrl.updateState({ voiceLevel: 0.5, transcript: "More text" });
         expect(setBounds).toHaveBeenCalledTimes(2);
         ctrl.updateState({ transcript: "A much longer caption with a continuously changing ending" });
-        expect(bounds.height).toBe(200);
-        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.height).toBe(210);
+        expect(bounds.y).toBe(35);
         ctrl.updateState({ transcript: "Still streaming, with the latest words visible at the end" });
-        expect(setBounds).toHaveBeenCalledTimes(3);
+        expect(setBounds).toHaveBeenCalledTimes(2);
         expect(action(sender, { ...menu, open: false })).toBe(true);
         ctrl.updateState({ transcript: null });
+        expect(bounds.height).toBe(210);
+        vi.advanceTimersByTime(200);
         expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
-        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.y).toBe(35);
         expect(ctrl.focusInput()).toBe(true);
         expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
-        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.y).toBe(35);
         expect(action(sender, { ...scope, kind: "dismiss" })).toBe(true);
         expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
-        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.y).toBe(35);
         expect(action(sender, menu)).toBe(true);
         expect(action(sender, { ...scope, kind: "dock", edge: "sideways" })).toBe(false);
         expect(action(sender, { ...scope, kind: "dock", edge: "top" })).toBe(true);
@@ -516,6 +554,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         expect(action(sender, { ...scope, kind: "dock", edge: "bottom" })).toBe(true);
         expect(bounds.y + bounds.height).toBe(bottom);
         ctrl.updateState({ transcript: null });
+        vi.advanceTimersByTime(200);
         expect(bounds.y + bounds.height).toBe(bottom);
         const moved = () =>
           w._listeners.get(process.platform === "linux" ? "move" : "moved")?.forEach((fn) => {
@@ -537,15 +576,17 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           expect.objectContaining({ below: false }),
         );
         ctrl.updateState({ transcript: null });
+        vi.advanceTimersByTime(200);
         bounds = { ...bounds, x: 53, y: 44 };
         expect(action(sender, menu)).toBe(true);
-        expect(bounds).toMatchObject({ x: 53, y: 44, height: 146 });
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: 150 });
         expect(w.webContents.send).toHaveBeenLastCalledWith(
           LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
           expect.objectContaining({ controlsOpen: true, below: true }),
         );
         expect(action(sender, { ...scope, kind: "toggle-submode", targetSubMode: "act" })).toBe(true);
         expect(onAction).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(200);
         expect(bounds).toMatchObject({ x: 53, y: 44, height: LIVE_CAPSULE_HEIGHT });
         expect(action(sender, menu)).toBe(true);
         ctrl.updateState({ status: "preempted" });
@@ -569,6 +610,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         );
       } finally {
         ctrl.dispose();
+        vi.useRealTimers();
       }
     });
 
@@ -713,11 +755,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         transcript: "Opening System Settings…",
         providerLabel: "Gemini Live",
       });
-      expect(win1.setPosition).toHaveBeenLastCalledWith(
-        1440 + Math.round((1920 - LIVE_CAPSULE_WIDTH) / 2),
-        1080 - LIVE_CAPSULE_HEIGHT - 54 - 22,
-        false,
-      );
+      expect(win1.setPosition).toHaveBeenLastCalledWith(1440 + Math.round((1920 - LIVE_CAPSULE_WIDTH) / 2), 10, false);
       expect(win1.webContents.send).toHaveBeenLastCalledWith(
         LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
         expect.objectContaining({
@@ -928,11 +966,14 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       });
       expect(enHtml).toContain('lang="en"');
       expect(enHtml).toContain('data-appearance="light"');
-      expect(enHtml).toContain('id="summary"');
+      expect(enHtml).toMatch(/class="glass capsule">\s*<button id="summary"[^>]*aria-expanded="false"/);
+      expect(enHtml).toContain('data-below="true"');
+      expect(enHtml.indexOf('id="summary"')).toBeLessThan(enHtml.indexOf('id="btn-write"'));
+      expect(enHtml).toContain('id="btn-task"');
       expect(enHtml).toContain('class="composer"');
       expect(enHtml).not.toContain('class="glass detail"');
       expect(enHtml).toContain('id="label-handoff">Move to Background</span>');
-      expect(enHtml).toContain('id="controls" class="glass" role="group" aria-label="Live mode" hidden');
+      expect(enHtml).toContain('id="controls" class="glass" role="group" aria-label="Live mode" hidden inert');
       expect(enHtml).toContain('id="field"');
       expect(enHtml).toContain('class="editor"');
       expect(enHtml).not.toContain('id="btn-switch"');

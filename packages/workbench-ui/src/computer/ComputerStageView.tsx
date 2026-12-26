@@ -24,6 +24,7 @@ import {
   splitHostScope,
 } from "@ramulus/core";
 import { type MouseEventHandler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { classifyUserError } from "../errors.ts";
 import { runCommand, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
@@ -71,6 +72,7 @@ import {
   recordSessionThumbnail,
   resolveRemoteOsKind,
 } from "./host-helpers.ts";
+import { useLiveCapsule, useLiveCapsuleOwner } from "./live-capsule.ts";
 import { LiveInput } from "./live-input.ts";
 import { liveStartOptions } from "./live-notes.ts";
 import { warmLiveAgent } from "./live-warm.ts";
@@ -1687,18 +1689,17 @@ export function ComputerStageView({
   const currentLiveSubMode: ComputerLiveSubMode = session?.liveSubMode ?? liveSettings.defaultSubMode ?? "act";
   const liveClient = computer as typeof computer & ComputerLiveLoopClientExt;
 
-  // Minimizing the main window stops media and input. A separate desktop
-  // capsule still needs the run status to stop showing a retired reply.
-  const capsuleShownSessionRef = useRef<string | null>(null);
-  const followCapsule = Boolean(
-    pageHidden &&
-      viewerAvailable &&
-      canControl &&
-      api.platform.computerLive &&
-      capsuleShownSessionRef.current === sessionId &&
-      liveLoop?.running &&
-      liveLoop.effectiveProvider === "standard_agent",
+  // The native window is independent of the media viewer. Only its owner
+  // follows the run while hidden. Do not extend the media or input lease.
+  const sharing = isLiveSession && liveLoop?.sessionId === sessionId && Boolean(liveLoop.running);
+  const capsuleOwner = useLiveCapsuleOwner(
+    sessionId,
+    !isHidden,
+    sharing && canControl && !stopped && hostConnection === "live",
+    canControl && isLiveSession && session?.state !== "closed" && (sharing || stopped),
   );
+  const followCapsule = Boolean(capsuleOwner && sharing && !stopped && hostConnection === "live");
+  const watchLiveStatus = streamActive || followCapsule;
 
   // Keep polling for older Hosts, idle views and lost hints. Only a fresh
   // authorized read can supply status, including after a different client
@@ -1710,8 +1711,7 @@ export function ComputerStageView({
       return;
     }
     const getStatus = liveClient.getLiveLoopStatus;
-    if ((!streamActive && !followCapsule) || busyLiveLoop || busyModeTransfer || typeof getStatus !== "function")
-      return;
+    if (!watchLiveStatus || busyLiveLoop || busyModeTransfer || typeof getStatus !== "function") return;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reading = false;
@@ -1778,10 +1778,9 @@ export function ComputerStageView({
     canView,
     isLiveSession,
     liveClient.getLiveLoopStatus,
-    followCapsule,
+    watchLiveStatus,
     sessionId,
     stopped,
-    streamActive,
     viewKey,
   ]);
 
@@ -1791,7 +1790,7 @@ export function ComputerStageView({
     computer,
     loop: liveLoop,
     allowDirect: liveSettings.allowRealtimeModelDirect,
-    followCapsule: followCapsule && !statusUnknown && !busyModeTransfer && !busyLiveLoop,
+    followCapsule: followCapsule && !statusUnknown && !busyModeTransfer && !busyLiveLoop && !annotating && !imePillOpen,
     enabled: !!(
       isLiveSession &&
       canControl &&
@@ -1937,7 +1936,6 @@ export function ComputerStageView({
           });
           if (sessionIdRef.current === sessionId && next.sessionId === sessionId && !stopTracker.current) {
             setLiveLoop(next);
-            warmLiveAgent(api.host, updated, next);
           }
         }
       } finally {
@@ -2054,7 +2052,6 @@ export function ComputerStageView({
         api.overlays.toast(t("computer.wizard.liveStartFailed"), { kind: "err" });
         return;
       }
-      warmLiveAgent(api.host, session, next);
       triggerHaptic(api.platform, api.ui, "light");
     } catch (err) {
       api.overlays.toast(classifyUserError(err, t).message, { kind: "err" });
@@ -2122,7 +2119,6 @@ export function ComputerStageView({
   const showBargeInBadge = voice.bargeInActive || streamBargeInActive;
   // A Live-capable desktop may be open solely for viewing. Reserve the
   // call controls for a running stream and leave recovery in the frame.
-  const sharing = isLiveSession && Boolean(liveLoop?.running);
   const showLiveModeBar = sharing && !stopped && session?.state !== "closed" && canView;
   const showLiveStart =
     !sharing &&
@@ -2185,21 +2181,10 @@ export function ComputerStageView({
 
   // Desktop focusless floating Live Capsule auto-bridge (show / live state update / action dispatch / hide).
   const platformComputerLive = api.platform.computerLive;
-  const platformComputerLiveRef = useRef(platformComputerLive);
-  platformComputerLiveRef.current = platformComputerLive;
   const handleTransferModeRef = useRef(handleTransferMode);
   handleTransferModeRef.current = handleTransferMode;
   voiceCancelRef.current = activeVoice.cancel;
 
-  const capsuleActive = Boolean(
-    platformComputerLive &&
-      isLiveSession &&
-      session &&
-      session.state !== "closed" &&
-      !isHidden &&
-      ((sharing && (!task.standard || task.ready || capsuleShownSessionRef.current === sessionId)) ||
-        (stopped && capsuleShownSessionRef.current === sessionId)),
-  );
   const capsuleStatus: ComputerLiveCapsuleStatus = stopPending
     ? "stopping"
     : stopUnconfirmed
@@ -2229,11 +2214,12 @@ export function ComputerStageView({
   const capsuleDisplayId = isRemoteHost ? null : (session?.target.displayId ?? null);
   const capsuleAvoidBounds =
     !isRemoteHost && session?.target.kind === "window" ? (session.target.bounds ?? null) : null;
-  const capsuleProgress = stopped || session?.preempted ? null : liveWarning || task.progressLabel;
-  const capsuleTranscript = stopped || liveWarning ? null : liveTranscriptSnippet || null;
+  const capsuleWarning = hostConnection === "live" ? liveWarning : t("computer.liveTask.lost");
+  const capsuleProgress = stopped || session?.preempted ? null : capsuleWarning || task.progressLabel;
+  const capsuleTranscript = stopped || capsuleWarning ? null : liveTranscriptSnippet || null;
   const capsuleProviderLabel = stopped
     ? emergencyReceipt || t("computer.state.stopped")
-    : liveWarning || (session?.preempted ? t("computer.liveBar.preempted") : liveStatusLabel);
+    : capsuleWarning || (session?.preempted ? t("computer.liveBar.preempted") : liveStatusLabel);
   const capsuleCanTalk =
     canUseLiveMic &&
     (task.ready || voice.phase === "listening") &&
@@ -2241,23 +2227,16 @@ export function ComputerStageView({
     !busyLiveLoop &&
     (!realtimeAudio || livePicture);
   const capsuleMicOpen = voice.phase === "listening";
-  const capsuleActionRef = useRef({ run: liveLoop?.liveRunId, task, voice, capsuleCanTalk, capsuleActive });
-  capsuleActionRef.current = { run: liveLoop?.liveRunId, task, voice, capsuleCanTalk, capsuleActive };
+  const capsuleAction = { run: liveLoop?.liveRunId, task, voice, capsuleCanTalk, capsuleOwner, isHidden, surface };
+  const capsuleActionRef = useRef(capsuleAction);
+  capsuleActionRef.current = capsuleAction;
 
   useEffect(() => {
-    const bridge = platformComputerLive;
-    if (!bridge) return;
-    if (!capsuleActive) {
-      if (capsuleShownSessionRef.current !== null) {
-        void bridge.hideCapsule(capsuleShownSessionRef.current).catch(() => {});
-        capsuleShownSessionRef.current = null;
-      }
-      return;
-    }
+    if (!capsuleOwner) return;
     const patch: ComputerLiveCapsuleStatePatch = {
       sessionId,
       liveRunId: liveLoop?.liveRunId ?? null,
-      canSubmit: task.ready,
+      canSubmit: task.capsuleReady,
       canSelectAgent: task.canSelectAgent,
       canTalk: capsuleCanTalk,
       micOpen: capsuleMicOpen,
@@ -2273,16 +2252,11 @@ export function ComputerStageView({
       transcript: capsuleTranscript,
       providerLabel: capsuleProviderLabel,
     };
-    if (capsuleShownSessionRef.current !== sessionId) {
-      capsuleShownSessionRef.current = sessionId;
-      void bridge.showCapsule(patch).catch(() => {});
-    } else {
-      void bridge.updateCapsuleState(patch).catch(() => {});
-    }
+    capsuleOwner.publish(patch);
   }, [
-    capsuleActive,
+    capsuleOwner,
     liveLoop?.liveRunId,
-    task.ready,
+    task.capsuleReady,
     task.canSelectAgent,
     capsuleCanTalk,
     capsuleMicOpen,
@@ -2297,7 +2271,6 @@ export function ComputerStageView({
     capsuleVoiceLevel,
     currentLiveSubMode,
     locale,
-    platformComputerLive,
     sessionId,
   ]);
 
@@ -2308,11 +2281,20 @@ export function ComputerStageView({
     const unsubAction = bridge.onCapsuleAction((action) => {
       if (action.sessionId && action.sessionId !== sessionIdRef.current) return;
       const current = capsuleActionRef.current;
-      if (!current.capsuleActive) return;
+      if (!current.capsuleOwner || current.capsuleOwner !== useLiveCapsule.getState().owner) return;
       if (action.kind === "submit" || action.kind === "microphone" || action.kind === "open-task") {
         if (current.run !== action.liveRunId) return;
         if (action.kind === "open-task") {
           setDiagHudOpen(false);
+          if (current.isHidden) {
+            if (current.surface === "destination") {
+              useComputerDestStore.getState().openSession(sessionIdRef.current);
+              api.go("computer");
+            } else {
+              const dest = current.capsuleOwner.scope.startsWith("companion@") ? "companion" : "workbench";
+              api.openTab(computerKey(sessionIdRef.current), { dest });
+            }
+          }
           current.task.openTask();
         } else if (action.kind === "submit") {
           current.task.submitCapsule(action.text, action.submissionId);
@@ -2327,7 +2309,7 @@ export function ComputerStageView({
       // Desktop owns capsule stops. The renderer only consumes their progress.
     });
     return unsubAction;
-  }, [hasActiveLiveSession, platformComputerLive]);
+  }, [api, hasActiveLiveSession, platformComputerLive]);
 
   // The local global shortcut also covers background Computer sessions.
   useEffect(() => {
@@ -2339,16 +2321,6 @@ export function ComputerStageView({
       setStopDelivery(delivery);
     });
   }, [platformComputerLive, blockStopInput, canRecover, isRemoteHost, sessionId, stopTracker]);
-
-  useEffect(
-    () => () => {
-      if (capsuleShownSessionRef.current !== null) {
-        void platformComputerLiveRef.current?.hideCapsule(capsuleShownSessionRef.current).catch(() => {});
-        capsuleShownSessionRef.current = null;
-      }
-    },
-    [],
-  );
 
   const openFloatingIme = useCallback(() => {
     if (!leaseRef.current && canControl) {
@@ -4140,7 +4112,7 @@ export function ComputerStageView({
                     data-testid="computer-live-mic"
                     aria-label={voice.phase === "listening" ? t("chat.dictateDone") : t("sysPerm.item.microphone")}
                     data-tip={voice.phase === "listening" ? t("chat.dictateDone") : t("sysPerm.item.microphone")}
-                    aria-description={task.standard ? t("computer.liveTask.saved") : undefined}
+                    aria-description={task.standard ? task.sharingNotice : undefined}
                     aria-pressed={voice.phase === "listening"}
                     aria-busy={voice.phase === "starting" || voice.phase === "transcribing" || undefined}
                     disabled={
@@ -4230,7 +4202,7 @@ export function ComputerStageView({
                 !liveLoop?.instructionsSent &&
                 !liveSpeech ? (
                   <span className="comp-live-voice-readout" data-testid="computer-live-voice-readout">
-                    {t("computer.liveTask.saved")}
+                    {task.sharingNotice}
                   </span>
                 ) : liveVoiceStatus && !voice.interimText ? (
                   <span className="comp-live-voice-readout" data-testid="computer-live-voice-readout">

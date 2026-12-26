@@ -474,7 +474,7 @@ function scenarioGuidanceLine(options: L0BootstrapOptions, hasBuiltin: (name: st
       const handoff = hasComputer
         ? " Hand off long/unattended tasks to `ramulus-computer` only with operator approval."
         : "";
-      return `- Computer Live: Verify bound Live session \`${bound.id}\` is still active via shell \`"$RAMULUS_CLI_BIN" computer session list --json\`. Use \`ramulus-computer-live\` and fresh frames. \`guide\` only annotates, \`act\` allows requested actions. Recheck brief \`controller.liveGesture\` input without asking for handback. Yield on takeover, \`physical_preempt\` or \`stale_frame_nack\`. Never restart a stopped session.${handoff}`;
+      return `- Computer Live: Verify bound Live session \`${bound.id}\` is still active via shell \`"$RAMULUS_CLI_BIN" computer session list --json\`. Use \`ramulus-computer-live\` and fresh frames. \`guide\` only annotates, \`act\` allows requested actions. After \`stale_frame_nack\` or a brief \`controller.liveGesture\` clears, re-observe and continue unfinished work. Yield on takeover or \`physical_preempt\`. Never restart a stopped session.${handoff}`;
     }
     case "companion": {
       const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";

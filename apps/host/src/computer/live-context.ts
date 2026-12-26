@@ -87,7 +87,7 @@ export interface LiveViewContext {
   controls?: { ageMs: number; items: LiveControl[] };
 }
 
-// Standard compares admitted instructions, Realtime compares actual sends.
+// Explicit requests compare admitted instructions. Live pumps compare delivered views.
 // The hashes stay local. A different encoding can also change the bytes.
 export function describeLiveView(
   session: ComputerSession,

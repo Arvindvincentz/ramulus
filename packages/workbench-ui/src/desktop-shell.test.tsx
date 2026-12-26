@@ -15,6 +15,7 @@ import {
   type DesktopShellPreferences,
   type DesktopTrayState,
   type DesktopUpdateStatus,
+  type WorkbenchComputerLiveAdapter,
   type WorkbenchPlatform,
   webPlatform,
 } from "./platform.ts";
@@ -203,7 +204,11 @@ describe("Desktop Live shortcut", () => {
     });
   });
 
-  function setup(client: ReturnType<typeof createFixtureClient>, group = createGroup(["agent:a-wiki"])) {
+  function setup(
+    client: ReturnType<typeof createFixtureClient>,
+    group = createGroup(["agent:a-wiki"]),
+    computerLive?: WorkbenchComputerLiveAdapter,
+  ) {
     const storageKey = "ramulus.test.desktop-live";
     const ui = createUiStore(storageKey);
     ui.getState().set(() => ({
@@ -213,6 +218,7 @@ describe("Desktop Live shortcut", () => {
     }));
     ui.dispose();
     const harness = createMockDesktopHarness();
+    if (computerLive) harness.platform.computerLive = computerLive;
     const store = createHostStore(client, { treeCacheKey: null });
     const start = vi.spyOn(client.computer, "openSession");
     const loop = vi.spyOn(client.computer, "startLiveLoop");
@@ -404,6 +410,56 @@ describe("Desktop Live shortcut", () => {
       await waitFor(() =>
         expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: session.id }),
       );
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("keeps the restored capsule across destination changes and eviction of older viewers", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const current = await client.computer.openSession("win:101", {
+      mode: "live",
+      workspaceId: "w-main",
+      agentId: "a-wiki",
+    });
+    const loop = await client.computer.startLiveLoop!(current.id, { provider: "standard_agent" });
+    const others = await Promise.all([1, 2, 3].map(() => client.computer.openSession("display:901")));
+    const show = vi.fn<WorkbenchComputerLiveAdapter["showCapsule"]>();
+    const hide = vi.fn(async () => {});
+    const live = setup(client, undefined, {
+      showCapsule: show,
+      updateCapsuleState: vi.fn(),
+      hideCapsule: hide,
+      setEmergencyShortcut: async () => ({ registered: true, accelerator: null, error: null }),
+      onCapsuleAction: () => () => {},
+      onEmergencyStop: () => () => {},
+    });
+    try {
+      await waitFor(() => expect(live.store.getState().connection).toBe("live"));
+      chooseDestinationMenuItem(/^电脑/);
+      await screen.findByTestId("computer-device-live", {}, { timeout: 5000 });
+      const open = (id: string) => act(() => useComputerDestStore.getState().openSession(id));
+      await open(current.id);
+      await waitFor(() =>
+        expect(show).toHaveBeenCalledWith(
+          expect.objectContaining({ sessionId: current.id, liveRunId: loop.liveRunId }),
+        ),
+      );
+      chooseDestinationMenuItem(/^工作台/);
+      await waitFor(() =>
+        expect(document.querySelector('[data-stage-scope="computer"][data-stage-active="false"]')).toBeTruthy(),
+      );
+      for (const other of others) await open(other.id);
+      const warm = useComputerDestStore.getState().warmSessionIds;
+      expect(warm).toContain(current.id);
+      expect(warm).toHaveLength(3);
+      expect(show).toHaveBeenCalledOnce();
+      expect(hide).not.toHaveBeenCalled();
+      expect(live.loop).not.toHaveBeenCalled();
+      await act(async () => {
+        await client.computer.closeSession(current.id);
+      });
+      await waitFor(() => expect(hide).toHaveBeenCalledExactlyOnceWith(current.id));
     } finally {
       live.dispose();
     }

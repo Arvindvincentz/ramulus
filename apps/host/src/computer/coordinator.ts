@@ -85,6 +85,7 @@ import {
 } from "./ipc-client.ts";
 import { visibleLiveControls } from "./live-context.ts";
 import { ComputerLiveCredentialsStore } from "./live-credentials.ts";
+import { inputLocation, type LiveActivity } from "./live-observation.ts";
 import { ComputerLiveRunnerManager, type LiveRealtimeAdapterFactory } from "./live-runner.ts";
 import {
   type ComputerLoopTelemetryQueryResult,
@@ -255,6 +256,8 @@ const UNKNOWN_INPUT_CODES = new Set(["input_unknown", "outcome_unknown"]);
 
 interface ActiveLease {
   lease: ComputerInputLease;
+  // Only implicit, idle background window leases may yield to other tasks.
+  automatic?: { busy: boolean; held: Set<string> };
   cursor?: { actorId: string; label: string };
   timer: NodeJS.Timeout;
   connectionId: string | null;
@@ -515,7 +518,7 @@ export class ComputerCoordinator {
   private readonly sessionAuditRing = new Map<string, ComputerAuditEvent[]>();
   private readonly sessionFiles = new Map<string, ComputerFileTransferRecord[]>();
   private readonly liveAnnotations = new Map<string, (ComputerLiveAnnotation & { automatic: boolean })[]>();
-  private readonly latestFrameAnchors = new Map<string, ComputerFrameAnchor & { retired?: true }>();
+  private readonly latestFrameAnchors = new Map<string, ComputerFrameAnchor | { retired: true; frameSeq: number }>();
   private readonly lastLiveAction = new Map<string, number>();
   private readonly telemetry: ComputerLoopTelemetryStore;
   readonly liveCredentials: ComputerLiveCredentialsStore;
@@ -620,13 +623,31 @@ export class ComputerCoordinator {
           this.syncHumanLeaseToRust(liveSession, active.lease, active.deviceGrantId);
         }
       }
-      if (entry.outcome === "unknown") {
+      if (entry.outcome === "unknown" && active?.lease.id === entry.leaseId) {
         this.revokeLeaseInternal(
           entry.sessionId,
           { kind: "local-operator", actorId: entry.actorId },
           "input_unknown",
           undefined,
           "unknown",
+        );
+      }
+      if (
+        ((active?.lease.holderKind === "human" && active.lease.id === entry.leaseId) ||
+          this.liveRunner.acceptsLateGesture(entry.sessionId, entry.leaseId)) &&
+        /^input\.(?:click|pointer_(?:move|down|up)|wheel|drag|key_(?:down|up|press)|text|hotkey)$/.test(entry.eventType)
+      ) {
+        if (entry.eventType !== "input.pointer_move" && entry.outcome !== "error")
+          this.retirePeerViews(entry.sessionId, entry.targetId);
+        this.liveRunner.recordActivity(
+          entry.sessionId,
+          {
+            by: "human",
+            kind: entry.eventType,
+            count: entry.count,
+            result: entry.outcome === "ok" ? "sent" : entry.outcome === "unknown" ? "unknown" : "failed",
+          },
+          entry.atMs,
         );
       }
       const isTransient =
@@ -1965,14 +1986,69 @@ export class ComputerCoordinator {
       existing &&
       existing.lease.holderKind === holderKind &&
       existing.lease.holderId === actor.actorId &&
-      existing.lease.expiresAt - now >= DEFAULT_LEASE_TTL_MS / 2 &&
+      (existing.lease.expiresAt - now >= DEFAULT_LEASE_TTL_MS / 2 ||
+        (existing.lease.expiresAt > now && (existing.automatic?.busy || existing.automatic?.held.size))) &&
       session.state !== "stopped" &&
       session.state !== "closed" &&
       !(holderKind === "agent" && session.state === "handoff_waiting")
     ) {
       return existing.lease;
     }
-    return this.takeControl(session.id, actor);
+    const lease = this.takeControl(session.id, actor);
+    const active = this.leases.get(session.id);
+    if (
+      active &&
+      holderKind === "agent" &&
+      session.target.kind === "window" &&
+      session.target.backgroundCapable &&
+      (!existing || existing.automatic || existing.lease.expiresAt <= now)
+    )
+      active.automatic = { busy: false, held: new Set() };
+    return lease;
+  }
+
+  private async withControlLease<T>(
+    session: ComputerSession,
+    actor: ComputerActor,
+    execute: (active: ActiveLease) => Promise<T>,
+    raw?: LiveInputBody,
+  ): Promise<T> {
+    const id =
+      raw?.leaseId ??
+      (raw && !isAutonomousComputerActor(actor) ? undefined : this.ensureControlLease(session, actor).id);
+    const active = this.assertValidLease(session.id, id, actor);
+    const automatic = active.automatic;
+    if (!automatic) return execute(active);
+    if (automatic.busy)
+      throw new ComputerError(
+        409,
+        "control_busy",
+        "An action is in progress. Check its result and the current target before continuing.",
+      );
+    automatic.busy = true;
+    try {
+      const result = await execute(active);
+      const action = raw?.action;
+      if (action?.kind === "key_down") automatic.held.add(`key:${action.code ?? action.key}`);
+      if (action?.kind === "key_up") automatic.held.delete(`key:${action.code ?? action.key}`);
+      if (action?.kind === "pointer_down") automatic.held.add(`button:${action.button}`);
+      if (action?.kind === "pointer_up") automatic.held.delete(`button:${action.button}`);
+      return result;
+    } finally {
+      automatic.busy = false;
+    }
+  }
+
+  private runControlledSessionCall<T>(
+    session: ComputerSession,
+    actor: ComputerActor,
+    signal: AbortSignal | undefined,
+    fn: (signal: AbortSignal, lease: ComputerInputLease) => Promise<T>,
+  ) {
+    return this.withControlLease(session, actor, ({ lease }) => {
+      this.touchActivity(session.id);
+      return this.runTrackedSessionCall(session.id, signal, (bounded) => fn(bounded, lease));
+    });
   }
 
   takeControl(
@@ -2037,8 +2113,28 @@ export class ComputerCoordinator {
         if (otherLease.lease.holderKind === "agent" && holderKind === "human") {
           this.cancelInFlightForSession(otherId);
           this.revokeLeaseInternal(otherId, actor, "lease.preempted");
+        } else if (
+          holderKind === "agent" &&
+          otherLease.automatic &&
+          !otherLease.automatic.busy &&
+          !otherLease.automatic.held.size &&
+          !otherSession.pendingApproval &&
+          session.target.kind === "window" &&
+          session.target.backgroundCapable &&
+          otherSession.target.pid === session.target.pid &&
+          otherSession.target.windowId === session.target.windowId
+        ) {
+          // Let another task use this window between completed steps, without
+          // cancelling reads, approvals, a held key or an explicit takeover.
+          this.revokeLeaseInternal(otherId, { kind: "local-operator", actorId: "system" }, "lease.yielded");
+          this.retireFrame(otherId);
+          this.liveRunner.recordActivity(otherId, { by: "agent", kind: "control", result: "released" });
         } else {
-          throw new ComputerError(409, "control_busy", "Target already has an active input lease on another session");
+          throw new ComputerError(
+            409,
+            "control_busy",
+            "Target already has an active input lease on another session. Inspect the target again after release and replan the unfinished step.",
+          );
         }
       }
     }
@@ -2125,6 +2221,7 @@ export class ComputerCoordinator {
       throw new ComputerError(409, "control_busy", "A Live gesture cannot be pinned by a viewer");
     }
     const now = this.now();
+    delete active.automatic;
     const nextExpiresAt = now + ttlMs;
     clearTimeout(active.timer);
     const timer = setTimeout(() => {
@@ -2244,6 +2341,25 @@ export class ComputerCoordinator {
         outcome,
       });
     });
+    if (session.controller.liveGesture && session.mode === "live") {
+      this.retireFrame(sessionId);
+      this.liveRunner.viewerGestureEnded(sessionId, active?.lease.id);
+    }
+  }
+
+  // Preserve the high-water mark for Host-issued sequences. A new marker
+  // also invalidates a first capture still in flight before any frame exists.
+  private retireFrame(sessionId: string) {
+    const frameSeq = this.latestFrameAnchors.get(sessionId)?.frameSeq ?? 0;
+    this.latestFrameAnchors.set(sessionId, { retired: true, frameSeq });
+  }
+
+  private retirePeerViews(sessionId: string, targetId: string) {
+    for (const id of this.latestFrameAnchors.keys()) {
+      if (id === sessionId || this.getSessionFast(id)?.targetId !== targetId) continue;
+      this.retireFrame(id);
+      this.liveRunner.refreshSharedView(id);
+    }
   }
 
   private assertValidLease(sessionId: string, leaseId: string | undefined, actor: ComputerActor): ActiveLease {
@@ -2407,10 +2523,10 @@ export class ComputerCoordinator {
     const anchor = actor.liveModel
       ? this.liveRunner.getLatestFrame(session.id)?.anchor
       : this.latestFrameAnchors.get(session.id);
-    const ageUs = anchor ? this.now() * 1000 - anchor.captureTsUs : Number.POSITIVE_INFINITY;
+    const ageUs = anchor && !("retired" in anchor) ? this.now() * 1000 - anchor.captureTsUs : Number.POSITIVE_INFINITY;
     if (
       !anchor ||
-      ("retired" in anchor && anchor.retired) ||
+      "retired" in anchor ||
       anchor.frameSeq !== sequence ||
       anchor.geometryEpoch !== session.target.geometryEpoch ||
       (anchor.displayId !== null &&
@@ -2594,6 +2710,24 @@ export class ComputerCoordinator {
               ? "denied"
               : "failed"
         : "failed";
+    if (outcome === "unknown") this.retirePeerViews(session.id, session.targetId);
+    if (
+      session.mode === "live" &&
+      (!isAutonomousComputerActor(actor) || session.agentId === autonomousComputerActorId(actor))
+    ) {
+      const code = error instanceof ComputerError ? error.code : null;
+      const result: LiveActivity["result"] =
+        code === "stale_frame_nack" || code === "stale_epoch"
+          ? "stale"
+          : code === "control_busy" || code === "lease_inactive" || code === "user_busy"
+            ? "busy"
+            : outcome;
+      this.liveRunner.recordActivity(session.id, {
+        by: isAutonomousComputerActor(actor) ? "agent" : "human",
+        kind: actionKind,
+        result,
+      });
+    }
     this.telemetry.record({
       sessionId: session.id,
       ts: this.now(),
@@ -2617,7 +2751,16 @@ export class ComputerCoordinator {
     this.assertCanControl(session, actor);
     const started = performance.now();
     try {
-      return await this.performInput(session, body, actor, signal, onDispatch);
+      const result = await this.performInput(session, body, actor, signal, onDispatch);
+      if (body.action.kind !== "pointer_move") this.retirePeerViews(session.id, session.targetId);
+      if (session.mode === "live")
+        this.liveRunner.recordActivity(sessionId, {
+          by: isAutonomousComputerActor(actor) ? "agent" : "human",
+          kind: `input.${body.action.kind}`,
+          result: result.status,
+          ...(!this.protectedAreas(session.target).length ? inputLocation(body.action) : {}),
+        });
+      return result;
     } catch (error) {
       if (!isAutonomousComputerActor(actor) && body.action.kind === "pointer_move") throw error;
       return this.recordActionFailure(session, actor, `input.${body.action.kind}`, started, error);
@@ -2632,7 +2775,6 @@ export class ComputerCoordinator {
     onDispatch?: () => void,
   ): Promise<ComputerInputResult> {
     const stepStarted = performance.now();
-    const sessionId = session.id;
     this.assertLiveAgentActionAllowed(session, actor);
     // A rejected operation must not acquire a lease. Key and button releases
     // retain their normal checks so an interruption cannot trap held input.
@@ -2642,12 +2784,27 @@ export class ComputerCoordinator {
         ? this.liveRunner.standardActionSignal(session.id, signal)
         : signal;
 
-    let leaseId = body.leaseId;
-    if (!leaseId && isAutonomousComputerActor(actor)) {
-      leaseId = this.ensureControlLease(session, actor).id;
-    }
+    return this.withControlLease(
+      session,
+      actor,
+      (active) => this.performLeasedInput(session, body, actor, active, stepStarted, preflight, signal, onDispatch),
+      body,
+    );
+  }
+
+  private async performLeasedInput(
+    session: ComputerSession,
+    body: LiveInputBody,
+    actor: ComputerActor,
+    active: ActiveLease,
+    stepStarted: number,
+    preflight?: AbortSignal,
+    signal?: AbortSignal,
+    onDispatch?: () => void,
+  ): Promise<ComputerInputResult> {
+    const sessionId = session.id;
+    const leaseId = active.lease.id;
     this.touchActivity(sessionId);
-    const active = this.assertValidLease(sessionId, leaseId, actor);
     // Sliding TTL renewal during continuous interaction so active control never drops mid-session.
     const slideNow = this.now();
     if (active.lease.expiresAt - slideNow < DEFAULT_LEASE_TTL_MS / 2) {
@@ -2858,7 +3015,8 @@ export class ComputerCoordinator {
           await this.handleSensitiveFieldTrigger(session, actor, "Daemon reported password or sensitive dialog");
         }
         if (isUnknownInputError(err)) {
-          this.revokeLeaseInternal(sessionId, actor, "input_unknown", session, "unknown");
+          if (this.leases.get(sessionId)?.lease.id === leaseId)
+            this.revokeLeaseInternal(sessionId, actor, "input_unknown", undefined, "unknown");
           throw new ComputerError(409, "input_unknown", "Input outcome could not be determined; lease revoked");
         }
         const mapped = this.mapIpcError(err);
@@ -3385,7 +3543,17 @@ export class ComputerCoordinator {
     this.assertCanControl(session, actor);
     const started = performance.now();
     try {
-      return await this.performSemanticAction(session, input, actor, signal, onDispatch);
+      const result = await this.performSemanticAction(session, input, actor, signal, onDispatch);
+      this.retirePeerViews(session.id, session.targetId);
+      if (session.mode === "live")
+        this.liveRunner.recordActivity(sessionId, {
+          by: isAutonomousComputerActor(actor) ? "agent" : "human",
+          kind: ["set-value", "menu", "double-click", "right-click", "click"].includes(input.op)
+            ? `act.${input.op}`
+            : "act",
+          result: result.status,
+        });
+      return result;
     } catch (error) {
       return this.recordActionFailure(session, actor, "act", started, error);
     }
@@ -3449,9 +3617,7 @@ export class ComputerCoordinator {
       }
       if (session.mode === "live") this.assertObservedFrame(session, actor, input.observedFrameSeq);
     }
-    const lease = this.ensureControlLease(session, actor);
-    this.touchActivity(sessionId);
-    return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
+    return this.runControlledSessionCall(session, actor, signal, async (bounded, lease) => {
       const ipcStart = performance.now();
       try {
         const toolName =
@@ -3466,8 +3632,12 @@ export class ComputerCoordinator {
                   : "click";
 
         const isolationMode = this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode);
+        const parallelWindow =
+          session.target.kind === "window" && session.target.backgroundCapable && isAutonomousComputerActor(actor);
         const deliveryMode =
-          session.mode === "live" || isolationMode === "allow_foreground" ? "foreground" : "background";
+          !parallelWindow && (session.mode === "live" || isolationMode === "allow_foreground")
+            ? "foreground"
+            : "background";
 
         let args: Record<string, unknown>;
         if (toolName === "set_value") {
@@ -3489,12 +3659,14 @@ export class ComputerCoordinator {
             window_id: session.target.windowId,
             path: pathSegments,
             delivery_mode: deliveryMode,
+            ...(parallelWindow ? { foreground_fallback: false } : {}),
           };
         } else {
           args = {
             ...(session.target.pid !== null ? { pid: session.target.pid } : {}),
             element_token: input.token,
             delivery_mode: deliveryMode,
+            ...(parallelWindow ? { foreground_fallback: false } : {}),
           };
         }
         // The AX tools accept only their own arguments. Recheck the Host
@@ -3568,7 +3740,8 @@ export class ComputerCoordinator {
           await this.handleSensitiveFieldTrigger(session, actor, "Element is a password field or sensitive dialog");
         }
         if (isUnknownInputError(err)) {
-          this.revokeLeaseInternal(sessionId, actor, "input_unknown", session, "unknown");
+          if (this.leases.get(sessionId)?.lease.id === lease.id)
+            this.revokeLeaseInternal(sessionId, actor, "input_unknown", undefined, "unknown");
           throw new ComputerError(409, "input_unknown", "Action outcome could not be determined; lease revoked");
         }
         throw this.mapIpcError(err);
@@ -3584,6 +3757,21 @@ export class ComputerCoordinator {
   ) {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
+    const started = performance.now();
+    try {
+      return await this.performBatch(session, steps, actor, signal);
+    } catch (error) {
+      return this.recordActionFailure(session, actor, "batch", started, error);
+    }
+  }
+
+  private async performBatch(
+    session: ComputerSession,
+    steps: readonly Record<string, unknown>[],
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ) {
+    const sessionId = session.id;
     if (steps.length > 64) {
       throw new ComputerError(400, "bad_request", "Batch exceeds maximum of 64 steps");
     }
@@ -3602,9 +3790,7 @@ export class ComputerCoordinator {
     if (disallowForeground) {
       assertBatchStepsRespectIsolation(steps, session.target.kind === "window");
     }
-    const lease = this.ensureControlLease(session, actor);
-    this.touchActivity(sessionId);
-    return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
+    return this.runControlledSessionCall(session, actor, signal, async (bounded, lease) => {
       try {
         const raw = await this.ipc.agentTool<AgentToolResult>(
           {
@@ -3644,6 +3830,13 @@ export class ComputerCoordinator {
           : Array.isArray(structured.results)
             ? structured.results
             : undefined;
+        this.retirePeerViews(session.id, session.targetId);
+        this.liveRunner.recordActivity(sessionId, {
+          by: isAutonomousComputerActor(actor) ? "agent" : "human",
+          kind: "batch",
+          count: completedSteps,
+          result: completedSteps === steps.length ? "sent" : "unknown",
+        });
         const diff = structured.observation ?? structured.diff;
         if (actor.kind === "agent") {
           const latest = this.repo.computerSession(sessionId) ?? session;
@@ -3663,7 +3856,8 @@ export class ComputerCoordinator {
           await this.handleSensitiveFieldTrigger(session, actor, "Batch encountered a password or sensitive dialog");
         }
         if (isUnknownInputError(err)) {
-          this.revokeLeaseInternal(sessionId, actor, "input_unknown", session, "unknown");
+          if (this.leases.get(sessionId)?.lease.id === lease.id)
+            this.revokeLeaseInternal(sessionId, actor, "input_unknown", undefined, "unknown");
           throw new ComputerError(409, "input_unknown", "Batch outcome unknown; lease revoked");
         }
         throw this.mapIpcError(err);
@@ -3680,6 +3874,22 @@ export class ComputerCoordinator {
   ) {
     const session = this.getSession(sessionId, actor);
     this.assertCanScript(session, actor);
+    const started = performance.now();
+    try {
+      return await this.performScript(session, code, opts, actor, signal);
+    } catch (error) {
+      return this.recordActionFailure(session, actor, "script", started, error);
+    }
+  }
+
+  private async performScript(
+    session: ComputerSession,
+    code: string,
+    opts: { timeoutMs?: number },
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ) {
+    const sessionId = session.id;
     this.assertCanRunUnfilteredTools(session.target);
     const settings = this.getSettings();
     if (!settings.safety.allowQuickJsScript) {
@@ -3706,10 +3916,8 @@ export class ComputerCoordinator {
     }
     const isolationMode = this.resolveIsolationMode(settings, actor, session.isolationMode);
     const disallowForeground = isolationMode !== "allow_foreground";
-    const lease = this.ensureControlLease(session, actor);
-    this.touchActivity(sessionId);
     const scriptIpcTimeoutMs = Math.min(125_000, Math.max(15_000, (opts.timeoutMs ?? 30_000) + 5_000));
-    return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
+    return this.runControlledSessionCall(session, actor, signal, async (bounded, lease) => {
       try {
         const raw = await this.ipc.agentTool<AgentToolResult>(
           {
@@ -3739,6 +3947,12 @@ export class ComputerCoordinator {
           const latest = this.repo.computerSession(sessionId) ?? session;
           this.emitAgentActivity(latest, actor, "Executed automation script", 1);
         }
+        this.retirePeerViews(session.id, session.targetId);
+        this.liveRunner.recordActivity(sessionId, {
+          by: isAutonomousComputerActor(actor) ? "agent" : "human",
+          kind: "script",
+          result: structured.ok === false ? "failed" : "sent",
+        });
         const resultValue = structured.value !== undefined ? structured.value : structured.result;
         const logsValue = Array.isArray(structured.console)
           ? (structured.console as string[])
@@ -3757,7 +3971,8 @@ export class ComputerCoordinator {
           await this.handleSensitiveFieldTrigger(session, actor, "Script encountered a password or sensitive dialog");
         }
         if (isUnknownInputError(err)) {
-          this.revokeLeaseInternal(sessionId, actor, "input_unknown", session, "unknown");
+          if (this.leases.get(sessionId)?.lease.id === lease.id)
+            this.revokeLeaseInternal(sessionId, actor, "input_unknown", undefined, "unknown");
           throw new ComputerError(409, "input_unknown", "Script outcome unknown; lease revoked");
         }
         throw this.mapIpcError(err);
@@ -5309,7 +5524,7 @@ export class ComputerCoordinator {
 
   async getAiVisionFrame(
     sessionId: string,
-    opts: { maxEdge?: number; forceFresh?: boolean } = {},
+    opts: { maxEdge?: number; forceFresh?: boolean; passive?: boolean } = {},
     actor: ComputerActor,
     signal?: AbortSignal,
   ): Promise<{
@@ -5319,6 +5534,7 @@ export class ComputerCoordinator {
     height: number;
     anchor: ComputerFrameAnchor;
     captureMetrics?: ComputerVisionCaptureMetrics;
+    admit?: () => void;
   }> {
     const session = this.getSession(sessionId, actor);
     this.assertSessionViewable(session, actor);
@@ -5348,14 +5564,25 @@ export class ComputerCoordinator {
     assertFresh();
     const settings = this.getSettings();
     const maxEdge = opts.maxEdge ?? settings.live.aiVisionMaxEdge;
+    const previous = this.latestFrameAnchors.get(sessionId);
+    // Never restore an invalidated anchor with a late capture. After a
+    // Viewer gesture, bypass any stream sample cached before the release.
+    const assertLatest = (seq?: number) => {
+      assertFresh();
+      const latest = this.latestFrameAnchors.get(sessionId);
+      if (latest !== previous && (!latest || "retired" in latest || seq === undefined || seq <= latest.frameSeq)) {
+        throw new ComputerError(409, "stale_frame_nack", "This capture was superseded.");
+      }
+    };
 
     if (this.ipc.isConnected() && typeof this.ipc.aiVisionFrame === "function") {
       try {
         const streamId =
-          !opts.forceFresh && this.ipc.helloInfo?.()?.capabilities?.scopedVisionFrames
+          !opts.forceFresh &&
+          !(previous && "retired" in previous) &&
+          this.ipc.helloInfo?.()?.capabilities?.scopedVisionFrames
             ? this.getSessionStreamId(sessionId)
             : null;
-        const previous = this.latestFrameAnchors.get(sessionId);
         const sent = performance.now();
         const res = await this.ipc.aiVisionFrame(
           {
@@ -5372,13 +5599,7 @@ export class ComputerCoordinator {
           throw new ComputerError(503, "live_capture_failed", "The driver returned no image for the selected target.");
         }
         const received = performance.now();
-        assertFresh();
-        // Processing may finish out of order. Never let a slow older pull
-        // replace a newer action anchor, or restore an invalidated one.
-        const latest = this.latestFrameAnchors.get(sessionId);
-        if (latest !== previous && (!latest || res.anchor.frameSeq <= latest.frameSeq)) {
-          throw new ComputerError(409, "stale_frame_nack", "This capture was superseded.");
-        }
+        assertLatest(res.anchor.frameSeq);
         // Diagnostics are optional on older drivers. Only expose the known
         // numeric fields and the driver's explicit source, never IPC details.
         const metrics =
@@ -5390,8 +5611,15 @@ export class ComputerCoordinator {
                 ipcUs: Math.round((received - sent) * 1000),
               }).data
             : undefined;
-        this.latestFrameAnchors.set(sessionId, res.anchor);
+        // Polling must not invalidate a still in use by the Agent. Commit
+        // only a delivered change, and never overtake a newer explicit read.
+        const admit = () => {
+          assertLatest(res.anchor.frameSeq);
+          this.latestFrameAnchors.set(sessionId, res.anchor);
+        };
+        if (!opts.passive) admit();
         return {
+          ...(opts.passive ? { admit } : {}),
           ...(metrics ? { captureMetrics: metrics } : {}),
           frameBase64: res.frameBase64,
           mimeType: res.mimeType ?? "image/jpeg",
@@ -5406,6 +5634,8 @@ export class ComputerCoordinator {
       }
     }
 
+    if (opts.passive)
+      throw new ComputerError(410, "live_capture_unavailable", "Continuous sharing requires protected frame support.");
     const inspected = await this.inspect(
       sessionId,
       { screenshot: settings.advanced.agentScreenshotFormat },
@@ -5419,10 +5649,9 @@ export class ComputerCoordinator {
     if (!inspected.screenshotBase64) {
       throw new ComputerError(503, "live_capture_failed", "The driver returned no image for the selected target.");
     }
-    const prevSeq = this.latestFrameAnchors.get(sessionId)?.frameSeq ?? 0;
-    assertFresh();
+    assertLatest();
     const anchor: ComputerFrameAnchor = {
-      frameSeq: prevSeq + 1,
+      frameSeq: (previous?.frameSeq ?? 0) + 1,
       captureTsUs: this.now() * 1000,
       geometryEpoch: inspected.geometryEpoch,
       displayId: session.target.displayId,
@@ -5546,9 +5775,7 @@ export class ComputerCoordinator {
     this.assertHumanOnly(actor, "Only an operator can correct a Live instruction.");
     this.assertCanControl(this.getSession(sessionId, actor), actor);
     const signal = this.liveRunner.beginStandardCorrection(sessionId, liveRunId, actor.actorId, pendingCommandId);
-    // Keep the sequence high-water mark for drivers using Host-issued anchors.
-    const anchor = this.latestFrameAnchors.get(sessionId);
-    if (anchor) this.latestFrameAnchors.set(sessionId, { ...anchor, retired: true });
+    this.retireFrame(sessionId);
     this.lastLiveAction.delete(sessionId);
     const old = this.liveAnnotations
       .get(sessionId)

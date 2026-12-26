@@ -17,8 +17,8 @@ function syncStoreFocus(store: HostStore) {
   });
 }
 
-export function useObserveAgent(store: HostStore, agentId: string | null | undefined) {
-  const hidden = useTabHidden();
+export function useObserveAgent(store: HostStore, agentId: string | null | undefined, visibleElsewhere = false) {
+  const hidden = useTabHidden() && !visibleElsewhere;
   useEffect(() => {
     if (!store.setObservedAgents) return;
     if (!agentId || hidden) {

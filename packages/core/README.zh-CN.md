@@ -184,6 +184,8 @@ Computer 统计信封可连同守护进程的输出帧率一起携带采集与�
 
 可选的 `feedbackCoverage` 按本次运行统计输入。已匹配数 `matched` 减去估计数 `estimated` 即为准确关联数。其余输入分为待定、缺测和已取消。反馈耗时窗口保留最近 64 个匹配样本，包含估计值。查看分位数时应结合覆盖情况识别缺测。
 
+声明支持 `ComputerLiveRunnerStatus.standardFollow` 的 Host 允许在 `agent.create` 和 `agent.send` 中为指定的实时协同会话及运行传入可选的 `computerLiveFollow`。仅支持图片输入和回合内追加消息的 Codex 与 Pi 可用。活动回合的 `AgentSession.observeLive` 接收内嵌的受保护图片和不可信上下文，可附带操作结果优先标记。返回 false 表示暂时忙碌，Host 会重新采样，不排队积压旧画面。Host 未声明该能力时客户端省略此字段，旧客户端仍然仅随明确指令发送截图。
+
 实时协同的新回合和回合内纠正回执均可包含用户消息的 `itemId`。会话声明 `expectsSteerEcho` 时，Host 须收到原生确认和匹配的 `turn.steerEcho` 才允许自动操作在纠正后恢复。适配器可以在 `steer` 时接收 `inputItemId`，在原生会话回传匹配的标识时发出 `turn.steerEcho`，在助手文字事件中返回 `afterInputId`。值为 `null` 表示未确认输入边界。Host 可将核实后的关联写入助手消息的 `computerLiveInputId`。这些字段均可省略。
 
 急停可以携带请求标识。只有 `ComputerEmergencyStopResult` 的请求、目标和确认状态都匹配时，才能确认停止。用户消息上的可选 `computerLiveInput` 标记用于阻止自动恢复重放受保护的回合。旧消息仍可读取。

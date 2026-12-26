@@ -15,6 +15,7 @@ import { type ComputerActor, ComputerCoordinator } from "./coordinator.ts";
 import type { PersistentIpcClient } from "./ipc-client.ts";
 import { LiveControlSampler, visibleLiveControls } from "./live-context.ts";
 import { ComputerLiveCredentialsStore, maskSecretKey } from "./live-credentials.ts";
+import { LiveObservation } from "./live-observation.ts";
 import type {
   LiveRealtimeAdapterFactory,
   LiveRealtimeAudioChunk,
@@ -1074,6 +1075,29 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       expect((await coordinator.clearAnnotations(id, ["old"], HUMAN_ACTOR)).cleared).toBe(0);
     },
   );
+
+  it("refreshes a superseded Standard observation once before attaching it to the same instruction", async () => {
+    const { coordinator, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const stale = Object.assign(new Error("superseded"), { status: 409, code: "stale_frame_nack" });
+    const capture = vi.spyOn(coordinator, "getAiVisionFrame").mockRejectedValueOnce(stale);
+    const prepare = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    const result = await prepare();
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(capture.mock.calls[1]?.[1]).toMatchObject({ forceFresh: true });
+    expect(result.frame.frameBase64).toBeTruthy();
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+      liveRunId,
+      framesCaptured: 1,
+      framesDropped: 1,
+      captureFailures: 0,
+      actionsExecuted: 0,
+    });
+    capture.mockRejectedValue(stale);
+    await expect(prepare()).rejects.toBe(stale);
+    expect(capture).toHaveBeenCalledTimes(4);
+  });
 
   it("reports only measured frame stages, replaces old data, and keeps legacy drivers compatible", async () => {
     const { coordinator, ipc, open } = liveHarness();
@@ -2144,6 +2168,25 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     });
   });
 
+  it("drops repeated superseded samples and continues the same Realtime share without replaying input", async () => {
+    const { coordinator, handles, open } = liveHarness();
+    const { id } = await open();
+    const stale = Object.assign(new Error("resizing"), { status: 409, code: "stale_frame_nack" });
+    const capture = vi.spyOn(coordinator, "getAiVisionFrame");
+    for (let i = 0; i < 4; i++) capture.mockRejectedValueOnce(stale);
+    const { liveRunId } = await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+    await vi.waitFor(() => expect(handles[0]?.frames.length).toBeGreaterThan(0));
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+      liveRunId,
+      running: true,
+      captureFailures: 0,
+      actionsExecuted: 0,
+    });
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR).framesDropped).toBeGreaterThanOrEqual(4);
+    expect(handles[0]?.closedReasons).toHaveLength(0);
+    expect(coordinator.liveRunner.getLatestFrame(id)).toBeTruthy();
+  });
+
   it("suppresses unchanged pixels despite advancing frame IDs and shuts down on a permission denial", async () => {
     const { coordinator, ipc, handles, open } = liveHarness();
     const { id } = await open();
@@ -2455,7 +2498,16 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       previous.resolve();
       await drain();
       expect(dispatch).toHaveBeenCalledOnce();
-      expect(rt.toolResults).toMatchObject([{ callId: "stale", isError: true, output: { code: "stale_frame_nack" } }]);
+      expect(rt.toolResults).toMatchObject([
+        {
+          callId: "stale",
+          isError: true,
+          output: { code: "stale_frame_nack", recovery: expect.stringContaining("newest view") },
+        },
+      ]);
+      click(rt, "fresh");
+      await drain();
+      expect(dispatch).toHaveBeenCalledTimes(2);
     });
 
     it("preserves cancellation across a burst of previews and admits a ready call at capacity", async () => {
@@ -2708,7 +2760,12 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     expect(coordinator.getSession(id).controller).toMatchObject({ leaseId: lease.id, liveGesture: true });
     expect(() => coordinator.renewLease(id, lease.id, HUMAN_ACTOR)).toThrow(/cannot be pinned/);
     await expect(click()).rejects.toMatchObject({ code: "control_busy" });
+    const capture = vi.spyOn(coordinator, "getAiVisionFrame");
     coordinator.releaseControl(id, lease.id, HUMAN_ACTOR);
+    expect(coordinator.liveRunner.getLatestFrame(id)).toBeNull();
+    await expect(click()).rejects.toMatchObject({ code: "stale_frame_nack" });
+    await vi.waitFor(() => expect(coordinator.liveRunner.getLatestFrame(id)).toBeTruthy());
+    expect(capture.mock.calls.some((args) => args[1]?.forceFresh)).toBe(true);
     await click();
     const agent = coordinator.getSession(id).controller;
     expect(agent.kind).toBe("agent");
@@ -2845,6 +2902,153 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     const capture = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
     return { coordinator, ipc, id, actor, correct, click, pointer, capture };
   }
+
+  it("reports overflow and acknowledges only the sampled input sequence", () => {
+    const follow = new LiveObservation("task", async () => true);
+    follow.releaseGesture("gesture", 200);
+    expect(follow.acceptsLateGesture("gesture", 450)).toBe(true);
+    expect(follow.acceptsLateGesture("gesture", 1201)).toBe(false);
+    for (let i = 0; i < 40; i++) follow.record({ by: "human", kind: "input.click", result: "sent" }, i);
+    const batch = follow.snapshot();
+    expect(batch).toMatchObject({ skipped: 8, through: 40 });
+    expect(batch.events).toHaveLength(32);
+    for (let i = 0; i < 10; i++)
+      follow.record({ by: "human", kind: "input.pointer_move", result: "sent", at: [i / 10, 0] }, i + 40);
+    follow.acknowledge(batch.through);
+    expect(follow.snapshot()).toMatchObject({
+      skipped: 0,
+      through: 50,
+      events: [{ seq: 50, count: 10, at: [0.9, 0] }],
+    });
+  });
+
+  it("delivers delayed Viewer receipts only to the same subscriber without revoking a newer lease", async () => {
+    const { coordinator, ipc, id, actor, capture } = await standardActions();
+    const first = await capture();
+    first.accepted();
+    const lifetime = new AbortController();
+    const send = vi.fn(async (_view: { text: string }) => true);
+    first.follow(lifetime.signal, actor.actorId, send);
+    const tap = () => coordinator.takeControl(id, HUMAN_ACTOR, { liveGesture: true });
+    const prior = tap();
+    coordinator.releaseControl(id, prior.id, HUMAN_ACTOR);
+    const current = tap();
+    const entry = {
+      sessionId: id,
+      leaseId: prior.id,
+      actorId: HUMAN_ACTOR.actorId,
+      targetId: SAMPLE_TARGET.id,
+      eventType: "input.click",
+      count: 1,
+      outcome: "unknown",
+      atMs: Date.now(),
+    };
+    ipc.emit("media.audit.batch", { entries: [entry, { ...entry, leaseId: "wrong", eventType: "input.text" }] });
+    expect(coordinator.getSession(id).controller.leaseId).toBe(current.id);
+    await vi.waitFor(() => expect(send.mock.calls[0]?.[0].text).toContain("input.click"));
+    expect(send.mock.calls[0]?.[0].text).toContain('"result":"unknown"');
+    expect(send.mock.calls[0]?.[0].text).not.toContain("input.text");
+    lifetime.abort();
+    expect(coordinator.liveRunner.acceptsLateGesture(id, prior.id)).toBe(false);
+    coordinator.releaseControl(id, current.id, HUMAN_ACTOR);
+  });
+
+  it("keeps sharing after a failed native observation and waits for a fresh request to reattach", async () => {
+    const { coordinator, id, actor, capture } = await standardActions();
+    const first = await capture();
+    first.accepted();
+    const lifetime = new AbortController();
+    const send = vi.fn(async () => true).mockRejectedValueOnce(new Error("private adapter detail"));
+    first.follow(lifetime.signal, actor.actorId, send);
+    await vi.waitFor(() =>
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+        running: true,
+        sendFailures: 1,
+        lastError: "live_send_failed",
+      }),
+    );
+    expect(send).toHaveBeenCalledOnce();
+    const next = await capture();
+    next.accepted();
+    next.follow(lifetime.signal, actor.actorId, send);
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(2));
+    lifetime.abort();
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ running: true, lastError: null });
+  });
+
+  it("keeps the newest observation under native backpressure and stops polling when the turn ends", async () => {
+    const { coordinator, ipc, id, actor, capture } = await standardActions();
+    const first = await capture();
+    first.accepted();
+    const lifetime = new AbortController();
+    const gate = deferred<boolean>();
+    const send = vi
+      .fn(async (_view: { text: string }) => true)
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(gate.promise);
+    first.follow(lifetime.signal, actor.actorId, send);
+    await vi.waitFor(() => expect(send.mock.calls.length).toBe(2));
+    expect(coordinator.liveRunner.getLatestFrame(id)?.anchor).toEqual(first.frame.anchor);
+    const newer = await coordinator.getAiVisionFrame(id, {}, HUMAN_ACTOR);
+    lifetime.abort();
+    gate.resolve(true);
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ running: true, framesSent: 1 });
+    await expect(
+      coordinator.upsertAnnotations(id, { annotations: [], observedFrameSeq: newer.anchor.frameSeq }, HUMAN_ACTOR),
+    ).resolves.toMatchObject({ ok: true });
+    expect(ipc.rpcCalls.filter((c) => c.method === "ai.vision.frame")).toHaveLength(4);
+  });
+
+  it("retains activity during a slow capture without starving the current image or replaying the event", async () => {
+    const { coordinator, ipc, id, actor, capture } = await standardActions();
+    const first = await capture();
+    first.accepted();
+    const gate = deferred<Awaited<ReturnType<typeof ipc.aiVisionFrame>>>();
+    const original = await ipc.aiVisionFrame({});
+    const pull = vi.spyOn(ipc, "aiVisionFrame").mockReturnValueOnce(gate.promise);
+    const lifetime = new AbortController();
+    const send = vi.fn(async (_view: { text: string }) => true);
+    first.follow(lifetime.signal, actor.actorId, send);
+    const wheel = () =>
+      coordinator.liveRunner.recordActivity(id, { by: "human", kind: "input.wheel", result: "sent", scroll: [2, 4] });
+    wheel();
+    wheel();
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce());
+    wheel();
+    gate.resolve(original);
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(2));
+    lifetime.abort();
+    const events = send.mock.calls.slice(0, 2).map(([view]) => JSON.parse(view.text.split("\n").at(-1)!).events);
+    expect(events).toEqual([
+      [expect.objectContaining({ seq: 2, count: 2, scroll: [4, 8] })],
+      [expect.objectContaining({ seq: 3, scroll: [2, 4] })],
+    ]);
+  });
+
+  it("discards a first Standard capture that straddles shared input and waits for a request after release", async () => {
+    const { coordinator, ipc, id, capture, pointer } = await standardActions();
+    const gate = deferred<Awaited<ReturnType<typeof ipc.aiVisionFrame>>>();
+    const old = await ipc.aiVisionFrame({});
+    const pull = vi.spyOn(ipc, "aiVisionFrame").mockReturnValueOnce(gate.promise);
+    const pending = capture();
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce());
+    const gesture = () => {
+      const lease = coordinator.takeControl(id, HUMAN_ACTOR, { liveGesture: true });
+      coordinator.releaseControl(id, lease.id, HUMAN_ACTOR);
+    };
+    gesture();
+    ipc.frameSeq += 1;
+    gate.resolve(old);
+    const { frame } = await pending;
+    expect(frame.anchor.frameSeq).toBeGreaterThan(old.anchor.frameSeq);
+    expect(pull).toHaveBeenCalledTimes(2);
+    gesture();
+    expect(coordinator.liveRunner.getLatestFrame(id)).toBeNull();
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(pointer()).toHaveLength(0);
+  });
 
   it("overlaps an authorized Standard permission check with speech but waits for a final before capture", async () => {
     const clock = vi.spyOn(Date, "now");
@@ -3548,6 +3752,7 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       output: { code: "stale_frame_nack" },
     });
 
+    await vi.waitFor(() => expect(coordinator.liveRunner.getLatestFrame(session.id)).toBeTruthy());
     rt.emit({
       type: "action",
       phase: "ready",

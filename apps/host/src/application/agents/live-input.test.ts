@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "../../host.ts";
 import { createControlledAdapter, fullCaps } from "../../testing/controlled-adapter.ts";
 import { executeCommand } from "../commands.ts";
+import { LivePacing } from "./live-pacing.ts";
 import { RuntimeError } from "./runtime.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -82,6 +83,27 @@ function guard(context: string) {
 }
 
 describe("Live input isolation", () => {
+  it("slows continuous changes without freezing long turns and prioritizes fresh action results", () => {
+    const pace = new LivePacing();
+    expect(pace.ready(0, false)).toBe(true);
+    pace.accepted(0, false);
+    expect(pace.ready(500, false)).toBe(false);
+    expect(pace.ready(1500, false)).toBe(true);
+    pace.accepted(1500, false);
+    expect(pace.ready(3000, false)).toBe(false);
+    expect(pace.ready(4500, false)).toBe(true);
+    pace.accepted(4500, false);
+    expect(pace.ready(4900, true)).toBe(true);
+    pace.accepted(4900, true);
+    expect(pace.ready(5300, true)).toBe(false);
+    pace.progress();
+    expect(pace.ready(5300, false)).toBe(true);
+    for (let n = 1; n < 20; n++) {
+      expect(pace.ready(4900 + n * 24000, false)).toBe(true);
+      pace.accepted(4900 + n * 24000, false);
+    }
+  });
+
   it("keeps an unsent image in the conversation but never attaches it to an ordinary follow-up", async () => {
     const { host, agentId, session, request } = await fixture();
     const input = guard("Temporary Live context");
@@ -224,6 +246,7 @@ describe("Live input isolation", () => {
       assertCurrent: vi.fn(),
       instructions: undefined,
       accepted: vi.fn(),
+      follow: vi.fn(),
       echoed: vi.fn(),
       failed: vi.fn(),
       responded: vi.fn(),

@@ -160,14 +160,18 @@ function useConversationSnapshot<T>(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useConversation(agentId: string | null | undefined, layoutOnly = false): ConversationState | undefined {
+export function useConversation(
+  agentId: string | null | undefined,
+  layoutOnly = false,
+  visibleElsewhere = false,
+): ConversationState | undefined {
   const store = useHostStore();
   const select = useCallback(
     (conversation: ConversationState | undefined) =>
       conversation && layoutOnly ? conversationLayout(conversation) : conversation,
     [layoutOnly],
   );
-  return useConversationSnapshot(store, agentId, select, useTabHidden());
+  return useConversationSnapshot(store, agentId, select, useTabHidden() && !visibleElsewhere);
 }
 
 /** Selects one conversation item while ignoring unrelated item deltas. */

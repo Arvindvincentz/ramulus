@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useLiveCapsule } from "../computer/live-capsule.ts";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
@@ -602,6 +603,7 @@ export const Stage = memo(function Stage({
   const api = useShell();
   const t = useT();
   const scope = useUi((s) => pinnedScope ?? api.scope(s));
+  const capsuleSession = useLiveCapsule((s) => (s.owner?.scope === scope ? s.owner.sessionId : null));
   const browserLanding = useUi((state) => (!hidden && dest.id === "workbench" ? state.browserLanding : null));
   const stored = useUi((s) => s.groups[scope]);
   const ws = useUi((s) => (scope.startsWith("workbench@") || scope.startsWith("companion@") ? null : s.ws));
@@ -1364,6 +1366,7 @@ export const Stage = memo(function Stage({
 
     const keepSet = new Set<string>([...nextMru, ...nextBrowserMru]);
     if (key) keepSet.add(key);
+    if (capsuleSession) keepSet.add(`computer:${capsuleSession}`);
     const mountedTabs = key && Render ? pane.tabs.filter((k) => keepSet.has(k)) : [];
     for (const tabKey of mountedTabs) {
       const isActive = tabKey === key;

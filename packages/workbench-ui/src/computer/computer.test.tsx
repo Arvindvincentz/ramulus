@@ -3865,7 +3865,12 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       }
       await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
       expect(command.mock.calls[1]?.[0]).toBe("agent.send");
-      expect(command.mock.calls[1]?.[1]).toMatchObject({ agentId, mode: "steer", text: "Only the legend" });
+      expect(command.mock.calls[1]?.[1]).toMatchObject({
+        agentId,
+        mode: "steer",
+        text: "Only the legend",
+        computerLiveFollow: true,
+      });
       expect(stream.getUserMedia).toHaveBeenCalledOnce();
       expect(stream.stop).not.toHaveBeenCalled();
       return;
@@ -3885,12 +3890,78 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
           executor: "codex",
           guidanceScenario: "computer_live",
           text: "Read the chart",
+          computerLiveFollow: true,
           model: expect.any(String),
         }),
         expect.any(String),
       ),
     );
   });
+
+  it.each(["codex", "pi"])(
+    "prepares a restored unbound Standard share when its %s catalog arrives late",
+    async (executor) => {
+      let api: ShellApi | undefined;
+      let mount!: (id: string) => void;
+      function Stage() {
+        const [id, setId] = useState("");
+        mount = setId;
+        return id ? <ComputerTabView sessionId={id} /> : null;
+      }
+      render(
+        <TestHarness
+          onReady={(next) => {
+            api = next;
+          }}
+        >
+          <Stage />
+        </TestHarness>,
+      );
+      await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+      const host = api!.host;
+      const computer = host.client.computer;
+      const command = vi.spyOn(host, "command");
+      const start = vi.spyOn(computer, "startLiveLoop");
+      const empty: ReturnType<typeof host.getState>["executors"] = [];
+      host.executorsForWorkspace = () => empty;
+      const settings = {
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      };
+      const id = await act(async () => {
+        await computer.updateSettings(settings);
+        const session = await computer.openSession("win:101", {
+          workspaceId: "w-renderer",
+          mode: "live",
+          liveSubMode: "guide",
+        });
+        await computer.startLiveLoop!(session.id, { provider: "standard_agent" });
+        mount(session.id);
+        return session.id;
+      });
+      await screen.findByTestId("computer-live-task");
+      expect(useComputerDestStore.getState().liveDrafts[id]).toBeUndefined();
+      const native = host.getState().executors.find((exec) => exec.id === "codex")!;
+      const catalog = [
+        { ...native, id: "other-image-executor" },
+        { ...native, id: executor },
+      ];
+      host.executorsForWorkspace = () => catalog;
+      await act(async () => {
+        await computer.updateSettings({ ...settings, live: { ...settings.live, actionSpeed: "fast" } });
+      });
+      await waitFor(() =>
+        expect(useComputerDestStore.getState().liveDrafts[id]).toMatchObject({
+          workspaceId: "w-renderer",
+          executor,
+          model: expect.any(String),
+          text: "",
+        }),
+      );
+      expect(start).toHaveBeenCalledOnce();
+      expect(command).not.toHaveBeenCalled();
+    },
+  );
 
   it("offers a deliberate Agent selection and does not send images to a text-only executor", async () => {
     let api: ShellApi | undefined;
@@ -3935,70 +4006,82 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it("sends Live text to the bound Agent with the current run, preserving the command on an uncertain delivery", async () => {
-    let api: ShellApi | undefined;
-    render(
-      <TestHarness
-        onReady={(next) => {
-          api = next;
-        }}
-      >
-        <ComputerTabView sessionId="cs-fx-1" />
-      </TestHarness>,
-    );
-    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
-    const host = api!.host;
-    const computer = host.client.computer;
-    await act(async () => {
-      await computer.updateSettings({
-        ...DEFAULT_COMPUTER_SETTINGS,
-        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+  it.each([true, false])(
+    "sends Live text to the bound Agent with the current run and preserves retries (continuous Host %s)",
+    async (continuous) => {
+      let api: ShellApi | undefined;
+      render(
+        <TestHarness
+          onReady={(next) => {
+            api = next;
+          }}
+        >
+          <ComputerTabView sessionId="cs-fx-1" />
+        </TestHarness>,
+      );
+      await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+      const host = api!.host;
+      const computer = host.client.computer;
+      if (!continuous) {
+        const start = computer.startLiveLoop!.bind(computer);
+        const read = computer.getLiveLoopStatus!.bind(computer);
+        computer.startLiveLoop = async (...args) => ({ ...(await start(...args)), standardFollow: undefined });
+        computer.getLiveLoopStatus = async (...args) => ({ ...(await read(...args)), standardFollow: undefined });
+      }
+      await act(async () => {
+        await computer.updateSettings({
+          ...DEFAULT_COMPUTER_SETTINGS,
+          live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+        });
+        await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
       });
-      await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
-    });
-    fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
-    const panel = await screen.findByTestId("computer-live-task");
-    const field = within(panel).getByRole("textbox");
-    const send = within(panel).getByRole("button", { name: "Send" });
-    const status = await computer.getLiveLoopStatus!("cs-fx-1");
-    const command = vi
-      .spyOn(host, "command")
-      .mockResolvedValueOnce({
-        commandId: "unknown",
-        status: "rejected",
-        result: null,
-        error: { code: "outcome_unknown", message: "Retry" },
-        at: Date.now(),
-      })
-      .mockImplementationOnce(async (_type, _args, cid) => ({
-        commandId: cid!,
-        status: "accepted",
-        result: { agentId: "a-scroll" },
-        error: null,
-        at: Date.now(),
-      }));
-    fireEvent.change(field, { target: { value: "Point to the chart" } });
-    fireEvent.click(send);
-    expect(await within(panel).findByRole("alert")).toBeTruthy();
-    fireEvent.click(send);
-    await waitFor(() => expect((field as HTMLInputElement).value).toBe(""));
-    expect(within(panel).getByRole("textbox")).toBe(field);
-    expect(within(panel).queryByRole("alert")).toBeNull();
-    expect(command.mock.calls).toHaveLength(2);
-    expect(command.mock.calls[0]).toEqual(command.mock.calls[1]);
-    expect(command).toHaveBeenCalledWith(
-      "agent.send",
-      expect.objectContaining({
-        text: "Point to the chart",
-        agentId: "a-scroll",
-        mode: "steer",
-        computerSessionId: "cs-fx-1",
-        computerLiveRunId: status.liveRunId,
-      }),
-      expect.any(String),
-    );
-    expect(screen.getByTestId("computer-live-whisper").textContent).toContain("Waiting for the Agent");
-  });
+      fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
+      const panel = await screen.findByTestId("computer-live-task");
+      const field = within(panel).getByRole("textbox");
+      const send = within(panel).getByRole("button", { name: "Send" });
+      const status = await computer.getLiveLoopStatus!("cs-fx-1");
+      const command = vi
+        .spyOn(host, "command")
+        .mockResolvedValueOnce({
+          commandId: "unknown",
+          status: "rejected",
+          result: null,
+          error: { code: "outcome_unknown", message: "Retry" },
+          at: Date.now(),
+        })
+        .mockImplementationOnce(async (_type, _args, cid) => ({
+          commandId: cid!,
+          status: "accepted",
+          result: { agentId: "a-scroll" },
+          error: null,
+          at: Date.now(),
+        }));
+      fireEvent.change(field, { target: { value: "Point to the chart" } });
+      expect(!!within(panel).queryByText(/view changes and action results/)).toBe(continuous);
+      fireEvent.click(send);
+      expect(await within(panel).findByRole("alert")).toBeTruthy();
+      fireEvent.click(send);
+      await waitFor(() => expect((field as HTMLInputElement).value).toBe(""));
+      expect(within(panel).getByRole("textbox")).toBe(field);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(command.mock.calls).toHaveLength(2);
+      expect(command.mock.calls[0]).toEqual(command.mock.calls[1]);
+      expect(command).toHaveBeenCalledWith(
+        "agent.send",
+        expect.objectContaining({
+          text: "Point to the chart",
+          agentId: "a-scroll",
+          mode: "steer",
+          computerSessionId: "cs-fx-1",
+          computerLiveRunId: status.liveRunId,
+          ...(continuous ? { computerLiveFollow: true } : {}),
+        }),
+        expect.any(String),
+      );
+      if (!continuous) expect(command.mock.calls[0]?.[1]).not.toHaveProperty("computerLiveFollow");
+      expect(screen.getByTestId("computer-live-whisper").textContent).toContain("Waiting for the Agent");
+    },
+  );
 
   function pendingReceipt() {
     let resolve!: (value: Receipt) => void;
@@ -4008,7 +4091,23 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     return { resolve, promise };
   }
 
-  async function capsuleHarness(canReceiveImages = true, idle = false) {
+  async function capsuleHarness(canReceiveImages = true, idle = false, rejectFirstShow = false) {
+    let hideTab!: (value: boolean) => void;
+    let duplicateTab!: (value: boolean) => void;
+    function Tab() {
+      const [hidden, setHidden] = useState(false);
+      const [copy, setCopy] = useState(false);
+      duplicateTab = setCopy;
+      hideTab = setHidden;
+      return (
+        <>
+          <TabVisibilityContext.Provider value={hidden}>
+            <ComputerTabView sessionId="cs-fx-1" />
+          </TabVisibilityContext.Provider>
+          {copy && <ComputerTabView sessionId="cs-fx-1" />}
+        </>
+      );
+    }
     let api: ShellApi | undefined;
     const listeners = new Set<(action: ComputerLiveCapsuleAction) => void>();
     const resolve = vi.fn<NonNullable<WorkbenchComputerLiveAdapter["resolveCapsuleSubmission"]>>(async () => {});
@@ -4023,10 +4122,13 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       ...patch,
       sessionId: "cs-fx-1",
     }));
+    const show = vi.fn<WorkbenchComputerLiveAdapter["showCapsule"]>((state) => push(state ?? {}));
+    if (rejectFirstShow) show.mockRejectedValueOnce(new Error("busy"));
+    const hide = vi.fn(async () => {});
     const bridge: WorkbenchComputerLiveAdapter = {
-      showCapsule: (state) => push(state ?? {}),
+      showCapsule: show,
       updateCapsuleState: push,
-      hideCapsule: async () => {},
+      hideCapsule: hide,
       resolveCapsuleSubmission: resolve,
       setEmergencyShortcut: async () => ({ registered: true, accelerator: null, error: null }),
       onCapsuleAction: (listener) => {
@@ -4057,7 +4159,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
           };
         }}
       >
-        <ComputerTabView sessionId="cs-fx-1" />
+        <Tab />
       </TestHarness>,
     );
     await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
@@ -4089,7 +4191,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       act(() => {
         for (const listener of listeners) listener(action);
       });
-    return { host, push, dispatch, resolve, field, scope, warmAtStart, focus };
+    return { host, push, dispatch, resolve, field, scope, warmAtStart, focus, hideTab, duplicateTab, show, hide };
   }
 
   it.each([
@@ -4138,8 +4240,44 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await waitFor(() => expect(focus).toHaveBeenLastCalledWith([]));
   });
 
-  it("keeps a desktop capsule following the accepted reply while the main window releases input", async () => {
-    const { host, dispatch, scope, push, focus } = await capsuleHarness();
+  it("restores an active Standard capsule in a second view and forwards a gesture only once", async () => {
+    const { host, hideTab, duplicateTab, scope, dispatch, show, hide, warmAtStart, resolve } = await capsuleHarness(
+      true,
+      true,
+    );
+    const command = vi.spyOn(host, "command").mockImplementation(async (_type, _input, commandId) => ({
+      commandId: commandId!,
+      status: "accepted",
+      result: { agentId: "a-scroll" },
+      error: null,
+      at: 1,
+    }));
+    const start = vi.spyOn(host.client.computer, "startLiveLoop");
+    warmAtStart.mockClear();
+    act(() => {
+      hideTab(true);
+      duplicateTab(true);
+    });
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    expect(warmAtStart).toHaveBeenCalledExactlyOnceWith("a-scroll");
+    expect(start).not.toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalled();
+    expect(hide).not.toHaveBeenCalled();
+    dispatch({ ...scope, kind: "submit", submissionId: "one", text: "Change the selection" });
+    await waitFor(() => expect(resolve).toHaveBeenCalledOnce());
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it("retries a rejected first show with the latest state while the viewer is hidden", async () => {
+    const { show, hide, hideTab, push } = await capsuleHarness(true, false, true);
+    act(() => hideTab(true));
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    expect(push.mock.calls.at(-1)?.[0]).toMatchObject({ canTalk: false, canSubmit: true });
+    expect(hide).not.toHaveBeenCalled();
+  });
+
+  it("keeps capsule text and replies live across tab switches and minimization while releasing viewer input", async () => {
+    const { host, dispatch, scope, push, focus, hideTab, show: reveal, hide } = await capsuleHarness();
     const visibility = vi.spyOn(document, "visibilityState", "get");
     const show = (value: DocumentVisibilityState) =>
       act(() => {
@@ -4184,6 +4322,8 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     }));
     const last = () => push.mock.calls.at(-1)?.[0];
     try {
+      act(() => hideTab(true));
+      await waitFor(() => expect(last()).toMatchObject({ canSubmit: true, canTalk: false }));
       dispatch({ ...scope, kind: "submit", submissionId: "first", text: input.text });
       await waitFor(() => expect(last()?.transcript).toBe(reply.text));
       show("hidden");
@@ -4191,7 +4331,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
         expect(last()).toMatchObject({
           transcript: reply.text,
           canTalk: false,
-          canSubmit: false,
+          canSubmit: true,
           micOpen: false,
           progressLabel: null,
         }),
@@ -4202,6 +4342,9 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       await act(() => host.loadConversation(agentId, { silent: true }));
       await waitFor(() => expect(last()?.transcript).toBe(text));
       show("visible");
+      act(() => hideTab(false));
+      expect(reveal).toHaveBeenCalledOnce();
+      expect(hide).not.toHaveBeenCalled();
       await waitFor(() => expect(last()).toMatchObject({ transcript: text, canSubmit: true, micOpen: false }));
       expect(command).toHaveBeenCalledOnce();
     } finally {
@@ -4421,7 +4564,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(screen.getByRole("button", { name: "Choose an Agent" })).toBeTruthy();
     const command = vi.spyOn(host, "command");
     dispatch({ ...scope, kind: "submit", submissionId: "not-ready", text: "Old submission" });
-    expect(push).not.toHaveBeenCalled();
+    expect(push.mock.calls.at(-1)?.[0]).toMatchObject({ canSelectAgent: true, canSubmit: false, canTalk: false });
     expect(command).not.toHaveBeenCalled();
   });
 

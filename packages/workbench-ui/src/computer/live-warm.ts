@@ -6,7 +6,7 @@ import type {
   ExecutorInfo,
   PermissionPrefs,
 } from "@ramulus/core";
-import { unscopeIdentifier } from "@ramulus/core";
+import { supportsLiveObservations, unscopeIdentifier } from "@ramulus/core";
 import {
   type ComposerMemoryPrefs,
   resolveInitialExecutor,
@@ -34,11 +34,12 @@ export async function hasLiveProvider(client: ComputerClient, signal?: AbortSign
   }
 }
 
-export function liveModelSelected(
-  exec: { capabilities: { modelCatalog: boolean; imageInput?: boolean | undefined } } | undefined,
-  model: string | null | undefined,
-) {
-  return !!exec?.capabilities.imageInput && (!exec.capabilities.modelCatalog || !!model?.trim());
+export function liveModelSelected(exec: ExecutorInfo | undefined, model: string | null | undefined) {
+  return (
+    !!exec &&
+    supportsLiveObservations(exec.id, exec.capabilities) &&
+    (!exec.capabilities.modelCatalog || !!model?.trim())
+  );
 }
 
 /** Resolve the default Standard Live recipient without creating an Agent yet. */
@@ -50,7 +51,7 @@ export function defaultLiveDraft(input: {
 }): CommandInput<"agent.create"> | null {
   const candidates = input.executors.filter(
     (exec) =>
-      exec.capabilities.imageInput === true &&
+      supportsLiveObservations(exec.id, exec.capabilities) &&
       (exec.readiness.status === "ready" || exec.readiness.status === "partial"),
   );
   if (candidates.length === 0) return null;
@@ -89,7 +90,7 @@ export function defaultLiveDraft(input: {
   };
 }
 
-/** Only explicit starts and input focus trigger this hint. The store owns
+/** A ready share or input focus can trigger this hint. The store owns
  * connection policy and throttling, and the Host owns native session reuse. */
 export function warmLiveAgent(
   host: HostStore,
@@ -118,5 +119,7 @@ export function warmLiveAgent(
   if (!agent?.nativeRef || agent.state !== "idle" || agent.archived || agent.nativeSubagent) return;
   const executors = host.executorsForWorkspace?.(session.workspaceId) ?? state.executors;
   const caps = executors.find((item) => item.id === agent.executor)?.capabilities;
-  if (caps?.imageInput && caps.resume) host.warmAgent?.(id);
+  if (!caps?.resume || !supportsLiveObservations(agent.executor, caps) || !host.warmAgent) return;
+  host.warmAgent(id);
+  return true;
 }

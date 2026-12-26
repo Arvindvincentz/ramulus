@@ -532,6 +532,8 @@ export type ComputerLiveStandardStage = keyof typeof standardTimingFields;
 
 export const ComputerLiveRunnerStatus = z.object({
   sessionId: Id,
+  /** Standard Agent can opt into protected changes during one active turn. */
+  standardFollow: z.boolean().optional(),
   liveRunId: Id.optional(),
   running: z.boolean(),
   state: ComputerLiveRunnerState,

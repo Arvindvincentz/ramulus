@@ -600,6 +600,35 @@ describe("pi adapter", () => {
     );
   });
 
+  it("delivers in-memory pictures only while Pi is running and waits for their actual message start", async () => {
+    const { fx, session, events } = await open();
+    const image = { mimeType: "image/jpeg" as const, data: "AQID" };
+    expect(await session.observeLive!({ text: "idle", image })).toBe(false);
+    await session.send(text("hang"));
+    await events.waitFor("question.requested");
+    expect(await session.observeLive!({ text: "echo", image })).toBe(true);
+    expect(await session.observeLive!({ text: "queued", image })).toBe(true);
+    expect(await session.observeLive!({ text: "superseded", image })).toBe(false);
+    expect(await session.observeLive!({ text: "receipt", image, hasActionResult: true })).toBe(true);
+    expect(await session.observeLive!({ text: "later", image, hasActionResult: true })).toBe(false);
+    await session.steer!(text("prioritize this"));
+    const frames = fx.inbound().filter((f) => f.type === "steer");
+    expect(frames).toHaveLength(4);
+    expect(frames[0]).toMatchObject({
+      message: expect.stringContaining("echo"),
+      images: [{ type: "image", ...image }],
+    });
+    expect(frames[2]).toMatchObject({ message: expect.stringContaining("receipt") });
+    expect(frames[3]).toMatchObject({ message: "prioritize this" });
+    await session.cancel();
+    expect(
+      fx
+        .inbound()
+        .map((f) => f.type)
+        .filter((type) => type === "abort" || type === "clear_queue"),
+    ).toEqual(["clear_queue", "abort"]);
+  });
+
   it("steers a running turn with the native steer command", async () => {
     const { fx, session, events } = await open();
     await session.send(text("hang"));

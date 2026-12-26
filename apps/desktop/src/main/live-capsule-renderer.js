@@ -9,6 +9,10 @@ function mountLiveCapsule(copy, initial, material) {
   const stop = get("btn-emergency-stop");
   const send = get("btn-send");
   const summary = get("summary");
+  const caption = get("caption");
+  const captionText = get("caption-text");
+  let previousControls;
+  let clearCaption;
   const controls = get("controls");
   let state = initial;
   let editing = false;
@@ -54,9 +58,55 @@ function mountLiveCapsule(copy, initial, material) {
     const el = get(id);
     if (el.textContent !== text) el.textContent = text;
   };
+  function resetCaption() {
+    setText("caption-text", "");
+    caption.style.removeProperty("--bubble-width");
+    caption.style.removeProperty("--bubble-height");
+  }
   const stopped = () => ["stopping", "stopped", "unconfirmed"].includes(state.status);
   const copyForState = () => copy[state.locale] || copy.en;
   function render() {
+    // Voice samples and streaming deltas must not rewrite the field,
+    // accessibility tree or animation triggers for the entire bar.
+    const level = String(state.micOpen ? state.voiceLevel : 0);
+    if (root.style.getPropertyValue("--level") !== level) root.style.setProperty("--level", level);
+    const transcript = state.transcript || state.progressLabel || "";
+    const visible = !!transcript && !stopped() && state.status !== "preempted";
+    if (visible) {
+      clearTimeout(clearCaption);
+      setText("caption-text", transcript);
+      if (caption.title !== transcript) caption.title = transcript;
+    }
+    if (caption.dataset.visible !== String(visible)) {
+      caption.dataset.visible = String(visible);
+      caption.setAttribute("aria-hidden", String(!visible));
+      if (!visible) {
+        caption.title = "";
+        clearCaption = setTimeout(
+          resetCaption,
+          parseFloat(getComputedStyle(root).getPropertyValue("--motion-surface")),
+        );
+      }
+    }
+    const key = JSON.stringify([
+      state.status,
+      state.subMode,
+      state.locale,
+      state.providerLabel,
+      state.label,
+      state.canSubmit,
+      state.canSelectAgent,
+      state.canTalk,
+      state.micOpen,
+      state.liveRunId,
+      editing,
+      expanded,
+      !!pending,
+      result,
+      field.value,
+    ]);
+    if (key === previousControls) return;
+    previousControls = key;
     const c = copyForState();
     const paused = state.status === "preempted";
     const locked = stopped() || paused;
@@ -78,7 +128,6 @@ function mountLiveCapsule(copy, initial, material) {
                 ? c.chooseAgent
                 : field.value || c.instruction;
     const status = state.providerLabel || (act ? c.statusAct : c.statusGuide);
-    const transcript = state.transcript || state.progressLabel || "";
     root.lang = state.locale;
     if (document.title !== c.title) document.title = c.title;
     root.dataset.status = state.status;
@@ -86,9 +135,11 @@ function mountLiveCapsule(copy, initial, material) {
     root.dataset.submode = state.subMode;
     root.dataset.expanded = String(expanded);
     root.dataset.editing = String(editing);
-    root.style.setProperty("--level", String(state.micOpen ? state.voiceLevel : 0));
+    root.dataset.hasText = String(!!field.value.trim());
     get("shell").setAttribute("aria-label", c.regionAria);
     setText("target", target);
+    label(get("btn-task"), target);
+    get("btn-task").disabled = !state.liveRunId || inactive || locked;
     label(get("dock-top"), c.dockTop);
     label(get("dock-bottom"), c.dockBottom);
     root.dataset.listening = String(!!state.micOpen && !locked);
@@ -103,12 +154,9 @@ function mountLiveCapsule(copy, initial, material) {
     setText("receipt-detail", target);
     setText("prompt", editing && !pending ? c.instruction : prompt);
     write.setAttribute("aria-expanded", String(editing));
-    get("caption").dataset.visible = String(!locked && !!transcript);
-    setText("caption-text", transcript);
-    get("caption").title = transcript;
     write.disabled = locked || !!pending || inactive;
     label(write, paused ? c.statusPreempted : unavailable ? prompt : c.instruction);
-    field.placeholder = c.instruction;
+    if (field.placeholder !== c.instruction) field.placeholder = c.instruction;
     field.setAttribute("aria-label", c.instruction);
     send.disabled = locked || !!pending || !state.canSubmit || !field.value.trim();
     send.setAttribute("aria-busy", String(!!pending));
@@ -122,7 +170,8 @@ function mountLiveCapsule(copy, initial, material) {
     summary.setAttribute("aria-expanded", String(expanded));
     summary.disabled = locked;
     label(summary, [...new Set([target, status])].join(" · "));
-    controls.hidden = !expanded;
+    controls.inert = !expanded;
+    controls.hidden = false;
     controls.setAttribute("aria-label", c.regionAria);
     setText("label-handoff", c.handoffBg);
     label(get("btn-handoff-bg"), c.handoffBgTitle);
@@ -136,11 +185,19 @@ function mountLiveCapsule(copy, initial, material) {
   }
   function apply(payload) {
     if (payload?.material) applyMaterial(payload.material);
-    if (typeof payload?.dark === "boolean") root.dataset.appearance = payload.dark ? "dark" : "light";
+    if (typeof payload?.dark === "boolean") {
+      const appearance = payload.dark ? "dark" : "light";
+      if (root.dataset.appearance !== appearance) root.dataset.appearance = appearance;
+    }
     if (!payload?.state) return;
     const previous = state;
     state = payload.state;
     const changed = state.sessionId !== previous.sessionId || state.liveRunId !== previous.liveRunId;
+    if (changed || stopped() || state.status === "preempted") {
+      clearTimeout(clearCaption);
+      resetCaption();
+      caption.title = "";
+    }
     if (changed || stopped()) {
       field.value = "";
       result = null;
@@ -164,10 +221,10 @@ function mountLiveCapsule(copy, initial, material) {
     editing = !!payload.editing && !!state.canSubmit && !stopped();
     const wasExpanded = expanded;
     expanded = Boolean(payload.controlsOpen) && !stopped() && state.status !== "preempted";
-    root.dataset.below = String(Boolean(payload.below));
+    if (root.dataset.below !== String(payload.below)) root.dataset.below = String(payload.below);
     render();
     if (expanded && !wasExpanded && focusSelected) {
-      get("btn-handoff-bg").focus({ preventScroll: true });
+      (get("btn-task").disabled ? get("dock-top") : get("btn-task")).focus({ preventScroll: true });
       focusSelected = false;
     }
     // A level, palette or caption update must never move the caret or interrupt an IME.
@@ -229,6 +286,7 @@ function mountLiveCapsule(copy, initial, material) {
       void dispatch("edit");
     }
   });
+  get("btn-task").addEventListener("click", () => void dispatch("open-task"));
   send.addEventListener("click", () => void submit());
   mic.addEventListener("click", () => void dispatch("microphone"));
   stop.addEventListener("click", () => void dispatch("emergency-stop"));
@@ -242,7 +300,7 @@ function mountLiveCapsule(copy, initial, material) {
     }
   });
   controls.addEventListener("keydown", (e) => {
-    const items = Array.from(controls.querySelectorAll("button"));
+    const items = Array.from(controls.querySelectorAll("button:enabled"));
     const index = items.indexOf(document.activeElement);
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
@@ -258,6 +316,13 @@ function mountLiveCapsule(copy, initial, material) {
     if (expanded && !controls.contains(e.target) && !e.target.closest("button")) setOpen(false);
   });
   get("btn-handoff-bg").addEventListener("click", () => void dispatch("handoff-bg"));
+  // The text has its own intrinsic width. Ease the surrounding glass
+  // toward it without measuring on each token or moving the composer.
+  new ResizeObserver(([entry]) => {
+    if (!entry || !entry.contentRect.width) return;
+    caption.style.setProperty("--bubble-width", `${Math.ceil(entry.contentRect.width) + 32}px`);
+    caption.style.setProperty("--bubble-height", `${Math.ceil(entry.contentRect.height) + 14}px`);
+  }).observe(captionText);
   applyMaterial(material);
   render();
   api?.onState?.((payload) => {

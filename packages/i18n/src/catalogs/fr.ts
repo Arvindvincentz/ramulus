@@ -1563,8 +1563,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Le partage active Live sur cet ordinateur si nécessaire.",
   "computer.liveEntry.remoteDisabled": "Activez Live sur l’ordinateur cible avant le partage.",
   "computer.liveEntry.enabled": "Live est activé. {reason}",
-  "computer.liveEntry.recipient": "En mode standard, {agent} reçoit la capture.",
-  "computer.liveEntry.noAgent": "En mode standard, choisissez un agent avant de poser une question.",
+  "computer.liveEntry.recipient": "En mode standard, {agent} voit cet écran.",
+  "computer.liveEntry.noAgent": "Choisissez Codex ou Pi en mode standard.",
   "computer.liveEntry.start": "Démarrer le direct",
   "computer.liveEntry.resume": "Revenir au direct",
   "computer.liveEntry.choose": "Choisir une session en direct",
@@ -5085,9 +5085,9 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Espace actuel",
   "computer.wizard.shareLive": "Partager",
   "computer.wizard.liveGuideHint":
-    "En temps réel, le modèle voit la vue partagée. En mode standard, il reçoit une capture par question. L’agent vous guide, vous gardez la main.",
+    "Live partage la vue avec le modèle. Codex ou Pi reçoit les changements et les résultats des actions pendant la tâche. Vous gardez la main.",
   "computer.wizard.liveActHint":
-    "En temps réel, le modèle voit la vue partagée. En mode standard, il reçoit une capture par question. L’agent peut cliquer et saisir du texte.",
+    "Live partage la vue avec le modèle. Codex ou Pi reçoit les changements et les résultats des actions et peut cliquer et écrire avec vous.",
   "computer.wizard.liveStartFailed": "La session est ouverte. Relancez Live depuis la barre d’outils.",
   "computer.wizard.startSession": "Ouvrir la session",
   "computer.wizard.noTargets": "Aucune fenêtre ni aucun écran disponible. Ouvrez une fenêtre et actualisez la liste.",
@@ -13135,8 +13135,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "L’arrière-plan continue de traiter vos tâches discrètement. Le mode Direct vous rejoint à l’écran uniquement quand vous le souhaitez.",
   "computer.liveWizard.engineHead": "Démarrez tout de suite — aucune clé API supplémentaire",
-  "computer.liveWizard.engineSub":
-    "Le mode Direct standard réutilise automatiquement votre Agent connecté, la voix locale et les repères transparents au clic.",
+  "computer.liveWizard.engineSub": "Le mode standard utilise Codex ou Pi avec la voix locale et les repères du bureau.",
   "computer.liveWizard.engineStandardTitle": "Aucune clé API supplémentaire — le mode Direct standard est prêt",
   "computer.liveWizard.engineStandardDesc":
     "Prêt à l’emploi avec cercles de guidage sur le bureau, interruption vocale instantanée et collaboration Agent.",
@@ -13153,10 +13152,13 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Regardez ici — le guidage transparent fonctionne !",
   "computer.liveBar.testGuideSent": "Cercle guide affiché à l’écran pendant 3 secondes",
   "computer.liveTask.placeholder": "Posez une question sur cette fenêtre…",
+  "computer.liveTask.follow":
+    "Chaque demande enregistre une image protégée dans la discussion. Les images précédentes peuvent être renvoyées. Pendant la tâche, Codex ou Pi reçoit aussi les changements de vue et les résultats des actions.",
   "computer.liveTask.saved":
     "Chaque demande enregistre une image protégée dans le chat. Les images précédentes peuvent être renvoyées.",
   "computer.liveTask.pick": "Choisir un agent",
-  "computer.liveTask.unsupported": "Cet agent ne peut pas recevoir d’images. Choisissez-en un autre.",
+  "computer.liveTask.unsupported":
+    "Choisissez Codex ou Pi avec prise en charge des images et des consignes en cours de tâche.",
   "computer.liveTask.update": "Mettez à jour l’hôte pour envoyer des consignes en direct.",
   "computer.liveTask.unknown": "Envoi non confirmé. Réessayez la même consigne pour vérifier.",
   "computer.liveTask.fallback": "Mode standard actif.",

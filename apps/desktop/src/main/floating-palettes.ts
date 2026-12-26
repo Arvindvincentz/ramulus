@@ -100,11 +100,12 @@ export const FLOATING_PALETTES = `
   }
 `;
 
+export const FLOATING_SURFACE_MS = 180;
 export const FLOATING_SURFACE = `
 /* Tint the surfaces without changing the opacity of the controls or text. */
 :root {
   --motion-feedback: 120ms;
-  --motion-surface: 180ms;
+  --motion-surface: ${FLOATING_SURFACE_MS}ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-spring: cubic-bezier(0.18, 0.88, 0.35, 1.16);
   --radius-pill: 9999px;

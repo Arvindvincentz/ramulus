@@ -1537,8 +1537,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "ライブがオフの場合、共有時にこのコンピュータで有効になります。",
   "computer.liveEntry.remoteDisabled": "先に共有先のコンピュータでライブを有効にしてください。",
   "computer.liveEntry.enabled": "ライブを有効にしました。{reason}",
-  "computer.liveEntry.recipient": "標準モードでは {agent} がスクリーンショットを受け取ります。",
-  "computer.liveEntry.noAgent": "標準モードでは質問する前にエージェントを選びます。",
+  "computer.liveEntry.recipient": "標準モードでは {agent} に画面を共有します。",
+  "computer.liveEntry.noAgent": "標準モードには Codex または Pi を選択してください。",
   "computer.liveEntry.start": "ライブを開始",
   "computer.liveEntry.resume": "ライブに戻る",
   "computer.liveEntry.choose": "ライブセッションを選択",
@@ -4959,9 +4959,9 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "現在の操作スペース",
   "computer.wizard.shareLive": "共有",
   "computer.wizard.liveGuideHint":
-    "リアルタイムでは選択画面をモデルに共有し、標準では質問ごとに画像を送ります。エージェントの案内に従い自分で操作します。",
+    "Live は画面をモデルと共有します。作業中は Codex または Pi が画面の変化と操作結果を受け取り、操作はあなたが行います。",
   "computer.wizard.liveActHint":
-    "リアルタイムでは選択画面をモデルに共有し、標準では質問ごとに画像を送ります。エージェントはクリックと入力ができます。",
+    "Live は画面をモデルと共有します。作業中は Codex または Pi が画面の変化と操作結果を受け取り、一緒にクリックや入力ができます。",
   "computer.wizard.liveStartFailed":
     "セッションは開きましたが、ライブを開始できませんでした。ツールバーから再試行してください。",
   "computer.wizard.startSession": "セッションを開く",
@@ -12779,8 +12779,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "バックグラウンド自動化はそのまま。ライブ協調は必要なときだけ画面に現れて手伝います。",
   "computer.liveWizard.engineHead": "追加 API キー不要、今すぐ体験できます",
-  "computer.liveWizard.engineSub":
-    "標準ライブモードがログイン済み Agent、ローカル音声、クリックスルー案内リングを自動で連携します。",
+  "computer.liveWizard.engineSub": "標準モードでは Codex または Pi とローカル音声、デスクトップガイドを使います。",
   "computer.liveWizard.engineStandardTitle": "追加 API キー不要 · 標準ライブモード準備完了",
   "computer.liveWizard.engineStandardDesc": "デスクトップ丸印ガイド、音声割り込み、Agent 協調操作がすぐに使えます。",
   "computer.liveWizard.engineRealtimeTitle": "リアルタイム API キーを検出 · 超低遅延ストリーム準備完了",
@@ -12796,10 +12795,12 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "ここを見て！クリックスルー案内が動作中",
   "computer.liveBar.testGuideSent": "画面上に 3 秒間のガイドリングを表示しました",
   "computer.liveTask.placeholder": "このウィンドウについて質問…",
+  "computer.liveTask.follow":
+    "質問ごとに保護された画像をチャットに保存し、以前の画像を再送することがあります。作業中は画面の変化と操作結果も Codex または Pi に送ります。",
   "computer.liveTask.saved":
     "指示ごとに保護された画像が会話に保存され、後のリクエストで以前の画像も再送される場合があります。",
   "computer.liveTask.pick": "エージェントを選択",
-  "computer.liveTask.unsupported": "画像を受け取れるエージェントを選んでください。",
+  "computer.liveTask.unsupported": "画像と実行中の追加指示に対応する Codex または Pi を選んでください。",
   "computer.liveTask.update": "ライブ指示を送るにはホストを更新してください。",
   "computer.liveTask.unknown": "送信を確認できません。同じ指示を再試行してください。",
   "computer.liveTask.fallback": "標準モードを使用中です。",

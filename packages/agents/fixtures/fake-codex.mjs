@@ -1185,6 +1185,12 @@ onFrames((frame) => {
         status: params.turnId === activeTurn && !process.env.FAKE_ENDED_TURN ? "applied" : "targetUnavailable",
       });
     case "turn/steer":
+      if (process.env.FAKE_STEER_CONTENT)
+        notify("item/started", {
+          threadId,
+          turnId: activeTurn,
+          item: { type: "userMessage", id: "fallback", content: params.input },
+        });
       if (process.env.FAKE_STEER_BOUNDARY) {
         const base = { threadId, turnId: activeTurn };
         const start = (item) => notify("item/started", { ...base, item });

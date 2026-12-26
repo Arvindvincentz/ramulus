@@ -9,6 +9,7 @@ import {
   type AgentAdapter,
   type AgentCapabilities,
   type AgentEvent,
+  type AgentLiveObservation,
   type AgentSession,
   type AuthMethodDescriptor,
   canonicalizeEffort,
@@ -1485,6 +1486,7 @@ class PiSession implements AgentSession {
 
   async send(input: TurnInput): Promise<void> {
     this.#goalResumePending = false;
+    this.#liveMarkers.clear();
     this.#core.beginTurn();
     const turn = ++this.#turn;
     this.#runStarted = false;
@@ -1538,6 +1540,29 @@ class PiSession implements AgentSession {
         prefix: "Pi rejected input",
       });
     }
+  }
+
+  readonly #liveMarkers = new Map<string, boolean>();
+
+  async observeLive({ text, image, hasActionResult = false }: AgentLiveObservation): Promise<boolean> {
+    if (!this.#core.turnActive || this.#cancelling || this.#core.closing || this.#settlingTurn === this.#turn)
+      return false;
+    // Pi may wait until a long tool finishes to consume a queued picture.
+    // Reserve a second slot for a receipt. Never change native queue mode
+    // or let another motion frame get ahead of it.
+    if (this.#liveMarkers.size && (!hasActionResult || [...this.#liveMarkers.values()].includes(true))) return false;
+    const marker = `[Live observation ${randomUUID()}]`;
+    this.#liveMarkers.set(marker, hasActionResult);
+    const result = await this.#channel.command({
+      type: "steer",
+      message: `${marker}\n${text}`,
+      images: [{ type: "image", ...image }],
+    });
+    if (result.disposition === "handled") {
+      this.#liveMarkers.delete(marker);
+      throw new AgentError("unsupported", "Pi did not queue the Live view");
+    }
+    return true;
   }
 
   async steer(input: TurnInput): Promise<void> {
@@ -1709,6 +1734,13 @@ class PiSession implements AgentSession {
     const turn = this.#turn;
     this.#cancelRequestedTurn = turn;
     this.#cancelling = true;
+    // Only an explicit cancellation of this entire native turn can clear
+    // pending steering (including corrections). Pi can run it after abort.
+    // Never clear the operator's queue to replace an old frame or end sharing.
+    if (this.#liveMarkers.size) {
+      await this.#channel.command({ type: "clear_queue" }, 1500).catch(() => {});
+      if (turn !== this.#turn || !this.#core.turnActive) return;
+    }
     // Pi's abort waits for idle. An extension can be waiting for a dialog without an abort signal.
     const abort = this.#channel.command({ type: "abort" }, 15_000);
     const dialogs = Array.from(this.#core.pending, ([requestId, pending]) => {
@@ -2031,6 +2063,13 @@ class PiSession implements AgentSession {
         this.#onUiRequest(frame, subagentId ?? this.#resolveOwningSubagent(parentToolCallId));
         return;
       case "message_start":
+        if (!parentToolCallId && !subagentId && this.#liveMarkers.size && obj(frame.message).role === "user") {
+          const content = obj(frame.message).content;
+          const texts = Array.isArray(content) ? content.map((part) => str(obj(part).text)) : [str(content)];
+          for (const marker of this.#liveMarkers.keys()) {
+            if (texts.some((text) => text.startsWith(marker))) this.#liveMarkers.delete(marker);
+          }
+        }
         if (str(obj(frame.message).role) === "assistant") {
           const scope = subagentId ?? "root";
           this.#messages.set(scope, (this.#messages.get(scope) ?? 0) + 1);

@@ -10056,6 +10056,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           const next: ComputerLiveRunnerStatus = {
             sessionId,
             liveRunId: uid("live"),
+            standardFollow: true,
             running: true,
             state: "listening",
             requestedProvider: requested,

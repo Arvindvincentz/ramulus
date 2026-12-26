@@ -1548,8 +1548,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Se estiver desativado, o modo ao vivo será ativado neste computador ao compartilhar.",
   "computer.liveEntry.remoteDisabled": "Ative o modo ao vivo no computador de destino antes de compartilhar.",
   "computer.liveEntry.enabled": "O modo ao vivo foi ativado. {reason}",
-  "computer.liveEntry.recipient": "No modo padrão, {agent} recebe a captura de tela.",
-  "computer.liveEntry.noAgent": "No modo padrão, escolha um agente antes de perguntar.",
+  "computer.liveEntry.recipient": "No modo padrão, {agent} vê esta tela.",
+  "computer.liveEntry.noAgent": "Escolha Codex ou Pi para o modo padrão.",
   "computer.liveEntry.start": "Iniciar ao vivo",
   "computer.liveEntry.resume": "Voltar ao vivo",
   "computer.liveEntry.choose": "Escolher sessão ao vivo",
@@ -5031,9 +5031,9 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Espaço atual",
   "computer.wizard.shareLive": "Compartilhar",
   "computer.wizard.liveGuideHint":
-    "Em tempo real, o modelo vê a tela compartilhada. No modo padrão, recebe uma captura por pergunta. O agente indica e você controla.",
+    "O Live compartilha a tela com o modelo. Durante a tarefa, Codex ou Pi recebe as mudanças e os resultados das ações. Você controla o computador.",
   "computer.wizard.liveActHint":
-    "Em tempo real, o modelo vê a tela compartilhada. No modo padrão, recebe uma captura por pergunta. O agente pode clicar e digitar.",
+    "O Live compartilha a tela com o modelo. Codex ou Pi recebe as mudanças e os resultados das ações e pode clicar e digitar com você.",
   "computer.wizard.liveStartFailed":
     "A sessão foi aberta, mas o Live não iniciou. Tente novamente na barra de ferramentas.",
   "computer.wizard.startSession": "Abrir sessão",
@@ -12940,8 +12940,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "O modo em segundo plano segue rodando tarefas em silêncio. O Ao vivo aparece na sua tela apenas quando você quiser ajuda.",
   "computer.liveWizard.engineHead": "Comece agora — sem chaves API extras",
-  "computer.liveWizard.engineSub":
-    "O modo Ao vivo padrão reutiliza seu Agent conectado, voz local e anéis guia clicáveis.",
+  "computer.liveWizard.engineSub": "O modo padrão usa Codex ou Pi com voz local e guias na área de trabalho.",
   "computer.liveWizard.engineStandardTitle": "Sem chave API extra — o modo Ao vivo padrão já está pronto",
   "computer.liveWizard.engineStandardDesc":
     "Funciona de imediato com círculos guia na tela, interrupção por voz e colaboração com o Agent.",
@@ -12958,10 +12957,12 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Olhe aqui — o guia sem bloqueio funciona!",
   "computer.liveBar.testGuideSent": "Círculo guia exibido na tela por 3 segundos",
   "computer.liveTask.placeholder": "Pergunte sobre esta janela…",
+  "computer.liveTask.follow":
+    "Cada solicitação salva uma imagem protegida no chat. Imagens anteriores podem ser reenviadas. Durante a tarefa, Codex ou Pi também recebe as mudanças de tela e os resultados das ações.",
   "computer.liveTask.saved":
     "Cada pedido salva uma imagem protegida na conversa. As imagens anteriores podem ser reenviadas.",
   "computer.liveTask.pick": "Escolher agente",
-  "computer.liveTask.unsupported": "Este agente não recebe imagens. Escolha outro.",
+  "computer.liveTask.unsupported": "Escolha Codex ou Pi com suporte a imagens e instruções durante a execução.",
   "computer.liveTask.update": "Atualize o Host para enviar instruções ao vivo.",
   "computer.liveTask.unknown": "Envio não confirmado. Repita a mesma instrução para verificar.",
   "computer.liveTask.fallback": "Modo padrão ativo.",

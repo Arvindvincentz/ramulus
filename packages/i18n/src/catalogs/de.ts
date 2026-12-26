@@ -1555,8 +1555,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Falls Live deaktiviert ist, wird es beim Teilen auf diesem Computer aktiviert.",
   "computer.liveEntry.remoteDisabled": "Aktiviere Live zuerst auf dem Zielcomputer.",
   "computer.liveEntry.enabled": "Live ist jetzt aktiviert. {reason}",
-  "computer.liveEntry.recipient": "Im Standardmodus erhält {agent} den Screenshot.",
-  "computer.liveEntry.noAgent": "Wähle im Standardmodus vor der ersten Frage einen Agenten.",
+  "computer.liveEntry.recipient": "Im Standardmodus sieht {agent} diese Ansicht.",
+  "computer.liveEntry.noAgent": "Für den Standardmodus Codex oder Pi wählen.",
   "computer.liveEntry.start": "Live starten",
   "computer.liveEntry.resume": "Zurück zu Live",
   "computer.liveEntry.choose": "Live-Sitzung wählen",
@@ -5067,9 +5067,9 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Aktueller Space",
   "computer.wizard.shareLive": "Teilen",
   "computer.wizard.liveGuideHint":
-    "Im Echtzeitmodus sieht das Modell die Ansicht, im Standardmodus ein Bild pro Frage. Der Agent zeigt, du steuerst.",
+    "Live teilt die Ansicht mit dem Modell. Codex oder Pi erhält während der Aufgabe Änderungen und Aktionsergebnisse. Du steuerst den Computer.",
   "computer.wizard.liveActHint":
-    "Im Echtzeitmodus sieht das Modell die Ansicht, im Standardmodus ein Bild pro Frage. Der Agent kann klicken und tippen.",
+    "Live teilt die Ansicht mit dem Modell. Codex oder Pi erhält Änderungen und Aktionsergebnisse und kann mit dir klicken und tippen.",
   "computer.wizard.liveStartFailed": "Die Sitzung ist geöffnet. Starten Sie Live über die Symbolleiste erneut.",
   "computer.wizard.startSession": "Sitzung öffnen",
   "computer.wizard.noTargets": "Keine Fenster oder Bildschirme gefunden. Öffne ein Fenster und aktualisiere die Liste.",
@@ -13068,7 +13068,7 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Der Hintergrundmodus erledigt Aufgaben weiter leise separat. Live erscheint nur auf deinem Bildschirm, wenn du Hilfe möchtest.",
   "computer.liveWizard.engineHead": "Sofort loslegen – keine extra API-Keys nötig",
   "computer.liveWizard.engineSub":
-    "Der Standard-Live-Modus nutzt automatisch deinen angemeldeten Agent, lokale Sprache und Klick-durch-Führungsringe.",
+    "Im Standardmodus nutzt du Codex oder Pi mit lokaler Spracheingabe und Desktop-Hinweisen.",
   "computer.liveWizard.engineStandardTitle": "Kein extra API-Key nötig – Standard-Live-Modus ist sofort bereit",
   "computer.liveWizard.engineStandardDesc":
     "Funktioniert sofort mit Desktop-Führungsringen, Sprachunterbrechung und Agent-Zusammenarbeit.",
@@ -13085,10 +13085,12 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Hier schauen – Klick-durch-Führung funktioniert!",
   "computer.liveBar.testGuideSent": "Führungsring für 3 Sekunden auf dem Bildschirm angezeigt",
   "computer.liveTask.placeholder": "Frage zu diesem Fenster…",
+  "computer.liveTask.follow":
+    "Jede Anfrage speichert ein geschütztes Bild im Chat. Ältere Bilder können erneut gesendet werden. Während der Aufgabe erhält Codex oder Pi auch Bildänderungen und Aktionsergebnisse.",
   "computer.liveTask.saved":
     "Jede Anfrage speichert ein geschütztes Bild im Chat. Frühere Bilder können erneut gesendet werden.",
   "computer.liveTask.pick": "Agent auswählen",
-  "computer.liveTask.unsupported": "Dieser Agent kann keine Bilder empfangen. Wähle einen anderen.",
+  "computer.liveTask.unsupported": "Wähle Codex oder Pi mit Bildunterstützung und laufenden Anweisungen.",
   "computer.liveTask.update": "Aktualisiere den Host, um Live-Anweisungen zu senden.",
   "computer.liveTask.unknown": "Zustellung unbestätigt. Wiederhole dieselbe Anweisung zur Prüfung.",
   "computer.liveTask.fallback": "Standardmodus aktiv.",

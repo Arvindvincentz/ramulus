@@ -1526,8 +1526,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "라이브가 꺼져 있으면 공유할 때 이 컴퓨터에서 켜집니다.",
   "computer.liveEntry.remoteDisabled": "공유하기 전에 대상 컴퓨터에서 라이브를 켜세요.",
   "computer.liveEntry.enabled": "라이브가 활성화되었습니다. {reason}",
-  "computer.liveEntry.recipient": "표준 모드에서 스크린샷을 받을 대상은 {agent}입니다.",
-  "computer.liveEntry.noAgent": "표준 모드에서는 질문하기 전에 에이전트를 선택하세요.",
+  "computer.liveEntry.recipient": "표준 모드에서 {agent}에 화면을 공유합니다.",
+  "computer.liveEntry.noAgent": "표준 모드에는 Codex 또는 Pi를 선택하세요.",
   "computer.liveEntry.start": "라이브 시작",
   "computer.liveEntry.resume": "라이브로 돌아가기",
   "computer.liveEntry.choose": "라이브 세션 선택",
@@ -4909,9 +4909,9 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "현재 스페이스",
   "computer.wizard.shareLive": "공유",
   "computer.wizard.liveGuideHint":
-    "실시간 모드에서는 모델과 화면을 공유하고 표준 모드에서는 질문할 때만 스크린샷을 보냅니다. 에이전트가 안내하고 직접 조작합니다.",
+    "Live는 모델과 화면을 공유합니다. 작업 중 Codex 또는 Pi가 화면 변경 사항과 작업 결과를 받습니다. 직접 조작하세요.",
   "computer.wizard.liveActHint":
-    "실시간 모드에서는 모델과 화면을 공유하고 표준 모드에서는 질문할 때만 스크린샷을 보냅니다. 에이전트가 클릭하고 입력할 수 있습니다.",
+    "Live는 모델과 화면을 공유합니다. 작업 중 Codex 또는 Pi가 화면 변경 사항과 작업 결과를 받고 함께 클릭하거나 입력할 수 있습니다.",
   "computer.wizard.liveStartFailed": "세션이 열렸지만 라이브를 시작하지 못했습니다. 도구 모음에서 다시 시도하세요.",
   "computer.wizard.startSession": "세션 열기",
   "computer.wizard.noTargets": "사용 가능한 창이나 디스플레이가 없습니다. 창을 연 다음 새로 고치세요.",
@@ -12586,8 +12586,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "백그라운드 모드는 계속 조용히 작업을 처리하고, 라이브는 원할 때만 화면에 함께 나타납니다.",
   "computer.liveWizard.engineHead": "추가 API 키 없이 지금 바로 시작하세요",
-  "computer.liveWizard.engineSub":
-    "표준 라이브 모드가 로그인된 Agent, 로컬 음성, 클릭 통과 가이드 링을 자동으로 연결합니다.",
+  "computer.liveWizard.engineSub": "표준 모드는 Codex 또는 Pi와 로컬 음성, 데스크톱 안내를 사용합니다.",
   "computer.liveWizard.engineStandardTitle": "추가 API 키 불필요 · 표준 라이브 모드 준비 완료",
   "computer.liveWizard.engineStandardDesc":
     "데스크톱 가이드 원, 즉시 음성 끼어들기, Agent 협업을 별도 설정 없이 바로 사용할 수 있습니다.",
@@ -12603,10 +12602,12 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "여기를 보세요 · 클릭 통과 가이드가 작동합니다!",
   "computer.liveBar.testGuideSent": "화면에 3초간 가이드 링을 표시했습니다",
   "computer.liveTask.placeholder": "이 창에 대해 질문하기…",
+  "computer.liveTask.follow":
+    "요청마다 보호된 이미지를 채팅에 저장하며 이전 이미지를 다시 보낼 수 있습니다. 작업 중에는 Codex 또는 Pi에 화면 변경 사항과 작업 결과도 보냅니다.",
   "computer.liveTask.saved":
     "지시마다 보호된 이미지가 대화에 저장되며 이후 요청에서 이전 이미지가 다시 전송될 수 있습니다.",
   "computer.liveTask.pick": "에이전트 선택",
-  "computer.liveTask.unsupported": "이미지를 받을 수 있는 다른 에이전트를 선택하세요.",
+  "computer.liveTask.unsupported": "이미지 및 실행 중 지시를 지원하는 Codex 또는 Pi를 선택하세요.",
   "computer.liveTask.update": "실시간 지시를 보내려면 호스트를 업데이트하세요.",
   "computer.liveTask.unknown": "전송을 확인할 수 없습니다. 같은 지시를 다시 시도하세요.",
   "computer.liveTask.fallback": "표준 모드 사용 중입니다.",

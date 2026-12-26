@@ -1574,8 +1574,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Если Live выключен, при показе он включится на этом компьютере.",
   "computer.liveEntry.remoteDisabled": "Сначала включите режим Live на целевом компьютере.",
   "computer.liveEntry.enabled": "Режим Live включён. {reason}",
-  "computer.liveEntry.recipient": "В стандартном режиме снимок получает {agent}.",
-  "computer.liveEntry.noAgent": "В стандартном режиме перед вопросом выберите агента.",
+  "computer.liveEntry.recipient": "В стандартном режиме экран видит {agent}.",
+  "computer.liveEntry.noAgent": "Для стандартного режима выберите Codex или Pi.",
   "computer.liveEntry.start": "Начать сеанс",
   "computer.liveEntry.resume": "Вернуться к сеансу",
   "computer.liveEntry.choose": "Выбрать сеанс",
@@ -4862,9 +4862,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Текущее пространство",
   "computer.wizard.shareLive": "Поделиться",
   "computer.wizard.liveGuideHint":
-    "В реальном времени модель видит выбранную область, в стандартном режиме получает снимок при каждом вопросе. Агент указывает, вы управляете.",
+    "Live передаёт изображение модели. Во время задачи Codex или Pi получает изменения экрана и результаты действий. Управляете вы.",
   "computer.wizard.liveActHint":
-    "В реальном времени модель видит выбранную область, в стандартном режиме получает снимок при каждом вопросе. Агент может нажимать и вводить текст.",
+    "Live передаёт изображение модели. Codex или Pi получает изменения экрана и результаты действий и может нажимать и вводить текст вместе с вами.",
   "computer.wizard.liveStartFailed":
     "Сеанс открыт, но запустить Live не удалось. Повторите попытку на панели управления.",
   "computer.wizard.startSession": "Открыть сеанс",
@@ -12807,7 +12807,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Фоновый режим по-прежнему тихо делает задачи отдельно. Live выходит на экран только когда вам нужна помощь.",
   "computer.liveWizard.engineHead": "Можно играть сразу — без лишних API-ключей",
   "computer.liveWizard.engineSub":
-    "Стандартный Live-режим автоматически использует вашего Agent, локальный голос и сквозные кольца-подсказки.",
+    "Стандартный режим использует Codex или Pi, локальный голосовой ввод и подсказки на рабочем столе.",
   "computer.liveWizard.engineStandardTitle": "Доп. API-ключ не нужен — стандартный Live-режим уже готов",
   "computer.liveWizard.engineStandardDesc":
     "Сразу доступны подсказки на рабочем столе, мгновенное голосовое прерывание и совместная работа с Agent.",
@@ -12824,10 +12824,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Смотрите сюда — сквозная подсказка работает!",
   "computer.liveBar.testGuideSent": "Кольцо-подсказка показано на экране на 3 секунды",
   "computer.liveTask.placeholder": "Задайте вопрос об этом окне…",
+  "computer.liveTask.follow":
+    "Для каждого запроса в чате сохраняется защищённое изображение. Предыдущие изображения могут отправляться повторно. Во время задачи Codex или Pi также получает изменения экрана и результаты действий.",
   "computer.liveTask.saved":
     "Каждый запрос сохраняет защищённый снимок в чате. Предыдущие снимки могут отправляться повторно.",
   "computer.liveTask.pick": "Выбрать агента",
-  "computer.liveTask.unsupported": "Этот агент не принимает изображения. Выберите другого.",
+  "computer.liveTask.unsupported": "Выберите Codex или Pi с поддержкой изображений и уточнений во время работы.",
   "computer.liveTask.update": "Обновите хост для отправки команд в реальном времени.",
   "computer.liveTask.unknown": "Доставка не подтверждена. Повторите ту же команду для проверки.",
   "computer.liveTask.fallback": "Включён стандартный режим.",

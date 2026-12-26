@@ -4,6 +4,7 @@ import {
   type AgentAuthHooks,
   type AgentCapabilities,
   type AgentEvent,
+  type AgentLiveObservation,
   type AgentSession,
   type ApprovalRiskView,
   classifyApprovalRisk,
@@ -114,6 +115,7 @@ export interface FakeSession extends AgentSession {
   readonly forkOptions: FakeForkOptions | null;
   readonly sent: TurnInput[];
   readonly steered: TurnInput[];
+  readonly observations: AgentLiveObservation[];
   readonly answers: { requestId: string; answer: RequestAnswer }[];
   readonly modes: PermissionMode[];
   readonly compacts: (string | undefined)[];
@@ -255,6 +257,7 @@ export function createFakeAdapter(script: FakeScript): FakeAdapter {
       forkOptions,
       sent: [],
       steered: [],
+      observations: [],
       answers: [],
       modes: [],
       compacts: [],
@@ -311,6 +314,11 @@ export function createFakeAdapter(script: FakeScript): FakeAdapter {
       },
     };
     if (capabilities.steer) {
+      session.observeLive = async (view) => {
+        if (!core.turnActive) return false;
+        session.observations.push(view);
+        return true;
+      };
       session.steer = async (input) => {
         if (!core.turnActive) throw new AgentError("unsupported", "no running turn");
         session.steered.push(input);

@@ -1555,8 +1555,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.enable": "Si Live está desactivado, se activará al compartir en este equipo.",
   "computer.liveEntry.remoteDisabled": "Activa Live en el equipo de destino antes de compartir.",
   "computer.liveEntry.enabled": "Live ya está activo. {reason}",
-  "computer.liveEntry.recipient": "En el modo estándar, {agent} recibe la captura.",
-  "computer.liveEntry.noAgent": "En el modo estándar, elige un agente antes de preguntar.",
+  "computer.liveEntry.recipient": "En modo estándar, {agent} ve esta pantalla.",
+  "computer.liveEntry.noAgent": "Elige Codex o Pi para el modo estándar.",
   "computer.liveEntry.start": "Iniciar en vivo",
   "computer.liveEntry.resume": "Volver al directo",
   "computer.liveEntry.choose": "Elegir sesión en vivo",
@@ -5059,9 +5059,9 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.wizard.currentSpace": "Espacio actual",
   "computer.wizard.shareLive": "Compartir",
   "computer.wizard.liveGuideHint":
-    "En tiempo real, el modelo ve la vista compartida. En modo estándar recibe una captura por pregunta. El agente señala y tú controlas.",
+    "Live comparte la vista con el modelo. Durante la tarea, Codex o Pi recibe los cambios y resultados de las acciones. Tú tienes el control.",
   "computer.wizard.liveActHint":
-    "En tiempo real, el modelo ve la vista compartida. En modo estándar recibe una captura por pregunta. El agente puede hacer clic y escribir.",
+    "Live comparte la vista con el modelo. Codex o Pi recibe los cambios y resultados de las acciones y puede hacer clic y escribir contigo.",
   "computer.wizard.liveStartFailed":
     "La sesión se abrió, pero Live no se inició. Vuelve a intentarlo desde la barra de herramientas.",
   "computer.wizard.startSession": "Abrir sesión",
@@ -13050,8 +13050,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.liveWizard.workflowSub":
     "El modo en segundo plano sigue ejecutando tareas en silencio. Live entra en tu pantalla solo cuando pides ayuda.",
   "computer.liveWizard.engineHead": "Empieza ya, sin claves API adicionales",
-  "computer.liveWizard.engineSub":
-    "El modo Live estándar reutiliza tu Agent conectado, voz local y anillos guía transparentes al clic.",
+  "computer.liveWizard.engineSub": "El modo estándar usa Codex o Pi con voz local y guías de escritorio.",
   "computer.liveWizard.engineStandardTitle": "Sin clave API extra — el modo Live estándar ya está listo",
   "computer.liveWizard.engineStandardDesc":
     "Funciona de inmediato con círculos guía en pantalla, interrupción por voz y colaboración con Agent.",
@@ -13068,10 +13067,12 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.liveBar.testGuideAnnotation": "Mira aquí: la guía sin bloqueo funciona",
   "computer.liveBar.testGuideSent": "Anillo guía mostrado en pantalla durante 3 segundos",
   "computer.liveTask.placeholder": "Pregunta sobre esta ventana…",
+  "computer.liveTask.follow":
+    "Cada solicitud guarda una imagen protegida en el chat. Se pueden reenviar imágenes anteriores. Durante la tarea, Codex o Pi también recibe los cambios de pantalla y los resultados de las acciones.",
   "computer.liveTask.saved":
     "Cada petición guarda una imagen protegida en el chat. Las imágenes anteriores pueden volver a enviarse.",
   "computer.liveTask.pick": "Elegir agente",
-  "computer.liveTask.unsupported": "Este agente no acepta imágenes. Elige otro.",
+  "computer.liveTask.unsupported": "Elige Codex o Pi con imágenes e instrucciones durante la ejecución.",
   "computer.liveTask.update": "Actualiza el Host para enviar instrucciones en vivo.",
   "computer.liveTask.unknown": "Envío sin confirmar. Reintenta la misma instrucción para comprobarlo.",
   "computer.liveTask.fallback": "Modo estándar activo.",

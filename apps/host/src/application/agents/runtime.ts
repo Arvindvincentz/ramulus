@@ -14,6 +14,7 @@ import {
   type AgentErrorCode,
   type AgentEvent,
   AgentFailure,
+  type AgentLiveObservation,
   type AgentSession,
   type AttachmentRef,
   type AttentionKind,
@@ -104,6 +105,7 @@ import type { Executors } from "./executors.ts";
 import { type ExecuteAgentForkResult, executeAgentFork, type ForkRequest } from "./fork.ts";
 import { formatInterruptedPriorTurnsEnvelope, selectPriorInterruptedTurns } from "./interrupted-carry.ts";
 import { importedPermission } from "./launch-permission.ts";
+import { LivePacing } from "./live-pacing.ts";
 import { type DelegationUpdates, delegationMessage, delegationPrompt } from "./parent-wake.ts";
 import { expireMessageQuestions, resolveQuestion, sameQuestionSession } from "./questions.ts";
 
@@ -191,6 +193,7 @@ interface ActiveTurn {
   }[];
   /** Wake only the Live corrections waiting for this exact turn's first send. */
   liveAdmission?: AbortController;
+  liveObservation?: { lifetime: AbortController; pace: LivePacing };
   liveSendStarted?: number;
   liveFirstText?: boolean;
   /** Only whitespace-only message starts need a pending owner. */
@@ -342,6 +345,7 @@ export interface TurnStartMeta {
     verify: () => void;
     initialItemId?: string;
     sent: (waitForEcho?: boolean) => void;
+    follow?: (signal: AbortSignal, send: (view: AgentLiveObservation) => Promise<boolean>) => void;
     echoed?: () => void;
     failed: () => void;
     responded: (afterEcho?: boolean) => void;
@@ -807,6 +811,37 @@ export class AgentRuntime {
       if (!active.nativeDelivered) throw new RuntimeError("not_running", "The original Live turn is not ready.");
     }
     return verify;
+  }
+
+  // Bind observations directly to this native turn. They never enter the
+  // command queue, become operator messages or start a replacement turn.
+  private followLive(run: Run, active: ActiveTurn, session: AgentSession, input: TurnStartMeta["protectedInput"]) {
+    const send = session.observeLive?.bind(session);
+    if (!input?.follow || !send || (session.executor !== "codex" && session.executor !== "pi")) return;
+    const current = () =>
+      !this.closing &&
+      !this.draining &&
+      run.turn === active &&
+      run.session === session &&
+      !active.stopping &&
+      !active.stopTimer;
+    if (!current()) return;
+    active.liveObservation?.lifetime.abort();
+    const controller = new AbortController();
+    const pace = new LivePacing();
+    active.liveObservation = { lifetime: controller, pace };
+    input.follow(controller.signal, async (view) => {
+      const activity = !!view.hasActionResult;
+      if (controller.signal.aborted || !current()) {
+        controller.abort();
+        return false;
+      }
+      const now = performance.now();
+      if (run.requests.size || !pace.ready(now, activity)) return false;
+      if (!(await send(view))) return false;
+      pace.accepted(now, activity);
+      return true;
+    });
   }
 
   activeTurnId(agentId: string) {
@@ -3232,6 +3267,7 @@ export class AgentRuntime {
         correction?.guard.sent();
         active.nativeDelivered = true;
         active.liveAdmission?.abort();
+        if (!active.liveSteers?.length) this.followLive(r, active, session, correction?.guard ?? active.protectedInput);
       }
       if (inlineAdoptionContext && r.session === session) {
         r.sessionAdoptionFingerprint = currentAdoptionFp;
@@ -3839,6 +3875,7 @@ export class AgentRuntime {
         protectedInput.sent(
           session.expectsSteerEcho === true && (steer?.itemId !== itemId || steer.echoedAt === undefined),
         );
+        if (steer?.itemId === itemId) this.followLive(r, active, session, protectedInput);
         return { agentId, turnId: active.turn.id, itemId };
       }
     } catch (err) {
@@ -3996,6 +4033,7 @@ export class AgentRuntime {
     }
     if (active.stopping || active.stopTimer) return;
     active.stopping = true;
+    active.liveObservation?.lifetime.abort();
     active.liveAdmission?.abort();
     const session = r.session;
     if (!session || !active.dispatched) {
@@ -7078,6 +7116,7 @@ export class AgentRuntime {
             target.targetTurn,
           );
           target.targetTurn.tools.set(ev.callId, item.id);
+          if (!target.sub) target.targetTurn.liveObservation?.pace.progress();
         });
         return;
       }
@@ -7118,6 +7157,7 @@ export class AgentRuntime {
         if (!resolved) return;
         const cur = this.item(resolved.targetAgentId, resolved.itemId);
         if (cur?.kind !== "tool_call") return;
+        if (resolved.targetAgentId === agentId && cur.status === "running") t?.liveObservation?.pace.progress();
         const activeSpill = this.toolSpills.get(cur.id);
         this.toolSpills.delete(cur.id);
         let preview: string;
@@ -7751,6 +7791,7 @@ export class AgentRuntime {
       }
       r.turn = null;
       t.liveAdmission?.abort();
+      t.liveObservation?.lifetime.abort();
       if (t.liveSendStarted !== undefined)
         t.protectedInput?.timing?.("turnElapsed", performance.now() - t.liveSendStarted);
       r.autoApproveTurnId = null;
