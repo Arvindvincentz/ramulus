@@ -9,6 +9,7 @@ const companionDir = resolve(import.meta.dirname, "../../companion");
 
 afterEach(() => {
   document.body.replaceChildren();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -47,6 +48,7 @@ describe("PWA & iPadOS file/image picker hardening", () => {
   });
 
   it("spawns and cleans up a fresh ephemeral camera input on iPadOS standalone PWA", () => {
+    vi.useFakeTimers();
     const staleInput = document.createElement("input");
     staleInput.type = "file";
     staleInput.setAttribute("capture", "environment");
@@ -74,12 +76,37 @@ describe("PWA & iPadOS file/image picker hardening", () => {
     expect(spawnedInput!.className).toBe("rm-file-input");
     expect(document.body.contains(spawnedInput!)).toBe(true);
 
+    // The permission sheet can return focus well before the shutter is pressed.
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(5000);
+    expect(spawnedInput!.isConnected).toBe(true);
+
     const photo = new File([new Uint8Array([1, 2, 3])], "ipad-shot.jpg", { type: "image/jpeg" });
     Object.defineProperty(spawnedInput!, "files", { configurable: true, value: [photo] });
     spawnedInput!.dispatchEvent(new Event("change"));
 
     expect(onFiles).toHaveBeenCalledWith([photo]);
     expect(document.body.contains(spawnedInput!)).toBe(false);
+  });
+
+  it("retires an unanswered iPhone camera picker on the next attempt, cancel or navigation", () => {
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    const onFiles = vi.fn();
+    const open = () => {
+      triggerPwaFilePicker(null, { os: "ios", runtime: "pwa-standalone", mode: "camera", onFiles });
+      return document.querySelector<HTMLInputElement>("input[capture]")!;
+    };
+    const first = open();
+    const second = open();
+    expect(first.isConnected).toBe(false);
+    Object.defineProperty(first, "files", { value: [new File(["x"], "old.jpg")] });
+    first.dispatchEvent(new Event("change"));
+    second.dispatchEvent(new Event("cancel"));
+    expect(second.isConnected).toBe(false);
+    const third = open();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(third.isConnected).toBe(false);
+    expect(onFiles).not.toHaveBeenCalled();
   });
 
   it("clears input value and blurs the file input on selection", () => {

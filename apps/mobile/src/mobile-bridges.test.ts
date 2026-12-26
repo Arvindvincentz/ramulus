@@ -116,6 +116,103 @@ describe("@ramulus/mobile native bridges", () => {
       await expect(legacyDevice.scanQrCode?.()).resolves.toBe("ramulus://host/h1");
     });
 
+    it.each(["scan", "capture"] as const)(
+      "continues the original %s after a slow camera-only grant",
+      async (action) => {
+        let grant!: () => void;
+        const requestPermissions = vi.fn(
+          () =>
+            new Promise((resolve) => {
+              grant = () => resolve({ camera: "granted", photos: "denied" });
+            }),
+        );
+        const scanBarcode = vi.fn(async () => ({ ScanResult: "invite" }));
+        const takePhoto = vi.fn(async () => ({ base64String: "AQID", format: "jpeg" }));
+        const checkPermissions = vi.fn(async () => ({ camera: "prompt" }));
+        setCapacitorBridge({
+          Camera: { checkPermissions, requestPermissions, takePhoto },
+          CapacitorBarcodeScanner: { scanBarcode },
+        });
+        const device = createMobileDeviceAdapter();
+        const result = action === "scan" ? device.scanQrCode!() : device.pickMedia!("camera");
+        await flushMicrotasks();
+        expect(requestPermissions).toHaveBeenCalledExactlyOnceWith({ permissions: ["camera"] });
+        expect(scanBarcode).not.toHaveBeenCalled();
+        expect(takePhoto).not.toHaveBeenCalled();
+        await expect(device.pickMedia!("camera")).resolves.toEqual([]);
+        await expect(device.scanQrCode!()).rejects.toMatchObject({ name: "AbortError" });
+        grant();
+        if (action === "scan") {
+          await expect(result).resolves.toBe("invite");
+          expect(scanBarcode).toHaveBeenCalledOnce();
+        } else {
+          await expect(result).resolves.toHaveLength(1);
+          expect(takePhoto).toHaveBeenCalledOnce();
+        }
+        checkPermissions.mockResolvedValue({ camera: "granted" });
+        await expect(device.scanQrCode!()).resolves.toBe("invite");
+        expect(requestPermissions).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("does not re-open a camera when denied and leaves the photo library independent", async () => {
+      const checkPermissions = vi
+        .fn()
+        .mockResolvedValueOnce({ camera: "prompt-with-rationale" })
+        .mockResolvedValue({ camera: "denied" });
+      const requestPermissions = vi.fn(async () => ({ camera: "prompt-with-rationale" }));
+      const scanBarcode = vi.fn();
+      const takePhoto = vi.fn();
+      const chooseFromGallery = vi.fn(async () => ({ results: [{ base64String: "AQID" }] }));
+      setCapacitorBridge({
+        Camera: { checkPermissions, requestPermissions, takePhoto, chooseFromGallery },
+        CapacitorBarcodeScanner: { scanBarcode },
+      });
+      const device = createMobileDeviceAdapter();
+      await expect(device.scanQrCode!()).rejects.toMatchObject({ name: "NotAllowedError" });
+      await expect(device.pickMedia!("camera")).rejects.toMatchObject({ name: "NotAllowedError" });
+      await expect(device.pickMedia!("photos")).resolves.toHaveLength(1);
+      expect(requestPermissions).toHaveBeenCalledOnce();
+      expect(checkPermissions).toHaveBeenCalledTimes(2);
+      expect(takePhoto).not.toHaveBeenCalled();
+      expect(scanBarcode).not.toHaveBeenCalled();
+    });
+
+    it("distinguishes plugin denials, cancellation, unreadable shots and failures without a permission API", async () => {
+      const scanBarcode = vi.fn().mockRejectedValueOnce({ code: "OS-PLUG-BARC-0007" });
+      const takePhoto = vi
+        .fn()
+        .mockRejectedValueOnce({ code: "OS-PLUG-CAMR-0003" })
+        .mockRejectedValueOnce({ code: "OS-PLUG-CAMR-0006" })
+        .mockRejectedValueOnce({ code: "OS-PLUG-CAMR-0010" })
+        .mockResolvedValueOnce({ uri: "unreadable" });
+      setCapacitorBridge({ Camera: { takePhoto }, CapacitorBarcodeScanner: { scanBarcode } });
+      const device = createMobileDeviceAdapter();
+      await expect(device.scanQrCode!()).rejects.toMatchObject({ name: "NotAllowedError" });
+      await expect(device.pickMedia!("camera")).rejects.toMatchObject({ name: "NotAllowedError" });
+      await expect(device.pickMedia!("camera")).resolves.toEqual([]);
+      await expect(device.pickMedia!("camera")).rejects.toMatchObject({ name: "NotReadableError" });
+      await expect(device.pickMedia!("camera")).rejects.toMatchObject({ name: "NotReadableError" });
+    });
+
+    it("never prompts for camera access from the gallery and supports older permission proxies", async () => {
+      const checkPermissions = vi.fn().mockRejectedValue({ code: "UNIMPLEMENTED" });
+      const requestPermissions = vi.fn();
+      const chooseFromGallery = vi
+        .fn()
+        .mockRejectedValueOnce({ code: "OS-PLUG-CAMR-0005" })
+        .mockRejectedValueOnce({ code: "OS-PLUG-CAMR-0020" });
+      const takePhoto = vi.fn(async () => ({ base64String: "AQID", format: "jpeg" }));
+      setCapacitorBridge({ Camera: { chooseFromGallery, takePhoto, checkPermissions, requestPermissions } });
+      const device = createMobileDeviceAdapter();
+      await expect(device.pickMedia!("photos")).rejects.toMatchObject({ name: "NotAllowedError" });
+      await expect(device.pickMedia!("photos")).resolves.toEqual([]);
+      expect(checkPermissions).not.toHaveBeenCalled();
+      await expect(device.pickMedia!("camera")).resolves.toHaveLength(1);
+      expect(requestPermissions).not.toHaveBeenCalled();
+      expect(takePhoto).toHaveBeenCalledOnce();
+    });
+
     it("prefers Capacitor 9 chooseFromGallery multi-select / takePhoto and falls back to getPhoto URI/base64", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
         async () =>

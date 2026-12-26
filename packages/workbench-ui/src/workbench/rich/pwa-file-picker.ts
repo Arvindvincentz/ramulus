@@ -15,6 +15,7 @@ export interface PwaFilePickerOptions {
 
 const HEIC_MIME_RE = /^image\/hei[cf]$/i;
 const HEIC_EXT_RE = /\.hei[cf]$/i;
+let dismissCameraPicker: (() => void) | undefined;
 
 function isAppleTouchPlatform(os: ClientOS | undefined): boolean {
   if (os === "ios" || os === "ipados") return true;
@@ -77,6 +78,9 @@ export function triggerPwaFilePicker(input: HTMLInputElement | null, opts: PwaFi
 
   // On iOS/iPadOS standalone PWA, never reuse a stale `capture="environment"` input element.
   if (appleTouch && opts.runtime === "pwa-standalone" && opts.mode === "camera" && typeof document !== "undefined") {
+    // Older pickers may omit cancel. A new capture supersedes the previous one.
+    // Window focus also returns after a permission prompt, before a photo is taken.
+    dismissCameraPicker?.();
     const ephemeral = document.createElement("input");
     ephemeral.type = "file";
     ephemeral.accept = "image/*";
@@ -86,18 +90,11 @@ export function triggerPwaFilePicker(input: HTMLInputElement | null, opts: PwaFi
     ephemeral.setAttribute("aria-hidden", "true");
     positionInputNearAnchor(ephemeral, opts.anchor);
 
-    let cleaned = false;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      if (fallbackTimer !== null) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      window.removeEventListener("focus", onWindowFocus);
+      dismissCameraPicker = undefined;
+      window.removeEventListener("pagehide", cleanup);
       ephemeral.removeEventListener("change", onChange);
-      ephemeral.removeEventListener("cancel", onCancel);
+      ephemeral.removeEventListener("cancel", cleanup);
       ephemeral.remove();
     };
     const onChange = () => {
@@ -105,23 +102,10 @@ export function triggerPwaFilePicker(input: HTMLInputElement | null, opts: PwaFi
       cleanup();
       if (picked.length > 0) opts.onFiles(picked);
     };
-    const onCancel = () => {
-      try {
-        ephemeral.blur();
-      } catch {
-        // ignore
-      }
-      cleanup();
-    };
-    const onWindowFocus = () => {
-      // Wait briefly after returning from the iOS camera sheet so `change` fires first when a photo was captured.
-      if (fallbackTimer !== null) clearTimeout(fallbackTimer);
-      fallbackTimer = setTimeout(cleanup, 1200);
-    };
-
+    dismissCameraPicker = cleanup;
     ephemeral.addEventListener("change", onChange, { once: true });
-    ephemeral.addEventListener("cancel", onCancel, { once: true });
-    window.addEventListener("focus", onWindowFocus);
+    ephemeral.addEventListener("cancel", cleanup, { once: true });
+    window.addEventListener("pagehide", cleanup, { once: true });
     document.body.appendChild(ephemeral);
     ephemeral.click();
     return;

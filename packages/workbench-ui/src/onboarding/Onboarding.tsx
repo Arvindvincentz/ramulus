@@ -19,7 +19,6 @@ import type { Locale, MessageKey } from "@ramulus/i18n";
 import { getLocaleMeta } from "@ramulus/i18n/runtime";
 import {
   type FormEvent,
-  type RefObject,
   type PointerEvent as RPointerEvent,
   useCallback,
   useContext,
@@ -54,7 +53,8 @@ import { statusChip } from "../settings/agents/readiness.ts";
 import { canManageAgentAuth } from "../settings/agents/use-agent-software.ts";
 import { useWebStepUpStatus } from "../settings/agents/use-step-up.ts";
 import { openCloudSignInDialog } from "../settings/host/CloudSignInDialog.tsx";
-import { HostNetworkGuide, HostQrCameraViewfinder, PairHostFlow } from "../settings/host/HostConnections.tsx";
+import { HostNetworkGuide, PairHostFlow } from "../settings/host/HostConnections.tsx";
+import { HostQrCameraViewfinder, useHostQrCamera } from "../settings/host/HostQrCamera.tsx";
 import { useCssZoom, useFormTier, useShell, useViewport } from "../shell/context.ts";
 import {
   buildDeviceEnvironment,
@@ -91,7 +91,7 @@ import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePicker.tsx";
-import { canUseBrowserCameraQrScanner, decodeQrFromVideoFrame } from "../ui/qr-decode.ts";
+import { canUseBrowserCameraQrScanner } from "../ui/qr-decode.ts";
 import { RangeSlider } from "../ui/RangeSlider.tsx";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
 import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } from "../workbench/DraftOrchPickers.tsx";
@@ -287,10 +287,6 @@ export function Onboarding() {
   const [pairBusy, setPairBusy] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
   const [pairSuccess, setPairSuccess] = useState<string | null>(null);
-  const [webCamOpen, setWebCamOpen] = useState(false);
-  const webCamVideoRef = useRef<HTMLVideoElement>(null);
-  const webCamStreamRef = useRef<MediaStream | null>(null);
-  const webCamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Local companion customization draft synced to Host via `companion.configure`
   const [companionConfiguredInFlow, setCompanionConfiguredInFlow] = useState(companionSummary.configured);
@@ -519,93 +515,14 @@ export function Onboarding() {
     [api.host, api.platform, api.ui, pairBusy, t],
   );
 
-  const stopWebCam = useCallback(() => {
-    if (webCamTimerRef.current !== null) {
-      clearInterval(webCamTimerRef.current);
-      webCamTimerRef.current = null;
-    }
-    if (webCamStreamRef.current) {
-      for (const track of webCamStreamRef.current.getTracks()) track.stop();
-      webCamStreamRef.current = null;
-    }
-    if (webCamVideoRef.current) {
-      webCamVideoRef.current.srcObject = null;
-    }
-    setWebCamOpen(false);
-  }, []);
-
-  useEffect(() => {
-    if (step.id !== "connect" && webCamOpen) stopWebCam();
-  }, [step.id, stopWebCam, webCamOpen]);
-
-  useEffect(() => () => stopWebCam(), [stopWebCam]);
-
-  const handleScanQr = useCallback(async () => {
-    if (pairBusy) return;
-    setPairError(null);
-    setPairSuccess(null);
-    const scanQrCode = api.platform.device?.scanQrCode;
-    if (scanQrCode) {
-      try {
-        const scanned = await scanQrCode();
-        if (!mountedRef.current) return;
-        if (scanned?.trim()) {
-          setInviteInput(scanned);
-          await redeemBrowserPairing(scanned);
-          return;
-        }
-      } catch (err) {
-        if (!mountedRef.current) return;
-        if (
-          (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError") ||
-          (err instanceof Error && err.name === "AbortError")
-        ) {
-          return;
-        }
-        if (!canUseBrowserCameraQrScanner()) {
-          setPairError(formatUserError(err, t));
-          triggerHaptic(api.platform, api.ui, "error");
-          return;
-        }
-      }
-    }
-    if (!canUseBrowserCameraQrScanner()) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false,
-      });
-      if (!mountedRef.current) {
-        for (const tr of stream.getTracks()) tr.stop();
-        return;
-      }
-      webCamStreamRef.current = stream;
-      setWebCamOpen(true);
-      requestAnimationFrame(() => {
-        const video = webCamVideoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        void video.play().catch(() => {});
-      });
-      webCamTimerRef.current = setInterval(() => {
-        const video = webCamVideoRef.current;
-        if (!video || video.readyState < 2) return;
-        void decodeQrFromVideoFrame(video)
-          .then((rawValue) => {
-            if (!rawValue || !mountedRef.current) return;
-            stopWebCam();
-            setInviteInput(rawValue);
-            void redeemBrowserPairing(rawValue);
-          })
-          .catch(() => {});
-      }, 280);
-    } catch (err) {
-      stopWebCam();
-      if (!mountedRef.current) return;
-      setPairError(formatUserError(err, t));
-      triggerHaptic(api.platform, api.ui, "error");
-    }
-  }, [api.platform, api.ui, pairBusy, redeemBrowserPairing, stopWebCam, t]);
+  const camera = useHostQrCamera({
+    enabled: step.id === "connect" && !closing && !hasRemoteHosts && (!isHostConnected || connectShowForm) && !pairBusy,
+    nativeScan: api.platform.device?.scanQrCode,
+    onScan(value) {
+      setInviteInput(value);
+      void redeemBrowserPairing(value);
+    },
+  });
 
   useEffect(() => {
     if (!isTouchProfile) return;
@@ -1067,9 +984,7 @@ export function Onboarding() {
                   workspaces={activeWorkspaces}
                   hasRemoteHosts={hasRemoteHosts}
                   canScanQr={typeof api.platform.device?.scanQrCode === "function" || canUseBrowserCameraQrScanner()}
-                  webCamOpen={webCamOpen}
-                  webCamVideoRef={webCamVideoRef}
-                  onCloseWebCam={stopWebCam}
+                  camera={camera}
                   showPairForm={connectShowForm}
                   inviteInput={inviteInput}
                   pairBusy={pairBusy}
@@ -1087,7 +1002,11 @@ export function Onboarding() {
                     if (pairSuccess) setPairSuccess(null);
                   }}
                   onSubmitInvite={() => void redeemBrowserPairing(inviteInput)}
-                  onScanQr={() => void handleScanQr()}
+                  onScanQr={() => {
+                    setPairError(null);
+                    setPairSuccess(null);
+                    void camera.start();
+                  }}
                   onRemotePaired={() => {
                     setInviteInput("");
                     setPairSuccess(t("host.registered"));
@@ -1529,9 +1448,7 @@ function ConnectStep({
   workspaces,
   hasRemoteHosts,
   canScanQr,
-  webCamOpen,
-  webCamVideoRef,
-  onCloseWebCam,
+  camera,
   showPairForm,
   inviteInput,
   pairBusy,
@@ -1552,9 +1469,7 @@ function ConnectStep({
   workspaces: readonly Workspace[];
   hasRemoteHosts: boolean;
   canScanQr: boolean;
-  webCamOpen: boolean;
-  webCamVideoRef: RefObject<HTMLVideoElement | null>;
-  onCloseWebCam: () => void;
+  camera: ReturnType<typeof useHostQrCamera>;
   showPairForm: boolean;
   inviteInput: string;
   pairBusy: boolean;
@@ -1634,15 +1549,17 @@ function ConnectStep({
               />
             ) : (
               <>
-                {canScanQr ? (
+                {camera.state ? (
+                  <HostQrCameraViewfinder camera={camera} />
+                ) : canScanQr ? (
                   <button
                     type="button"
                     className="host-scan-hero ob-connect-scan"
-                    disabled={pairBusy}
+                    disabled={pairBusy || camera.scanning}
                     onClick={onScanQr}
                   >
                     <span className="host-scan-hero-ic" aria-hidden="true">
-                      {pairBusy ? <span className="spin" /> : <Icon name="camera" cls="md" />}
+                      {pairBusy || camera.scanning ? <span className="spin" /> : <Icon name="camera" cls="md" />}
                     </span>
                     <span className="host-scan-hero-copy">
                       <b>{t("ob.connect.scanQr")}</b>
@@ -1653,8 +1570,6 @@ function ConnectStep({
                     </span>
                   </button>
                 ) : null}
-
-                {webCamOpen ? <HostQrCameraViewfinder videoRef={webCamVideoRef} onCancel={onCloseWebCam} /> : null}
 
                 <div className="ob-connect-card ob-connect-paste">
                   <form className="ob-connect-form" onSubmit={handleSubmit}>

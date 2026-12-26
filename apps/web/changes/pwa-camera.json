@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "QR scanning starts as soon as the camera is ready. On iPhone and iPad, taking a photo after granting access keeps it attached to your draft.",
+  "zh-CN": "相机就绪后即可扫码。在 iPhone 和 iPad 上，授权后拍摄的照片也能正常添加到草稿中。"
+}

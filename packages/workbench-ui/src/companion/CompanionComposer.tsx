@@ -77,6 +77,7 @@ import {
   normalizePickedImageFile,
   triggerPwaFilePicker,
 } from "../workbench/rich/pwa-file-picker.ts";
+import { useMediaPicker } from "../workbench/rich/use-media-picker.ts";
 import { SnippetPopover } from "../workbench/SnippetPopover.tsx";
 import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useCompactComposer, useFoldedDraftCaretLock } from "../workbench/use-compact-composer.ts";
@@ -1061,6 +1062,14 @@ export const CompanionComposer = memo(function CompanionComposer({
     ingestFiles(dropped);
   };
 
+  const pickMedia = useMediaPicker({
+    target: companion.companionId,
+    nativePick: api.platform.device?.pickMedia,
+    env,
+    onFiles: ingestFiles,
+    onError: (key) => setComposerError(t(key)),
+  });
+
   const openAttachMenu = (anchor: HTMLElement) => {
     const files: AttachMenuAction[] = isTouchOrMobile
       ? [
@@ -1069,48 +1078,14 @@ export const CompanionComposer = memo(function CompanionComposer({
             label: t("comp.attachPhotos"),
             detail: t("composer.attach.imageDetail"),
             icon: "image",
-            run: () => {
-              const nativePick = api.platform.device?.pickMedia;
-              if (nativePick) {
-                void nativePick("photos")
-                  .then((picked) => {
-                    if (picked.length > 0) ingestFiles(picked);
-                  })
-                  .catch(() => {});
-                return;
-              }
-              triggerPwaFilePicker(imgInputRef.current, {
-                anchor,
-                os: env.os,
-                runtime: env.runtime,
-                mode: "photos",
-                onFiles: ingestFiles,
-              });
-            },
+            run: () => void pickMedia("photos", imgInputRef.current, anchor),
           },
           {
             id: "camera",
             label: t("comp.attachCamera"),
             detail: t("composer.attach.cameraDetail"),
             icon: "camera",
-            run: () => {
-              const nativePick = api.platform.device?.pickMedia;
-              if (nativePick) {
-                void nativePick("camera")
-                  .then((picked) => {
-                    if (picked.length > 0) ingestFiles(picked);
-                  })
-                  .catch(() => {});
-                return;
-              }
-              triggerPwaFilePicker(cameraInputRef.current, {
-                anchor,
-                os: env.os,
-                runtime: env.runtime,
-                mode: "camera",
-                onFiles: ingestFiles,
-              });
-            },
+            run: () => void pickMedia("camera", cameraInputRef.current, anchor),
           },
           {
             id: "file",

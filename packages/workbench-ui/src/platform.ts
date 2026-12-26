@@ -873,9 +873,9 @@ export interface CopyClientFileInput {
 }
 
 export interface WorkbenchDeviceAdapter {
-  /** Scan a QR code (e.g. Host pairing / invitation) using native camera; returns decoded string or null if cancelled. */
+  /** Scan a native QR code. Null allows web fallback. AbortError cancels and NotAllowedError reports denial. */
   scanQrCode?: () => Promise<string | null>;
-  /** Pick image(s) from native camera or photo library; avoids WKWebView detached-input drops. */
+  /** Pick native images. An empty selection cancels. NotAllowedError indicates missing permission. */
   pickMedia?: (source: "camera" | "photos") => Promise<File[]>;
   /** Open OS native share sheet for text, code, or links. */
   share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;

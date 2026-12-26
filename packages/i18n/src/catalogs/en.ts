@@ -1677,6 +1677,9 @@ export const en: Record<keyof typeof zhCN, string> = {
   "media.lightbox.download": "Download original",
   "media.lightbox.locate": "Reveal file",
   "media.lightbox.quote": "Quote in composer",
+  "media.cameraDenied": "Allow camera access in app settings, then retry.",
+  "media.photosDenied": "Allow photo access in app settings, then retry.",
+  "media.pickFailed": "Couldn’t open the camera or load the photo. Try again.",
   "media.loadFailed": "Image failed to load",
   "media.retry": "Retry",
   "media.moreCount": "+{n}",
@@ -7445,6 +7448,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.pair.qrPhotoNotFound": "No QR code was found in that image.",
   "host.pair.cameraUnsupported":
     "Camera QR scanning isn’t available in this browser. Paste an invitation, choose a QR photo, or import a file.",
+  "host.pair.cameraStarting": "Opening camera…",
+  "host.pair.cameraDenied": "Allow camera access in site settings, then retry.",
+  "host.pair.cameraFailed": "The camera couldn’t start or was interrupted. Check the device and retry.",
+  "host.pair.cameraResume": "Resume preview",
   "host.pair.cameraScanTitle": "Scan Host QR code",
   "host.pair.cameraScanHint": "Point the camera at the invitation QR code on your computer.",
   "host.pair.browserLinkNotice":

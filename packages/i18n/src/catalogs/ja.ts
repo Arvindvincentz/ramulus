@@ -1668,6 +1668,9 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "media.lightbox.download": "元画像をダウンロード",
   "media.lightbox.locate": "ファイルを表示",
   "media.lightbox.quote": "入力欄に引用",
+  "media.cameraDenied": "アプリの設定でカメラへのアクセスを許可してから、もう一度お試しください。",
+  "media.photosDenied": "アプリの設定で写真へのアクセスを許可してから、もう一度お試しください。",
+  "media.pickFailed": "カメラを起動できないか、写真を読み込めませんでした。もう一度お試しください。",
   "media.loadFailed": "画像の読み込みに失敗しました",
   "media.retry": "再試行",
   "media.moreCount": "+{n}",
@@ -7446,6 +7449,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.pair.qrPhotoNotFound": "その画像から QR コードが見つかりませんでした。",
   "host.pair.cameraUnsupported":
     "このブラウザーではカメラによる QR スキャンを利用できません。招待を貼り付けるか、QR 画像またはファイルを選択してください。",
+  "host.pair.cameraStarting": "カメラを起動中…",
+  "host.pair.cameraDenied": "サイトの設定でカメラの使用を許可してから、もう一度お試しください。",
+  "host.pair.cameraFailed": "カメラを起動できないか、接続が切れました。機器を確認して再試行してください。",
+  "host.pair.cameraResume": "プレビューを再開",
   "host.pair.cameraScanTitle": "Host の QR コードをスキャン",
   "host.pair.cameraScanHint": "パソコンに表示された招待用 QR コードにカメラを向けてください。",
   "host.pair.browserLinkNotice":

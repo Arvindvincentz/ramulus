@@ -928,17 +928,51 @@ function getNativeCameraPlugin(): CapacitorCameraPlugin | null {
   return null;
 }
 
-function isNativeScanCancellation(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const rec = error as { code?: unknown; message?: unknown };
-  const code = typeof rec.code === "string" ? rec.code : "";
-  const msg = typeof rec.message === "string" ? rec.message : "";
-  return code === "OS-PLUG-BARC-0006" || /\bcancel(?:led|ed)?\b/i.test(msg);
+// Only the camera is needed. Returning focus from a system prompt says
+// nothing about the grant, so continue the original tap from its result.
+async function ensureCameraAccess(camera: CapacitorCameraPlugin | null) {
+  if (!camera?.checkPermissions || !camera.requestPermissions) return;
+  try {
+    const current = await camera.checkPermissions();
+    if (current.camera === "granted") return;
+    if (current.camera === "prompt" || current.camera === "prompt-with-rationale") {
+      const result = await camera.requestPermissions({ permissions: ["camera"] });
+      if (result.camera === "granted") return;
+    }
+  } catch (error) {
+    // Older Capacitor proxies may expose a method without a native implementation.
+    if ((error as { code?: unknown } | null)?.code === "UNIMPLEMENTED") return;
+    throw error;
+  }
+  throw new DOMException("Camera permission denied", "NotAllowedError");
+}
+
+function nativeMediaFailure(error: unknown): "denied" | "cancelled" | "failed" {
+  const { code, name, message } = (error ?? {}) as { code?: unknown; name?: unknown; message?: unknown };
+  if (
+    name === "NotAllowedError" ||
+    code === "OS-PLUG-BARC-0007" ||
+    code === "OS-PLUG-CAMR-0003" ||
+    code === "OS-PLUG-CAMR-0005"
+  )
+    return "denied";
+  if (
+    name === "AbortError" ||
+    code === "OS-PLUG-BARC-0006" ||
+    code === "OS-PLUG-CAMR-0006" ||
+    code === "OS-PLUG-CAMR-0013" ||
+    code === "OS-PLUG-CAMR-0020" ||
+    (typeof message === "string" && /\bcancel(?:led|ed)?\b/i.test(message))
+  )
+    return "cancelled";
+  return "failed";
 }
 
 export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
   const hasNativeBarcodeScanner = getNativeBarcodeScanner() !== null;
   const hasNativeCamera = getNativeCameraPlugin() !== null;
+  // The native picker holds a single pending callback across camera and gallery.
+  let presentingMedia = false;
 
   return {
     // Only attach `scanQrCode` when a real native barcode scanner plugin is registered in `Capacitor.Plugins`;
@@ -946,10 +980,13 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
     ...(hasNativeBarcodeScanner
       ? {
           async scanQrCode() {
+            if (presentingMedia) throw new DOMException("Picker already open", "AbortError");
+            presentingMedia = true;
             try {
               const resolved = getNativeBarcodeScanner();
               if (!resolved) return null;
               if (resolved.kind === "capacitor" && resolved.plugin.scanBarcode) {
+                await ensureCameraAccess(getBridgePlugin("Camera"));
                 const en = currentMobileLocale() === "en";
                 const result = await resolved.plugin.scanBarcode({
                   hint: 0,
@@ -973,14 +1010,19 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
               }
               if (resolved.plugin.startScan) {
                 const result = await resolved.plugin.startScan();
+                if (result?.hasContent === false) throw new DOMException("QR scan cancelled", "AbortError");
                 const text = result?.hasContent ? (result.content ?? "").trim() : "";
                 return text || null;
               }
             } catch (error) {
-              if (isNativeScanCancellation(error)) {
+              const failure = nativeMediaFailure(error);
+              if (failure === "denied") throw new DOMException("Camera permission denied", "NotAllowedError");
+              if (failure === "cancelled") {
                 throw new DOMException("QR scan cancelled", "AbortError");
               }
               // Native scanner unavailable or error; return null so callers can offer fallback import
+            } finally {
+              presentingMedia = false;
             }
             return null;
           },
@@ -992,9 +1034,12 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
     ...(hasNativeCamera
       ? {
           async pickMedia(source: "camera" | "photos") {
+            if (presentingMedia) return [];
+            presentingMedia = true;
             try {
               const camera = getNativeCameraPlugin();
-              if (!camera) return [];
+              if (!camera) throw new DOMException("Media picker unavailable", "NotFoundError");
+              if (source === "camera" && (camera.takePhoto || camera.getPhoto)) await ensureCameraAccess(camera);
 
               // Prefer Capacitor 8.1+ URI-based multi-select gallery / camera APIs to avoid giant base64 bridge copies.
               if (source === "photos" && typeof camera.chooseFromGallery === "function") {
@@ -1013,6 +1058,7 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
                   const file = await mediaResultToFile(item, i);
                   if (file) files.push(file);
                 }
+                if (results.length && !files.length) throw new DOMException("Unreadable selection", "NotReadableError");
                 return files;
               }
 
@@ -1026,6 +1072,7 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
                   const file = await mediaResultToFile(item, i);
                   if (file) files.push(file);
                 }
+                if (photos.length && !files.length) throw new DOMException("Unreadable selection", "NotReadableError");
                 return files;
               }
 
@@ -1033,7 +1080,8 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
                 const shot = await camera.takePhoto({ quality: 92, correctOrientation: true });
                 if (!shot) return [];
                 const file = await mediaResultToFile(shot, 0);
-                return file ? [file] : [];
+                if (!file) throw new DOMException("Unreadable photo", "NotReadableError");
+                return [file];
               }
 
               if (typeof camera.getPhoto === "function") {
@@ -1044,12 +1092,17 @@ export function createMobileDeviceAdapter(): WorkbenchDeviceAdapter {
                 });
                 if (!photo) return [];
                 const file = await mediaResultToFile(photo, 0);
-                return file ? [file] : [];
+                if (!file) throw new DOMException("Unreadable photo", "NotReadableError");
+                return [file];
               }
-              return [];
-            } catch {
-              // User cancelled or native camera error
-              return [];
+              throw new DOMException("Media picker unavailable", "NotFoundError");
+            } catch (error) {
+              const failure = nativeMediaFailure(error);
+              if (failure === "cancelled") return [];
+              if (failure === "denied") throw new DOMException("Media permission denied", "NotAllowedError");
+              throw new DOMException("Unable to load media", "NotReadableError");
+            } finally {
+              presentingMedia = false;
             }
           },
         }
