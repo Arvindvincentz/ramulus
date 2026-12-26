@@ -123,7 +123,7 @@ describe("theme palettes and radial transitions", () => {
     expect(resolveTransitionOrigin(undefined, 1440, 900)).toEqual({ x: 720, y: 450 });
   });
 
-  it("animates ::view-transition-new(root) radially and cleans up after finish", async () => {
+  it("reveals the interactive page through the old snapshot and cleans up after finish", async () => {
     mockMatchMedia({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": false });
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
@@ -133,7 +133,9 @@ describe("theme palettes and radial transitions", () => {
     const animateMock = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
     HTMLElement.prototype.animate = animateMock;
 
+    let atCapture: string | undefined;
     const startVT = vi.fn((cb: () => void | Promise<void>) => {
+      atCapture = document.documentElement.dataset.themeTransition;
       void Promise.resolve(cb()).then(() => ready.resolve());
       return { ready: ready.promise, finished: finished.promise, skipTransition: vi.fn() };
     });
@@ -143,7 +145,12 @@ describe("theme palettes and radial transitions", () => {
     transitionThemePrefs(ui, { theme: "rose" }, { x: 200, y: 700 });
 
     expect(startVT).toHaveBeenCalledTimes(1);
+    expect(atCapture).toBeUndefined();
     expect(document.documentElement.dataset.themeTransition).toBe("radial");
+    // Both rules are needed for the next swatch to receive a pointer click.
+    const css = readFileSync(resolve(import.meta.dirname, "./styles/base.css"), "utf8");
+    expect(css).toMatch(/\[data-theme-transition="radial"\]\s*\{[^}]*view-transition-name:\s*none/);
+    expect(css).toMatch(/\[data-theme-transition="radial"\]::view-transition\s*\{[^}]*pointer-events:\s*none/);
     expect(ui.getState().prefs.theme).toBe("rose");
     expect(document.documentElement.dataset.theme).toBe("rose");
 
@@ -154,9 +161,9 @@ describe("theme palettes and radial transitions", () => {
       { clipPath: string[] },
       KeyframeAnimationOptions,
     ];
-    expect(keyframes.clipPath[0]).toBe("circle(0px at 200px 700px)");
-    expect(keyframes.clipPath[1]).toMatch(/^circle\(\d+(\.\d+)?px at 200px 700px\)$/);
-    expect(options.pseudoElement).toBe("::view-transition-new(root)");
+    expect(keyframes.clipPath[0]).toContain('path(evenodd, "M0 0 H1440 V900 H0 Z M199.99 700');
+    expect(keyframes.clipPath[1]).toContain(`a${Math.hypot(1240, 700)} ${Math.hypot(1240, 700)}`);
+    expect(options.pseudoElement).toBe("::view-transition-old(root)");
     expect(Number(options.duration)).toBeGreaterThanOrEqual(600);
     expect(options.easing).toBe("cubic-bezier(0.42, 0, 0.28, 1)");
 
@@ -207,22 +214,19 @@ describe("theme palettes and radial transitions", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("interrupts an in-flight transition cleanly on rapid consecutive theme switches", async () => {
+  it("applies rapid palette selections to the live reveal without restarting its snapshot", async () => {
     mockMatchMedia({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": false });
     const first = { ready: deferred(), finished: deferred(), skipTransition: vi.fn() };
-    const second = { ready: deferred(), finished: deferred(), skipTransition: vi.fn() };
     const cancelFirst = vi.fn();
     const animateMock = vi.fn(() => ({ cancel: cancelFirst }) as unknown as Animation);
     HTMLElement.prototype.animate = animateMock;
 
-    let call = 0;
     const startVT = vi.fn((cb: () => void | Promise<void>) => {
-      const target = call++ === 0 ? first : second;
-      void Promise.resolve(cb()).then(() => target.ready.resolve());
+      void Promise.resolve(cb()).then(() => first.ready.resolve());
       return {
-        ready: target.ready.promise,
-        finished: target.finished.promise,
-        skipTransition: target.skipTransition,
+        ready: first.ready.promise,
+        finished: first.finished.promise,
+        skipTransition: first.skipTransition,
       };
     });
     Object.defineProperty(document, "startViewTransition", { configurable: true, writable: true, value: startVT });
@@ -234,18 +238,14 @@ describe("theme palettes and radial transitions", () => {
 
     // Rapidly switch to iris before the first transition finishes.
     transitionThemePrefs(ui, { theme: "iris" }, { x: 150, y: 600 });
-    expect(cancelFirst).toHaveBeenCalledTimes(1);
-    expect(first.skipTransition).toHaveBeenCalledTimes(1);
-
-    // Settling the superseded transition must NOT strip the active transition marker.
+    expect(ui.getState().prefs.theme).toBe("iris");
+    expect(document.documentElement.dataset.theme).toBe("iris");
+    expect(document.documentElement.dataset.themeTransition).toBe("radial");
+    expect(startVT).toHaveBeenCalledTimes(1);
+    expect(cancelFirst).not.toHaveBeenCalled();
+    expect(first.skipTransition).not.toHaveBeenCalled();
     first.finished.resolve();
     await first.finished.promise;
-    await Promise.resolve();
-    expect(document.documentElement.dataset.themeTransition).toBe("radial");
-
-    await second.ready.promise;
-    second.finished.resolve();
-    await second.finished.promise;
     await Promise.resolve();
     expect(document.documentElement.dataset.themeTransition).toBeUndefined();
     expect(document.documentElement.dataset.theme).toBe("iris");

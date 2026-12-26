@@ -47,6 +47,7 @@ import { copyClientText, saveClientFile } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { useColorInput } from "../ui/use-color-input.ts";
 import { AvatarFrames } from "./AvatarFrames.tsx";
 import { CompanionAvatar, type CompanionAvatarProps, type CompanionPoseState } from "./CompanionAvatar.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
@@ -78,6 +79,25 @@ const QUICK_CUSTOM_TINTS = [
 ] as const;
 
 type StudioCategory = "all" | CompanionSpeciesCategory | "custom";
+
+function DetailColorPicker({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  onCommit: (hex: string) => void;
+}) {
+  const picker = useColorInput(value, onCommit);
+  return (
+    <label className="companion-colorway-btn is-picker">
+      <span className="companion-swatch-circle" style={{ background: picker.value }} />
+      <span>{label}</span>
+      <input {...picker} />
+    </label>
+  );
+}
 
 // Preserve memoized portraits across gesture, name and pose changes.
 const speciesCards = COMPANION_SPECIES.map((item) => ({
@@ -855,31 +875,17 @@ export function LookStudio({ onBack }: { onBack?: () => void }) {
                       ))}
                     </fieldset>
                   </div>
-                  <div className="companion-finetune-colors">
-                    <label className="companion-colorway-btn is-picker">
-                      <span
-                        className="companion-swatch-circle"
-                        style={{ background: previewAppearance.customAccentColor ?? palette.accent }}
-                      />
-                      <span>{t("companion.studio.accentColor")}</span>
-                      <input
-                        type="color"
-                        value={previewAppearance.customAccentColor ?? palette.accent}
-                        onChange={(e) => void applyOptimisticAppearance({ customAccentColor: e.target.value })}
-                      />
-                    </label>
-                    <label className="companion-colorway-btn is-picker">
-                      <span
-                        className="companion-swatch-circle"
-                        style={{ background: previewAppearance.customEyeColor ?? palette.eye }}
-                      />
-                      <span>{t("companion.studio.eyeColor")}</span>
-                      <input
-                        type="color"
-                        value={previewAppearance.customEyeColor ?? palette.eye}
-                        onChange={(e) => void applyOptimisticAppearance({ customEyeColor: e.target.value })}
-                      />
-                    </label>
+                  <div className="companion-finetune-colors" key={companionId}>
+                    <DetailColorPicker
+                      label={t("companion.studio.accentColor")}
+                      value={previewAppearance.customAccentColor ?? palette.accent}
+                      onCommit={(customAccentColor) => void applyOptimisticAppearance({ customAccentColor })}
+                    />
+                    <DetailColorPicker
+                      label={t("companion.studio.eyeColor")}
+                      value={previewAppearance.customEyeColor ?? palette.eye}
+                      onCommit={(customEyeColor) => void applyOptimisticAppearance({ customEyeColor })}
+                    />
                     {previewAppearance.customAccentColor ||
                     previewAppearance.customEyeColor ||
                     (previewAppearance.eyeStyle && previewAppearance.eyeStyle !== "default") ? (

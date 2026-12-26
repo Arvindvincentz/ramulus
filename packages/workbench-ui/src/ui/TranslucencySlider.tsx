@@ -17,6 +17,7 @@ export function TranslucencySlider({ label }: { label?: string }) {
   ).frame;
   return (
     <RangeSlider
+      deferWhileDragging
       label={label ?? t("appearance.glass")}
       value={value}
       min={0}

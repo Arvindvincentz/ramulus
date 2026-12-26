@@ -383,41 +383,26 @@ function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform
     root.dataset.readingWidth = typography.readingWidth;
     root.dataset.codeLigatures = typography.codeLigatures ? "on" : "off";
     root.dataset.fontSmoothing = fontSmoothing;
-    if (activeCustomTokens) {
-      delete root.dataset.accentCustom;
-      root.style.removeProperty("--accent-custom");
-      root.style.removeProperty("--accent-custom-text");
-      if (activeCustomTokens.isAchromaticAccent) {
-        root.dataset.accentMono = "true";
-      } else {
-        delete root.dataset.accentMono;
-      }
-    } else if (accentColor) {
-      root.dataset.accentCustom = "true";
-      if (isAchromaticHex(accentColor)) {
-        root.dataset.accentMono = "true";
-      } else {
-        delete root.dataset.accentMono;
-      }
+  }, [textScale, stageScale, typography, locale, editorFontSize, editorLineHeight, fontSmoothing]);
+
+  const customAccentMono = activeCustomTokens?.isAchromaticAccent;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (customAccentMono === undefined && accentColor) {
+      if (root.dataset.accentCustom !== "true") root.dataset.accentCustom = "true";
       root.style.setProperty("--accent-custom", accentColor);
       root.style.setProperty("--accent-custom-text", contrastTextForHex(accentColor));
     } else {
       delete root.dataset.accentCustom;
-      delete root.dataset.accentMono;
       root.style.removeProperty("--accent-custom");
       root.style.removeProperty("--accent-custom-text");
     }
-  }, [
-    textScale,
-    stageScale,
-    typography,
-    locale,
-    editorFontSize,
-    editorLineHeight,
-    fontSmoothing,
-    accentColor,
-    activeCustomTokens,
-  ]);
+    if (customAccentMono ?? (accentColor && isAchromaticHex(accentColor))) {
+      if (root.dataset.accentMono !== "true") root.dataset.accentMono = "true";
+    } else {
+      delete root.dataset.accentMono;
+    }
+  }, [accentColor, customAccentMono]);
 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;

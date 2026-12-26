@@ -20,6 +20,7 @@ export function StageTranslucencySlider({ label }: { label?: string }) {
 
   return (
     <RangeSlider
+      deferWhileDragging
       label={label ?? t("appearance.stageGlass")}
       value={value}
       min={0}

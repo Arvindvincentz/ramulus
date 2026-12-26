@@ -38,7 +38,9 @@ export const MAX_COMPANION_BACKDROP_PIXELS = 8_000_000;
 const MAX_MEM_WALLPAPER_BYTES = 32 * 1024 * 1024;
 const memWallpapers = new Map<string, Blob>();
 let memWallpaperBytes = 0;
-const listeners = new Map<string, Set<() => void>>();
+type BackdropChange = { kind: "image" } | { kind: "style"; style: CompanionBackdropStylePrefs };
+type BackdropListener = (change: BackdropChange) => void;
+const listeners = new Map<string, Set<BackdropListener>>();
 let wallpaperDbPromise: Promise<IDBDatabase | null> | null = null;
 
 function forgetWallpaper(companionId: string): void {
@@ -64,13 +66,13 @@ function rememberWallpaper(companionId: string, blob: Blob): boolean {
   return true;
 }
 
-function notifyCompanionBackdrop(companionId: string): void {
+function notifyCompanionBackdrop(companionId: string, change: BackdropChange): void {
   const set = listeners.get(companionId);
   if (!set) return;
-  for (const fn of set) fn();
+  for (const fn of set) fn(change);
 }
 
-function subscribeCompanionBackdrop(companionId: string, fn: () => void): () => void {
+function subscribeCompanionBackdrop(companionId: string, fn: BackdropListener): () => void {
   let set = listeners.get(companionId);
   if (!set) {
     set = new Set();
@@ -146,7 +148,7 @@ async function saveCompanionCustomWallpaper(companionId: string, blob: Blob): Pr
       }
     });
   }
-  notifyCompanionBackdrop(companionId);
+  notifyCompanionBackdrop(companionId, { kind: "image" });
 }
 
 async function loadCompanionCustomWallpaper(companionId: string): Promise<Blob | null> {
@@ -193,7 +195,7 @@ async function clearCompanionCustomWallpaper(companionId: string): Promise<void>
       }
     });
   }
-  notifyCompanionBackdrop(companionId);
+  notifyCompanionBackdrop(companionId, { kind: "image" });
 }
 
 function readCompanionBackdropStyle(companionId: string): CompanionBackdropStylePrefs {
@@ -221,7 +223,7 @@ function writeCompanionBackdropStyle(companionId: string, prefs: CompanionBackdr
   } catch {
     // ignore storage errors
   }
-  notifyCompanionBackdrop(companionId);
+  notifyCompanionBackdrop(companionId, { kind: "style", style: prefs });
 }
 
 export function useCompanionBackdrop(companionId: string, preset?: CompanionBackdropPreset | null) {
@@ -231,8 +233,8 @@ export function useCompanionBackdrop(companionId: string, preset?: CompanionBack
 
   useEffect(() => {
     setStyleState(readCompanionBackdropStyle(companionId));
-    return subscribeCompanionBackdrop(companionId, () => {
-      setStyleState(readCompanionBackdropStyle(companionId));
+    return subscribeCompanionBackdrop(companionId, (change) => {
+      if (change.kind === "style") setStyleState(change.style);
     });
   }, [companionId]);
 
@@ -270,7 +272,10 @@ export function useCompanionBackdrop(companionId: string, preset?: CompanionBack
       });
     };
     loadWallpaper();
-    const unsub = subscribeCompanionBackdrop(companionId, loadWallpaper);
+    // Opacity and blur edits must retain the decoded image and its object URL.
+    const unsub = subscribeCompanionBackdrop(companionId, (change) => {
+      if (change.kind === "image") loadWallpaper();
+    });
     return () => {
       disposed = true;
       loadId++;
@@ -294,7 +299,6 @@ export function useCompanionBackdrop(companionId: string, preset?: CompanionBack
     (patch: Partial<CompanionBackdropStylePrefs>) => {
       const next = { ...readCompanionBackdropStyle(companionId), ...patch };
       writeCompanionBackdropStyle(companionId, next);
-      setStyleState(next);
     },
     [companionId],
   );

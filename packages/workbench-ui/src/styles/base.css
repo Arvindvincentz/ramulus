@@ -7002,6 +7002,9 @@ fieldset {
 /* Web snapshots already include the ambient canvas. Keep its tints and photo
    stable and suspend only the filters that sample moving foreground content. */
 :root[data-theme-transition="radial"] {
+  /* Set after capturing the old theme. Leave the new page out of the snapshot
+     so its controls can still receive input during the reveal. */
+  view-transition-name: none;
   --glass-pop: var(--raised) !important;
   --glass-sheet: var(--sidebar) !important;
   --glass-dialog: var(--raised) !important;
@@ -7019,16 +7022,12 @@ fieldset {
   transition: none !important;
   animation-play-state: paused !important;
 }
-:root[data-theme-transition="radial"]::view-transition-old(root),
-:root[data-theme-transition="radial"]::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
+:root[data-theme-transition="radial"]::view-transition {
+  pointer-events: none;
 }
 :root[data-theme-transition="radial"]::view-transition-old(root) {
-  z-index: 1;
-}
-:root[data-theme-transition="radial"]::view-transition-new(root) {
-  z-index: 2;
+  animation: none;
+  mix-blend-mode: normal;
 }
 /* Shared Lezer syntax palette (global across Markdown code blocks, inline diffs, tool JSON & CodeMirror) */
 :root {

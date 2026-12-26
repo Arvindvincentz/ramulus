@@ -32,12 +32,12 @@ import { panes } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import { motionTime } from "../ui/gesture-motion.ts";
 import { computerKey } from "../workbench/keys.ts";
+import { CompanionBackdropLayer } from "./CompanionBackdropLayer.tsx";
 import { CompanionComposer } from "./CompanionComposer.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
 import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule, openTalkMenu } from "./CompanionTalkCapsule.tsx";
 import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
-import { useCompanionBackdrop } from "./companion-backdrop.ts";
 import { deriveStageContextRef } from "./companion-composer-refs.ts";
 import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
 import { findCompanionMessageMatches } from "./companion-transcript.ts";
@@ -165,7 +165,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const { turns } = useCompanionTurns(companionId, 40);
   const { permissions, answerPermission } = useCompanionPermissions(companionId);
   const voice = useCompanionVoice(selectedConfig.config, selectedConfig.hostDefaults);
-  const backdrop = useCompanionBackdrop(companionId ?? "", companion?.appearance.backdropPreset);
+  const backdrop = companion?.appearance.backdropPreset ?? "none";
   const companionPalette = useMemo(
     () => (companion ? resolveCompanionPalette(companion.appearance) : null),
     [companion],
@@ -551,39 +551,27 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   return (
     <section
       ref={stageRef}
-      className={`companion-talk-stage${stageDragging ? " is-stage-drag" : ""}${backdrop.preset !== "none" ? " has-backdrop" : ""}`}
+      className={`companion-talk-stage${stageDragging ? " is-stage-drag" : ""}${backdrop !== "none" ? " has-backdrop" : ""}`}
       data-empty={isEmptyChat ? "true" : undefined}
       data-phone-talk={mobileHeader || undefined}
       data-has-banner={Boolean(liveComputerSession || activeMatter || searchOpen) || undefined}
-      data-backdrop={backdrop.preset}
+      data-backdrop={backdrop}
       data-companion-space={companion.companionId}
       aria-label={companion.name}
       style={
-        {
-          ...(companionPalette
-            ? { "--companion-tint": companionPalette.coat, "--companion-tint-2": companionPalette.accent }
-            : {}),
-          "--companion-bg-opacity": backdrop.style.opacity,
-          "--companion-bg-blur": `${backdrop.style.blur}px`,
-        } as CSSProperties
+        companionPalette
+          ? ({
+              "--companion-tint": companionPalette.coat,
+              "--companion-tint-2": companionPalette.accent,
+            } as CSSProperties)
+          : undefined
       }
       onDragEnter={handleStageDragEnter}
       onDragOver={handleStageDragOver}
       onDragLeave={handleStageDragLeave}
       onDrop={handleStageDrop}
     >
-      {backdrop.preset !== "none" ? (
-        <div
-          className="companion-backdrop-layer"
-          data-preset={backdrop.preset}
-          aria-hidden="true"
-          style={
-            backdrop.preset === "custom" && backdrop.customUrl
-              ? { backgroundImage: `url("${backdrop.customUrl}")` }
-              : undefined
-          }
-        />
-      ) : null}
+      <CompanionBackdropLayer companionId={companion.companionId} preset={backdrop} />
       {mobileHeader && backToInbox ? (
         <MobileCompanionHeader
           key={companion.companionId}

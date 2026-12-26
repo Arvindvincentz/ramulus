@@ -1,9 +1,11 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from "react";
+import { motionTime } from "./gesture-motion.ts";
 
 export function RangeSlider({
   label,
-  value,
+  value: committed,
   onChange,
+  deferWhileDragging = false,
   min,
   max,
   step,
@@ -15,6 +17,8 @@ export function RangeSlider({
   label: string;
   value: number;
   onChange: (value: number) => void;
+  /** Preview pointer edits locally and notify on pause or release. Keyboard edits stay immediate. */
+  deferWhileDragging?: boolean;
   min: number;
   max: number;
   step: number;
@@ -23,6 +27,25 @@ export function RangeSlider({
   formatValue?: (value: number) => string;
   disabled?: boolean;
 }) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const drag = useRef<{ id: number; delay: number; timer?: number; commit?: () => void } | null>(null);
+  const value = draft ?? committed;
+  const flush = () => {
+    const pending = drag.current;
+    if (!pending?.commit) return;
+    window.clearTimeout(pending.timer);
+    const commit = pending.commit;
+    delete pending.commit;
+    setDraft(null);
+    commit();
+  };
+  const finish = (event?: PointerEvent<HTMLInputElement>) => {
+    if (event && event.pointerId !== drag.current?.id) return;
+    flush();
+    drag.current = null;
+  };
+  useEffect(() => () => window.clearTimeout(drag.current?.timer), []);
+
   const ratio = (n: number) => (n - min) / (max - min);
   const fmt = (n: number) => (formatValue ? formatValue(n) : `${n}${unit}`);
   const text = fmt(value);
@@ -51,7 +74,25 @@ export function RangeSlider({
           disabled={disabled}
           aria-label={label}
           aria-valuetext={text}
-          onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+          onPointerDown={(event) => {
+            if (!deferWhileDragging || event.button !== 0 || drag.current) return;
+            const delay = motionTime(getComputedStyle(event.currentTarget), "--motion-feedback", 120);
+            drag.current = { id: event.pointerId, delay };
+          }}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+          onLostPointerCapture={finish}
+          onBlur={() => finish()}
+          onChange={(event) => {
+            const next = event.currentTarget.valueAsNumber;
+            const pending = drag.current;
+            if (!pending) return onChange(next);
+            setDraft(next);
+            // Use the callback for this edit even if its target changes before release.
+            pending.commit = () => onChange(next);
+            window.clearTimeout(pending.timer);
+            pending.timer = window.setTimeout(flush, pending.delay);
+          }}
         />
         {defaultValue !== undefined ? (
           <i className="sl-def" style={{ "--d": ratio(defaultValue) } as CSSProperties} aria-hidden="true" />

@@ -1017,6 +1017,76 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
+  it("previews color samples locally until a native selection, pause or blur", async () => {
+    const app = mountWorkbench();
+    try {
+      const dlg = await openAppearanceSettings();
+      const root = document.documentElement;
+      const color = within(dlg).getByLabelText("自定义色") as HTMLInputElement;
+      for (const value of ["#334457", "#883367", "#666666"]) fireEvent.input(color, { target: { value } });
+      expect(color.value).toBe("#666666");
+      expect(root.dataset.accentCustom).toBeUndefined();
+      fireEvent.change(color);
+      expect(root.style.getPropertyValue("--accent-custom")).toBe("#666666");
+      expect(root.dataset.accentMono).toBe("true");
+      fireEvent.input(color, { target: { value: "#226b54" } });
+      await waitFor(() => expect(root.style.getPropertyValue("--accent-custom")).toBe("#226b54"));
+      expect(root.dataset.accentMono).toBeUndefined();
+
+      fireEvent.click(within(dlg).getByRole("button", { name: "松玉" }));
+      const base = dlg.querySelector<HTMLInputElement>(".cts-editor input[type=color]")!;
+      const hex = dlg.querySelector<HTMLInputElement>(".cts-hex-input")!;
+      const rev = root.dataset.customThemeRev;
+      fireEvent.input(base, { target: { value: "#87aa46" } });
+      fireEvent.input(base, { target: { value: "#4563ca" } });
+      expect(hex.value).toBe("#4563ca");
+      expect(root.dataset.customThemeRev).toBe(rev);
+      fireEvent.blur(base);
+      expect(root.dataset.customThemeRev).not.toBe(rev);
+      expect(hex.value).toBe("#4563ca");
+
+      const slider = within(dlg).getByLabelText("对比度与层次");
+      const prev = root.dataset.customThemeRev;
+      fireEvent.pointerDown(slider, { pointerId: 1, button: 0 });
+      fireEvent.input(slider, { target: { value: "88" } });
+      expect(slider.getAttribute("aria-valuetext")).toBe("88%");
+      expect(root.dataset.customThemeRev).toBe(prev);
+      fireEvent.pointerUp(slider, { pointerId: 1 });
+      expect(root.dataset.customThemeRev).not.toBe(prev);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("leaves short hex values editable and only creates overrides for actual color edits", async () => {
+    const app = mountWorkbench();
+    try {
+      const dlg = await openAppearanceSettings();
+      fireEvent.click(within(dlg).getByRole("button", { name: "松玉" }));
+      fireEvent.click(within(dlg).getByText(/高级槽位微调/));
+      const hex = within(dlg).getByLabelText("主画布 十六进制色值") as HTMLInputElement;
+      const tuned = () => dlg.querySelectorAll(".cts-slot.is-tuned").length;
+      fireEvent.blur(hex);
+      expect(tuned()).toBe(0);
+      for (const value of ["#", "#1", "#16", "#167", "#167b", "#167ba"]) {
+        fireEvent.change(hex, { target: { value } });
+        expect(hex.value).toBe(value);
+        expect(tuned()).toBe(0);
+      }
+      fireEvent.change(hex, { target: { value: "#167ba3" } });
+      expect(tuned()).toBe(1);
+      expect(document.getElementById("ramulus-custom-theme")?.textContent).toContain("--surface:#167ba3");
+      fireEvent.change(hex, { target: { value: "#abc" } });
+      fireEvent.keyDown(hex, { key: "Enter" });
+      expect(hex.value).toBe("#aabbcc");
+      fireEvent.change(hex, { target: { value: "#aa12" } });
+      fireEvent.blur(hex);
+      expect(hex.value).toBe("#aabbcc");
+    } finally {
+      app.dispose();
+    }
+  });
+
   it("changes the native material only across the opaque boundary, including stage-only and reduced transparency", async () => {
     const setTranslucency = vi.fn(async (enabled: boolean) => enabled);
     const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true, setTranslucency } });
@@ -1225,6 +1295,38 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       backdropOpacity: 0,
       backdropBlur: 0,
     });
+  });
+
+  it("keeps translucency drags local until a pause or release and applies keyboard edits immediately", async () => {
+    const app = mountWorkbench();
+    try {
+      const dialog = await openAppearanceSettings();
+      const frame = within(dialog).getByRole("slider", { name: "透明度" });
+      const stage = within(dialog).getByRole("slider", { name: "主区透明度" });
+      const style = document.documentElement.style;
+      const tints = () => [style.getPropertyValue("--glass-surface"), style.getPropertyValue("--stage-tl")];
+      const pointer = { pointerId: 3, button: 0 };
+      fireEvent.pointerDown(frame, pointer);
+      for (const value of ["25", "40", "75"]) fireEvent.input(frame, { target: { value } });
+      expect(frame.getAttribute("aria-valuetext")).toBe("75%");
+      expect(frame.closest(".sl")?.querySelector("output")?.textContent).toBe("75%");
+      expect(tints()).toEqual(["0", "0"]);
+      fireEvent.pointerUp(frame, pointer);
+      expect(tints()).toEqual(["0.75", "0.4"]);
+
+      fireEvent.pointerDown(stage, pointer);
+      fireEvent.input(stage, { target: { value: "60" } });
+      expect(tints()).toEqual(["0.75", "0.4"]);
+      await waitFor(() => expect(tints()).toEqual(["0.75", "0.6"]));
+      fireEvent.input(stage, { target: { value: "0" } });
+      expect(tints()).toEqual(["0.75", "0.6"]);
+      fireEvent.pointerCancel(stage, pointer);
+      expect(tints()).toEqual(["0.75", "0"]);
+      fireEvent.change(stage, { target: { value: "5" } });
+      expect(tints()).toEqual(["0.75", "0.05"]);
+    } finally {
+      app.dispose();
+    }
   });
 
   it("keeps theme boot storage untouched during slider changes and distinguishes zoom from translucency", async () => {

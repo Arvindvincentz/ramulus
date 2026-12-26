@@ -290,6 +290,29 @@ describe("Multi-layer GPU CompanionAvatar puppet engine", () => {
 });
 
 describe("LookStudio & CustomAvatarWorkshop interactive workflows", () => {
+  it("previews eye and accent colors without sending intermediate samples to the Host", async () => {
+    const { host } = mountLookStudio();
+    fireEvent.click(await screen.findByText("精调配色与神态"));
+    const command = vi.spyOn(host, "command");
+    const edits = () => command.mock.calls.filter(([kind]) => kind === "companion.configure");
+    for (const [label, field, value] of [
+      ["点缀色", "customAccentColor", "#683375"],
+      ["瞳色", "customEyeColor", "#1b4728"],
+    ] as const) {
+      const picker = screen.getByLabelText(label) as HTMLInputElement;
+      const before = edits().length;
+      fireEvent.input(picker, { target: { value: "#456763" } });
+      fireEvent.input(picker, { target: { value } });
+      expect(picker.value).toBe(value);
+      expect(edits()).toHaveLength(before);
+      fireEvent.change(picker);
+      await waitFor(() =>
+        expect(host.getState().companionConfigs?.["companion-ramulus"]?.appearance[field]).toBe(value),
+      );
+      expect(edits()).toHaveLength(before + 1);
+    }
+  });
+
   it("starts with the isolated subject and applies each preset frame through the Host configuration", async () => {
     const { host } = mountLookStudio("en");
     const subject = await screen.findByRole("button", { name: "Isolate subject" });

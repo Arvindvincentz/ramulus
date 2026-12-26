@@ -360,7 +360,7 @@ export function applyCustomThemeToDocument(
       delete root.dataset.customTheme;
       delete root.dataset.customThemeRev;
     }
-    if (styleEl && !lightPreset && !darkPreset) {
+    if (styleEl?.textContent && !lightPreset && !darkPreset) {
       styleEl.textContent = "";
     }
     return null;
@@ -369,7 +369,8 @@ export function applyCustomThemeToDocument(
   const lightTokens = lightPreset ? deriveCustomThemeTokens(lightPreset.light, "light") : null;
   const darkTokens = darkPreset ? deriveCustomThemeTokens(darkPreset.dark, "dark") : null;
   const css = buildCustomThemeCss(lightTokens, darkTokens);
-  let changed = root.dataset.customTheme !== "true";
+  const activating = root.dataset.customTheme !== "true";
+  let changed = activating;
   if (doc?.head) {
     if (!styleEl) {
       styleEl = doc.createElement("style");
@@ -381,8 +382,8 @@ export function applyCustomThemeToDocument(
       changed = true;
     }
   }
-  root.dataset.customTheme = "true";
   if (changed) {
+    if (activating) root.dataset.customTheme = "true";
     customThemeCssSeq += 1;
     root.dataset.customThemeRev = String(customThemeCssSeq);
   }
@@ -571,6 +572,15 @@ function runRadialTransition(
     return;
   }
 
+  // The new side of an active reveal is live. When sampling several palettes,
+  // update it in place instead of capturing the entire Workbench on every click.
+  // Before the first update callback the old snapshot is still pending, so
+  // keep the supersession path below to merge the two pending selections.
+  if (activeTransition && !pendingPatch) {
+    commit(true);
+    return;
+  }
+
   const startViewTransition = (document as Document & { startViewTransition?: StartViewTransition })
     .startViewTransition;
   if (typeof startViewTransition !== "function" || typeof root.animate !== "function") {
@@ -594,15 +604,17 @@ function runRadialTransition(
   pendingPatch = mergedPatch;
   const seq = ++transitionSeq;
   finishInFlightEntranceAnimations();
-  root.dataset.themeTransition = "radial";
 
   let transition: ViewTransitionLike;
   try {
     transition = startViewTransition.call(document, async () => {
       // If a newer click already superseded this transition before its callback ran, skip without clobbering state.
       if (seq !== transitionSeq) return;
+      // A captured root is excluded from hit testing, even with a transparent
+      // overlay. Opt out of the new snapshot only after capturing the old one.
+      root.dataset.themeTransition = "radial";
       commit(true);
-      // Let MutationObserver listeners (e.g. TerminalView) flush before the new snapshot is captured.
+      // Let MutationObserver listeners (e.g. TerminalView) flush before revealing the page.
       await Promise.resolve();
     });
   } catch {
@@ -623,15 +635,19 @@ function runRadialTransition(
   void transition.ready
     .then(() => {
       if (seq !== transitionSeq) return;
+      // Cut a growing circular hole out of the old theme. Keep both arcs
+      // non-degenerate so the browser can interpolate the two paths.
+      const outsideCircle = (r: number) =>
+        `path(evenodd, "M0 0 H${vw} V${vh} H0 Z M${x - r} ${y} a${r} ${r} 0 1 0 ${2 * r} 0 a${r} ${r} 0 1 0 ${-2 * r} 0 Z")`;
       activeAnimation = root.animate(
         {
-          clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${endRadius}px at ${x}px ${y}px)`],
+          clipPath: [outsideCircle(0.01), outsideCircle(endRadius)],
         },
         {
           duration,
           easing,
           fill: "both",
-          pseudoElement: "::view-transition-new(root)",
+          pseudoElement: "::view-transition-old(root)",
         },
       );
     })

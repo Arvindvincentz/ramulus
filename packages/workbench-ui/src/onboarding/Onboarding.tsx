@@ -1823,6 +1823,7 @@ function LookAndCompanionStep({
             </fieldset>
           </div>
           <RangeSlider
+            deferWhileDragging
             label={glassLabel}
             value={previewGlass}
             min={0}
