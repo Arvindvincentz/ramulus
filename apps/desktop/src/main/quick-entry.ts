@@ -5,22 +5,33 @@
 import { randomBytes } from "node:crypto";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type {
+  DesktopQuickEntryCatalog,
   DesktopQuickEntryPayload,
+  DesktopQuickEntryRequest,
   DesktopScreenCaptureResult,
   DesktopTrayPalette,
   DesktopTrayState,
 } from "@ramulus/workbench-ui";
-import { BRAND_EMBLEM_VIEWBOX, BRAND_MARK_BRANCH_PATH, ICON_PATHS } from "@ramulus/workbench-ui/tray-icons";
+import effortTiers from "@ramulus/workbench-ui/effort-tiers.css?raw";
+import {
+  BRAND_EMBLEM_VIEWBOX,
+  BRAND_MARK_BRANCH_PATH,
+  ICON_PATHS,
+  trayExecutorLogo,
+} from "@ramulus/workbench-ui/tray-icons";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, systemPreferences } from "electron";
 import { DEFAULT_WINDOW_GLASS } from "../shared/floating-theme.ts";
 import { FLOATING_PALETTES } from "./floating-palettes.ts";
 import { normalizeDesktopLocale, QUICK_ENTRY_COPY } from "./i18n.ts";
 import { validateQuickEntryShortcut } from "./preferences.ts";
+import quickEntryStyles from "./quick-entry.css?raw";
+import quickEntryPicker from "./quick-entry-picker.js?raw";
 
 export const QUICK_ENTRY_SCHEME = "ramulus-quick-entry";
 const QUICK_ENTRY_DOC_URL = `${QUICK_ENTRY_SCHEME}://app/index.html`;
 const QUICK_ENTRY_WIDTH = 640;
-const QUICK_ENTRY_HEIGHT = 158;
+const QUICK_ENTRY_HEIGHT = 114;
+const QUICK_ENTRY_MAX_HEIGHT = 548;
 const MAX_TEXT_LENGTH = 32_000;
 const MAX_IMAGE_DATA_URL_BYTES = 24 * 1024 * 1024;
 const MAX_VOICE_AUDIO_BYTES = 30 * 1024 * 1024;
@@ -28,6 +39,8 @@ const DEFAULT_VOICE_SHORTCUT = "⌥⌘V";
 
 const QUICK_ENTRY_PRELOAD_ARG = "--ramulus-quick-entry";
 const QUICK_ENTRY_CHANNELS = {
+  catalog: "ramulus:quick-entry-catalog",
+  resize: "ramulus:quick-entry-resize",
   submit: "ramulus:quick-entry-submit",
   close: "ramulus:quick-entry-close",
   snap: "ramulus:quick-entry-snap",
@@ -51,7 +64,26 @@ const PALETTE_OPAQUE_BG: Record<DesktopTrayPalette, { light: string; dark: strin
 
 const RAMULUS_EMBLEM_SVG = `<svg viewBox="${BRAND_EMBLEM_VIEWBOX}" fill="currentColor" aria-hidden="true"><path d="${BRAND_MARK_BRANCH_PATH}"/></svg>`;
 
-type QuickEntryIconName = "mic" | "stop" | "check" | "x" | "camera" | "sliders" | "lock" | "info";
+type QuickEntryIconName =
+  | "mic"
+  | "stop"
+  | "check"
+  | "x"
+  | "camera"
+  | "sliders"
+  | "lock"
+  | "info"
+  | "down"
+  | "arrowR"
+  | "folder"
+  | "branch"
+  | "agent"
+  | "companion"
+  | "search"
+  | "undo"
+  | "left"
+  | "bolt"
+  | "chev";
 
 function qeIcon(name: QuickEntryIconName, size = 14, strokeWidth = 1.9): string {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON_PATHS[name]}"/></svg>`;
@@ -107,7 +139,10 @@ export interface QuickEntryControllerOptions {
   captureScreen: () => Promise<DesktopScreenCaptureResult | null>;
   transcribeAudio?: (input: QuickEntryVoiceInput) => Promise<QuickEntryVoiceResult>;
   onOpenSettings?: (target: "voice" | "systemPermissions") => void;
-  onSubmit: (payload: DesktopQuickEntryPayload) => void;
+  catalog?: (
+    request: Extract<DesktopQuickEntryRequest, { kind: "catalog" }>,
+  ) => Promise<DesktopQuickEntryCatalog | null>;
+  onSubmit: (payload: DesktopQuickEntryPayload) => boolean | Promise<boolean>;
 }
 
 export interface QuickEntryController {
@@ -187,8 +222,6 @@ export function buildQuickEntryHtml(options: {
   const initialVoiceChord =
     options.voiceDictateShortcut === undefined ? DEFAULT_VOICE_SHORTCUT : options.voiceDictateShortcut;
   const initialVoiceKbd = formatChordForHtml(initialVoiceChord, isMac);
-  const initTabKbd = isMac ? "⇥" : "Tab";
-  const bodyPad = isFloatingCard ? "10px" : "0px";
   const csp = buildQuickEntryCsp(options.nonce);
 
   return `<!doctype html>
@@ -200,7 +233,7 @@ export function buildQuickEntryHtml(options: {
 <style>
   :root {
     --radius-dialog: 28px;
-    --radius-control: 14px;
+    --radius-control: 16px;
     --radius-pill: 999px;
     --radius-round: 50%;
     --motion-feedback: 120ms;
@@ -211,246 +244,9 @@ export function buildQuickEntryHtml(options: {
     --glass: ${DEFAULT_WINDOW_GLASS / 100};
     --glass-curve: calc(var(--glass) * (2 - var(--glass)));
 
-    --surface-bg: var(--p-surface);
-    --surface-sheen: linear-gradient(166deg, rgba(255, 255, 255, 0.45) 0%, transparent 48%, rgba(22, 35, 43, 0.025) 100%);
-    --seg-bg: color-mix(in srgb, var(--p-inset) 86%, transparent);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 96%, transparent);
-    --pill-bg: color-mix(in srgb, var(--p-surface) 44%, transparent);
-    --border-hairline: color-mix(in srgb, var(--p-border) 86%, transparent);
-    --divider: color-mix(in srgb, var(--p-text) 10%, transparent);
-    --hover: color-mix(in srgb, var(--p-text) 6%, transparent);
-    --accent-soft: color-mix(in srgb, var(--p-accent) 11%, transparent);
-    --err-soft: color-mix(in srgb, var(--status-err) 11%, transparent);
-    --err-border: color-mix(in srgb, var(--status-err) 28%, transparent);
-    --kbd-bg: color-mix(in srgb, var(--p-text) 5.5%, transparent);
-    --kbd-border: color-mix(in srgb, var(--p-text) 11%, transparent);
-    --rim: rgba(255, 255, 255, 0.92);
-    --rim-bottom: rgba(22, 35, 43, 0.06);
-    --edge: rgba(255, 255, 255, 0.56);
-    --outer-hairline: rgba(24, 25, 29, 0.11);
-    --focus-glow: 0 0 0 2.5px color-mix(in srgb, var(--p-accent) 20%, transparent);
-    --shadow: 0 2px 10px rgba(22, 35, 43, 0.08), 0 18px 38px -8px rgba(22, 35, 43, 0.22);
   }
-
   ${FLOATING_PALETTES}
-  :root[data-appearance="dark"] {
-    --surface-sheen: linear-gradient(166deg, rgba(255, 255, 255, 0.065) 0%, transparent 45%, rgba(0, 0, 0, 0.2) 100%);
-    --seg-bg: color-mix(in srgb, var(--p-inset) 72%, transparent);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 92%, transparent);
-    --pill-bg: color-mix(in srgb, #ffffff 4.5%, transparent);
-    --border-hairline: rgba(255, 255, 255, 0.11);
-    --divider: rgba(255, 255, 255, 0.09);
-    --hover: rgba(255, 255, 255, 0.08);
-    --accent-soft: color-mix(in srgb, var(--p-accent) 14%, transparent);
-    --err-soft: color-mix(in srgb, var(--status-err) 14%, transparent);
-    --err-border: color-mix(in srgb, var(--status-err) 34%, transparent);
-    --kbd-bg: rgba(255, 255, 255, 0.075);
-    --kbd-border: rgba(255, 255, 255, 0.13);
-    --rim: rgba(255, 255, 255, 0.19);
-    --rim-bottom: rgba(0, 0, 0, 0.34);
-    --edge: rgba(255, 255, 255, 0.085);
-    --outer-hairline: rgba(255, 255, 255, 0.12);
-    --shadow: 0 2px 12px rgba(0, 0, 0, 0.38), 0 18px 42px -6px rgba(0, 0, 0, 0.66);
-  }
-  /* Native macOS vibrancy material: NSVisualEffectView blurs desktop content cleanly behind the window,
-     while a calibrated translucent palette wash + soft directional sheen let macOS's native rounded bezel
-     and glass refraction shine continuously around every corner with zero sharp text bleed-through. */
-  :root[data-native-vibrancy="true"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 48%), transparent);
-    --surface-sheen:
-      radial-gradient(
-        120% 110% at 50% -22%,
-        rgba(255, 255, 255, calc(0.2 + var(--glass-curve) * 0.24)) 0%,
-        transparent 58%
-      ),
-      linear-gradient(
-        180deg,
-        rgba(255, 255, 255, calc(0.1 + var(--glass-curve) * 0.1)) 0%,
-        rgba(255, 255, 255, calc(var(--glass-curve) * 0.025)) 40%,
-        rgba(22, 35, 43, calc(var(--glass-curve) * 0.045)) 100%
-      );
-    --seg-bg: color-mix(in srgb, var(--p-text) 6%, transparent);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 68%, transparent);
-    --pill-bg: color-mix(in srgb, var(--p-raised) 34%, transparent);
-  }
-  :root[data-native-vibrancy="true"][data-appearance="dark"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 54%), transparent);
-    --surface-sheen:
-      radial-gradient(
-        120% 110% at 50% -20%,
-        rgba(255, 255, 255, calc(0.045 + var(--glass-curve) * 0.085)) 0%,
-        transparent 56%
-      ),
-      radial-gradient(
-        95% 120% at 12% 104%,
-        rgba(82, 132, 188, calc(0.025 + var(--glass-curve) * 0.06)) 0%,
-        transparent 70%
-      ),
-      linear-gradient(
-        180deg,
-        rgba(255, 255, 255, calc(0.035 + var(--glass-curve) * 0.04)) 0%,
-        rgba(255, 255, 255, calc(var(--glass-curve) * 0.012)) 38%,
-        rgba(0, 0, 0, calc(var(--glass-curve) * 0.12)) 100%
-      );
-    --seg-bg: rgba(0, 0, 0, 0.28);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 56%, transparent);
-    --pill-bg: rgba(255, 255, 255, 0.045);
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    :root {
-      --surface-bg: var(--p-surface) !important;
-      --surface-sheen: none !important;
-      --seg-bg: var(--p-inset) !important;
-      --seg-active-bg: var(--p-raised) !important;
-      --rim: transparent !important;
-      --rim-bottom: transparent !important;
-      --edge: transparent !important;
-    }
-  }
-
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: transparent;
-    font-family: var(--font-sans);
-    color: var(--p-text);
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-  }
-  button {
-    font-family: inherit;
-    color: inherit;
-    -webkit-tap-highlight-color: transparent;
-  }
-  button:focus:not(:focus-visible) {
-    outline: none;
-  }
-  button:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-glow);
-  }
-  .num { font-variant-numeric: tabular-nums; }
-
-  .frame {
-    width: 100%;
-    height: 100%;
-    padding: ${bodyPad};
-    display: flex;
-  }
-  .card {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    position: relative;
-    background: var(--surface-sheen), var(--surface-bg);
-    padding: 16px 16px 13px;
-    -webkit-app-region: drag;
-    -webkit-backdrop-filter: blur(22px) saturate(145%);
-    backdrop-filter: blur(22px) saturate(145%);
-    box-shadow:
-      inset 0 1px 0 var(--rim),
-      inset 0 -1px 0 var(--rim-bottom),
-      inset 0 0 0 1px var(--edge);
-  }
-  .card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background:
-      linear-gradient(118deg, rgba(255, 255, 255, 0.11) 0%, transparent 19%, transparent 78%, rgba(255, 255, 255, 0.025) 100%),
-      radial-gradient(70% 60% at 50% 0%, rgba(255, 255, 255, 0.08), transparent 72%);
-    opacity: calc(0.35 + var(--glass-curve) * 0.65);
-    mix-blend-mode: screen;
-  }
-  .card > * {
-    position: relative;
-    z-index: 1;
-  }
-  :root[data-floating="true"] .card {
-    border-radius: var(--radius-dialog);
-    border: 1px solid var(--outer-hairline);
-    box-shadow:
-      inset 0 1px 0 var(--rim),
-      inset 0 -1px 0 var(--rim-bottom),
-      inset 0 0 0 1px var(--edge),
-      var(--shadow);
-  }
-  :root[data-native-vibrancy="true"] .card {
-    border-radius: 0;
-    border: none;
-    box-shadow: inset 0 1px 0 var(--rim), inset 0 -1px 0 var(--rim-bottom);
-  }
-  :root[data-native-vibrancy="true"] .card::after {
-    content: "";
-    position: absolute;
-    inset: 1px;
-    pointer-events: none;
-    border: 1px solid color-mix(in srgb, white 12%, transparent);
-    opacity: calc(0.35 + var(--glass-curve) * 0.45);
-  }
-
-  .input-row {
-    flex: 1;
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    min-height: 0;
-  }
-
-  .brand-mark {
-    width: 30px;
-    height: 30px;
-    margin-top: 1px;
-    border-radius: var(--radius-round);
-    background: var(--accent-soft);
-    color: var(--p-accent);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    transition: opacity var(--motion-feedback) var(--ease-standard), transform var(--motion-feedback) var(--ease-standard);
-  }
-  .brand-mark svg {
-    width: 21px;
-    height: 21px;
-    display: block;
-  }
-  .card:focus-within .brand-mark {
-    transform: scale(1.06);
-  }
-  .card[data-voice="listening"] .brand-mark {
-    color: var(--status-err);
-    background: var(--err-soft);
-  }
-
-  textarea {
-    flex: 1;
-    width: 100%;
-    height: 100%;
-    border: none;
-    outline: none;
-    resize: none;
-    background: transparent;
-    color: var(--p-text);
-    font-family: inherit;
-    font-size: 17px;
-    font-weight: 400;
-    line-height: 1.5;
-    letter-spacing: -0.008em;
-    padding: 3px 0;
-    -webkit-app-region: no-drag;
-    user-select: text;
-  }
-  textarea::placeholder {
-    color: var(--p-secondary);
-    opacity: 1;
-  }
+  ${effortTiers}
 
   /* ── Compact inline voice recording / transcribing / error dock ── */
   .voice-bar {
@@ -583,249 +379,24 @@ export function buildQuickEntryHtml(options: {
     transform: scale(0.95);
   }
 
-  /* Soft tapered glass divider */
-  .divider {
-    height: 1px;
-    flex-shrink: 0;
-    background: linear-gradient(90deg, transparent 0%, var(--divider) 8%, var(--divider) 92%, transparent 100%);
-    margin-bottom: 11px;
-  }
-
-  .toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    -webkit-app-region: drag;
-  }
-  .group {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    -webkit-app-region: no-drag;
-    min-width: 0;
-  }
-
-  /* Concentric segmented switcher + integrated Tab keycap */
-  .seg {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 3px 6px 3px 3px;
-    border-radius: var(--radius-pill);
-    background: var(--seg-bg);
-  }
-  .seg button.seg-opt {
-    border: none;
-    background: transparent;
-    color: var(--p-secondary);
-    font-size: 12.5px;
-    font-weight: 500;
-    padding: 5px 11px;
-    border-radius: var(--radius-pill);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background var(--motion-feedback) var(--ease-standard), color var(--motion-feedback) var(--ease-standard), box-shadow var(--motion-feedback) var(--ease-standard);
-  }
-  .seg button.seg-opt:hover:not([aria-pressed="true"]) {
-    color: var(--p-text);
-  }
-  .seg button.seg-opt[aria-pressed="true"] {
-    background: var(--seg-active-bg);
-    color: var(--p-accent);
-    box-shadow: 0 1px 3px var(--divider), inset 0 1px 0 var(--edge);
-  }
-  .seg-kbd-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-left: 3px;
-    margin-right: 1px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    border-radius: 6px;
-  }
-
-  /* Keycap chips */
-  .kbd-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 6px;
-    background: var(--kbd-bg);
-    border: 1px solid var(--kbd-border);
-    color: var(--p-secondary);
-    font-family: var(--font-sans);
-    font-size: 10.5px;
-    font-weight: 500;
-    line-height: 1;
-    letter-spacing: 0.01em;
-    white-space: nowrap;
-  }
-  .kbd-chip[hidden] {
-    display: none;
-  }
-  .voice-mini-btn.primary .kbd-chip {
-    height: 16px;
-    padding: 0 4px;
-    font-size: 10px;
-    background: color-mix(in srgb, var(--p-button-text) 16%, transparent);
-    border-color: color-mix(in srgb, var(--p-button-text) 24%, transparent);
-    color: var(--p-button-text);
-  }
-
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 34px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--p-secondary);
-    font-size: 12.5px;
-    font-weight: 500;
-    padding: 0 11px;
-    border-radius: var(--radius-pill);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background var(--motion-feedback) var(--ease-standard), color var(--motion-feedback) var(--ease-standard), border-color var(--motion-feedback) var(--ease-standard), transform var(--motion-feedback) var(--ease-standard);
-  }
-  .pill:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--p-text);
-  }
-  .pill:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-  .pill:disabled {
-    opacity: 0.52;
-    cursor: default;
-  }
-  .pill[aria-pressed="true"] {
-    background: var(--accent-soft);
-    border-color: color-mix(in srgb, var(--p-accent) 44%, transparent);
-    color: var(--p-accent);
-  }
-  .pill svg {
-    flex-shrink: 0;
-    display: block;
-  }
-
-  .voice-pill {
-    padding: 0 8px 0 10px;
-    gap: 6px;
-  }
-  .voice-pill.is-listening {
-    background: var(--err-soft);
-    border-color: var(--err-border);
-    color: var(--status-err);
-  }
-  .voice-pill.is-listening .kbd-chip {
-    background: color-mix(in srgb, var(--status-err) 14%, transparent);
-    border-color: color-mix(in srgb, var(--status-err) 28%, transparent);
-    color: var(--status-err);
-  }
-  .voice-pill.is-busy {
-    color: var(--p-accent);
-  }
-  .voice-pill.is-error {
-    border-color: var(--err-border);
-    color: var(--status-err);
-  }
-
-  .spin {
-    width: 13px;
-    height: 13px;
-    border-radius: var(--radius-round);
-    border: 1.7px solid currentColor;
-    border-top-color: transparent;
-    display: inline-block;
-    flex-shrink: 0;
-    animation: spin 680ms linear infinite;
-  }
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
-  .thumb {
-    width: 22px;
-    height: 14px;
-    border-radius: 4px;
-    object-fit: cover;
-    display: none;
-  }
-  .thumb.visible {
-    display: inline-block;
-  }
-
-  .dismiss {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 8px;
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-pill);
-    color: var(--p-secondary);
-    font-size: 11px;
-    -webkit-app-region: no-drag;
-    cursor: pointer;
-  }
-  .dismiss:hover { background: var(--hover); color: var(--p-text); }
-  .toolbar .kbd-chip { background: transparent; border-color: transparent; padding: 0 2px; }
-  .toolbar button { flex-shrink: 0; }
-  .toolbar .group:first-child { flex: 1; }
-  .toolbar #snap-btn { min-width: 36px; flex-shrink: 1; }
-  #snap-label { overflow: hidden; text-overflow: ellipsis; }
-  .voice-pill .kbd-chip { max-width: 88px; overflow: hidden; }
-  #snap-ic, #voice-btn-ic { display: flex; }
-  .toolbar svg { width: 17px; height: 17px; }
-
-  .send {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 34px;
-    border: none;
-    background: var(--p-button);
-    color: var(--p-button-text);
-    font-size: 12.5px;
-    font-weight: 600;
-    padding: 0 15px;
-    border-radius: var(--radius-pill);
-    cursor: pointer;
-    white-space: nowrap;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    transition: opacity var(--motion-feedback) var(--ease-standard), transform var(--motion-feedback) var(--ease-standard);
-  }
-  .send:disabled {
-    background: var(--seg-bg);
-    box-shadow: none;
-    color: var(--p-secondary);
-    cursor: default;
-  }
-  .send:not(:disabled):active {
-    transform: scale(0.97);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .voice-bar, .voice-dot, .spin { animation: none !important; }
-    * { transition: none !important; }
-  }
+  ${quickEntryStyles}
 </style>
 </head>
 <body>
-  <div class="frame">
     <div id="card" class="card" data-voice="idle">
+      <div class="location" id="location">
+        <button type="button" class="pick" id="pick-project" aria-haspopup="listbox" aria-expanded="false" aria-controls="choice-list">
+          <span class="symbol">${qeIcon("folder", 15)}</span><span class="label"></span>${qeIcon("down", 11, 2.3)}
+        </button>
+        <span class="separator" aria-hidden="true">/</span>
+        <button type="button" class="pick" id="pick-workspace" aria-haspopup="listbox" aria-expanded="false" aria-controls="choice-list">
+          <span class="symbol">${qeIcon("branch", 14)}</span><span class="label"></span><span class="branch" hidden></span>${qeIcon("down", 11, 2.3)}
+        </button>
+      </div>
       <div class="input-row">
         <div class="brand-mark" aria-hidden="true">${RAMULUS_EMBLEM_SVG}</div>
-        <textarea id="prompt" rows="2" placeholder="${initCopy.placeholder}" autocomplete="off" autofocus></textarea>
-        <button type="button" class="dismiss" id="dismiss" aria-keyshortcuts="Escape">Esc ${qeIcon("x", 13)}</button>
+        <textarea id="prompt" rows="1" maxlength="${MAX_TEXT_LENGTH}" aria-label="${initCopy.placeholder}" placeholder="${initCopy.placeholder}" autocomplete="off" autofocus></textarea>
+        <button type="button" class="dismiss" id="dismiss" aria-keyshortcuts="Escape">esc</button>
       </div>
 
       <div id="voice-bar" class="voice-bar" data-state="idle" role="status" aria-live="polite">
@@ -861,35 +432,96 @@ export function buildQuickEntryHtml(options: {
         </div>
       </div>
 
-      <div class="divider" aria-hidden="true"></div>
-
       <div class="toolbar">
-        <div class="group">
-          <div id="target-group" class="seg" role="group" aria-label="${initCopy.destinationAria}" title="${initCopy.switchTargetTitle}">
-            <button type="button" id="target-new" class="seg-opt" aria-pressed="true">${initCopy.newChat}</button>
-            <button type="button" id="target-companion" class="seg-opt" aria-pressed="false">${initCopy.companion}</button>
-            <button type="button" id="target-toggle-kbd" class="seg-kbd-btn" tabindex="-1" title="${initCopy.switchTargetTitle}" aria-label="${initCopy.switchTargetTitle}">
-              <kbd id="seg-kbd" class="kbd-chip">${initTabKbd}</kbd>
-            </button>
-          </div>
-          <button type="button" id="snap-btn" class="pill" aria-pressed="false" title="${initCopy.snapTitle}">
-            <span id="snap-ic" aria-hidden="true">${qeIcon("camera", 14)}</span>
-            <img id="snap-thumb" class="thumb" alt="" />
-            <span id="snap-label">${initCopy.snap}</span>
-          </button>
+        <div id="target-group" class="seg" role="group" aria-label="${initCopy.destinationAria}" title="${initCopy.switchTargetTitle}">
+          <span class="lens" aria-hidden="true"></span>
+          <button type="button" id="target-new" class="seg-opt" aria-pressed="true">${initCopy.newChat}</button>
+          <button type="button" id="target-companion" class="seg-opt" aria-pressed="false">${initCopy.companion}</button>
         </div>
-        <div class="group">
-          <button type="button" id="voice-btn" class="pill voice-pill" aria-pressed="false" aria-label="${initCopy.voiceStart}" title="${initCopy.voiceStart}${initialVoiceKbd ? ` (${initialVoiceKbd})` : ""}">
-            <span id="voice-btn-ic" aria-hidden="true">${qeIcon("mic", 14)}</span>
-            <span id="voice-btn-spin" class="spin" aria-hidden="true" hidden></span>
-            <kbd id="voice-kbd" class="kbd-chip" aria-hidden="true"${initialVoiceKbd ? "" : " hidden"}>${initialVoiceKbd}</kbd>
+        <button type="button" class="pick" id="pick-agent" aria-haspopup="listbox" aria-expanded="false" aria-controls="choice-list">
+          <span class="symbol"></span><span class="label">${initCopy.agent}</span>${qeIcon("down", 12, 2.3)}
+        </button>
+        <button type="button" class="pick chip model" id="pick-model" aria-haspopup="listbox" aria-expanded="false" aria-controls="choice-list">
+          <span class="label">${initCopy.model}</span><span class="fast-mark" hidden>${qeIcon("bolt", 12)}</span><span id="tier-badge" class="tier-badge" hidden></span>${qeIcon("down", 12, 2.3)}
+        </button>
+        <button type="button" class="pick" id="pick-companion" hidden aria-haspopup="listbox" aria-expanded="false" aria-controls="choice-list">
+          <span class="symbol"></span><span class="label">${initCopy.companion}</span>${qeIcon("down", 12, 2.3)}
+        </button>
+        <div class="actions">
+          <button type="button" id="snap-btn" class="tool" aria-pressed="false" title="${initCopy.snapTitle}">
+            <span id="snap-ic" aria-hidden="true">${qeIcon("camera", 18, 1.7)}</span>
+            <img id="snap-thumb" class="thumb" alt="" />
           </button>
-          <button type="button" id="send-btn" class="send" disabled>${initCopy.send}</button>
+          <button type="button" id="voice-btn" class="tool voice-pill" aria-pressed="false" aria-label="${initCopy.voiceStart}">
+            <span id="voice-btn-ic" aria-hidden="true">${qeIcon("mic", 18, 1.7)}</span>
+            <span id="voice-btn-spin" class="spin" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" id="send-btn" class="send" aria-label="${initCopy.openDraft}" aria-keyshortcuts="Enter" disabled>${qeIcon("arrowR", 19, 2.2)}</button>
+        </div>
+      </div>
+      <div class="notice" id="notice" role="alert" hidden><span id="notice-label"></span><button id="retry" type="button"></button></div>
+      <div class="choices" id="choices" inert>
+        <div class="choice-clip">
+          <div class="picker pop model-pop">
+            <div id="browse">
+              <div class="picker-head">
+                <button id="back" class="minor" hidden type="button">${qeIcon("left", 15)}</button>
+                <h3 id="picker-title"></h3>
+                <span class="summary num" id="summary"></span>
+                <button id="native" class="minor" type="button" hidden>${qeIcon("undo", 15)}</button>
+                <div class="filter">${qeIcon("search", 15)}
+                  <input id="filter" role="combobox" aria-expanded="true" aria-controls="choice-list" autocomplete="off" spellcheck="false" />
+                  <button id="clear-filter" class="minor" type="button" hidden>${qeIcon("x", 12)}</button>
+                </div>
+              </div>
+              <div class="results">
+                <div id="choice-list" class="list" role="listbox"></div>
+                <div id="empty" class="empty" role="status" hidden></div>
+              </div>
+            </div>
+            <div id="levels" hidden>
+              <div class="model-head">
+                <button id="browse-models" type="button">
+                  <span class="symbol"></span><span class="body">
+                    <span class="name"><span class="label"></span>${qeIcon("chev", 14)}</span>
+                    <span class="meta"></span>
+                  </span>
+                </button>
+                <button id="fast" type="button" class="minor" hidden>${qeIcon("bolt", 16)}</button>
+              </div>
+              <div id="effort" class="effort-panel">
+                <div class="effort-section-head">
+                  <div class="effort-title">
+                    <span id="meter" class="effort-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    <span id="effort-title"></span>
+                  </div>
+                  <span class="effort-badge" id="level"></span>
+                  <span class="effort-default-tag" id="default-at">${qeIcon("check", 13)}<span></span></span>
+                  <button id="reset-effort" type="button" class="effort-reset"></button>
+                </div>
+                <div class="effort-control" id="effort-control">
+                  <div class="effort-slider">
+                    <span class="effort-track-bg" aria-hidden="true"></span>
+                    <i class="effort-fill" aria-hidden="true"><i class="effort-flow"></i><i class="effort-sheen"></i></i>
+                    <span class="effort-dots" id="dots" aria-hidden="true"></span>
+                    <i class="effort-thumb" aria-hidden="true"><i class="effort-thumb-core"></i></i>
+                    <input id="range" type="range" class="effort-range" min="0" step="1" aria-labelledby="effort-title" />
+                  </div>
+                  <div id="stops" class="effort-stops"></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
-  </div>
-  <template id="tpl-mic">${qeIcon("mic", 14)}</template>
+  <template id="tpl-project">${qeIcon("folder", 17)}</template>
+  <template id="tpl-folder">${qeIcon("folder", 16)}</template>
+  <template id="tpl-workspace">${qeIcon("branch", 16)}</template>
+  <template id="tpl-agent">${qeIcon("agent", 16)}</template>
+  <template id="tpl-companion">${qeIcon("companion", 18)}</template>
+  <template id="tpl-check">${qeIcon("check", 16, 2.2)}</template>
+  <template id="tpl-mic">${qeIcon("mic", 18, 1.7)}</template>
   <template id="tpl-stop">${qeIcon("stop", 14)}</template>
   <template id="tpl-sliders">${qeIcon("sliders", 12)}</template>
   <template id="tpl-lock">${qeIcon("lock", 12)}</template>
@@ -902,16 +534,12 @@ export function buildQuickEntryHtml(options: {
       const targetGroupEl = document.getElementById("target-group");
       const targetNewBtn = document.getElementById("target-new");
       const targetCompanionBtn = document.getElementById("target-companion");
-      const targetToggleKbdBtn = document.getElementById("target-toggle-kbd");
-      const segKbdEl = document.getElementById("seg-kbd");
       const snapBtn = document.getElementById("snap-btn");
       const snapIc = document.getElementById("snap-ic");
       const snapThumb = document.getElementById("snap-thumb");
-      const snapLabel = document.getElementById("snap-label");
       const voiceBtn = document.getElementById("voice-btn");
       const voiceBtnIc = document.getElementById("voice-btn-ic");
       const voiceBtnSpin = document.getElementById("voice-btn-spin");
-      const voiceKbdEl = document.getElementById("voice-kbd");
       const voiceBar = document.getElementById("voice-bar");
       const voiceDot = document.getElementById("voice-dot");
       const voiceSpin = document.getElementById("voice-spin");
@@ -984,6 +612,22 @@ export function buildQuickEntryHtml(options: {
       let voiceTotalSamples = 0;
       let voiceSampleRate = 16000;
       let voiceLevels = new Array(BAR_WEIGHTS.length).fill(0);
+
+      ${quickEntryPicker}
+      const picker = mountQuickEntryPicker(api, currentCopy, promptEl, () => syncState());
+      const panel = document.getElementById("choices");
+      new ResizeObserver(([entry]) => {
+        panel.style.setProperty("--panel-height", entry.contentRect.height + "px");
+      }).observe(panel.firstElementChild);
+      let lastHeight = 0;
+      new ResizeObserver(([entry]) => {
+        const height = Math.ceil(entry.contentRect.height);
+        const room = Math.max(72, ${QUICK_ENTRY_MAX_HEIGHT} - panel.offsetTop - 68) + "px";
+        if (panel.style.getPropertyValue("--list-room") !== room) panel.style.setProperty("--list-room", room);
+        if (height === lastHeight) return;
+        lastHeight = height;
+        void api?.resize?.(height);
+      }).observe(cardEl);
 
       function currentCopy() {
         return COPY[locale] || COPY.en;
@@ -1100,22 +744,18 @@ export function buildQuickEntryHtml(options: {
           targetGroupEl.setAttribute("aria-label", c.destinationAria);
           targetGroupEl.title = switchTitle;
         }
-        if (targetToggleKbdBtn) {
-          targetToggleKbdBtn.title = switchTitle;
-          targetToggleKbdBtn.setAttribute("aria-label", switchTitle);
-        }
-        if (segKbdEl) segKbdEl.textContent = isMac ? "⇥" : "Tab";
         promptEl.placeholder = c.placeholder;
+        promptEl.setAttribute("aria-label", c.placeholder);
+        picker.localize();
         targetNewBtn.textContent = c.newChat;
         targetCompanionBtn.textContent = c.companion;
         snapBtn.title = c.snapTitle;
-        sendBtn.textContent = c.send;
+        sendBtn.title = c.openDraft + " (↵)";
+        sendBtn.setAttribute("aria-label", c.openDraft);
         voiceDoneLbl.textContent = c.voiceDone;
         voiceDoneBtn.setAttribute("aria-label", c.voiceDone);
         voiceCancelBtn.title = c.voiceCancel + " (Esc)";
         voiceCancelBtn.setAttribute("aria-label", c.voiceCancel);
-        voiceKbdEl.textContent = kbdText;
-        voiceKbdEl.hidden = !kbdText;
         voiceDoneKbd.textContent = kbdText;
         voiceDoneKbd.hidden = !kbdText;
       }
@@ -1205,7 +845,9 @@ export function buildQuickEntryHtml(options: {
         targetCompanionBtn.setAttribute("aria-pressed", String(target === "companion"));
         const hasSnap = typeof imageDataUrl === "string" && imageDataUrl.length > 0;
         snapBtn.setAttribute("aria-pressed", String(hasSnap));
-        snapLabel.textContent = hasSnap ? c.snapped : c.snap;
+        snapBtn.title = hasSnap ? c.removeSnap : c.snapTitle;
+        snapBtn.setAttribute("aria-label", hasSnap ? c.removeSnap : c.snap);
+        snapBtn.disabled = busy;
         if (hasSnap) {
           snapThumb.src = imageDataUrl;
           snapThumb.classList.add("visible");
@@ -1216,7 +858,8 @@ export function buildQuickEntryHtml(options: {
           snapIc.hidden = false;
         }
         const canSend = !busy && voicePhase !== "transcribing" && (promptEl.value.trim().length > 0 || hasSnap);
-        sendBtn.disabled = !canSend;
+        sendBtn.disabled = !canSend || !picker.canOpen();
+        promptEl.readOnly = busy;
         syncVoiceUi();
       }
 
@@ -1525,7 +1168,9 @@ export function buildQuickEntryHtml(options: {
       }
 
       function setTarget(next) {
+        if (busy) return;
         target = next === "companion" ? "companion" : "new";
+        picker.target(target);
         syncState();
         promptEl.focus();
       }
@@ -1535,6 +1180,7 @@ export function buildQuickEntryHtml(options: {
       }
 
       function resetForm() {
+        picker.reset();
         cancelVoice();
         promptEl.value = "";
         imageDataUrl = null;
@@ -1544,7 +1190,7 @@ export function buildQuickEntryHtml(options: {
       }
 
       async function submit() {
-        if (busy || !api) return;
+        if (busy || !api || !picker.canOpen()) return;
         if (voicePhase === "listening") {
           await finishVoice();
           return;
@@ -1556,11 +1202,12 @@ export function buildQuickEntryHtml(options: {
         busy = true;
         syncState();
         try {
-          const payload = { text, target };
+          const payload = { text, target, ...picker.selection() };
           if (imageDataUrl) payload.imageDataUrl = imageDataUrl;
-          await api.submit(payload);
+          if (!await api.submit(payload)) throw new Error();
           resetForm();
         } catch {
+          picker.failed();
           busy = false;
           syncState();
         }
@@ -1568,7 +1215,6 @@ export function buildQuickEntryHtml(options: {
 
       targetNewBtn.addEventListener("click", () => setTarget("new"));
       targetCompanionBtn.addEventListener("click", () => setTarget("companion"));
-      targetToggleKbdBtn?.addEventListener("click", () => toggleTarget());
 
       snapBtn.addEventListener("click", async () => {
         if (busy || !api) return;
@@ -1579,8 +1225,8 @@ export function buildQuickEntryHtml(options: {
           return;
         }
         busy = true;
-        snapLabel.textContent = currentCopy().capturing;
         syncState();
+        snapBtn.setAttribute("aria-label", currentCopy().capturing);
         try {
           const captured = await api.snapScreen();
           imageDataUrl = captured && typeof captured.dataUrl === "string" ? captured.dataUrl : null;
@@ -1615,12 +1261,13 @@ export function buildQuickEntryHtml(options: {
       document.getElementById("dismiss").addEventListener("click", dismiss);
       function handleKeyDown(event) {
         if (event.isComposing || event.keyCode === 229) return;
+        if (picker.keydown(event)) return;
         if (event.key === "Escape") {
           event.preventDefault();
           dismiss();
           return;
         }
-        if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.target === promptEl && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
           event.preventDefault();
           toggleTarget();
           return;
@@ -1652,6 +1299,7 @@ export function buildQuickEntryHtml(options: {
       window.addEventListener("keydown", handleKeyDown, true);
       window.addEventListener("pagehide", () => cleanupVoiceHardware());
       document.addEventListener("visibilitychange", () => {
+        if (document.hidden) picker.close(false);
         if (document.hidden && (voicePhase === "listening" || voicePhase === "starting")) {
           cancelVoice();
         }
@@ -1668,6 +1316,7 @@ export function buildQuickEntryHtml(options: {
         syncState();
       });
       api?.onShow?.(() => {
+        picker.show(!!promptEl.value || !!imageDataUrl);
         promptEl.focus();
       });
 
@@ -1679,6 +1328,16 @@ export function buildQuickEntryHtml(options: {
   </script>
 </body>
 </html>`;
+}
+
+function quickEntryScope(rec: Record<string, unknown>) {
+  const { workspaceId, projectId, hostId, dataEpoch } = rec;
+  if (workspaceId === undefined && projectId === undefined && hostId === undefined && dataEpoch === undefined)
+    return {};
+  if (!validId(workspaceId)) return null;
+  if (projectId === undefined && hostId === undefined && dataEpoch === undefined) return { workspaceId };
+  if (!validId(projectId) || !validId(hostId) || (dataEpoch !== undefined && !validId(dataEpoch))) return null;
+  return { workspaceId, projectId, hostId, ...(dataEpoch ? { dataEpoch } : {}) };
 }
 
 function sanitizeQuickEntryPayload(raw: unknown): DesktopQuickEntryPayload | null {
@@ -1696,12 +1355,38 @@ function sanitizeQuickEntryPayload(raw: unknown): DesktopQuickEntryPayload | nul
     }
   }
   if (!text && !imageDataUrl) return null;
-  const target: "new" | "companion" = rec.target === "companion" ? "companion" : "new";
+  if (rec.imageDataUrl !== undefined && !imageDataUrl) return null;
+  const base = { text, ...(imageDataUrl ? { imageDataUrl } : {}) };
+  if (rec.target === "companion") {
+    const ref = rec.companionRef as Record<string, unknown> | undefined;
+    if (ref === undefined) return { ...base, target: "companion" };
+    if (!ref || !validId(ref.hostId) || !validId(ref.dataEpoch) || !validId(ref.companionId)) return null;
+    return {
+      ...base,
+      target: "companion",
+      companionRef: { hostId: ref.hostId, dataEpoch: ref.dataEpoch, companionId: ref.companionId },
+    };
+  }
+  if (rec.target !== "new" && rec.target !== undefined) return null;
+  const scope = quickEntryScope(rec);
+  if (!scope) return null;
+  if (rec.executor !== undefined && (!validId(rec.executor) || !rec.workspaceId)) return null;
+  if (rec.model !== undefined && (!rec.executor || (rec.model !== null && !validId(rec.model)))) return null;
+  if (rec.effort !== undefined && (rec.model === undefined || !validId(rec.effort))) return null;
+  if (rec.fast !== undefined && (rec.model === undefined || typeof rec.fast !== "boolean")) return null;
   return {
-    text,
-    ...(imageDataUrl ? { imageDataUrl } : {}),
-    target,
+    ...base,
+    target: "new",
+    ...scope,
+    ...(validId(rec.executor) ? { executor: rec.executor } : {}),
+    ...(rec.model === null || validId(rec.model) ? { model: rec.model } : {}),
+    ...(validId(rec.effort) ? { effort: rec.effort } : {}),
+    ...(typeof rec.fast === "boolean" ? { fast: rec.fast } : {}),
   };
+}
+
+function validId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 1024 && value.trim() === value;
 }
 
 function sanitizeVoiceInput(raw: unknown): QuickEntryVoiceInput | null {
@@ -1762,7 +1447,7 @@ export function createQuickEntryController(options: QuickEntryControllerOptions)
       const wantVibrancy = shouldUseNativeVibrancy();
       if (wantVibrancy) {
         if (activeVibrancy !== true) {
-          targetWin.setVibrancy?.("under-window");
+          targetWin.setVibrancy?.("popover");
           targetWin.setBackgroundColor?.("#00000000");
           activeVibrancy = true;
           activeOpaqueBg = null;
@@ -1823,14 +1508,37 @@ export function createQuickEntryController(options: QuickEntryControllerOptions)
       return buildStatePayload();
     });
 
-    ipcMain.handle(QUICK_ENTRY_CHANNELS.submit, (e, rawPayload: unknown) => {
+    ipcMain.handle(QUICK_ENTRY_CHANNELS.catalog, async (e, input: Record<string, unknown>) => {
+      if (!isTrustedQuickEntrySender(e)) throw new Error("untrusted sender");
+      const scope = quickEntryScope(input ?? {});
+      if (!scope) return null;
+      const catalog = await options.catalog?.({
+        kind: "catalog",
+        ...scope,
+        ...(validId(input?.executor) ? { executor: input.executor } : {}),
+        ...(input?.model === null || validId(input?.model) ? { model: input.model } : {}),
+        hydrate: input?.hydrate === true,
+        portraits: input?.portraits === true,
+      });
+      if (!catalog || !isTrustedQuickEntrySender(e)) return null;
+      return { ...catalog, executors: catalog.executors.map((exec) => ({ ...exec, logo: trayExecutorLogo(exec.id) })) };
+    });
+    ipcMain.handle(QUICK_ENTRY_CHANNELS.resize, (e, height: unknown) => {
+      if (!isTrustedQuickEntrySender(e)) throw new Error("untrusted sender");
+      if (!quickEntryWin || typeof height !== "number" || !Number.isFinite(height)) return;
+      const bounds = quickEntryWin.getBounds();
+      const { workArea } = screen.getDisplayMatching(bounds);
+      const next = Math.min(workArea.height, QUICK_ENTRY_MAX_HEIGHT, Math.max(QUICK_ENTRY_HEIGHT, Math.ceil(height)));
+      const y = Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - next));
+      if (bounds.height !== next || y !== bounds.y) quickEntryWin.setBounds({ ...bounds, y, height: next }, false);
+    });
+    ipcMain.handle(QUICK_ENTRY_CHANNELS.submit, async (e, rawPayload: unknown) => {
       if (!isTrustedQuickEntrySender(e)) {
         throw new Error("untrusted sender");
       }
       const payload = sanitizeQuickEntryPayload(rawPayload);
-      if (!payload) return false;
+      if (!payload || !(await options.onSubmit(payload))) return false;
       hide();
-      options.onSubmit(payload);
       return true;
     });
 
@@ -1924,7 +1632,7 @@ export function createQuickEntryController(options: QuickEntryControllerOptions)
       transparent: false,
       roundedCorners: true,
       backgroundColor: initialBg,
-      ...(useVibrancy ? { vibrancy: "under-window" as const, visualEffectState: "active" as const } : {}),
+      ...(useVibrancy ? { vibrancy: "popover" as const, visualEffectState: "active" as const } : {}),
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
@@ -2264,6 +1972,8 @@ export function createQuickEntryController(options: QuickEntryControllerOptions)
     unregisterShortcut();
     nativeTheme?.removeListener?.("updated", onThemeUpdated);
     if (typeof ipcMain?.removeHandler === "function") {
+      ipcMain.removeHandler(QUICK_ENTRY_CHANNELS.catalog);
+      ipcMain.removeHandler(QUICK_ENTRY_CHANNELS.resize);
       ipcMain.removeHandler(QUICK_ENTRY_CHANNELS.getState);
       ipcMain.removeHandler(QUICK_ENTRY_CHANNELS.submit);
       ipcMain.removeHandler(QUICK_ENTRY_CHANNELS.close);

@@ -34,7 +34,9 @@ import type {
   DesktopMenuAction,
   DesktopNotificationClickPayload,
   DesktopOpenFilePayload,
+  DesktopQuickEntryCatalog,
   DesktopQuickEntryPayload,
+  DesktopQuickEntryRequest,
   DesktopScreenCaptureResult,
   DesktopTrayAction,
   DesktopTrayState,
@@ -122,6 +124,10 @@ export interface QuickEntryVoiceTranscribeResult {
 }
 
 export interface RamulusQuickEntryBridge {
+  catalog(
+    input: Omit<Extract<DesktopQuickEntryRequest, { kind: "catalog" }>, "kind">,
+  ): Promise<DesktopQuickEntryCatalog | null>;
+  resize(height: number): Promise<void>;
   submit(payload: DesktopQuickEntryPayload): Promise<boolean>;
   close(): Promise<void>;
   snapScreen(): Promise<DesktopScreenCaptureResult | null>;
@@ -223,6 +229,9 @@ export interface RamulusDesktopBridge {
   onTrayAction(listener: (action: DesktopTrayAction) => void): () => void;
   onDeepLink(listener: (payload: DesktopDeepLinkPayload) => void): () => void;
   onOpenFile(listener: (payload: DesktopOpenFilePayload) => void): () => void;
+  onQuickEntryRequest(
+    listener: (request: DesktopQuickEntryRequest) => Promise<DesktopQuickEntryCatalog | boolean>,
+  ): () => void;
   onQuickEntrySubmit(listener: (payload: DesktopQuickEntryPayload) => void): () => void;
   desktop: WorkbenchDesktopShellAdapter;
   browser: RamulusDesktopBrowserBridge;
@@ -240,6 +249,8 @@ const isTrayPanelWindow = Array.isArray(process.argv) && process.argv.includes("
 const isLiveCapsuleWindow = Array.isArray(process.argv) && process.argv.includes("--ramulus-live-capsule");
 
 const quickEntryBridge: RamulusQuickEntryBridge = {
+  catalog: (input) => ipcRenderer.invoke("ramulus:quick-entry-catalog", input),
+  resize: (height) => ipcRenderer.invoke("ramulus:quick-entry-resize", height),
   submit: (payload) => ipcRenderer.invoke("ramulus:quick-entry-submit", payload),
   close: () => ipcRenderer.invoke("ramulus:quick-entry-close"),
   snapScreen: () => ipcRenderer.invoke("ramulus:quick-entry-snap"),
@@ -487,6 +498,19 @@ const bridge: RamulusDesktopBridge = {
     };
     ipcRenderer.on("ramulus:open-file", handler);
     return () => ipcRenderer.removeListener("ramulus:open-file", handler);
+  },
+  onQuickEntryRequest: (listener) => {
+    const handler = async (
+      _event: Electron.IpcRendererEvent,
+      { id, request }: { id: number; request: DesktopQuickEntryRequest },
+    ) => {
+      const result = await Promise.resolve()
+        .then(() => listener(request))
+        .catch(() => false);
+      await ipcRenderer.invoke("ramulus:quick-entry-result", id, result).catch(() => {});
+    };
+    ipcRenderer.on("ramulus:quick-entry-request", handler);
+    return () => ipcRenderer.removeListener("ramulus:quick-entry-request", handler);
   },
   onQuickEntrySubmit: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: DesktopQuickEntryPayload) => {

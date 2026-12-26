@@ -5,6 +5,7 @@ import type { InspectedInvitation } from "@ramulus/client";
 import type {
   BrowserDiscoveredServer,
   CloudHostDirectoryEntry,
+  CompanionRef,
   HostBindingsDocument,
   HostInvitation,
   NotificationKind,
@@ -70,11 +71,112 @@ export interface DesktopOpenFilePayload {
   isDirectory: boolean;
 }
 
-export interface DesktopQuickEntryPayload {
+/** IDs come from the owning Workbench. Composite projects can contain checkouts on different Hosts. */
+export interface DesktopQuickEntryScope {
+  workspaceId: string;
+  projectId: string;
+  hostId: string;
+  dataEpoch?: string;
+}
+
+export interface DesktopQuickEntryPayload extends Partial<DesktopQuickEntryScope> {
   text: string;
   imageDataUrl?: string;
   target?: "new" | "companion";
+  executor?: string;
+  /** Undefined follows the Agent preference. Null explicitly selects its native default. */
+  model?: string | null;
+  effort?: string;
+  fast?: boolean;
+  companionRef?: CompanionRef;
 }
+
+/** An on-demand projection from the Workbench that owns this draft. No credentials or conversation content. */
+export interface DesktopQuickEntryCatalog {
+  workspaceId: string | null;
+  projects: {
+    id: string;
+    label: string;
+    detail: string;
+    badge: string;
+    disabledReason?: string;
+    defaultWorkspaceId: string | null;
+    workspaces: {
+      scope: DesktopQuickEntryScope;
+      label: string;
+      detail: string;
+      branch: string | null;
+      git: boolean;
+      host: string;
+      badge?: string;
+      disabledReason?: string;
+    }[];
+  }[];
+  picker?: {
+    project: string;
+    workspace: string;
+    projectSearch: string;
+    workspaceSearch: string;
+    projectCount: string;
+    unavailableWorkspace: string;
+    noWorkspaces: string;
+    agent: string;
+    model: string;
+    companion: string;
+    agentSearch: string;
+    modelSearch: string;
+    companionSearch: string;
+    clear: string;
+    ready: string;
+    count: string;
+    groups: Record<"ready" | "setup" | "more", string>;
+    switch: string;
+    defaultAt: string;
+    native: string;
+    effort: string;
+    reset: string;
+    fastOn: string;
+    fastOff: string;
+  };
+  executors: {
+    id: string;
+    label: string;
+    group?: "ready" | "setup" | "more";
+    detail?: string;
+    badge?: string;
+    partial?: boolean;
+    disabledReason?: string;
+  }[];
+  executor: string | null;
+  models: {
+    id: string;
+    label: string;
+    detail?: string;
+    badge?: string;
+    isDefault?: boolean;
+    dynamic?: boolean;
+    supportsFast?: boolean;
+    fast?: boolean;
+    efforts?: { id: string; label: string; compact: string; stop: string; tier: string; level: number }[];
+    effort?: string | null;
+    defaultEffort?: string | null;
+  }[];
+  model: string | null;
+  defaultModel: string | null;
+  companions: { ref: CompanionRef; label: string; host: string; badge?: string; portrait?: string }[];
+  companionId: string | null;
+}
+
+export type DesktopQuickEntryRequest =
+  | (Partial<DesktopQuickEntryScope> & {
+      kind: "catalog";
+      executor?: string;
+      model?: string | null;
+      hydrate?: boolean;
+      portraits?: boolean;
+    })
+  | { kind: "companionPreview" }
+  | { kind: "draft"; payload: DesktopQuickEntryPayload };
 
 export type DesktopKeepAwakeMode = "off" | "prevent_sleep" | "prevent_lock";
 export type DesktopUpdateMode = "auto" | "notify" | "manual";
@@ -269,6 +371,9 @@ export interface WorkbenchDesktopEventsAdapter {
   onTrayAction?: (listener: (action: DesktopTrayAction) => void) => () => void;
   onDeepLink?: (listener: (payload: DesktopDeepLinkPayload) => void) => () => void;
   onOpenFile?: (listener: (payload: DesktopOpenFilePayload) => void) => () => void;
+  onQuickEntryRequest?: (
+    listener: (request: DesktopQuickEntryRequest) => Promise<DesktopQuickEntryCatalog | boolean>,
+  ) => () => void;
   onQuickEntrySubmit?: (listener: (payload: DesktopQuickEntryPayload) => void) => () => void;
 }
 

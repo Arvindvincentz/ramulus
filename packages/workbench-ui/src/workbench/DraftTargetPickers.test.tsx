@@ -16,16 +16,14 @@ import { activeKey, createGroup } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
+import { DraftTargetBar, DraftTrayActions, type DraftWorktreeState } from "./DraftTargetPickers.tsx";
+import { workbenchDest } from "./index.tsx";
 import {
   buildProjectSummaries,
   buildWorkspaceTargetSections,
-  DraftTargetBar,
-  DraftTrayActions,
-  type DraftWorktreeState,
   orderProjectWorkspaces,
   pickDefaultWorkspaceForProject,
-} from "./DraftTargetPickers.tsx";
-import { workbenchDest } from "./index.tsx";
+} from "./model/draft-targets.ts";
 import { NewAgentDraft } from "./NewAgent.tsx";
 
 afterEach(() => cleanup());

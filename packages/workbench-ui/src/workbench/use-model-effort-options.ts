@@ -4,8 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useHostStore, useOptionalHostTree } from "../host.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 
-// Keep the previous tiers visible during a background read after the first day.
-const effortCache = { staleTimeMs: 24 * 60 * 60_000, gcTimeMs: 7 * 24 * 60 * 60_000 };
+import { effortCache, effortKey } from "./model/effort-resource.ts";
 
 export function useModelEffortOptions(
   workspaceId: string,
@@ -15,18 +14,7 @@ export function useModelEffortOptions(
 ) {
   const host = useHostStore();
   const read = host.client.modelEffortOptions;
-  const resourceKey = (state: HostState) => {
-    if (!read || !executor || !model) return null;
-    const info = state.executors.find((e) => e.id === executor);
-    const bindings = state.executorBindings?.filter((b) => b.executor === executor).map((b) => [b.id, b.updatedAt]);
-    const identity = JSON.stringify([
-      info?.auth?.activeAccountId,
-      info?.readiness.version,
-      info?.readiness.modelRevision,
-      bindings,
-    ]);
-    return `effort:${workspaceId}:${executor}:${model}:${identity}`;
-  };
+  const resourceKey = (state: HostState) => (read ? effortKey(state, workspaceId, executor, model) : null);
   const key = useOptionalHostTree(resourceKey, null);
   const tags = useMemo(() => ["executors", `effort:${workspaceId}`], [workspaceId]);
   const { data, loading, error, refresh } = useHostResource<ModelEffortOptions>(

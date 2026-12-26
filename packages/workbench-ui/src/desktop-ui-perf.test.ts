@@ -207,7 +207,8 @@ describe("workbench UI performance invariants", () => {
     expect(signal).toContain("translate3d(");
     expect(keyframeBlock(thread, "spine-pulse")).not.toContain("background-position");
     expect(keyframeBlock(thread, "spine-pulse")).toContain("translate3d(");
-    expect(keyframeBlock(thread, "effort-bar-pulse")).not.toContain("filter:");
+    const effort = read("styles/effort-tiers.css");
+    expect(keyframeBlock(effort, "effort-bar-pulse")).not.toContain("filter:");
     expect(keyframeBlock(thread, "queue-dot-pulse")).not.toContain("box-shadow");
     expect(keyframeBlock(thread, "continue-emblem-pulse")).not.toContain("box-shadow");
     expect(base).toMatch(/\.shine\s*\{[^}]*contain:\s*style\s+paint;/);
@@ -264,8 +265,8 @@ describe("workbench UI performance invariants", () => {
     expect(companionStreamCss).not.toMatch(
       /\.companion-stream-wrap\.has-backdrop\s+\.companion-date-marker\s*\{[^}]*backdrop-filter/,
     );
-    expect(thread).toContain('.effort-panel .effort-meter[data-level="5"] i[data-on="true"]');
-    expect(thread).not.toMatch(/^\s*\.effort-meter\[data-level="5"\]\s+i\[data-on="true"\]\s*\{/m);
+    expect(effort).toContain('.effort-panel .effort-meter[data-level="5"] i[data-on="true"]');
+    expect(effort).not.toMatch(/^\s*\.effort-meter\[data-level="5"\]\s+i\[data-on="true"\]\s*\{/m);
   });
 
   it("defines every referenced @keyframes in its own stylesheet or eager base CSS", () => {

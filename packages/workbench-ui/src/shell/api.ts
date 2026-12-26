@@ -86,7 +86,7 @@ export interface ShellApi {
   group(s?: UiState, dest?: DestId): Group;
   updateGroup(fn: (g: Group) => Group, dest?: DestId): void;
   activeKey(): string | null;
-  requestCompanionPreview(enter: () => void): void;
+  requestCompanionPreview(enter: () => void, cancel?: () => void): void;
   go(dest: DestId): void;
   splitPane(side: Side, paneId?: string): void;
   openTab(
@@ -711,9 +711,9 @@ export function createShellApi(o: {
     group,
     updateGroup,
     activeKey: () => (dests[get().dest].Single ? null : activeKey(group())),
-    requestCompanionPreview(enter) {
+    requestCompanionPreview(enter, cancel) {
       if (get().companionPreviewAccepted) return enter();
-      if (confirmingCompanion) return;
+      if (confirmingCompanion) return cancel?.();
       confirmingCompanion = true;
       // A cold launch can request the preview during mount. Let StrictMode finish
       // replaying effects before registering the confirmation with the overlay.
@@ -725,7 +725,7 @@ export function createShellApi(o: {
           ok: o.t("companion.preview.try"),
         });
         confirmingCompanion = false;
-        if (!accepted) return;
+        if (!accepted) return cancel?.();
         get().set(() => ({ companionPreviewAccepted: true }));
         enter();
       });

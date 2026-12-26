@@ -87,6 +87,8 @@ The packaged CLI keeps its `cli/main.mjs` entry together with its `cli/chunks/` 
 
 Hiding or minimizing a window pauses its animations immediately. Desktop keeps an idle Host event stream open for five seconds. If the open conversation is running, each update extends its stream for another two minutes. Heartbeats alone cannot keep it open. System sleep suspends observation immediately. The SDK handles route discovery and changes in estimated network quality. Desktop refreshes the Host directory on interface changes and checks quiet connections after their heartbeat window.
 
+In Quick Entry, use the top row to choose a project and an existing workspace or Git worktree. The picker starts at the active checkout. Switching projects selects its main checkout when available. Search by workspace name, branch or compact path. Choose an Agent and model for the draft, or switch to Companion mode to choose a Companion by name and Host. Press `Tab` in the message field to switch modes. Models with adjustable reasoning or Fast settings open those controls first. Choose the model name to browse the catalog. Type in an open list to filter, use the arrow keys to move and press `Enter` to select. `Esc` clears a search before closing the picker. From the message field, `Enter` opens the draft in the Workbench for review. Use `Shift+Enter` for a new line.
+
 The trusted settings bridge can inspect the registered Quick Entry accelerator, login-item status and profile defaults without registering anything. Unavailable OS state is reported as unknown. A Nightly window exposes its locked channel and rejects a channel change. Update checks, downloads and installation each require confirmation in the receiving window.
 
 ## Multiple windows

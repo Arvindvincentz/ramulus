@@ -42,6 +42,7 @@ import { I18nProvider, useResolvedLocale, useT } from "./i18n.tsx";
 import { useStableAgents } from "./model/agent-projection.ts";
 import { isVirtualFileRoot } from "./model/file-reference.ts";
 import { purgeGitHubAvatars } from "./model/github-avatar.ts";
+import { quickEntryCatalog, quickEntryCompanions, quickEntryConfig, quickEntryWorkspace } from "./model/quick-entry.ts";
 import { findDeepLinkCompanion, findDeepLinkSchedule, openRamulusUri } from "./model/ramulus-navigation.ts";
 import { useSettingsControl } from "./model/settings-control.ts";
 import {
@@ -92,6 +93,7 @@ import {
   resolveUiFontStack,
 } from "./state/typography.ts";
 import {
+  composerOf,
   createUiStore,
   type DestId,
   deriveCustomThemeTokens,
@@ -1495,15 +1497,24 @@ function Root({
       api.overlays.toast(tRef.current("desktop.openFile.attached", { name: fileName }), { kind: "ok" });
     };
 
-    const handleQuickEntrySubmit = (payload: DesktopQuickEntryPayload | null | undefined) => {
-      if (!payload) return;
+    const handleQuickEntrySubmit = (payload: DesktopQuickEntryPayload | null | undefined): boolean => {
+      if (!payload) return false;
       const text = payload.text ?? "";
       const hasImage = Boolean(payload.imageDataUrl?.startsWith("data:image/"));
-      if (!text.trim() && !hasImage && payload.target !== "companion") return;
+      if (!text.trim() && !hasImage && payload.target !== "companion") return false;
 
+      const ref = payload.companionRef;
+      const companions = payload.target === "companion" ? quickEntryCompanions(api) : [];
+      const companion = ref
+        ? companions.find(
+            (p) => p.companionId === ref.companionId && p.hostId === ref.hostId && p.dataEpoch === ref.dataEpoch,
+          )
+        : resolveCompanionFromList(companions, null, store.getState().primaryCompanionId);
+      if (ref && !companion) return false;
       autoOnboardAttempted.current = true;
       if (payload.target === "companion" && !ui.getState().companionPreviewAccepted) {
-        return api.requestCompanionPreview(() => handleQuickEntrySubmit(payload));
+        api.requestCompanionPreview(() => handleQuickEntrySubmit(payload));
+        return true;
       }
       if (ui.getState().onboarding) api.closeOnboarding(false);
 
@@ -1524,74 +1535,50 @@ function Root({
         : undefined;
 
       if (payload.target === "companion") {
-        const st = store.getState();
-        const primaryCompanion = resolveCompanionFromList(
-          st.allCompanions ?? st.companions ?? [],
-          null,
-          st.primaryCompanionId,
-        );
-        const companionTarget = primaryCompanion
-          ? `companion-main:${primaryCompanion.companionId}`
-          : "companion-main:draft";
-        const currentText = ui.getState().drafts[companionTarget] ?? "";
-        const nextDraftText = !text.trim()
-          ? currentText
-          : currentText.trim()
-            ? `${currentText.trimEnd()}\n\n${text}`
-            : text;
-
-        ui.getState().set((s) => {
-          const existing = s.drafts[companionTarget] ?? "";
-          const nextText = !text.trim() ? existing : existing.trim() ? `${existing.trimEnd()}\n\n${text}` : text;
-          const prevMats = s.draftMaterials[companionTarget] ?? [];
-          return {
-            ...(primaryCompanion ? { selectedCompanionRef: toCompanionRef(primaryCompanion) } : {}),
-            companionView: "talk",
-            ...(primaryCompanion
-              ? { companionTalkTargets: { ...s.companionTalkTargets, [primaryCompanion.companionId]: null } }
-              : {}),
-            ...(nextText !== existing ? { drafts: { ...s.drafts, [companionTarget]: nextText } } : {}),
-            ...(imageMat
-              ? { draftMaterials: { ...s.draftMaterials, [companionTarget]: [...prevMats, imageMat] } }
-              : {}),
-          };
-        });
-        if (primaryCompanion && text.trim()) {
-          void store.saveCompanionDraft?.(primaryCompanion.companionId, {
-            text: nextDraftText,
-            matterId: null,
-            mode: "queue",
-          });
-        }
-        if (primaryCompanion) {
-          openCompanionViewTab(api, "talk", { companionId: primaryCompanion.companionId });
-        } else {
+        if (!companion) {
           api.go("companion");
+          return false;
         }
+        const { companionId } = companion;
+        const key = `companion-main:${companionId}`;
+        const existing = ui.getState().drafts[key] ?? "";
+        const nextText = !text.trim() ? existing : existing.trim() ? `${existing.trimEnd()}\n\n${text}` : text;
+        ui.getState().set((s) => ({
+          selectedCompanionRef: toCompanionRef(companion),
+          companionView: "talk",
+          companionTalkTargets: { ...s.companionTalkTargets, [companionId]: null },
+          drafts: { ...s.drafts, [key]: nextText },
+          ...(imageMat
+            ? { draftMaterials: { ...s.draftMaterials, [key]: [...(s.draftMaterials[key] ?? []), imageMat] } }
+            : {}),
+        }));
+        if (!platform.desktop?.windows && text.trim()) {
+          void store.saveCompanionDraft?.(companionId, { text: nextText, matterId: null, mode: "queue" });
+        }
+        openCompanionViewTab(api, "talk", { companionId });
         requestAnimationFrame(() => api.focusComposer());
-        return;
+        return true;
       }
 
-      // Route to a fresh New Agent draft in the active or personal workspace.
-      const st = store.getState();
-      const personalProjectIds = new Set(st.projects.filter((p) => p.personal).map((p) => p.id));
-      const targetWsId =
-        currentWs(api) ??
-        st.workspaces.find((w) => !w.archived && personalProjectIds.has(w.projectId))?.id ??
-        st.workspaces.find((w) => !w.archived)?.id ??
-        null;
+      const targetWsId = quickEntryWorkspace(api, payload);
       if (!targetWsId) {
+        if (payload.workspaceId) return false;
         api.overlays.toast(tRef.current("desktop.quickEntry.noWorkspace"), { kind: "info" });
         api.actions.addWorkspace();
-        return;
+        return false;
       }
+      const config = quickEntryConfig(api, targetWsId, payload);
+      if (!config) return false;
       const key = draftKey(targetWsId);
       ui.getState().set((s) => ({
+        inspectedWorktree: null,
+        comp: { ...s.comp, [key]: { ...composerOf(s, key), ...config, workspaceId: targetWsId } },
         drafts: text ? { ...s.drafts, [key]: text } : s.drafts,
         ...(imageMat ? { draftMaterials: { ...s.draftMaterials, [key]: [imageMat] } } : {}),
       }));
-      api.openTab(key, { dest: "workbench" });
+      api.openTab(key, { dest: "workbench", forceWorkspace: true });
       requestAnimationFrame(() => api.focusComposer());
+      return true;
     };
 
     const handleNotificationClick = (payload: DesktopNotificationClickPayload | null | undefined) => {
@@ -1741,6 +1728,19 @@ function Root({
     const unsubDesktopOpenFile = platform.desktopEvents?.onOpenFile?.((payload) => {
       handleOpenFile(payload);
     });
+    const unsubQuickEntryRequest = platform.desktopEvents?.onQuickEntryRequest?.(async (request) => {
+      if (request.kind === "catalog") return quickEntryCatalog(api, request);
+      if (request.kind === "companionPreview") {
+        return new Promise<boolean>((resolve) =>
+          api.requestCompanionPreview(
+            () => resolve(true),
+            () => resolve(false),
+          ),
+        );
+      }
+      if (request.payload.target === "companion" && !ui.getState().companionPreviewAccepted) return false;
+      return handleQuickEntrySubmit(request.payload);
+    });
     const unsubDesktopQuickEntry = platform.desktopEvents?.onQuickEntrySubmit?.((payload) => {
       handleQuickEntrySubmit(payload);
     });
@@ -1827,6 +1827,7 @@ function Root({
       unsubDesktopNotifyClick?.();
       unsubDesktopTrayAction?.();
       unsubDesktopOpenFile?.();
+      unsubQuickEntryRequest?.();
       unsubDesktopQuickEntry?.();
     };
   }, [api, platform, store, ui]);

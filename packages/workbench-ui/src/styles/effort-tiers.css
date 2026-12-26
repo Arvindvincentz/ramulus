@@ -1,0 +1,832 @@
+/* ── Model & reasoning-effort selector ─────────────────────────────────────────────
+   Perceptual OKLCH tier spectrum shared by the composer trigger badge, effort slider,
+   stop detents and model-browser preview pips. Lightning (`effort-fast`) is reserved
+   exclusively for Fast-tier modes (e.g. Codex Fast tier) in the balanced utility footer. */
+[data-tier="off"] {
+  --eff-c: oklch(57% 0.016 250);
+  --eff-fg: oklch(43% 0.016 250);
+  --eff-grad-a: oklch(64% 0.016 250);
+  --eff-grad-b: oklch(54% 0.018 250);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 11%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 0%, transparent);
+}
+[data-tier="minimal"] {
+  --eff-c: oklch(60% 0.125 215);
+  --eff-fg: oklch(42% 0.115 220);
+  --eff-grad-a: oklch(68% 0.115 208);
+  --eff-grad-b: oklch(57% 0.135 224);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 12%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 18%, transparent);
+}
+[data-tier="low"] {
+  --eff-c: oklch(59% 0.155 162);
+  --eff-fg: oklch(41% 0.135 162);
+  --eff-grad-a: oklch(66% 0.145 154);
+  --eff-grad-b: oklch(55% 0.16 170);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 12%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 22%, transparent);
+}
+[data-tier="medium"] {
+  --eff-c: oklch(57% 0.185 256);
+  --eff-fg: oklch(43% 0.175 256);
+  --eff-grad-a: oklch(63% 0.165 242);
+  --eff-grad-b: oklch(54% 0.195 264);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 12%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 26%, transparent);
+}
+[data-tier="high"] {
+  --eff-c: oklch(55% 0.215 296);
+  --eff-fg: oklch(43% 0.195 296);
+  --eff-grad-a: oklch(58% 0.205 278);
+  --eff-grad-b: oklch(54% 0.225 308);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 12%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 32%, transparent);
+}
+[data-tier="xhigh"] {
+  --eff-c: oklch(63% 0.2 44);
+  --eff-fg: oklch(45% 0.175 38);
+  --eff-grad-a: oklch(63% 0.205 32);
+  --eff-grad-b: oklch(68% 0.19 60);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 13%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 36%, transparent);
+}
+[data-tier="max"] {
+  --eff-c: oklch(58% 0.235 352);
+  --eff-fg: oklch(44% 0.215 350);
+  --eff-grad-a: oklch(57% 0.24 342);
+  --eff-grad-m: oklch(62% 0.225 18);
+  --eff-grad-b: oklch(69% 0.195 56);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 13%, var(--raised));
+  --eff-glow: color-mix(in oklab, var(--eff-c) 42%, transparent);
+}
+:root[data-appearance="dark"] [data-tier="off"] {
+  --eff-c: oklch(68% 0.015 250);
+  --eff-fg: oklch(80% 0.014 250);
+  --eff-grad-a: oklch(58% 0.016 250);
+  --eff-grad-b: oklch(66% 0.016 250);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 16%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="minimal"] {
+  --eff-c: oklch(75% 0.125 212);
+  --eff-fg: oklch(85% 0.11 210);
+  --eff-grad-a: oklch(66% 0.13 218);
+  --eff-grad-b: oklch(77% 0.125 204);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 17%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="low"] {
+  --eff-c: oklch(74% 0.155 160);
+  --eff-fg: oklch(85% 0.135 158);
+  --eff-grad-a: oklch(64% 0.155 166);
+  --eff-grad-b: oklch(76% 0.15 152);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 17%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="medium"] {
+  --eff-c: oklch(72% 0.165 252);
+  --eff-fg: oklch(84% 0.135 248);
+  --eff-grad-a: oklch(63% 0.175 262);
+  --eff-grad-b: oklch(74% 0.155 242);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 18%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="high"] {
+  --eff-c: oklch(72% 0.195 296);
+  --eff-fg: oklch(85% 0.155 296);
+  --eff-grad-a: oklch(62% 0.21 282);
+  --eff-grad-b: oklch(74% 0.19 306);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 18%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="xhigh"] {
+  --eff-c: oklch(75% 0.185 52);
+  --eff-fg: oklch(87% 0.145 58);
+  --eff-grad-a: oklch(67% 0.2 34);
+  --eff-grad-b: oklch(78% 0.175 64);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 18%, var(--raised));
+}
+:root[data-appearance="dark"] [data-tier="max"] {
+  --eff-c: oklch(73% 0.215 352);
+  --eff-fg: oklch(88% 0.16 355);
+  --eff-grad-a: oklch(66% 0.23 340);
+  --eff-grad-m: oklch(70% 0.215 20);
+  --eff-grad-b: oklch(79% 0.18 62);
+  --eff-tint: color-mix(in oklab, var(--eff-c) 19%, var(--raised));
+}
+
+.chip.model[data-fast="true"],
+.pop.model-pop {
+  --fast-c: oklch(66% 0.185 68);
+  --fast-fg: oklch(48% 0.165 56);
+  --fast-tint: color-mix(in oklab, var(--fast-c) 15%, var(--raised));
+}
+:root[data-appearance="dark"] :is(.chip.model[data-fast="true"], .pop.model-pop) {
+  --fast-c: oklch(80% 0.165 80);
+  --fast-fg: oklch(86% 0.14 82);
+  --fast-tint: color-mix(in oklab, var(--fast-c) 18%, var(--raised));
+}
+
+.effort-panel {
+  container: effort / inline-size;
+  --effort-head-height: 28px;
+  font-size: var(--effort-label-size);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 2px;
+  padding: 6px 3px 2px;
+}
+.effort-section-head {
+  display: grid;
+  grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
+  flex: none;
+  align-items: center;
+  min-height: var(--effort-head-height);
+  gap: 6px;
+  padding: 0 3px;
+  overflow-wrap: anywhere;
+}
+.effort-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
+}
+.effort-section-head .effort-badge {
+  min-width: 0;
+  justify-self: start;
+}
+.effort-reset,
+.effort-default-tag {
+  grid-column: 3;
+}
+@container effort (width < 23em) {
+  .effort-reset > span,
+  .effort-default-tag > span {
+    display: none;
+  }
+  .effort-section-head .effort-reset {
+    padding: 0;
+    border-radius: var(--radius-round);
+  }
+}
+
+/* 4-bar architectural reasoning-depth meter */
+.effort-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+  padding-bottom: 1px;
+}
+.effort-meter i {
+  display: block;
+  width: 2.5px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--text) 16%, transparent);
+  transition:
+    height 210ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 210ms var(--ease-standard),
+    opacity 180ms var(--ease-standard);
+}
+.effort-meter i:nth-child(1) {
+  height: 4px;
+}
+.effort-meter i:nth-child(2) {
+  height: 6.5px;
+}
+.effort-meter i:nth-child(3) {
+  height: 9px;
+}
+.effort-meter i:nth-child(4) {
+  height: 11.5px;
+}
+.effort-meter i[data-on="true"] {
+  background: var(--eff-c);
+}
+.effort-meter[data-level="0"] i {
+  height: 3px;
+  opacity: 0.65;
+}
+/* Animate high-effort meter bars only while the effort popover is open or its trigger is
+   actively hovered/focused, keeping idle composers at 0Hz compositor wakeups. */
+@media (prefers-reduced-motion: no-preference) {
+  .effort-panel .effort-meter[data-level="5"] i[data-on="true"],
+  .effort-trigger:is(:focus-visible, [aria-expanded="true"]) .effort-meter[data-level="5"] i[data-on="true"] {
+    animation: effort-bar-breathe 1.6s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+  .effort-panel .effort-meter[data-level="6"] i[data-on="true"],
+  .effort-trigger:is(:focus-visible, [aria-expanded="true"]) .effort-meter[data-level="6"] i[data-on="true"] {
+    animation: effort-bar-pulse 1.15s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .effort-trigger:hover .effort-meter[data-level="5"] i[data-on="true"] {
+    animation: effort-bar-breathe 1.6s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+  .effort-trigger:hover .effort-meter[data-level="6"] i[data-on="true"] {
+    animation: effort-bar-pulse 1.15s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+}
+.effort-meter i:nth-child(2) {
+  animation-delay: 90ms;
+}
+.effort-meter i:nth-child(3) {
+  animation-delay: 180ms;
+}
+.effort-meter i:nth-child(4) {
+  animation-delay: 270ms;
+}
+@keyframes effort-bar-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scaleY(1.16);
+    opacity: 1;
+  }
+}
+@keyframes effort-bar-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.92);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scaleY(1.22);
+    opacity: 1;
+  }
+}
+
+/* Active effort value badge with directional roll */
+.effort-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--eff-tint);
+  color: var(--eff-fg);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+  transition:
+    background 240ms var(--ease-standard),
+    color 240ms var(--ease-standard),
+    box-shadow 240ms var(--ease-standard);
+}
+.effort-badge[data-tier="xhigh"],
+.effort-badge[data-tier="max"] {
+  box-shadow: 0 1px 6px -1px var(--eff-glow);
+}
+.effort-badge-val {
+  display: inline-block;
+}
+.effort-badge-val[data-dir="up"] {
+  animation: effort-roll-up 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.effort-badge-val[data-dir="down"] {
+  animation: effort-roll-down 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes effort-roll-up {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes effort-roll-down {
+  from {
+    opacity: 0;
+    transform: translateY(-7px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Tactile multi-color kinetic effort slider */
+.effort-control {
+  --effort-target: 26px;
+  --effort-stop-height: 26px;
+  --effort-track-size: 24px;
+  --effort-thumb-size: 18px;
+  --effort-inset: calc((var(--effort-track-size) - var(--effort-thumb-size)) / 2);
+  --effort-track-pad: max(0px, calc((var(--effort-target) - var(--effort-track-size)) / 2));
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+.effort-slider {
+  --effort-travel: var(--motion-overlay) var(--ease-expo);
+  position: relative;
+  margin-block: var(--effort-track-pad);
+  height: var(--effort-track-size);
+  border-radius: var(--radius-pill);
+  isolation: isolate;
+}
+.effort-panel[data-dragging="true"] .effort-slider {
+  --effort-travel: 0s;
+}
+.effort-track-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--text) 7.5%, var(--raised));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard);
+  pointer-events: none;
+}
+:root[data-appearance="dark"] .effort-track-bg {
+  background: color-mix(in srgb, var(--text) 9%, var(--inset));
+  box-shadow:
+    inset 0 1px 2px #00000045,
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .effort-slider:hover .effort-track-bg {
+    background: color-mix(in srgb, var(--eff-c) 9%, color-mix(in srgb, var(--text) 8%, var(--raised)));
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-appearance="dark"] .effort-slider:hover .effort-track-bg {
+    background: color-mix(in srgb, var(--eff-c) 12%, color-mix(in srgb, var(--text) 10%, var(--inset)));
+  }
+}
+.effort-panel[data-tier="xhigh"] .effort-track-bg,
+.effort-panel[data-tier="max"] .effort-track-bg {
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--eff-c) 24%, transparent);
+}
+.effort-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--effort-track-size) + (100% - var(--effort-track-size)) * var(--p));
+  border-radius: inherit;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--eff-grad-a), var(--eff-grad-b));
+  box-shadow:
+    0 2px 10px -2px var(--eff-glow),
+    inset 0 1px 0 color-mix(in oklab, #fff 28%, transparent);
+  transition:
+    width var(--effort-travel),
+    box-shadow 260ms var(--ease-standard),
+    filter 200ms var(--ease-standard);
+  pointer-events: none;
+}
+.effort-panel[data-tier="max"] .effort-fill {
+  background: linear-gradient(90deg, var(--eff-grad-a) 0%, var(--eff-grad-m) 52%, var(--eff-grad-b) 100%);
+  box-shadow:
+    0 3px 14px -2px var(--eff-glow),
+    inset 0 1px 0 color-mix(in oklab, #fff 36%, transparent);
+}
+/* Flowing prismatic band inside max/ultra tier (GPU-composited translateX) */
+.effort-flow {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms var(--ease-standard);
+}
+.effort-panel[data-tier="max"] .effort-flow {
+  opacity: 1;
+}
+.effort-panel[data-tier="max"] .effort-flow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 200%;
+  background: linear-gradient(
+    90deg,
+    var(--eff-grad-a) 0%,
+    var(--eff-grad-m) 25%,
+    var(--eff-grad-b) 50%,
+    var(--eff-grad-m) 75%,
+    var(--eff-grad-a) 100%
+  );
+  animation: effort-prismatic-flow 3.4s linear infinite;
+  will-change: transform;
+}
+@keyframes effort-prismatic-flow {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+/* Drifting energy flecks inside xhigh / max fills */
+.effort-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.effort-sparks i {
+  position: absolute;
+  left: 8%;
+  width: 3px;
+  height: 3px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, #fff 86%, transparent);
+  box-shadow: 0 0 5px color-mix(in oklab, #fff 75%, transparent);
+  opacity: 0;
+  animation: effort-spark-drift 2.1s ease-in-out infinite;
+}
+.effort-sparks i:nth-child(1) {
+  top: 28%;
+  animation-delay: 0ms;
+}
+.effort-sparks i:nth-child(2) {
+  top: 66%;
+  width: 2.5px;
+  height: 2.5px;
+  animation-delay: 680ms;
+  animation-duration: 2.4s;
+}
+.effort-sparks i:nth-child(3) {
+  top: 44%;
+  width: 2px;
+  height: 2px;
+  animation-delay: 1320ms;
+  animation-duration: 1.9s;
+}
+@keyframes effort-spark-drift {
+  0% {
+    opacity: 0;
+    transform: translateX(0) scale(0.5);
+  }
+  20% {
+    opacity: 0.85;
+    transform: translateX(36px) scale(1);
+  }
+  75% {
+    opacity: 0.7;
+    transform: translateX(160px) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(220px) scale(0.4);
+  }
+}
+.effort-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms var(--ease-standard);
+}
+.effort-sheen::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+  width: 52%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    color-mix(in oklab, #fff 28%, transparent) 46%,
+    color-mix(in oklab, #fff 50%, transparent) 52%,
+    color-mix(in oklab, #fff 22%, transparent) 58%,
+    transparent 100%
+  );
+  transform: translateX(-140%);
+  will-change: transform;
+}
+.effort-panel[data-tier="medium"] .effort-sheen {
+  opacity: 0.45;
+}
+.effort-panel[data-tier="medium"] .effort-sheen::before {
+  animation: effort-sheen-sweep 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.effort-panel[data-tier="high"] .effort-sheen {
+  opacity: 0.72;
+}
+.effort-panel[data-tier="high"] .effort-sheen::before {
+  animation: effort-sheen-sweep 3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.effort-panel[data-tier="xhigh"] .effort-sheen {
+  opacity: 0.88;
+}
+.effort-panel[data-tier="xhigh"] .effort-sheen::before {
+  animation: effort-sheen-sweep 2.2s cubic-bezier(0.35, 0, 0.2, 1) infinite;
+}
+.effort-panel[data-tier="max"] .effort-sheen {
+  opacity: 0.95;
+}
+.effort-panel[data-tier="max"] .effort-sheen::before {
+  width: 58%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    color-mix(in oklab, oklch(96% 0.08 80) 30%, transparent) 38%,
+    color-mix(in oklab, #fff 68%, transparent) 52%,
+    color-mix(in oklab, oklch(90% 0.16 340) 30%, transparent) 66%,
+    transparent 100%
+  );
+  animation: effort-sheen-sweep 1.85s cubic-bezier(0.35, 0, 0.2, 1) infinite;
+}
+@keyframes effort-sheen-sweep {
+  0% {
+    transform: translateX(-140%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+/* Detent dots inside the track */
+.effort-dots {
+  position: absolute;
+  inset: 0 calc(var(--effort-track-size) / 2);
+  pointer-events: none;
+}
+.effort-dots i {
+  position: absolute;
+  top: 50%;
+  width: 4.5px;
+  height: 4.5px;
+  margin: -2.25px 0 0 -2.25px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--secondary) 48%, transparent);
+  transition:
+    background 200ms var(--ease-standard),
+    transform 200ms var(--ease-standard),
+    opacity 160ms var(--ease-standard);
+}
+.effort-dots i[data-default="true"]:not([data-current="true"]) {
+  width: 5.5px;
+  height: 5.5px;
+  margin: -2.75px 0 0 -2.75px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 16%, transparent);
+}
+.effort-dots i[data-on="true"] {
+  background: color-mix(in srgb, #fff 74%, transparent);
+}
+.effort-dots i[data-default="true"][data-on="true"]:not([data-current="true"]) {
+  background: #fff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #fff 36%, transparent);
+}
+.effort-dots i[data-current="true"] {
+  opacity: 0;
+  transform: scale(0.4);
+}
+
+/* Clip only the decorative rings. Their transforms must never extend the
+   scroll area, even when the thumb is at the final detent. */
+.effort-ripple {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+.effort-ripple::before,
+.effort-ripple[data-tier="max"]::after {
+  content: "";
+  position: absolute;
+  top: var(--effort-inset);
+  left: calc(var(--effort-inset) + (100% - var(--effort-track-size)) * var(--p));
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: var(--radius-round);
+  border: 2px solid var(--eff-c);
+  opacity: 0;
+  animation: effort-ripple-out calc(2 * var(--motion-overlay)) var(--ease-expo);
+}
+.effort-ripple[data-tier="max"]::after {
+  border: 1.5px solid var(--eff-grad-b);
+  animation-delay: var(--motion-feedback);
+}
+@keyframes effort-ripple-out {
+  from {
+    opacity: 0.72;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.95);
+  }
+}
+
+/* Raised tactile thumb with tier-colored inner core */
+.effort-thumb {
+  position: absolute;
+  top: var(--effort-inset);
+  left: calc(var(--effort-inset) + (100% - var(--effort-track-size)) * var(--p));
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-round);
+  background: var(--raised);
+  box-shadow:
+    0 2px 5px color-mix(in oklab, var(--text) 24%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--text) 14%, transparent);
+  pointer-events: none;
+  transition:
+    left var(--effort-travel),
+    transform var(--motion-feedback) cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+:root[data-appearance="dark"] .effort-thumb {
+  background: oklch(97% 0.005 260);
+  box-shadow:
+    0 2px 6px #00000075,
+    0 0 0 0.5px #ffffff30;
+}
+.effort-panel[data-tier="xhigh"] .effort-thumb {
+  box-shadow:
+    0 2px 7px color-mix(in oklab, var(--eff-c) 38%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--eff-c) 26%, transparent);
+}
+.effort-panel[data-tier="max"] .effort-thumb {
+  box-shadow:
+    0 2px 9px color-mix(in oklab, var(--eff-c) 48%, transparent),
+    0 0 0 1.5px color-mix(in oklab, var(--eff-c) 38%, transparent);
+}
+.effort-thumb-core {
+  display: block;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: var(--radius-round);
+  background: var(--eff-c);
+  transition:
+    background 220ms var(--ease-standard),
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.effort-panel[data-tier="off"] .effort-thumb-core {
+  background: transparent;
+  border: 1.5px solid var(--eff-c);
+  transform: scale(0.95);
+  opacity: 0.78;
+}
+.effort-panel[data-tier="xhigh"] .effort-thumb-core {
+  transform: scale(1.12);
+}
+.effort-panel[data-tier="max"] .effort-thumb-core {
+  transform: scale(1.22);
+  background: linear-gradient(135deg, var(--eff-grad-a), var(--eff-grad-b));
+}
+.effort-thumb-core[data-pop="true"] {
+  animation: effort-core-pop 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes effort-core-pop {
+  0% {
+    transform: scale(0.55);
+  }
+  55% {
+    transform: scale(1.42);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .effort-slider:has(.effort-range:hover) .effort-thumb {
+    transform: scale(1.08);
+  }
+}
+.effort-slider:has(.effort-range:active) .effort-thumb {
+  transform: scale(1.16);
+  box-shadow:
+    0 3px 9px color-mix(in oklab, var(--eff-c) 36%, color-mix(in oklab, var(--text) 24%, transparent)),
+    0 0 0 0.5px color-mix(in oklab, var(--text) 18%, transparent);
+}
+.effort-slider:has(.effort-range:focus-visible) .effort-thumb {
+  box-shadow:
+    0 2px 5px color-mix(in oklab, var(--text) 24%, transparent),
+    0 0 0 2px var(--raised),
+    0 0 0 4px var(--eff-c);
+}
+.effort-range {
+  position: absolute;
+  inset: calc(-1 * var(--effort-track-pad)) 0;
+  width: 100%;
+  height: var(--effort-target);
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.effort-range:active {
+  cursor: grabbing;
+}
+.effort-range:focus {
+  outline: none;
+}
+.effort-range::-webkit-slider-runnable-track {
+  height: var(--effort-track-size);
+  background: transparent;
+}
+.effort-range::-moz-range-track {
+  background: transparent;
+}
+.effort-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--effort-track-size);
+  height: var(--effort-track-size);
+  margin-top: 0;
+  background: transparent;
+}
+.effort-range::-moz-range-thumb {
+  width: var(--effort-track-size);
+  height: var(--effort-track-size);
+  border: 0;
+  background: transparent;
+}
+
+/* Labels are useful only while they line up with their detents. A narrower
+   panel or a longer scale keeps the live value and the full-width slider. */
+.effort-stops {
+  display: none;
+}
+@container effort (min-width: 26em) {
+  .effort-control:has(.effort-stops):not(:has(.effort-stop:nth-child(8))) {
+    /* Spread short scales across the track while keeping dense 5–7 stop scales tight. */
+    --effort-cell: min(6em, 100% / var(--effort-count));
+    .effort-slider {
+      margin-inline: max(0px, calc((var(--effort-cell) - var(--effort-track-size)) / 2));
+    }
+    .effort-stops {
+      display: grid;
+      grid-template-columns: repeat(var(--effort-count), var(--effort-cell));
+      justify-content: space-between;
+    }
+  }
+}
+.effort-stop {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--effort-stop-height, var(--effort-target));
+  padding: 3px 2px 6px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-size: inherit;
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  color: var(--secondary);
+  text-align: center;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.effort-control[data-dense="true"] .effort-stop {
+  padding-inline: 1px;
+  letter-spacing: -0.015em;
+}
+.effort-stop-lbl {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.effort-stop-def {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 3.5px;
+  height: 3.5px;
+  margin-left: -1.75px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, currentColor 65%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .effort-stop:hover {
+    background: var(--eff-tint);
+    color: var(--eff-fg);
+  }
+}
+.effort-stop[data-active="true"] {
+  font-weight: var(--weight-semibold);
+  color: var(--eff-fg);
+}
+.effort-stop:focus-visible {
+  outline-offset: -2px;
+}

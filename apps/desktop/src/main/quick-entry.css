@@ -1,0 +1,913 @@
+:root {
+  --radius-nav: 12px;
+  --radius-mark: 8px;
+  --radius-menu: 18px;
+  --motion-overlay: 220ms;
+  --motion-sheet: 300ms;
+  --ease-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --raised: var(--p-raised);
+  --inset: var(--p-inset);
+  --secondary: var(--p-secondary);
+  --text: var(--p-text);
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --text-caption: 12px;
+  --effort-label-size: 12px;
+  --status-ok: #236c45;
+  --status-warn: #9a5514;
+  --sheet: var(--p-surface);
+  --control: color-mix(in srgb, var(--p-text) 6%, transparent);
+  --hairline: color-mix(in srgb, var(--p-text) 11%, transparent);
+  --rim: rgb(255 255 255 / 78%);
+  --edge: rgb(255 255 255 / 44%);
+  --lift: color-mix(in srgb, var(--p-raised) 48%, transparent);
+  --glint: rgb(255 255 255 / 30%);
+  --tint: color-mix(in oklab, var(--p-accent) 7%, transparent);
+  --shadow: color-mix(in srgb, var(--p-text) 10%, transparent);
+  --selection: color-mix(in oklab, var(--p-selection) 78%, transparent);
+  --hover: var(--control);
+  --seg-bg: var(--control);
+  --seg-active-bg: var(--p-raised);
+  --border-hairline: var(--hairline);
+  --err-soft: color-mix(in srgb, var(--status-err) 11%, transparent);
+  --err-border: color-mix(in srgb, var(--status-err) 28%, transparent);
+  --sheen: linear-gradient(152deg, var(--glint), transparent 48%, var(--tint));
+  --bevel: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--edge), 0 1px 2px var(--shadow);
+}
+:root[data-appearance="dark"] {
+  --status-ok: #77d19b;
+  --status-warn: #ebb36a;
+  --rim: rgb(255 255 255 / 24%);
+  --edge: rgb(255 255 255 / 10%);
+  --glint: rgb(255 255 255 / 8%);
+  --lift: rgb(255 255 255 / 5%);
+  --tint: color-mix(in oklab, var(--p-accent) 8%, transparent);
+  --shadow: rgb(0 0 0 / 24%);
+  --control: color-mix(in srgb, var(--p-text) 9%, transparent);
+}
+/* AppKit blurs the desktop once. The chrome tint follows the same curve and
+   maximum translucency as the Workbench frame, including its opaque fallback. */
+:root[data-native-vibrancy="true"]:not([data-glass="off"]) {
+  --sheet: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 90%), transparent);
+}
+:root[data-native-vibrancy="true"][data-appearance="dark"]:not([data-glass="off"]) {
+  --sheet: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 84%), transparent);
+}
+:root[data-glass="off"] {
+  --sheen: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --sheet: var(--p-surface) !important;
+    --sheen: none;
+    --lift: var(--p-raised);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  margin: 0;
+  overflow: hidden;
+  font: 13px var(--font-sans);
+  color: var(--p-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+body {
+  background: var(--sheen), var(--sheet);
+  box-shadow:
+    inset 0 1px var(--rim),
+    inset 0 -1px var(--edge),
+    inset 0 0 0 1px var(--edge);
+  border-radius: var(--radius-control);
+  min-height: 100vh;
+}
+button,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+button:focus-visible {
+  outline: 2px solid var(--p-accent);
+  outline-offset: -2px;
+}
+button:disabled {
+  cursor: default;
+}
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+svg {
+  display: block;
+  flex: none;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  -webkit-app-region: drag;
+}
+.location {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin: 0 66px 0 14px;
+  height: 38px;
+  padding-top: 10px;
+  color: var(--p-secondary);
+  transition:
+    height var(--motion-sheet) var(--ease-expo),
+    padding-top var(--motion-sheet) var(--ease-expo),
+    opacity var(--motion-surface) var(--ease-standard);
+}
+.location[inert] {
+  height: 0;
+  padding-top: 0;
+  opacity: 0;
+  overflow: clip;
+}
+.location > .separator {
+  opacity: 0.6;
+  margin: 0 2px;
+}
+.location .pick {
+  height: 27px;
+  padding: 0 8px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--p-secondary);
+}
+.location .pick:hover:not(:disabled) {
+  color: var(--p-text);
+}
+#pick-project {
+  max-width: 42%;
+  flex-shrink: 0;
+}
+.branch {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font:
+    var(--text-caption) ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+.location .branch {
+  border-radius: var(--radius-pill);
+  background-color: var(--control);
+  line-height: 18px;
+  padding: 0 7px;
+}
+.choice .branch::before {
+  content: "·";
+  margin-right: 5px;
+}
+.choice .branch {
+  color: var(--p-secondary);
+}
+[data-menu="workspace"] .tag,
+[data-menu="project"] .tag {
+  flex-shrink: 0;
+}
+.location:not([inert]) + .input-row {
+  padding-top: 8px;
+}
+.input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 64px 16px 19px;
+  transition: padding-top var(--motion-sheet) var(--ease-expo);
+}
+.brand-mark {
+  flex: none;
+  color: var(--p-accent);
+}
+.brand-mark svg {
+  width: 30px;
+  height: 30px;
+}
+.card[data-voice="listening"] .brand-mark {
+  color: var(--status-err);
+}
+textarea {
+  flex: 1;
+  field-sizing: content;
+  min-height: 30px;
+  max-height: 150px;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 30px;
+  outline: none;
+  resize: none;
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+}
+textarea::placeholder {
+  color: var(--p-secondary);
+  opacity: 0.9;
+}
+.dismiss {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  transition:
+    top var(--motion-sheet) var(--ease-expo),
+    background var(--motion-feedback) var(--ease-standard);
+  height: 22px;
+  min-width: 34px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--p-secondary);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  border-radius: var(--radius-mark);
+}
+.location:not([inert]) + .input-row .dismiss {
+  top: 9px;
+}
+.voice-bar.visible {
+  margin: 0 16px 12px;
+}
+.kbd-chip {
+  font: 500 11px var(--font-sans);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  height: 50px;
+  gap: 5px;
+  padding: 3px 14px 13px;
+}
+.seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 3px;
+  margin-right: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--seg-bg);
+  box-shadow:
+    inset 0 1px 2px var(--shadow),
+    0 1px 0 var(--edge);
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+/* A single lens moves between destinations. The two grid tracks also fit longer locales. */
+.lens {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  bottom: 3px;
+  width: calc(50% - 3px);
+  border-radius: inherit;
+  background: var(--sheen), color-mix(in oklab, var(--p-raised) 85%, transparent);
+  box-shadow:
+    var(--bevel),
+    0 2px 6px var(--shadow);
+  transition:
+    transform var(--motion-sheet) var(--ease-spring),
+    scale var(--motion-surface) var(--ease-standard);
+}
+/* A dark raised surface can be darker than the vibrancy behind it. Tint
+   the lens with the foreground so the selected destination always lifts. */
+:root[data-appearance="dark"] .seg {
+  background: color-mix(in srgb, var(--p-inset) 38%, transparent);
+  box-shadow: none;
+}
+:root[data-appearance="dark"] .lens {
+  background: var(--sheen), color-mix(in srgb, var(--p-text) 19%, transparent);
+  box-shadow:
+    inset 0 1px var(--edge),
+    0 1px 2px var(--shadow);
+}
+:root[data-appearance="dark"] .seg-opt[aria-pressed="false"] {
+  color: color-mix(in srgb, var(--p-secondary) 72%, var(--p-text));
+}
+.seg:has(#target-companion[aria-pressed="true"]) .lens {
+  transform: translateX(100%);
+}
+.seg:has(:active) .lens {
+  scale: 1.08 0.95;
+}
+.seg-opt {
+  position: relative;
+  padding: 0 10px;
+  height: 26px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--p-secondary);
+  transition: color var(--motion-surface) var(--ease-standard);
+}
+.seg-opt[aria-pressed="true"] {
+  color: var(--p-text);
+}
+.pick {
+  position: relative;
+  gap: 5px;
+  color: var(--p-text);
+  padding: 0 9px;
+  height: 31px;
+  font-weight: 500;
+  min-width: 0;
+  transition:
+    opacity var(--motion-surface) var(--ease-standard),
+    background-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+#pick-agent {
+  max-width: 24%;
+  flex-shrink: 0;
+}
+#pick-model {
+  padding-left: 7px;
+}
+.pick > svg {
+  color: var(--p-secondary);
+  transition: transform var(--motion-overlay) var(--ease-spring);
+}
+.pick[aria-expanded="true"] {
+  background: var(--sheen), var(--lift);
+  box-shadow: var(--bevel);
+  color: var(--p-accent);
+}
+.pick[aria-expanded="true"] > svg {
+  color: var(--p-accent);
+  transform: rotate(180deg);
+}
+@starting-style {
+  .pick {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+.label,
+.detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.symbol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.symbol img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+.symbol .portrait {
+  width: 26px;
+  height: 26px;
+}
+:root[data-appearance="dark"] .symbol .mono {
+  filter: brightness(0) invert(1);
+}
+.actions {
+  display: flex;
+  margin-left: auto;
+  gap: 3px;
+  flex: none;
+}
+.actions button {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+}
+.tool {
+  color: var(--p-secondary);
+}
+.tool:disabled {
+  opacity: 0.6;
+}
+.tool.is-listening,
+.tool.is-error {
+  color: var(--status-err);
+  background: var(--err-soft);
+}
+.tool[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.thumb {
+  object-fit: cover;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-round);
+  display: none;
+}
+.thumb.visible {
+  display: block;
+}
+.send {
+  box-shadow: var(--bevel);
+  background: var(--p-button);
+  color: var(--p-button-text);
+  margin-left: 5px;
+}
+.send:disabled {
+  box-shadow: none;
+  background: var(--control);
+  color: var(--p-muted);
+}
+.spin {
+  width: 13px;
+  height: 13px;
+  border-radius: var(--radius-round);
+  border: 1.7px solid currentColor;
+  border-top-color: transparent;
+  flex: none;
+  animation: spin 680ms linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The clipped contents and the native window share one measured height.
+   Inert takes effect immediately, including when a closing transition reverses. */
+.choices,
+.notice {
+  -webkit-app-region: no-drag;
+}
+.choices {
+  height: var(--panel-height, 0px);
+  overflow: clip;
+  transition: height var(--motion-sheet) var(--ease-expo);
+}
+.choices[inert] {
+  height: 0;
+  transition-duration: var(--motion-surface);
+  transition-timing-function: var(--ease-sheet);
+}
+.choice-clip {
+  display: flow-root;
+}
+.choices[inert] .effort-panel *,
+.choices[inert] .effort-panel *::before {
+  animation-play-state: paused !important;
+}
+.picker {
+  position: relative;
+  margin: 0 10px 10px;
+  padding: 8px;
+  border-radius: var(--radius-menu);
+  background: var(--sheen), var(--lift);
+  box-shadow:
+    var(--bevel),
+    0 3px 8px var(--control);
+  transform-origin: var(--anchor, 50%) top;
+  transition:
+    opacity var(--motion-overlay) var(--ease-standard),
+    transform var(--motion-sheet) var(--ease-spring);
+}
+/* Light gathers below the active chip, following it when a second menu replaces the first. */
+.picker::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at top, var(--glint), transparent 70%) no-repeat;
+  background-size: 50% 80px;
+  background-position: calc(var(--anchor) - 160px) top;
+  transition: background-position var(--motion-sheet) var(--ease-expo);
+}
+:root[data-glass="off"] .picker::before {
+  display: none;
+}
+.choices[inert] .picker {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.88, 0.92);
+  transition-duration: var(--motion-surface);
+  transition-timing-function: var(--ease-standard);
+}
+.picker-head,
+.model-head,
+.summary,
+.notice,
+.filter,
+.empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.picker-head {
+  padding: 2px 4px 8px 7px;
+  min-height: 42px;
+}
+.picker h3 {
+  margin: 0;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.summary,
+.tag,
+.tier-badge,
+.fast-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--p-secondary);
+  background: var(--control);
+  min-width: 0;
+  padding: 0 8px;
+  height: 22px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.summary .count {
+  flex: none;
+}
+.summary .symbol img {
+  width: 14px;
+  height: 14px;
+}
+.summary:has(.dot) {
+  color: var(--status-ok);
+  background: color-mix(in oklab, var(--status-ok) 10%, transparent);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  background: var(--status-ok);
+  border-radius: var(--radius-round);
+  flex: none;
+}
+.dot.partial {
+  background: var(--status-warn);
+}
+.filter {
+  padding: 0 8px 0 10px;
+  margin-left: auto;
+  height: 31px;
+  width: 44%;
+  min-width: 125px;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--control);
+  color: var(--p-secondary);
+  box-shadow:
+    inset 0 1px 2px var(--control),
+    0 1px var(--edge);
+  transition:
+    box-shadow var(--motion-surface) var(--ease-standard),
+    background-color var(--motion-surface) var(--ease-standard);
+}
+[data-menu="workspace"] .filter,
+[data-menu="project"] .filter {
+  width: 54%;
+}
+.filter input {
+  text-overflow: ellipsis;
+  flex: 1;
+  outline: none;
+  font-size: 13px;
+  color: var(--p-text);
+  user-select: text;
+}
+.filter input::placeholder {
+  color: var(--p-secondary);
+}
+.filter:focus-within {
+  color: var(--p-accent);
+  background-color: var(--lift);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--p-accent) 38%, transparent),
+    0 0 0 3px var(--tint);
+}
+.minor {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-round);
+  color: var(--p-secondary);
+}
+#clear-filter {
+  width: 18px;
+  height: 18px;
+  background: var(--control);
+}
+.notice {
+  color: var(--p-secondary);
+  padding: 0 18px 6px;
+}
+.notice button,
+#reset-effort {
+  color: var(--p-accent);
+  font-weight: 500;
+  margin-left: auto;
+  padding: 7px 9px;
+}
+.results {
+  --room: min(258px, var(--list-room, 258px));
+  max-height: var(--room);
+}
+.list {
+  max-height: var(--room);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(
+    to bottom,
+    var(--top-edge, black),
+    black 12px,
+    black calc(100% - 12px),
+    var(--bottom-edge, black)
+  );
+}
+.list[data-top="true"] {
+  --top-edge: transparent;
+}
+.list[data-bottom="true"] {
+  --bottom-edge: transparent;
+}
+.group {
+  display: flex;
+  justify-content: space-between;
+  color: var(--p-secondary);
+  font-weight: 500;
+  padding: 3px 10px 5px;
+  font-size: 11px;
+}
+.group:not(:first-child) {
+  padding-top: 8px;
+  margin-top: 5px;
+  border-top: 1px solid var(--hairline);
+}
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  padding: 6px 12px 6px 9px;
+  border-radius: var(--radius-nav);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard);
+}
+.choice + .choice {
+  margin-top: 2px;
+}
+.choice[aria-disabled="true"] {
+  cursor: default;
+  color: var(--p-secondary);
+}
+.choice.active {
+  background-color: var(--control);
+}
+.choice[aria-selected="true"] {
+  background: var(--sheen), var(--selection);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--p-accent) 20%, transparent),
+    inset 0 1px var(--rim),
+    0 1px 3px var(--control);
+  color: var(--p-accent);
+}
+.choice[aria-disabled="false"]:active {
+  transform: scale(0.99);
+}
+.choice .body {
+  min-width: 0;
+  flex: 1;
+}
+.name,
+.meta,
+.pips {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.name {
+  font-weight: 500;
+}
+.choice[aria-selected="true"] .name {
+  font-weight: 600;
+}
+.tag {
+  color: var(--p-accent);
+  background: color-mix(in oklab, var(--p-accent) 12%, transparent);
+  max-width: 40%;
+  overflow: hidden;
+  height: 17px;
+  padding: 0 6px;
+}
+.meta {
+  color: var(--p-secondary);
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+}
+.pips {
+  gap: 3px;
+}
+.pips .dot {
+  background: var(--eff-c);
+  width: 5px;
+  height: 5px;
+}
+[data-menu="model"] .detail {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.choice .symbol {
+  width: 32px;
+}
+.choice .symbol img {
+  width: 19px;
+  height: 19px;
+}
+.choice .symbol .portrait {
+  width: 34px;
+  height: 34px;
+}
+.choice > .dot {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-ok) 10%, transparent);
+  margin-right: 5px;
+}
+.empty {
+  min-height: 72px;
+  justify-content: center;
+  color: var(--p-secondary);
+}
+
+/* Model controls use Workbench's semantic effort colors, never the ordering of a particular catalog. */
+.tier-badge {
+  padding: 0 7px;
+  height: 19px;
+  color: var(--eff-fg);
+  background: var(--eff-tint);
+  flex: none;
+  max-width: 7em;
+  overflow: hidden;
+}
+.tier-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--eff-c);
+  flex: none;
+}
+.fast-mark,
+#fast[aria-pressed="true"] {
+  color: var(--fast-fg);
+  background: var(--fast-tint);
+}
+.fast-mark {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  padding: 0;
+  justify-content: center;
+}
+.model-head {
+  padding: 0 4px 5px;
+}
+#browse-models {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  height: 46px;
+  padding: 0 10px;
+  font-weight: 600;
+  border-radius: var(--radius-nav);
+}
+#browse-models .body {
+  min-width: 0;
+}
+#browse-models .symbol {
+  width: 26px;
+}
+#browse-models .symbol img {
+  width: 20px;
+  height: 20px;
+}
+#browse-models .name {
+  font-weight: 600;
+}
+#browse-models .meta {
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  display: block;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+#browse-models svg {
+  color: var(--p-secondary);
+}
+#fast {
+  width: 30px;
+  height: 30px;
+  background: var(--control);
+}
+#effort {
+  padding: 6px 12px 2px;
+  border-top: 1px solid var(--hairline);
+}
+#reset-effort,
+#default-at {
+  font-size: 12px;
+}
+#default-at {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--p-secondary);
+  padding-inline: 6px;
+}
+.effort-stop {
+  border: 0;
+  margin: 0;
+}
+#levels,
+#browse {
+  animation: switch-view var(--motion-overlay) var(--ease-expo);
+}
+@keyframes switch-view {
+  from {
+    opacity: 0.25;
+    transform: translateX(7px);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .pick:hover:not([aria-expanded="true"]),
+  .minor:hover,
+  #browse-models:hover,
+  #reset-effort:hover,
+  .tool:hover:not(:disabled),
+  .dismiss:hover,
+  .notice button:hover {
+    background: var(--control);
+    color: var(--p-text);
+  }
+  .choice:not([aria-disabled="true"]):hover .symbol {
+    transform: scale(1.08);
+  }
+  .choice .symbol {
+    transition: transform var(--motion-overlay) var(--ease-spring);
+  }
+  .seg-opt:hover {
+    color: var(--p-text);
+  }
+  .send:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .picker::before {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  .voice-bar,
+  .voice-dot,
+  .spin {
+    transition: none !important;
+    animation: none !important;
+  }
+}

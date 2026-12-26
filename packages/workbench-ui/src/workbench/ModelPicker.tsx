@@ -35,7 +35,6 @@ import {
   matchCatalogEffort,
   modelHasKnownEfforts,
   modelSupportsFast,
-  reasoningEffort,
   reasoningOptions,
   resolveModel,
 } from "./model/composer.ts";
@@ -46,6 +45,10 @@ import {
   effortTierLevel,
   resolveEffortTier,
 } from "./model/effort-tier.ts";
+import { effortLabel, modelDisplayName, modelSubId } from "./model/picker-labels.ts";
+
+export { effortLabel, modelDisplayName } from "./model/picker-labels.ts";
+
 import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
@@ -94,13 +97,6 @@ export interface ModelChipProps {
   onPick: (c: { model?: string | null; effort?: string | null; fast?: boolean }) => void;
 }
 
-export function effortLabel(t: ReturnType<typeof useT>, e: string): string {
-  const label = reasoningEffort(e);
-  const key = `effort.${label.trim().toLowerCase()}` as "effort.medium";
-  const value = t(key);
-  return value === key ? label : value;
-}
-
 /** 4-bar intensity glyph driven purely by reasoning depth (0..6); visually distinct from Fast lightning. */
 function EffortMeterIcon({ level }: { level: number }) {
   const activeBars = level <= 0 ? 0 : level <= 2 ? 1 : level === 3 ? 2 : level === 4 ? 3 : 4;
@@ -111,14 +107,6 @@ function EffortMeterIcon({ level }: { level: number }) {
       ))}
     </span>
   );
-}
-
-const GENERIC_DEFAULT_RE = /^default(?:\s*\(.*\))?$/i;
-
-export function modelDisplayName(m: ModelOption | undefined, fallbackId: string | null, noneLabel: string): string {
-  if (!m) return fallbackId ?? noneLabel;
-  if (m.resolvedModel && GENERIC_DEFAULT_RE.test(m.label.trim())) return m.resolvedModel;
-  return m.label || m.resolvedModel || m.id;
 }
 
 /** The composer and the read-only session preview share the catalog spelling and intensity color. */
@@ -144,11 +132,6 @@ export function modelEffortBadge(t: ReturnType<typeof useT>, m: ModelOption | un
       </span>
     ) : null,
   };
-}
-
-function modelSubId(m: ModelOption, displayName: string): string {
-  if (m.resolvedModel && m.resolvedModel !== m.id) return `${m.id} · ${m.resolvedModel}`;
-  return m.id !== displayName ? m.id : "";
 }
 
 interface OpenModelOptions {

@@ -18,7 +18,9 @@ import type {
   DesktopMenuAction,
   DesktopNotificationClickPayload,
   DesktopOpenFilePayload,
+  DesktopQuickEntryCatalog,
   DesktopQuickEntryPayload,
+  DesktopQuickEntryRequest,
   DesktopTrayAction,
   DesktopTrayState,
   DesktopUpgradeHostHealth,
@@ -531,6 +533,37 @@ async function transcribeQuickEntryAudio(input: {
   }
 }
 
+// Reply only to the originating Workbench. Model discovery can finish after a window switch.
+let quickEntrySequence = 0;
+const pendingQuickEntries = new Map<
+  number,
+  {
+    owner: BrowserWindow;
+    resolve: (result: DesktopQuickEntryCatalog | boolean) => void;
+  }
+>();
+handle("ramulus:quick-entry-result", (win, id: number, result: DesktopQuickEntryCatalog | boolean) => {
+  const pending = pendingQuickEntries.get(id);
+  if (pending?.owner === win) pending.resolve(result);
+});
+
+function requestQuickEntry(win: BrowserWindow, request: DesktopQuickEntryRequest) {
+  return new Promise<DesktopQuickEntryCatalog | boolean>((resolve) => {
+    const id = ++quickEntrySequence;
+    const cancel = () => finish(false);
+    const timer = setTimeout(cancel, request.kind === "companionPreview" ? 300_000 : 10_000);
+    win.once("closed", cancel);
+    const finish = (result: DesktopQuickEntryCatalog | boolean) => {
+      clearTimeout(timer);
+      win.removeListener("closed", cancel);
+      pendingQuickEntries.delete(id);
+      resolve(result);
+    };
+    pendingQuickEntries.set(id, { owner: win, resolve: finish });
+    sendWorkbenchEvent(win, "ramulus:quick-entry-request", { id, request });
+  });
+}
+
 async function ensureQuickEntry(): Promise<QuickEntryController | null> {
   if (quitting) return null;
   if (quickEntryImpl) return quickEntryImpl;
@@ -550,8 +583,40 @@ async function ensureQuickEntry(): Promise<QuickEntryController | null> {
           }
           sendWorkbenchEvent(focusMainWindow(), "ramulus:menu-action", "open-voice");
         },
-        onSubmit: (payload: DesktopQuickEntryPayload) => {
-          sendWorkbenchEvent(focusMainWindow(), "ramulus:quick-entry-submit", payload);
+        catalog: async (request) => {
+          const owner =
+            getMainWindow() ??
+            createWindow(
+              sessionStore().session.recent.find((row) => row.kind === "workbench"),
+              true,
+            );
+          const result = await requestQuickEntry(owner, request);
+          return typeof result === "object" && owner === getMainWindow() ? result : null;
+        },
+        onSubmit: async (payload) => {
+          const owner = getMainWindow();
+          if (!owner || !rendererReady.has(owner.webContents)) {
+            if (payload.workspaceId || payload.companionRef || payload.executor) return false;
+            sendWorkbenchEvent(focusMainWindow(), "ramulus:quick-entry-submit", payload);
+            return true;
+          }
+          // Confirm in the owning window before handing off any content. A dismissed
+          // or expired preview leaves the original text and screenshot in Quick Entry.
+          if (payload.target === "companion" || !payload.workspaceId) {
+            if (owner.isMinimized()) owner.restore();
+            owner.show();
+            owner.focus();
+          }
+          if (payload.target === "companion") {
+            const confirmed = await requestQuickEntry(owner, { kind: "companionPreview" });
+            if (confirmed !== true || owner.isDestroyed() || owner !== getMainWindow()) return false;
+          }
+          const accepted = await requestQuickEntry(owner, { kind: "draft", payload });
+          if (accepted !== true || owner.isDestroyed()) return false;
+          if (owner.isMinimized()) owner.restore();
+          owner.show();
+          owner.focus();
+          return true;
         },
       });
       ctrl.updateState(quickEntryThemePatchFromTray(lastTrayState));
@@ -794,6 +859,7 @@ type WorkbenchEvent =
   | ["ramulus:menu-action", DesktopMenuAction]
   | ["ramulus:tray-action", DesktopTrayAction]
   | ["ramulus:notification-click", DesktopNotificationClickPayload]
+  | ["ramulus:quick-entry-request", { id: number; request: DesktopQuickEntryRequest }]
   | ["ramulus:quick-entry-submit", DesktopQuickEntryPayload]
   | ["ramulus:system-permissions-guide-state", SystemPermissionGuideState]
   | ["ramulus:system-permissions-updated", SystemPermissionsSnapshot];

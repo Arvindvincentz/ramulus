@@ -754,6 +754,22 @@ export const CompanionComposer = memo(function CompanionComposer({
     return () => onRegisterDropIngest(null);
   }, [ingestFiles, onRegisterDropIngest]);
 
+  // Quick Entry hands off data URLs through the window-local draft. Take each one exactly
+  // once, even when effects replay, then use the same upload and retry flow as a pasted image.
+  useEffect(() => {
+    if (!rawCompanionMaterials?.length) return;
+    const current = api.ui.getState().draftMaterials[companionTargetKey] ?? [];
+    const files: File[] = [];
+    const keep = current.filter((item) => {
+      if (item.kind !== "image" || !item.localUrl?.startsWith("data:image/")) return true;
+      files.push(dataUrlToFile(item.localUrl, item.name));
+      return false;
+    });
+    if (!files.length) return;
+    api.ui.getState().set((s) => ({ draftMaterials: { ...s.draftMaterials, [companionTargetKey]: keep } }));
+    ingestFiles(files);
+  }, [api.ui, companionTargetKey, rawCompanionMaterials, ingestFiles]);
+
   const removeAttachment = useCallback(
     (item: CompanionDraftAttachment) => {
       const ctrl = uploadControllersRef.current.get(item.id);
