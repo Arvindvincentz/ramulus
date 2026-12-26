@@ -21,9 +21,10 @@ it("rejects isolated timing spikes, follows display moves, and stops sampling of
   });
   let time = 0;
   const display = (hz: number) => {
-    time += 5_000;
+    time += 1_000;
     now.mockReturnValue(time);
     sample.sample();
+    expect(pending).toBeDefined();
     for (let i = 0; i <= 12; i++) {
       const tick = pending!;
       pending = undefined;
@@ -31,7 +32,9 @@ it("rejects isolated timing spikes, follows display moves, and stops sampling of
       tick(time);
     }
     expect(pending).toBeUndefined();
-    return sample.sample();
+    const rate = sample.sample();
+    expect(pending).toBeUndefined();
+    return rate;
   };
   expect(display(60)).toBe(60);
   expect(display(120)).toBe(120);

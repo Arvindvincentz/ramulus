@@ -44,7 +44,8 @@ export function browserLiveFrames(
     readerWaiting = false;
     lastWrite = Date.now();
     controller.enqueue(
-      encodeBrowserFrame(jpeg, next?.viewportWidth ?? next?.width ?? 0, next?.viewportHeight ?? next?.height ?? 0),
+      next?.jpegPacket ??
+        encodeBrowserFrame(jpeg, next?.viewportWidth ?? next?.width ?? 0, next?.viewportHeight ?? next?.height ?? 0),
     );
     next = null;
   };

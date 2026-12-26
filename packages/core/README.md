@@ -156,7 +156,9 @@ Account summaries in `McpHealthReport` cover the server’s MCP OAuth accounts a
 
 [Browser streaming](src/browser-stream.ts) uses an eight-byte big-endian header followed by a JPEG. The header carries a 32-bit payload length and two 16-bit viewport dimensions in CSS pixels. Zero length signals a heartbeat. `BrowserFrameReader` accepts fragmented or consecutive packets and rejects payloads above 8 MiB before allocation. [Image probes](src/image-dimensions.ts) read the encoded size separately.
 
-The [viewer clock](src/viewer-timing.ts) keeps frame deadlines on the same cadence through small timing variations. It starts a fresh schedule after a stall or rate change. A complete single-frame WebSocket message can supply its payload directly to `BrowserFrameReader.pushMessage`.
+The [viewer clock](src/viewer-timing.ts) keeps frame deadlines on the same cadence through small timing variations. It starts a fresh schedule after a stall or rate change. A complete single-frame WebSocket message can supply its payload directly to `BrowserFrameReader.pushMessage`. An immutable Desktop bridge read passed to `pushOwnedJpeg` keeps its header for forwarding. A split packet is assembled once. Callers must keep the backing buffer intact until all consumers finish.
+
+Desktop and Host use the same `BrowserFramePump` to retain just the newest pending image per connection. An upstream rate limit can disable local pacing while keeping backpressure handling. Only independently decodable images may enter this queue.
 
 `ComputerOpenSession` requires an existing target ID. `ComputerTargetKind` accepts windows and displays, and `BrowserBackendKind` identifies the Desktop bridge, headless CDP or an unavailable backend. Legacy `smart` input resolves to `background_only`. See [target selection and upgrades](../../docs/en/architecture/computer-control.md#target-selection-and-upgrades).
 

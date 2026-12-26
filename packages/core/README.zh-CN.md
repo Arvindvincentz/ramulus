@@ -156,7 +156,9 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 
 [浏览器串流](src/browser-stream.ts) 在 JPEG 数据前使用 8 字节大端序帧头，依次记录 32 位载荷长度、16 位视口宽度和 16 位视口高度。视口尺寸以 CSS 像素为单位。长度为零表示心跳。`BrowserFrameReader` 可以处理拆分或连续到达的数据包，在分配内存前拒绝超过 8 MiB 的载荷。[图片尺寸探测](src/image-dimensions.ts) 单独读取编码图像的尺寸。
 
-共享的[帧调度器](src/viewer-timing.ts)会在小幅抖动时保持原有节奏，遇到停顿或速率变化时重新计时。`BrowserFrameReader.pushMessage` 可直接使用完整单帧 WebSocket 消息中的载荷。
+共享的[帧调度器](src/viewer-timing.ts)会在小幅抖动时保持原有节奏，遇到停顿或速率变化时重新计时。`BrowserFrameReader.pushMessage` 可直接使用完整单帧 WebSocket 消息中的载荷。`pushOwnedJpeg` 可以直接转发桌面桥接读取的不可变 JPEG 包及帧头。分段数据只组装一次。所有使用方处理完成前，调用方须保持底层缓冲区不变。
+
+Desktop 和 Host 共用 `BrowserFramePump`，每条连接只保留最新的待发图像。上游已限速时，可关闭本地限速并保留背压处理。该队列只接收能独立解码的图像。
 
 `ComputerOpenSession` 要求传入已有目标的 ID。`ComputerTargetKind` 支持窗口和显示器，`BrowserBackendKind` 标识桌面桥接、无头 CDP 或后端不可用。旧版 `smart` 输入模式解析为 `background_only`。参见[目标选择与升级](../../docs/zh-CN/architecture/computer-control.md#目标选择与升级)。
 

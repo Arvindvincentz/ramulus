@@ -342,9 +342,9 @@ export function FloatingGestureDock(p: FloatingGestureDockProps) {
           onClick={onPillClick}
         >
           <span className={`comp-status-dot is-${dotTone}`} aria-hidden="true" />
-          <Icon name={modeIcon} cls="xs" />
+          <Icon name={modeIcon} />
           {p.recording ? <span className="comp-rec-pulse" aria-hidden="true" /> : null}
-          <Icon name="up" cls="xs comp-fdock-chev" />
+          <Icon name="down" cls="sm comp-chevron-up comp-fdock-chev" />
         </button>
       </div>
 

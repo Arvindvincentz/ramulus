@@ -55,6 +55,7 @@ it("transfers only owned socket buffers and preserves the payload offset beyond 
 it("isolates resets and presents on-time frames immediately while coalescing bursts without reporting loss", async () => {
   const posted: DecodeWorkerOutbound[] = [];
   const decoders: VideoDecoderInit[] = [];
+  const instances: Decoder[] = [];
   const drawImage = vi.fn();
   const context = { drawImage, clearRect: vi.fn() };
   const canvas = { width: 4, height: 4, getContext: () => context } as unknown as OffscreenCanvas;
@@ -66,7 +67,9 @@ it("isolates resets and presents on-time frames immediately while coalescing bur
     static isConfigSupported = vi.fn().mockReturnValueOnce(firstProbe).mockResolvedValue({ supported: true });
     state = "configured";
     decodeQueueSize = 0;
+    ondequeue: (() => void) | null = null;
     constructor(init: VideoDecoderInit) {
+      instances.push(this);
       decoders.push(init);
     }
     configure() {}
@@ -154,11 +157,47 @@ it("isolates resets and presents on-time frames immediately while coalescing bur
     expect(latest.close).toHaveBeenCalledOnce();
     expect(posted.at(-1)).toMatchObject({ type: "presented", frameSeq: 7, coalesced: 1, presentWaitMs: 4 });
     expect(posted.some((msg) => msg.type === "dropped")).toBe(false);
-    const stale = output(8, 0);
+    // Consecutive outputs either side of a missed tick must not be
+    // collapsed into a single presentation or painted twice on that tick.
+    const first = output(8, 4);
+    const second = output(9, 8);
+    const count = drawImage.mock.calls.length;
+    paint!(now);
+    expect(drawImage).toHaveBeenCalledTimes(count + 1);
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).not.toHaveBeenCalled();
+    now += 8;
+    paint!(now);
+    expect(drawImage).toHaveBeenLastCalledWith(second, 0, 0, 4, 4);
+    expect(second.close).toHaveBeenCalledOnce();
+
+    // A full decode queue followed by a static window has no more deltas
+    // to trigger recovery. A drain below the watermark requests a keyframe.
+    const dec = instances[1]!;
+    dec.decodeQueueSize = 8;
+    push(10);
+    expect(posted.at(-1)).toMatchObject({ type: "dropped" });
+    dec.decodeQueueSize = 4;
+    dec.ondequeue!();
+    expect(posted.at(-1)).toMatchObject({ type: "dropped" });
+    dec.decodeQueueSize = 2;
+    dec.ondequeue!();
+    expect(posted.at(-1)).toMatchObject({ type: "requestIdr", reason: "loss" });
+    expect(dec.ondequeue).toBeNull();
+    const stale = output(11, 0);
+    const queued = output(12, 8);
     expect(paint).toBeDefined();
+    dec.decodeQueueSize = 8;
+    push(13);
+    const lateDrain = dec.ondequeue!;
+    const beforeReset = posted.length;
     send({ type: "reset", generation: 3 });
+    lateDrain();
+    expect(posted).toHaveLength(beforeReset);
+    expect(dec.ondequeue).toBeNull();
     expect(paint).toBeUndefined();
     expect(stale.close).toHaveBeenCalledOnce();
+    expect(queued.close).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
   }

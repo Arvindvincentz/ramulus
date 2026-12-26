@@ -3,6 +3,7 @@
 // posting back exact post-paint `presented` receipts for dual-ack BWE & latency telemetry.
 import type { ComputerFrameCodec } from "@ramulus/core";
 import { ViewerFramePacer } from "@ramulus/core/viewer-timing";
+import { ViewerBacklog } from "../viewer-backlog.ts";
 import { streamCodecString } from "./stream-codec.ts";
 
 export type DecodeWorkerInbound =
@@ -43,6 +44,7 @@ export type DecodeWorkerOutbound =
 
 const MAX_WORKER_QUEUE = 8;
 const WORKER_RECOVERY_QUEUE = 2;
+const IDR_RETRY_MS = 350;
 
 function codecCandidates(codec: ComputerFrameCodec, codecString?: string): string[] {
   if (codecString?.startsWith("hev1.")) return [codecString, codecString.replace("hev1.", "hvc1.")];
@@ -74,19 +76,24 @@ function bootstrapWorkerScope(): void {
   let decoderProfile: string | undefined;
   let decoderMode: "hardware" | "software" = "hardware";
   let waitKey = true;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastTsUs = -1;
   let lastIdrAt = -Infinity;
   let activeCodec: ComputerFrameCodec = "h264_annexb";
   let displayInterval = 1000 / 120;
   const paintPacer = new ViewerFramePacer();
   let coalesced = 0;
-  let pendingPaint: {
+  type Paint = {
     frame: VideoFrame;
     frameSeq: number;
     geometryEpoch: number;
     decodeMs: number;
     readyAt: number;
-  } | null = null;
+  };
+  const backlog = new ViewerBacklog();
+  let pendingPaint: Paint | null = null;
+  let followingPaint: Paint | null = null;
+  let lastReady = -Infinity;
   let paintRaf: number | null = null;
 
   const samples = new Map<number, { startedAt: number; frameSeq: number; geometryEpoch: number }>();
@@ -98,18 +105,48 @@ function bootstrapWorkerScope(): void {
   const requestKey = (reason: "loss" | "reconnect" = "loss") => {
     waitKey = true;
     const now = performance.now();
-    if (now - lastIdrAt >= 350) {
+    if (now - lastIdrAt >= IDR_RETRY_MS) {
       lastIdrAt = now;
       post({ type: "requestIdr", reason });
     }
   };
 
+  const clearRecovery = () => {
+    if (decoder) decoder.ondequeue = null;
+    if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+  };
+
+  // The last update before a static scene may overflow the queue. Recover as
+  // soon as it drains, even if the sender does not produce another delta.
+  const recoverWhenDrained = (dec: VideoDecoder) => {
+    if (dec.ondequeue || recoveryTimer !== undefined) return;
+    const recover = () => {
+      if (decoder !== dec || !waitKey) return;
+      recoveryTimer = undefined;
+      if (dec.decodeQueueSize > WORKER_RECOVERY_QUEUE) {
+        dec.ondequeue = recover;
+        return;
+      }
+      dec.ondequeue = null;
+      const remaining = IDR_RETRY_MS - (performance.now() - lastIdrAt);
+      if (remaining > 0) recoveryTimer = setTimeout(recover, Math.ceil(remaining));
+      else requestKey();
+    };
+    recover();
+  };
+
   const closeDecoder = () => {
     decoderGeneration++;
+    clearRecovery();
     initPromise = null;
     if (paintRaf !== null) cancelAnimationFrame(paintRaf);
     paintRaf = null;
     paintPacer.reset();
+    backlog.reset();
+    lastReady = -Infinity;
+    followingPaint?.frame.close();
+    followingPaint = null;
     coalesced = 0;
     if (pendingPaint) {
       pendingPaint.frame.close();
@@ -131,9 +168,20 @@ function bootstrapWorkerScope(): void {
 
   const flushPaint = () => {
     paintRaf = null;
-    const item = pendingPaint;
-    pendingPaint = null;
+    let item = pendingPaint;
     if (!item) return;
+    pendingPaint = null;
+    const following = followingPaint;
+    followingPaint = null;
+    const catchUp = backlog.catchUp(performance.now(), item.readyAt, following?.readyAt, displayInterval);
+    if (following && catchUp) {
+      item.frame.close();
+      coalesced++;
+      item = following;
+    } else if (following) {
+      pendingPaint = following;
+      paintRaf = requestAnimationFrame(flushPaint);
+    }
     const { frame, frameSeq, geometryEpoch, decodeMs, readyAt } = item;
     try {
       const w = frame.displayWidth || frame.codedWidth;
@@ -149,8 +197,7 @@ function bootstrapWorkerScope(): void {
           return;
         }
         ctx.drawImage(frame, 0, 0, w, h);
-        // Keep the decoder's cadence even when the previous frame waited for
-        // vsync. Only a burst needs a pending frame, never a second FIFO.
+        // Keep the decoder's cadence even when the previous frame waited for vsync.
         paintPacer.advance(readyAt, displayInterval);
         post({
           type: "presented",
@@ -235,23 +282,44 @@ function bootstrapWorkerScope(): void {
         }
         samples.delete(frame.timestamp);
         const readyAt = performance.now();
-        if (pendingPaint) {
-          pendingPaint.frame.close();
-          // Superseded presentation is not decoder congestion. Reporting
-          // it as loss makes the Host lower the frame rate on healthy links.
-          coalesced++;
-        }
-        pendingPaint = {
+        const delta = readyAt - lastReady;
+        lastReady = readyAt;
+        const item = {
           frame,
           frameSeq: info.frameSeq,
           geometryEpoch: info.geometryEpoch,
           decodeMs: Math.max(0, readyAt - info.startedAt),
           readyAt,
         };
-        // Once a refresh is scheduled, a burst can replace the surface but never
-        // race that refresh with an extra immediate draw.
+        // Consecutive decoded frames can straddle a display tick. Keep at most
+        // one adjacent surface, never a backlog of stale or mixed-size frames.
+        const adjacent = delta >= displayInterval / 4 && delta < displayInterval * 1.5;
+        if (pendingPaint) {
+          const previous = followingPaint ?? pendingPaint;
+          if (followingPaint) {
+            pendingPaint.frame.close();
+            pendingPaint = followingPaint;
+            followingPaint = null;
+            coalesced++;
+          }
+          if (
+            adjacent &&
+            item.geometryEpoch === previous.geometryEpoch &&
+            item.frame.displayWidth === previous.frame.displayWidth &&
+            item.frame.displayHeight === previous.frame.displayHeight
+          ) {
+            followingPaint = item;
+            return;
+          }
+          pendingPaint.frame.close();
+          coalesced++;
+        }
+        pendingPaint = item;
         if (paintRaf !== null) return;
-        if (!paintPacer.remainingMs(readyAt, displayInterval) || typeof requestAnimationFrame !== "function") {
+        if (
+          typeof requestAnimationFrame !== "function" ||
+          (!adjacent && !paintPacer.remainingMs(readyAt, displayInterval))
+        ) {
           flushPaint();
         } else {
           paintRaf = requestAnimationFrame(flushPaint);
@@ -304,15 +372,18 @@ function bootstrapWorkerScope(): void {
         if (dec.decodeQueueSize >= MAX_WORKER_QUEUE) {
           post({ type: "dropped", count: 1 });
           waitKey = true;
+          recoverWhenDrained(dec);
           return;
         }
         if (waitKey) {
           if (!msg.isKey) {
             post({ type: "dropped", count: 1 });
-            if (dec.decodeQueueSize <= WORKER_RECOVERY_QUEUE) requestKey("loss");
+            if (!dec.ondequeue && recoveryTimer === undefined && dec.decodeQueueSize <= WORKER_RECOVERY_QUEUE)
+              requestKey();
             return;
           }
           waitKey = false;
+          clearRecovery();
         }
         const tsUs = Math.max(msg.captureTsUs || msg.frameSeq * 16_667, lastTsUs + 1);
         lastTsUs = tsUs;

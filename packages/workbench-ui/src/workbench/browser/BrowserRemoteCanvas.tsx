@@ -8,12 +8,25 @@ import {
   HostRequestError,
 } from "@ramulus/client";
 import type { BrowserRawInputAction, BrowserSession, BrowserStreamMode } from "@ramulus/core";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { formatUserError } from "../../errors.ts";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
+import { ViewerPanSurface, ViewerZoom } from "../../ui/ViewerZoom.tsx";
+import { boundViewerPan, MAX_VIEWER_ZOOM, stepViewerZoom, type ZoomStep } from "../../ui/viewer-zoom.ts";
 import { useVoiceDictation } from "../use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "../VoiceDictationBar.tsx";
 
@@ -64,11 +77,19 @@ const AUTO_RECONNECT_DELAYS_MS = [800, 1600, 3200] as const;
 const H264_FIRST_OUTPUT_MS = 2_000;
 
 import { ViewerFramePacer } from "@ramulus/core/viewer-timing";
+import { ViewerBacklog } from "../../viewer-backlog.ts";
 import { ViewerRefresh } from "../../viewer-refresh.ts";
 
 type PaintedMode = BrowserStreamMode | "webrtc";
 
+export interface BrowserViewportHandle {
+  zoom(): number;
+  step(direction: ZoomStep): void;
+}
+
 export interface BrowserRemoteCanvasProps {
+  toolbarHost?: HTMLDivElement | null;
+  viewportRef?: Ref<BrowserViewportHandle>;
   session: BrowserSession;
   hidden?: boolean;
   onWakeSession?: () => void;
@@ -76,6 +97,8 @@ export interface BrowserRemoteCanvasProps {
 }
 
 export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
+  toolbarHost,
+  viewportRef,
   session,
   hidden = false,
   onWakeSession,
@@ -85,6 +108,12 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const t = useT();
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const surfaceRef = useRef<{
+    canvas: HTMLCanvasElement;
+    ratioW: number;
+    ratioH: number;
+    ctx: CanvasRenderingContext2D;
+  } | null>(null);
   const inputRef = useRef<ReturnType<typeof remoteInputQueue> | null>(null);
   const inputFactoryRef = useRef<(() => ReturnType<typeof remoteInputQueue>) | null>(null);
   const reportError = useRef((reason: unknown) => api.overlays.toast(formatUserError(reason, t), { kind: "err" }));
@@ -102,13 +131,13 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     didTransform: boolean;
   }>({ mode: "none", lastX: 0, lastY: 0, startDist: 0, startZoom: 1, didTransform: false });
 
-  // Keep at most one undecoded JPEG and one decoded surface awaiting the compositor.
+  // Keep only the newest compressed JPEG. A second decoded surface can absorb arrival jitter.
   const refresh = useRef(new ViewerRefresh());
   const paintPacer = useRef(new ViewerFramePacer());
   const pendingFrameRef = useRef<BrowserStreamFrame | null>(null);
   const readyPaintRef = useRef<{
     source: CanvasImageSource | null;
-    readyAt?: number;
+    readyAt: number;
     mode: PaintedMode;
     srcW: number;
     srcH: number;
@@ -117,7 +146,12 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     gen: number;
     onPainted?: (() => void) | undefined;
   } | null>(null);
+  const backlog = useRef(new ViewerBacklog());
+  const queuedJpeg = useRef<typeof readyPaintRef.current>(null);
   const decodingRef = useRef(false);
+  const jpegStartedAt = useRef(-Infinity);
+  const jpegDecoder = useRef<ImageDecoder | null>(null);
+  const useBitmapFallback = useRef(false);
   const decodeGenRef = useRef(0);
   const paintRafRef = useRef<number | null>(null);
   const imageUrlRef = useRef<string | null>(null);
@@ -147,6 +181,10 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const [streamMode, setStreamMode] = useState<PaintedMode>("still_jpeg");
   const [reconnectSeq, setReconnectSeq] = useState(0);
   const [pageHidden, setPageHidden] = useState(() => globalThis.document?.hidden === true);
+  const toolsId = useId();
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [panning, setPanning] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const zoomRef = useRef(1);
@@ -157,6 +195,39 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const imeInputRef = useRef<HTMLInputElement>(null);
 
   const isHibernated = session.state === "hibernated" || session.backend === "unavailable";
+
+  // Measure only on resize or gesture start. Client events include Workbench CSS zoom,
+  // whereas the canvas transform, object-fit letterboxing and agent overlay use layout pixels.
+  const bounds = useRef({ width: 0, height: 0, frameW: 0, frameH: 0, cx: 0, cy: 0, scale: 1 });
+  const measureViewport = useCallback(() => {
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas || !stage.clientWidth || !canvas.width || !canvas.height) return;
+    const rect = stage.getBoundingClientRect();
+    const fit = Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+    bounds.current = {
+      width: stage.clientWidth,
+      height: stage.clientHeight,
+      frameW: canvas.width * fit,
+      frameH: canvas.height * fit,
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
+      scale: rect.width / stage.clientWidth || 1,
+    };
+  }, []);
+
+  const moveViewport = useCallback((dx: number, dy: number, nextZoom = zoomRef.current, anchorX = 0, anchorY = 0) => {
+    const { width, height, frameW, frameH } = bounds.current;
+    const ratio = nextZoom / zoomRef.current;
+    const pan = panRef.current;
+    // Keep the source pixel under the pinch midpoint while both fingers move.
+    panRef.current = {
+      x: boundViewerPan(anchorX + (pan.x - anchorX) * ratio + dx, frameW, width, nextZoom),
+      y: boundViewerPan(anchorY + (pan.y - anchorY) * ratio + dy, frameH, height, nextZoom),
+    };
+    zoomRef.current = nextZoom;
+    cachedRectRef.current = null;
+  }, []);
 
   const applyCanvasTransform = useCallback((nextPan: { x: number; y: number }, nextZoom: number) => {
     const canvas = canvasRef.current;
@@ -185,6 +256,26 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     });
   }, [applyCanvasTransform]);
 
+  const commitViewport = useCallback(() => {
+    if (transformRafRef.current !== null) {
+      cancelAnimationFrame(transformRafRef.current);
+      transformRafRef.current = null;
+    }
+    applyCanvasTransform(panRef.current, zoomRef.current);
+    setZoom(zoomRef.current);
+    setPan(panRef.current);
+    if (zoomRef.current === 1) setPanning(false);
+  }, [applyCanvasTransform]);
+  const stepZoom = useCallback(
+    (direction: ZoomStep) => {
+      measureViewport();
+      moveViewport(0, 0, stepViewerZoom(zoomRef.current, direction));
+      commitViewport();
+    },
+    [commitViewport, measureViewport, moveViewport],
+  );
+  useImperativeHandle(viewportRef, () => ({ zoom: () => zoomRef.current, step: stepZoom }), [stepZoom]);
+
   const paint = useCallback((ready: NonNullable<typeof readyPaintRef.current>) => {
     if (decodeGenRef.current !== ready.gen) {
       ready.onPainted?.();
@@ -202,12 +293,17 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         canvas.width = w;
         canvas.height = h;
       }
-      const aspectRatio = `${ratioW} / ${ratioH}`;
-      if (canvas.style.aspectRatio !== aspectRatio) {
+      // Cache only the live canvas. Reading a serialized CSS ratio on each
+      // frame also needlessly invalidates geometry if CSS normalizes a value.
+      const previous = surfaceRef.current;
+      if (previous?.canvas !== canvas || previous.ratioW !== ratioW || previous.ratioH !== ratioH) {
         cachedRectRef.current = null;
-        canvas.style.aspectRatio = aspectRatio;
+        canvas.style.aspectRatio = `${ratioW} / ${ratioH}`;
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (!ctx) return;
+        surfaceRef.current = { canvas, ratioW, ratioH, ctx };
       }
-      const ctx = canvas.getContext("2d", { alpha: false });
+      const ctx = surfaceRef.current?.ctx;
       if (!ctx) return;
       ctx.drawImage(ready.source, 0, 0, w, h);
     } finally {
@@ -231,9 +327,25 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
 
   const flushReadyPaint = useCallback(() => {
     paintRafRef.current = null;
-    const ready = readyPaintRef.current;
+    let ready = readyPaintRef.current;
+    const following = queuedJpeg.current;
     readyPaintRef.current = null;
-    if (ready && paint(ready) && ready.readyAt !== undefined) {
+    queuedJpeg.current = null;
+    if (!ready) return;
+    const catchUp = backlog.current.catchUp(
+      performance.now(),
+      ready.readyAt,
+      following?.readyAt,
+      refresh.current.interval,
+    );
+    if (following && catchUp) {
+      ready.onPainted?.();
+      ready = following;
+    } else if (following) {
+      readyPaintRef.current = following;
+      paintRafRef.current = requestAnimationFrame(flushReadyPaint);
+    }
+    if (paint(ready)) {
       paintPacer.current.advance(ready.readyAt, refresh.current.interval);
     }
   }, [paint]);
@@ -249,11 +361,23 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       cssViewportH?: number,
       onPainted?: () => void,
     ) => {
-      // Drop any superseded unpresented bitmap/VideoFrame immediately so GPU VRAM never grows.
-      readyPaintRef.current?.onPainted?.();
       const readyAt = performance.now();
       refresh.current.sample();
-      readyPaintRef.current = { source, readyAt, mode, srcW, srcH, cssViewportW, cssViewportH, gen, onPainted };
+      const ready = { source, readyAt, mode, srcW, srcH, cssViewportW, cssViewportH, gen, onPainted };
+      // JPEGs can finish either side of a vsync. Keep a second, adjacent frame
+      // for the following refresh, but replace stale frames after a stall.
+      const first = readyPaintRef.current;
+      if (
+        mode === "still_jpeg" &&
+        first?.mode === mode &&
+        first.gen === gen &&
+        readyAt - first.readyAt < refresh.current.interval * 1.5
+      ) {
+        queuedJpeg.current = ready;
+        return;
+      }
+      first?.onPainted?.();
+      readyPaintRef.current = ready;
       // After reconnect, keep input disabled until a refresh can replace the retained picture.
       if (
         (mode === "dynamic_h264" &&
@@ -358,6 +482,15 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       decodingRef.current = false;
       return;
     }
+    // Allow the next decode to overlap a pending paint. During a burst, keep
+    // replacing compressed bytes until the next refresh can use another image.
+    const now = performance.now();
+    if (
+      queuedJpeg.current ||
+      (readyPaintRef.current?.mode === "still_jpeg" && now - jpegStartedAt.current < refresh.current.interval / 4)
+    )
+      return;
+    jpegStartedAt.current = now;
     decodingRef.current = true;
     pendingFrameRef.current = null;
     // Static crisp JPEG supersedes in-flight H.264 motion without clearing the canvas.
@@ -376,12 +509,11 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     };
 
     const commitDrawable = (source: CanvasImageSource | null, srcW: number, srcH: number, release?: () => void) => {
-      // Keep one JPEG in flight until the canvas consumes it. A faster source can
-      // replace the waiting bytes without allocating and decoding invisible bitmaps.
       commitSharedDrawable(source, "still_jpeg", srcW, srcH, gen, cssViewportW, cssViewportH, () => {
         release?.();
-        finish();
+        if (decodeGenRef.current === gen && !decodingRef.current && pendingFrameRef.current) drainNextFrame();
       });
+      finish();
     };
 
     const decodeWithImage = () => {
@@ -411,30 +543,65 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       }
     };
 
-    if (typeof createImageBitmap === "function" && typeof Blob !== "undefined") {
+    const decodeBitmap = () => {
+      if (typeof createImageBitmap === "function" && typeof Blob !== "undefined") {
+        try {
+          const blob = next.jpeg ? new Blob([next.jpeg], { type: mime }) : base64ToBlob(next.dataBase64, mime);
+          void createImageBitmap(blob).then(
+            (bitmap) => {
+              if (decodeGenRef.current !== gen) {
+                bitmap.close();
+                return;
+              }
+              commitDrawable(bitmap, bitmap.width || fallbackW, bitmap.height || fallbackH, () => {
+                bitmap.close();
+              });
+            },
+            () => {
+              if (decodeGenRef.current !== gen) return;
+              decodeWithImage();
+            },
+          );
+          return;
+        } catch {
+          // Fall through to Image decode if Blob/base64 fails
+        }
+      }
+      decodeWithImage();
+    };
+
+    // A binary JPEG can go straight to WebCodecs. The original view (often
+    // offset into a socket packet) stays intact for the portable fallback.
+    if (next.jpeg && mime === "image/jpeg" && !useBitmapFallback.current && typeof ImageDecoder !== "undefined") {
       try {
-        const blob = next.jpeg ? new Blob([next.jpeg], { type: mime }) : base64ToBlob(next.dataBase64, mime);
-        void createImageBitmap(blob).then(
-          (bitmap) => {
-            if (decodeGenRef.current !== gen) {
-              bitmap.close();
+        const decoder = new ImageDecoder({ type: mime, data: next.jpeg, preferAnimation: false });
+        jpegDecoder.current = decoder;
+        void decoder.decode().then(
+          ({ image }) => {
+            if (jpegDecoder.current !== decoder) {
+              image.close();
               return;
             }
-            commitDrawable(bitmap, bitmap.width || fallbackW, bitmap.height || fallbackH, () => {
-              bitmap.close();
-            });
+            jpegDecoder.current = null;
+            decoder.close();
+            commitDrawable(image, image.displayWidth, image.displayHeight, () => image.close());
           },
           () => {
-            if (decodeGenRef.current !== gen) return;
-            decodeWithImage();
+            if (jpegDecoder.current !== decoder) return;
+            jpegDecoder.current = null;
+            decoder.close();
+            useBitmapFallback.current = true;
+            decodeBitmap();
           },
         );
         return;
       } catch {
-        // Fall through to Image decode if Blob/base64 fails
+        jpegDecoder.current?.close();
+        jpegDecoder.current = null;
+        useBitmapFallback.current = true;
       }
     }
-    decodeWithImage();
+    decodeBitmap();
   }, [closeH264Decoder, commitSharedDrawable]);
 
   const clearAutoReconnect = useCallback(() => {
@@ -446,6 +613,16 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
 
   const cancelJpeg = useCallback(() => {
     decodeGenRef.current++;
+    jpegDecoder.current?.close();
+    jpegDecoder.current = null;
+    jpegStartedAt.current = -Infinity;
+    backlog.current.reset();
+    if (readyPaintRef.current?.mode === "still_jpeg") {
+      readyPaintRef.current.onPainted?.();
+      readyPaintRef.current = null;
+    }
+    queuedJpeg.current?.onPainted?.();
+    queuedJpeg.current = null;
     pendingFrameRef.current = null;
     decodingRef.current = false;
   }, []);
@@ -465,6 +642,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     readyPaintRef.current = null;
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = null;
+    surfaceRef.current = null;
     cachedRectRef.current = null;
     movePendingRef.current = null;
     wheelPendingRef.current = null;
@@ -482,11 +660,47 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     setHasFrame(false);
   }, [pauseStreamDecoding]);
 
+  // A resize can drop Electron's composited layer while the backing pixels stay
+  // valid. Let the resized layer commit, then resubmit the existing canvas once.
+  // A one-pixel self-copy needs no readback, retained decoder or network frame.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!hasFrame || !canvas || typeof ResizeObserver === "undefined") return;
+    let initial = true;
+    let redraw: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      cachedRectRef.current = null;
+      if (zoomRef.current > 1 && stageRef.current?.clientWidth && canvas.clientWidth) {
+        measureViewport();
+        const prev = panRef.current;
+        moveViewport(0, 0);
+        if (prev.x !== panRef.current.x || prev.y !== panRef.current.y) commitViewport();
+      }
+      clearTimeout(redraw);
+      if (!initial && entry?.contentRect.width && entry.contentRect.height) {
+        // Layer replacement can finish several refreshes after the resize event.
+        // Collapse a drag into one repaint, including on high-refresh displays.
+        redraw = setTimeout(() => {
+          if (paintRafRef.current === null && !document.hidden)
+            canvas.getContext("2d", { alpha: false })?.drawImage(canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+        }, 80);
+      }
+      initial = false;
+    });
+    observer.observe(canvas);
+    if (stageRef.current) observer.observe(stageRef.current);
+    return () => {
+      observer.disconnect();
+      clearTimeout(redraw);
+    };
+  }, [commitViewport, hasFrame, measureViewport, moveViewport]);
+
   // Reset zoom when switching sessions. Never present a previous subscription's pending decode.
   const prevSessionIdRef = useRef(session.id);
   useEffect(() => {
     if (prevSessionIdRef.current === session.id) return;
     prevSessionIdRef.current = session.id;
+    useBitmapFallback.current = false;
     clearAutoReconnect();
     autoReconnectAttemptsRef.current = 0;
     discardFrames();
@@ -500,6 +714,9 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     setStreamClosed(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setPanning(false);
+    setImeOpen(false);
+    setImeText("");
   }, [applyCanvasTransform, clearAutoReconnect, session.id, discardFrames]);
 
   useEffect(() => {
@@ -555,6 +772,15 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       pauseStreamDecoding();
       connectedRef.current = false;
       setConnected(false);
+      // Drop unfinished gestures and queued input at this connection boundary.
+      pointerDownRef.current = null;
+      if (touchStateRef.current.didTransform || transformRafRef.current !== null) commitViewport();
+      touchStateRef.current.mode = "none";
+      touchStateRef.current.didTransform = false;
+      cachedRectRef.current = null;
+      movePendingRef.current = null;
+      wheelPendingRef.current = null;
+      setPanning(false);
       inputRef.current?.dispose();
       inputRef.current = null;
       if (stageRef.current) {
@@ -598,6 +824,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
               !video.videoHeight ||
               !paint({
                 source: video,
+                readyAt: performance.now(),
                 mode: "webrtc",
                 srcW: video.videoWidth,
                 srcH: video.videoHeight,
@@ -633,7 +860,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         clearAutoReconnect();
         if ("h264" in next && next.h264) {
           if (videoFailed) return;
-          if (next.isKeyframe && decodingRef.current) {
+          if (next.isKeyframe && (decodingRef.current || readyPaintRef.current?.mode === "still_jpeg")) {
             cancelJpeg();
           }
           feedH264Frame(next, fallbackToJpeg);
@@ -715,6 +942,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     api.host.client.browser,
     cancelJpeg,
     clearAutoReconnect,
+    commitViewport,
     closeH264Decoder,
     drainNextFrame,
     feedH264Frame,
@@ -799,7 +1027,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const voice = useVoiceDictation({
     targetKey: `browser-remote:${session.id}`,
     workspaceId: session.workspaceId ?? undefined,
-    disabled: isHibernated || hidden,
+    disabled: isHibernated || hidden || !connected,
     onCommitText: (committed) => {
       const clean = committed.trim();
       if (!clean) return;
@@ -913,34 +1141,39 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     [sendRawInput, toNorm],
   );
 
-  const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    const canvas = canvasRef.current;
-    cachedRectRef.current = canvas ? canvas.getBoundingClientRect() : null;
-    if (e.touches.length === 2) {
-      const a = e.touches[0];
-      const b = e.touches[1];
-      if (!a || !b) return;
-      touchStateRef.current = {
-        mode: "pinch",
-        lastX: (a.clientX + b.clientX) / 2,
-        lastY: (a.clientY + b.clientY) / 2,
-        startDist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1,
-        startZoom: zoomRef.current,
-        didTransform: false,
-      };
-    } else if (e.touches.length === 1) {
-      const a = e.touches[0];
-      if (!a) return;
-      touchStateRef.current = {
-        mode: "single",
-        lastX: a.clientX,
-        lastY: a.clientY,
-        startDist: 0,
-        startZoom: zoomRef.current,
-        didTransform: false,
-      };
-    }
-  }, []);
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (!connectedRef.current) return;
+      const canvas = canvasRef.current;
+      cachedRectRef.current = canvas ? canvas.getBoundingClientRect() : null;
+      if (e.touches.length === 2 || zoomRef.current > 1) measureViewport();
+      if (e.touches.length === 2) {
+        const a = e.touches[0];
+        const b = e.touches[1];
+        if (!a || !b) return;
+        touchStateRef.current = {
+          mode: "pinch",
+          lastX: (a.clientX + b.clientX) / 2,
+          lastY: (a.clientY + b.clientY) / 2,
+          startDist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1,
+          startZoom: zoomRef.current,
+          didTransform: false,
+        };
+      } else if (e.touches.length === 1) {
+        const a = e.touches[0];
+        if (!a) return;
+        touchStateRef.current = {
+          mode: "single",
+          lastX: a.clientX,
+          lastY: a.clientY,
+          startDist: 0,
+          startZoom: zoomRef.current,
+          didTransform: false,
+        };
+      }
+    },
+    [measureViewport],
+  );
 
   const handleTouchMove = useCallback(
     (e: React.TouchEvent<HTMLDivElement>) => {
@@ -950,29 +1183,29 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         const b = e.touches[1];
         if (!a || !b) return;
         const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
-        const nextZoom = Math.max(1, Math.min(3, st.startZoom * (dist / st.startDist)));
+        const nextZoom = Math.max(1, Math.min(MAX_VIEWER_ZOOM, st.startZoom * (dist / st.startDist)));
         const midX = (a.clientX + b.clientX) / 2;
         const midY = (a.clientY + b.clientY) / 2;
         const dx = midX - st.lastX;
         const dy = midY - st.lastY;
+        const { scale, cx, cy } = bounds.current;
+        moveViewport(dx / scale, dy / scale, nextZoom, (st.lastX - cx) / scale, (st.lastY - cy) / scale);
         st.lastX = midX;
         st.lastY = midY;
         st.didTransform = true;
-        zoomRef.current = nextZoom;
-        panRef.current = nextZoom <= 1.02 ? { x: 0, y: 0 } : { x: panRef.current.x + dx, y: panRef.current.y + dy };
         scheduleTransformPaint();
       } else if ((st.mode === "single" || st.mode === "scroll") && e.touches.length === 1) {
         const a = e.touches[0];
         if (!a) return;
         const dx = a.clientX - st.lastX;
         const dy = a.clientY - st.lastY;
-        if (Math.hypot(dx, dy) > 8) {
+        if (st.mode === "scroll" || Math.hypot(dx, dy) > 8) {
           st.mode = "scroll";
           st.lastX = a.clientX;
           st.lastY = a.clientY;
-          if (zoomRef.current > 1.05) {
+          if (zoomRef.current > 1) {
             st.didTransform = true;
-            panRef.current = { x: panRef.current.x + dx, y: panRef.current.y + dy };
+            moveViewport(dx / bounds.current.scale, dy / bounds.current.scale);
             scheduleTransformPaint();
           } else {
             const pt = toNorm(a.clientX, a.clientY, true);
@@ -983,7 +1216,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         }
       }
     },
-    [queueWheelDelta, scheduleTransformPaint, toNorm],
+    [moveViewport, queueWheelDelta, scheduleTransformPaint, toNorm],
   );
 
   const handleTouchEnd = useCallback(
@@ -1001,26 +1234,20 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       if (e.type === "touchcancel" || e.touches.length === 0) {
         cachedRectRef.current = null;
         if (st.didTransform) {
-          if (transformRafRef.current !== null) {
-            cancelAnimationFrame(transformRafRef.current);
-            transformRafRef.current = null;
-          }
-          applyCanvasTransform(panRef.current, zoomRef.current);
-          setZoom(zoomRef.current);
-          setPan({ ...panRef.current });
+          if (zoomRef.current <= 1.02) moveViewport(0, 0, 1);
+          commitViewport();
         }
         touchStateRef.current.mode = "none";
         touchStateRef.current.didTransform = false;
       }
     },
-    [applyCanvasTransform, sendRawInput, toNorm],
+    [commitViewport, moveViewport, sendRawInput, toNorm],
   );
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      // Do not steal keystrokes when user is typing inside the floating IME pill
-      if ((e.target as HTMLElement | null)?.closest(".wbb-remote-ime")) return;
+      if (!connectedRef.current || e.target !== e.currentTarget || e.nativeEvent.isComposing || e.keyCode === 229)
+        return;
       const modifiers: ("meta" | "ctrl" | "alt" | "shift")[] = [];
       if (e.metaKey) modifiers.push("meta");
       if (e.ctrlKey) modifiers.push("ctrl");
@@ -1080,52 +1307,103 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     );
   }
 
+  const failed = Boolean(streamError || streamClosed);
+  const status = connected
+    ? t("browser.remote.live")
+    : failed
+      ? t("host.disconnected")
+      : hasFrame
+        ? t("conn.reconnecting")
+        : t("browser.remote.connecting");
   const backendBadge = t(session.backend === "headless_cdp" ? "browser.backend.headless" : "browser.backend.desktop");
 
-  return (
-    <div className="wbb-remote-stage-wrap">
-      {/* Compact Live Stream Status Pill Bar */}
-      <div className="wbb-remote-bar" role="status">
-        <span className={`wbb-remote-pill${connected ? " is-live" : ""}`}>
+  const streamLabel = `${status} · ${backendBadge}`;
+  const showRetry = hasFrame && failed;
+  const toggleLabel = `${t(toolsOpen ? "computer.hud.collapse" : "computer.hud.expand")} · ${streamLabel}`;
+  const closeTools = () => {
+    setToolsOpen(false);
+    setPanning(false);
+    toolsToggle.current?.focus({ preventScroll: true });
+  };
+  const handleToolsKey = (event: KeyboardEvent) => {
+    const toggle = toolsToggle.current;
+    if (event.key !== "Escape" || !toolsOpen || !toggle || getComputedStyle(toggle).display === "none") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeTools();
+  };
+
+  // Only the compact layout needs a disclosure. Keep one set of controls and
+  // leave Retry directly reachable even when the user had folded the toolbar.
+  const tools = (
+    <>
+      {toolbarHost && !showRetry ? (
+        <button
+          ref={toolsToggle}
+          type="button"
+          className="wbb-stream-toggle"
+          aria-label={toggleLabel}
+          data-tip={toggleLabel}
+          aria-expanded={toolsOpen}
+          aria-controls={toolsId}
+          onClick={() => (toolsOpen ? closeTools() : setToolsOpen(true))}
+          onKeyDown={handleToolsKey}
+        >
+          <span className="wbb-stream-monitor">
+            <Icon name="monitor" />
+            <span className={`wbb-remote-dot is-${connected ? "accent" : "muted"}`} aria-hidden="true" />
+          </span>
+          {zoom > 1 && !toolsOpen ? <span className="num">{Math.round(zoom * 100)}%</span> : null}
+          <Icon name="chev" cls="xs wbb-stream-chev" />
+        </button>
+      ) : null}
+      <fieldset
+        id={toolsId}
+        className="wbb-remote-bar viewer-tools"
+        aria-label={streamLabel}
+        onFocus={showRetry ? undefined : () => setToolsOpen(true)}
+        onKeyDown={handleToolsKey}
+      >
+        <span role="status" className={`wbb-remote-pill${connected ? " is-live" : ""}`} title={streamLabel}>
           <span className={`wbb-remote-dot is-${connected ? "accent" : "muted"}`} aria-hidden="true" />
-          <span>{connected ? t("browser.remote.live") : t("browser.remote.connecting")}</span>
-          <span className="wbb-remote-sep">·</span>
-          <span>{backendBadge}</span>
-          {streamMode !== "still_jpeg" ? (
-            <>
+          <span className="ell">{status}</span>
+          {connected ? (
+            <span className="wbb-remote-backend">
+              <span className="wbb-remote-sep">·</span>
+              {backendBadge}
+            </span>
+          ) : null}
+          {connected && streamMode !== "still_jpeg" ? (
+            <span className="wbb-remote-format">
               <span className="wbb-remote-sep">·</span>
               <span className="wbb-remote-codec" data-testid="browser-stream-codec">
                 {streamMode === "webrtc" ? "WebRTC" : "H.264"}
               </span>
-            </>
+            </span>
           ) : null}
         </span>
-        {streamError ? <span className="wbb-remote-err ell">{streamError}</span> : <span className="grow" />}
 
+        {showRetry ? (
+          <button type="button" className="btn xs" onClick={triggerManualReconnect}>
+            <Icon name="reload" cls="xs" />
+            <span>{t("common.retry")}</span>
+          </button>
+        ) : null}
+        {hasFrame && connected ? (
+          <ViewerZoom
+            zoom={zoom}
+            onStep={stepZoom}
+            panning={panning}
+            onPanToggle={() => {
+              measureViewport();
+              setPanning((v) => !v);
+            }}
+          />
+        ) : null}
         <div className="wbb-remote-bar-acts">
-          {hasFrame && (streamError || streamClosed) ? (
-            <button type="button" className="btn xs" onClick={triggerManualReconnect}>
-              <Icon name="reload" cls="xs" />
-              <span>{t("common.retry")}</span>
-            </button>
-          ) : null}
-          {zoom > 1.02 ? (
-            <button
-              type="button"
-              className="btn xs ghost"
-              onClick={() => {
-                zoomRef.current = 1;
-                panRef.current = { x: 0, y: 0 };
-                applyCanvasTransform(panRef.current, 1);
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              }}
-            >
-              <span className="num">{Math.round(zoom * 100)}%</span>
-            </button>
-          ) : null}
           <button
             type="button"
+            disabled={!connected}
             className={`ibtn sm${imeOpen ? " is-on" : ""}`}
             aria-pressed={imeOpen}
             aria-label={t("browser.remote.keyboard")}
@@ -1135,75 +1413,102 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
               requestAnimationFrame(() => imeInputRef.current?.focus());
             }}
           >
-            <Icon name="keyboard" cls="xs" />
+            <Icon name="keyboard" />
           </button>
-          <VoiceDictationButton voice={voice} />
+          <VoiceDictationButton voice={voice} disabled={!connected} />
         </div>
-      </div>
+      </fieldset>
+    </>
+  );
 
-      {/* Live Interactive Viewport Surface */}
-      <div
-        ref={stageRef}
-        className="wbb-remote-stage"
-        data-gesture-lock="all"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: interactive remote browser viewport receives keyboard events
-        tabIndex={0}
-        role="application"
-        aria-label={session.title || session.url || t("browser.remote.live")}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onDoubleClick={handleDoubleClick}
-        onContextMenu={handleContextMenu}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-        onKeyDown={handleKeyDown}
-      >
-        <canvas
-          ref={canvasRef}
+  return (
+    <div className="wbb-remote-stage-wrap">
+      {toolbarHost ? createPortal(tools, toolbarHost) : tools}
+
+      <div className="wbb-remote-view">
+        <div
+          ref={stageRef}
+          className="wbb-remote-stage"
+          data-gesture-lock="all"
+          inert={panning || (hasFrame && !connected) || undefined}
+          tabIndex={panning || !connected ? -1 : 0}
+          role="application"
           aria-label={session.title || session.url || t("browser.remote.live")}
-          className="wbb-remote-frame"
-          data-ready={hasFrame ? "true" : "false"}
-          data-stream-mode={streamMode}
-          style={{
-            display: hasFrame ? undefined : "none",
-            transform:
-              zoom === 1 && pan.x === 0 && pan.y === 0
-                ? undefined
-                : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-          }}
-        />
-        {hasFrame && connected && !hidden && !pageHidden && !streamError ? (
-          <BrowserAgentCursor
-            key={`${session.id}:${session.url}`}
-            session={session}
-            canvas={canvasRef}
-            zoom={zoom}
-            pan={pan}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          onKeyDown={handleKeyDown}
+        >
+          <canvas
+            ref={canvasRef}
+            aria-label={session.title || session.url || t("browser.remote.live")}
+            className="wbb-remote-frame"
+            data-ready={hasFrame ? "true" : "false"}
+            data-stream-mode={streamMode}
+            style={{
+              display: hasFrame ? undefined : "none",
+              transform:
+                zoom === 1 && pan.x === 0 && pan.y === 0
+                  ? undefined
+                  : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            }}
+          />
+          {hasFrame && connected && !hidden && !pageHidden && !streamError ? (
+            <BrowserAgentCursor
+              key={`${session.id}:${session.url}`}
+              session={session}
+              canvas={canvasRef}
+              zoom={zoom}
+              pan={pan}
+            />
+          ) : null}
+          {!hasFrame ? (
+            streamError || streamClosed ? (
+              <div className="wbb-remote-loading" role="status">
+                <Icon name="info" cls="sm" />
+                <span>{streamError || t("error.network_error")}</span>
+                <button type="button" className="btn xs" onClick={triggerManualReconnect}>
+                  <Icon name="reload" cls="xs" />
+                  <span>{t("common.retry")}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="wbb-remote-loading">
+                <span className="spin" />
+                <span>{t("browser.remote.connecting")}</span>
+              </div>
+            )
+          ) : null}
+        </div>
+
+        {connected && panning ? (
+          <ViewerPanSurface
+            onPan={(dx, dy, done) => {
+              const { width, height } = bounds.current;
+              moveViewport(dx * width, dy * height);
+              if (done) commitViewport();
+              else scheduleTransformPaint();
+            }}
+            onExit={() => setPanning(false)}
           />
         ) : null}
-        {!hasFrame ? (
-          streamError || streamClosed ? (
-            <div className="wbb-remote-loading" role="status">
-              <Icon name="info" cls="sm" />
-              <span>{streamError || t("error.network_error")}</span>
-              <button type="button" className="btn xs" onClick={triggerManualReconnect}>
-                <Icon name="reload" cls="xs" />
-                <span>{t("common.retry")}</span>
-              </button>
+        {hasFrame && !connected ? (
+          <div className="wbb-remote-frozen" role="status">
+            {failed ? <Icon name="info" cls="sm" /> : <span className="spin" />}
+            <div>
+              <strong>{t("viewer.frozen")}</strong>
+              {streamError ? <div className="wbb-remote-err">{streamError}</div> : null}
             </div>
-          ) : (
-            <div className="wbb-remote-loading">
-              <span className="spin" />
-              <span>{t("browser.remote.connecting")}</span>
-            </div>
-          )
+          </div>
         ) : null}
       </div>
-
       {/* Floating Voice Status Bar */}
       {voice.phase !== "idle" ? (
         <div className="wbb-remote-voice-wrap" data-computer-swipe-lock="true">
@@ -1212,7 +1517,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       ) : null}
 
       {/* Floating IME / Mobile Keyboard Pill */}
-      {imeOpen ? (
+      {imeOpen && connected ? (
         <form
           className="wbb-remote-ime"
           onSubmit={(e) => {

@@ -26,6 +26,42 @@ it("borrows only whole single-packet socket messages, preserving fragmented and 
   expect(() => reader.pushMessage(video.buffer, emit)).toThrow(RangeError);
 });
 
+it("forwards owned bridge packets without leaking surrounding bytes, even on a partial read", () => {
+  const a = encodeBrowserFrame(new Uint8Array([1, 2]), 320, 200);
+  const b = encodeBrowserFrame(new Uint8Array([3]), 800, 500);
+  const batch = new Uint8Array([99, ...a, ...encodeBrowserFrame(new Uint8Array(), 0, 0), ...b, 98]).subarray(1, -1);
+  for (let split = 0; split <= batch.length; split++) {
+    const reader = new BrowserFrameReader();
+    const packets: Uint8Array[] = [];
+    const receive = (data: Uint8Array, w: number, h: number, packet: Uint8Array) => {
+      expect(packet).toEqual(encodeBrowserFrame(data, w, h));
+      expect(packet.buffer).toBe(data.buffer);
+      packets.push(packet);
+    };
+    reader.pushOwnedJpeg(batch.subarray(0, split), receive);
+    reader.pushOwnedJpeg(batch.subarray(split), receive);
+    expect(packets).toEqual([a, b]);
+    if (split === 0 || split >= a.length) expect(packets[0]?.buffer).toBe(batch.buffer);
+    if (split === batch.length || split <= batch.length - b.length) expect(packets[1]?.buffer).toBe(batch.buffer);
+  }
+});
+
+it("rejects non-JPEG flags and oversized bridge messages before forwarding", () => {
+  const large = new Uint8Array(8);
+  new DataView(large.buffer).setUint32(0, BROWSER_FRAME_LIMIT + 1);
+  const video = encodeBrowserVideoFrame(new Uint8Array([1]), 100, 100, false);
+  const flags = encodeBrowserFrame(new Uint8Array([1]), 100, 100);
+  flags[6] = 128;
+  const receive = vi.fn();
+  for (const bytes of [large, video, flags]) {
+    expect(() => new BrowserFrameReader().pushOwnedJpeg(bytes, receive)).toThrow(RangeError);
+    const reader = new BrowserFrameReader();
+    reader.pushOwnedJpeg(bytes.subarray(0, 3), receive);
+    expect(() => reader.pushOwnedJpeg(bytes.subarray(3), receive)).toThrow(RangeError);
+  }
+  expect(receive).not.toHaveBeenCalled();
+});
+
 it("reassembles independent frames across chunk boundaries and skips heartbeats", () => {
   const first = new Uint8Array([1, 2, 3]);
   const last = new Uint8Array([4, 5]);

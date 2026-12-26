@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { BrowserFramePump } from "./browser-frame-pump.ts";
+import { BrowserFramePump } from "./viewer-timing.ts";
 
 afterEach(() => {
   vi.useRealTimers();

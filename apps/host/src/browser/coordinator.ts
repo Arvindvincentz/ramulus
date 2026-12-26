@@ -52,7 +52,6 @@ import {
   type BrowserWaitResult,
   type CompanionTokenPrincipal,
   type DeviceGrant,
-  encodeBrowserFrame,
   encodeBrowserVideoFrame,
   isCompanionPrincipalReadOnly,
   probeImageDimensionsFromBytes,
@@ -81,6 +80,7 @@ import {
 } from "./driver.ts";
 import { browserLiveFrames } from "./live-frames.ts";
 import { buildBrowserSettleScript } from "./snapshot-script.ts";
+import { BrowserSocketFrames } from "./socket-frames.ts";
 import { BrowserVideo, browserVideoRoute } from "./video.ts";
 
 export class BrowserError extends Error {
@@ -1784,6 +1784,8 @@ export class BrowserCoordinator {
     route: ReturnType<typeof browserVideoRoute>,
   ): void {
     this.activeStreamSockets.add(ws);
+    const lifetime = new AbortController();
+    const images = new BrowserSocketFrames(ws);
     let unsub: (() => void) | null = null;
     let unwatch: (() => void) | undefined;
     let closed = false;
@@ -1792,6 +1794,8 @@ export class BrowserCoordinator {
       if (closed) return;
       closed = true;
       unwatch?.();
+      lifetime.abort();
+      images.close();
       video.stop();
       cancelSettle();
       this.activeStreamSockets.delete(ws);
@@ -1827,7 +1831,7 @@ export class BrowserCoordinator {
       return ws.bufferedAmount < 512 * 1024;
     };
 
-    let lastVideoImage: { jpeg: Uint8Array; width: number; height: number } | null = null;
+    let lastVideoImage: BrowserScreencastFrame | null = null;
     const video = new BrowserVideo(route, sendJson);
     let clientSupportsH264 = false;
     let displayHz: 60 | 90 | 120 = 60;
@@ -1843,11 +1847,16 @@ export class BrowserCoordinator {
         settleTimer = null;
       }
     };
-    let sendBinaryRef: ((packet: Uint8Array) => boolean) | null = null;
 
     const scheduleIdleSettle = () => {
+      if (escalator.currentMode !== "dynamic_h264" || closed) return cancelSettle();
+      // Motion can reset this deadline 120 times a second. Keep a single
+      // timeout per stream, and still cancel an in-flight still capture.
+      if (settleTimer) {
+        settleTimer.refresh();
+        return;
+      }
       cancelSettle();
-      if (escalator.currentMode !== "dynamic_h264" || closed) return;
       settleTimer = setTimeout(() => {
         settleTimer = null;
         if (closed) return;
@@ -1855,26 +1864,23 @@ export class BrowserCoordinator {
         if (settled.mode === "dynamic_h264") return scheduleIdleSettle();
         video.stop();
         if (lastVideoImage) {
-          const { jpeg, width, height } = lastVideoImage;
+          images.push(lastVideoImage);
           lastVideoImage = null;
-          sendBinaryRef?.(encodeBrowserFrame(jpeg, width, height));
         }
         if (settled.changed) {
           sendJson({ type: "stream_mode", mode: settled.mode, fps: settled.fps });
         }
-        if (settled.needsCrispSettleFrame && activeDriver && sendBinaryRef) {
+        if (settled.needsCrispSettleFrame && activeDriver) {
           const driverRef = activeDriver;
-          const emitBin = sendBinaryRef;
           const capture = new AbortController();
           settleCapture = capture;
           void driverRef
             .screenshot(sessionId, { format: "jpeg", quality: 92, maxWidth: 1600, maxHeight: 1000 }, capture.signal)
             .then((shot) => {
               if (closed || capture.signal.aborted || !shot.base64) return;
-              const bytes = Buffer.from(shot.base64, "base64");
               const vw = shot.viewportWidth || shot.width || 0;
               const vh = shot.viewportHeight || shot.height || 0;
-              emitBin(encodeBrowserFrame(bytes, vw, vh));
+              images.push({ dataBase64: shot.base64, width: vw, height: vh, mime: shot.mime, timestamp: Date.now() });
             })
             .catch(() => {})
             .finally(() => {
@@ -1887,16 +1893,10 @@ export class BrowserCoordinator {
     const startStream = async () => {
       try {
         const session = this.getSession(sessionId, actor);
-        const driver = await this.ensureLiveDriver(session);
+        const driver = await this.ensureLiveDriver(session, lifetime.signal);
         activeDriver = driver;
         if (closed || ws.readyState !== WebSocket.OPEN) return;
-        const sendBinary = (packet: Uint8Array): boolean => {
-          if (closed || ws.readyState !== WebSocket.OPEN) return false;
-          if (ws.bufferedAmount > 1.5 * 1024 * 1024) return false;
-          ws.send(packet, { binary: true }, () => {});
-          return ws.bufferedAmount < 512 * 1024;
-        };
-        sendBinaryRef = sendBinary;
+        images.setRate(driver.kind === "headless_cdp" ? displayHz : null);
         const pushFrame = (frame: BrowserScreencastFrame): boolean => {
           if (closed || ws.readyState !== WebSocket.OPEN) return false;
           lastVideoImage = null;
@@ -1910,21 +1910,28 @@ export class BrowserCoordinator {
           const vh = frame.viewportHeight || frame.height || 0;
           if (clientSupportsH264 && frame.h264 && frame.h264.byteLength > 0) {
             video.stop();
-            return sendBinary(encodeBrowserVideoFrame(frame.h264, vw, vh, Boolean(frame.isKeyframe)));
+            // H.264 references must never enter the independently droppable JPEG queue.
+            images.discardPending();
+            if (ws.bufferedAmount > 1.5 * 1024 * 1024) return false;
+            ws.send(encodeBrowserVideoFrame(frame.h264, vw, vh, Boolean(frame.isKeyframe)), { binary: true }, () => {});
+            return ws.bufferedAmount < 512 * 1024;
           }
-          const rawBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
-          if (!rawBytes || rawBytes.byteLength === 0) return false;
-          if (transition.mode === "dynamic_h264" && video.push(rawBytes, vw, vh, nowMs)) {
-            lastVideoImage = { jpeg: rawBytes, width: vw, height: vh };
-            return true;
+          if (transition.mode === "dynamic_h264" && video.available) {
+            const jpeg = frame.jpeg ?? Buffer.from(frame.dataBase64, "base64");
+            if (jpeg.length && video.push(jpeg, vw, vh, nowMs)) {
+              images.discardPending();
+              lastVideoImage = frame;
+              return true;
+            }
           }
-          return sendBinary(encodeBrowserFrame(rawBytes, vw, vh));
+          return images.push(frame);
         };
         if (driver.subscribeScreencast) {
           const nextUnsub = await driver.subscribeScreencast(
             sessionId,
             { quality: 78, displayHz: () => displayHz },
             pushFrame,
+            lifetime.signal,
           );
           if (closed || ws.readyState !== WebSocket.OPEN) {
             nextUnsub();
@@ -1983,7 +1990,10 @@ export class BrowserCoordinator {
           return;
         }
         if (msg?.type === "display" || msg?.type === "rtc_playing") {
-          if (msg.displayHz === 60 || msg.displayHz === 90 || msg.displayHz === 120) displayHz = msg.displayHz;
+          if (msg.displayHz === 60 || msg.displayHz === 90 || msg.displayHz === 120) {
+            displayHz = msg.displayHz;
+            if (activeDriver?.kind === "headless_cdp") images.setRate(displayHz);
+          }
           if (msg.type === "display") return;
         }
         if (msg?.type === "capabilities") {

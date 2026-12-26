@@ -19,9 +19,9 @@ import {
   buildBrowserWaitCheckScript,
   encodeBrowserFrame,
 } from "@ramulus/core";
+import { BrowserFramePump } from "@ramulus/core/viewer-timing";
 import { BrowserWindow, session, type WebContents } from "electron";
 import { browserPartition } from "./browser.ts";
-import { BrowserFramePump } from "./browser-frame-pump.ts";
 import { BrowserScreencast, type BrowserSurface, nativeSurface } from "./browser-screencast.ts";
 import { webLink } from "./renderer-url.ts";
 
@@ -422,7 +422,7 @@ export async function startDesktopBrowserBridge(
     const entry = offscreenWindows.get(sessionId);
     if (!entry || entry.win.isDestroyed() || entry.win.webContents.isDestroyed()) return;
     const wc = entry.win.webContents;
-    wc.setBackgroundThrottling?.(throttled);
+    if (wc.getBackgroundThrottling?.() !== throttled) wc.setBackgroundThrottling?.(throttled);
     if (throttled) {
       offscreenFrameReady.delete(wc);
     } else if (!offscreenFrameReady.has(wc) && webLink(wc.getURL())) {
@@ -1103,6 +1103,7 @@ export async function startDesktopBrowserBridge(
             return;
           }
           await dispatchNativeInput(sessionId, wc, action);
+          screencasts.get(wc)?.afterInput(action.kind);
           sendJson(res, 200, { ok: true });
           return;
         }
@@ -1219,9 +1220,11 @@ export async function startDesktopBrowserBridge(
             "cache-control": "no-store",
             "x-content-type-options": "nosniff",
           });
+          // Let the Host cancel a quiet or still-loading tab before the first paint.
+          res.flushHeaders();
           let streamClosed = false;
           let lastSentAt = 0;
-          let lastJpeg: Buffer | null = null;
+          let lastJpeg: { bytes: Buffer; width: number; height: number } | null = null;
           const limits = { maxWidth, maxHeight, quality };
           let subscription: ReturnType<BrowserScreencast["subscribe"]> | undefined;
           const pump = new BrowserFramePump<BrowserSurface>((surface) => {
@@ -1231,14 +1234,14 @@ export async function startDesktopBrowserBridge(
               const jpeg = surface.jpeg(limits);
               if (!jpeg || jpeg.byteLength === 0) return true;
               // Exact byte-compare dedupe (exits on first differing byte; ~10-100x faster than SHA-1, zero collisions).
-              if (lastJpeg && lastJpeg.byteLength === jpeg.byteLength && lastJpeg.equals(jpeg)) return true;
-              lastJpeg = jpeg;
-              lastSentAt = Date.now();
               const vp = cachedViewportByWcId.get(wc.id);
               const vw = vp?.width ?? surface.width;
               const vh = vp?.height ?? surface.height;
+              if (lastJpeg?.width === vw && lastJpeg.height === vh && lastJpeg.bytes.equals(jpeg)) return true;
+              lastJpeg = { bytes: jpeg, width: vw, height: vh };
+              lastSentAt = Date.now();
               const ok = res.write(encodeBrowserFrame(jpeg, vw, vh));
-              if (!ok && !streamClosed) res.once("drain", () => pump.drain());
+              if (!ok && !streamClosed) res.once("drain", drain);
               return ok;
             } catch {
               stopStream();
@@ -1246,7 +1249,7 @@ export async function startDesktopBrowserBridge(
             }
           });
 
-          pump.setRate(60);
+          const drain = () => pump.drain();
           const heartbeat = setInterval(() => {
             if (streamClosed || res.writableEnded || wc.isDestroyed()) return;
             if (Date.now() - lastSentAt >= 12_000) {
@@ -1263,6 +1266,8 @@ export async function startDesktopBrowserBridge(
             if (streamClosed) return;
             streamClosed = true;
             pump.close();
+            lastJpeg = null;
+            res.removeListener("drain", drain);
             clearInterval(heartbeat);
             res.removeListener("close", stopStream);
             req.socket?.removeListener("close", stopStream);
@@ -1293,7 +1298,7 @@ export async function startDesktopBrowserBridge(
               screencasts.set(wc, source);
             }
             subscription = source.subscribe(
-              (surface) => pump.push(surface),
+              (surface, limit) => pump.push(surface, limit),
               limits,
               () => {
                 const appearance = appearanceBySession.get(sessionId);
@@ -1309,10 +1314,7 @@ export async function startDesktopBrowserBridge(
               const viewer = subscription;
               streamRates.set(streamId, {
                 sessionId,
-                setRate: (hz) => {
-                  viewer.setRate(hz);
-                  pump.setRate(hz);
-                },
+                setRate: viewer.setRate,
               });
             }
           } catch {

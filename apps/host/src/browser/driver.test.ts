@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -14,10 +15,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { BROWSER_STREAM_TYPE, encodeBrowserFrame } from "@ramulus/core";
 import { launchInSession, listenForSessionLaunches } from "@ramulus/host-service/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "../host.ts";
 import {
+  type BrowserScreencastFrame,
   DESKTOP_BROWSER_BRIDGE_FILE,
   DesktopBrowserBridgeDriver,
   HeadlessCdpDriver,
@@ -101,6 +104,13 @@ wss.on("connection", (ws) => {
         currentTitle = "Loaded " + currentUrl;
         reply({ frameId: "f-1" });
         return;
+      case "Page.startScreencast":
+        if (currentUrl.endsWith("/moving")) {
+          ws.send(JSON.stringify({ method: "Page.screencastFrame", sessionId: msg.sessionId,
+            params: { data: Buffer.from("live").toString("base64"), sessionId: 9 } }));
+        }
+        reply({});
+        return;
       case "Page.getNavigationHistory":
         reply({ currentIndex: 0, entries: [{ id: 1, url: currentUrl, title: currentTitle }] });
         return;
@@ -165,7 +175,181 @@ it("discovers the default Desktop bridge only in the selected product home", asy
   );
 });
 
+it("does not open a Desktop stream after disconnect or retain an abort listener if the bridge fails", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ramulus-subscribe-"));
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(
+    join(directory, DESKTOP_BROWSER_BRIDGE_FILE),
+    JSON.stringify({ url: "http://127.0.0.1:12345", token: "test" }),
+  );
+  const driver = new DesktopBrowserBridgeDriver({ desktopDataDir: directory, env: {} });
+  const fetch = vi.fn().mockRejectedValue(new Error("bridge offline"));
+  vi.stubGlobal("fetch", fetch);
+  cleanups.push(() => {
+    vi.unstubAllGlobals();
+  });
+  const subscribe = (signal: AbortSignal) => driver.subscribeScreencast("br", {}, () => true, signal);
+  await expect(subscribe(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).not.toHaveBeenCalled();
+  const controller = new AbortController();
+  await expect(subscribe(controller.signal)).rejects.toThrow("bridge offline");
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+});
+
+it("reconciles an in-flight display change and retries ambiguous failures only on active frames", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ramulus-rates-"));
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(
+    join(directory, DESKTOP_BROWSER_BRIDGE_FILE),
+    JSON.stringify({ url: "http://127.0.0.1:12345", token: "test" }),
+  );
+  const driver = new DesktopBrowserBridgeDriver({ desktopDataDir: directory, env: {} });
+  let input!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+  const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(c) {
+      input = c;
+    },
+  });
+  let respond!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(body, { headers: { "content-type": BROWSER_STREAM_TYPE } }))
+    .mockReturnValueOnce(pending)
+    .mockRejectedValueOnce(new Error("timeout"))
+    .mockResolvedValue(new Response(null));
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  vi.stubGlobal("fetch", fetch);
+  cleanups.push(() => {
+    now.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  let hz: 60 | 90 | 120 = 120;
+  const accept = vi.fn(() => true);
+  const close = await driver.subscribeScreencast("br", { displayHz: () => hz }, accept);
+  const send = () => input.enqueue(encodeBrowserFrame(new Uint8Array([1]), 200, 100));
+  const rates = () => fetch.mock.calls.slice(1).map(([, init]) => JSON.parse(init.body).displayHz);
+  try {
+    send();
+    await vi.waitFor(() => expect(rates()).toEqual([120]));
+    hz = 60;
+    respond(new Response(null));
+    await vi.waitFor(() => expect(rates()).toEqual([120, 60]));
+    send();
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledTimes(2));
+    expect(rates()).toEqual([120, 60]);
+    now.mockReturnValue(2001);
+    hz = 90;
+    send();
+    await vi.waitFor(() => expect(rates()).toEqual([120, 60, 90]));
+    send();
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledTimes(4));
+    expect(rates()).toEqual([120, 60, 90]);
+  } finally {
+    close();
+  }
+});
+
+it("reuses validated Desktop packets and corrects missing viewport metadata before forwarding", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ramulus-packets-"));
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(
+    join(directory, DESKTOP_BROWSER_BRIDGE_FILE),
+    JSON.stringify({ url: "http://127.0.0.1:12345", token: "test" }),
+  );
+  const driver = new DesktopBrowserBridgeDriver({ desktopDataDir: directory, env: {} });
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 8, 8, 0, 30, 0, 40, 1, 0xff, 0xd9]);
+  const a = encodeBrowserFrame(jpeg, 80, 60);
+  const b = encodeBrowserFrame(jpeg, 0, 0);
+  const bytes = new Uint8Array([42, ...a, ...b, 43]);
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(bytes.subarray(1, -1));
+      c.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(body, { headers: { "content-type": BROWSER_STREAM_TYPE } })),
+  );
+  cleanups.push(() => {
+    vi.unstubAllGlobals();
+  });
+  const frames: BrowserScreencastFrame[] = [];
+  const close = await driver.subscribeScreencast("br", {}, (f) => {
+    frames.push(f);
+    return true;
+  });
+  try {
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(frames[0]).toMatchObject({
+      width: 40,
+      height: 30,
+      viewportWidth: 80,
+      viewportHeight: 60,
+      jpeg,
+      jpegPacket: a,
+    });
+    expect(frames[0]?.jpegPacket?.buffer).toBe(bytes.buffer);
+    expect(frames[1]).toMatchObject({ width: 40, height: 30, viewportWidth: 40, viewportHeight: 30, jpeg });
+    expect(frames[1]?.jpegPacket).toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
 describe.skipIf(process.platform === "win32")("HeadlessCdpDriver & macOS session launcher", { timeout: 15_000 }, () => {
+  it("shares a quiet page seed, skips screenshots once CDP sends a frame and cancels the last waiter", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ramulus-cast-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const browser = writeExecutableScript(root, "fake-chrome", buildFakeChromeScript());
+    const driver = new HeadlessCdpDriver({ dataDir: root, env: { ...process.env, RAMULUS_BROWSER_BIN: browser } });
+    cleanups.push(() => driver.shutdown());
+    const screenshot = vi.spyOn(driver, "screenshot").mockResolvedValue({
+      base64: Buffer.from("seed").toString("base64"),
+      mime: "image/jpeg",
+      viewportWidth: 1280,
+      viewportHeight: 800,
+    });
+    const subscribe = (signal?: AbortSignal) => {
+      const frames: Uint8Array[] = [];
+      return driver
+        .subscribeScreencast(
+          "br",
+          {},
+          (frame) => {
+            if (frame.jpeg) frames.push(frame.jpeg);
+            return true;
+          },
+          signal,
+        )
+        .then((close) => ({ frames, close }));
+    };
+    await driver.ensureSession("br", { profileId: "cast", url: "http://127.0.0.1:4173/still" });
+    const [a, b] = await Promise.all([subscribe(), subscribe()]);
+    await vi.waitFor(() => expect(a.frames).toHaveLength(1));
+    expect(a.frames[0]).toBe(b.frames[0]);
+    expect(a.frames[0]?.toString()).toBe("seed");
+    expect(screenshot).toHaveBeenCalledOnce();
+    a.close();
+    b.close();
+    const controller = new AbortController();
+    const unused = await subscribe(controller.signal);
+    controller.abort();
+    unused.close();
+    await driver.navigate("br", "http://127.0.0.1:4173/moving");
+    const [c, d] = await Promise.all([subscribe(), subscribe()]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(unused.frames).toHaveLength(0);
+    expect(c.frames[0]?.toString()).toBe("live");
+    expect(c.frames[0]).toBe(d.frames[0]);
+    expect(screenshot).toHaveBeenCalledOnce();
+    c.close();
+    d.close();
+  });
+
   it("lets Snap discover the systemd user bus only for a virtual desktop with a user bus", () => {
     const root = mkdtempSync(join(tmpdir(), "ramulus-bus-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));

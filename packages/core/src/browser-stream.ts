@@ -99,7 +99,47 @@ export class BrowserFrameReader {
   }
 
   pushWithMeta(chunk: Uint8Array, emit: BrowserFrameSink): void {
+    this.read(chunk, (header, payload) => emitFrame(header, payload, emit), false);
+  }
+
+  /** An owned bridge read can be forwarded with its original header. The sender
+   * must never mutate or transfer the backing store, even for batched reads. */
+  pushOwnedJpeg(
+    chunk: Uint8Array<ArrayBuffer>,
+    emit: (jpeg: Uint8Array<ArrayBuffer>, width: number, height: number, packet: Uint8Array<ArrayBuffer>) => void,
+  ): void {
+    this.read(
+      chunk,
+      (header, jpeg) => {
+        const width = header.getUint16(4);
+        const height = header.getUint16(6);
+        if ((width | height) & BROWSER_FRAME_FLAG_H264) throw new RangeError("Expected JPEG bridge frame");
+        const packet =
+          jpeg.byteOffset >= HEADER_BYTES
+            ? new Uint8Array(jpeg.buffer, jpeg.byteOffset - HEADER_BYTES, HEADER_BYTES + jpeg.byteLength)
+            : encodeBrowserFrame(jpeg, width, height);
+        emit(jpeg, width, height, packet);
+      },
+      true,
+    );
+  }
+
+  private read(
+    chunk: Uint8Array,
+    emit: (header: DataView, payload: Uint8Array<ArrayBuffer>) => void,
+    owned: boolean,
+  ): void {
     while (chunk.length > 0) {
+      if (owned && !this.frame && !this.offset && chunk.length >= HEADER_BYTES && chunk.buffer instanceof ArrayBuffer) {
+        const header = new DataView(chunk.buffer, chunk.byteOffset, HEADER_BYTES);
+        const length = header.getUint32(0);
+        if (length > BROWSER_FRAME_LIMIT) throw new RangeError("Browser frame too large");
+        if (chunk.length >= HEADER_BYTES + length) {
+          if (length) emit(header, new Uint8Array(chunk.buffer, chunk.byteOffset + HEADER_BYTES, length));
+          chunk = chunk.subarray(HEADER_BYTES + length);
+          continue;
+        }
+      }
       const dest = this.frame ?? new Uint8Array(this.header.buffer);
       const n = Math.min(dest.length - this.offset, chunk.length);
       dest.set(chunk.subarray(0, n), this.offset);
@@ -109,11 +149,19 @@ export class BrowserFrameReader {
       this.offset = 0;
       if (this.frame) {
         this.frame = null;
-        emitFrame(this.header, dest, emit);
+        emit(this.header, dest);
       } else {
         const length = this.header.getUint32(0);
         if (length > BROWSER_FRAME_LIMIT) throw new RangeError("Browser frame too large");
-        if (length) this.frame = new Uint8Array(length);
+        if (!length) continue;
+        if (owned) {
+          // Reassemble a split packet once, including the header needed downstream.
+          const packet = new Uint8Array(HEADER_BYTES + length);
+          packet.set(dest);
+          this.frame = packet.subarray(HEADER_BYTES);
+        } else {
+          this.frame = new Uint8Array(length);
+        }
       }
     }
   }

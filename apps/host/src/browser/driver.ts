@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
+  BROWSER_FRAME_LIMIT,
   BROWSER_STREAM_TYPE,
   type BrowserActInput,
   type BrowserAppearanceOverride,
@@ -85,6 +86,8 @@ export interface BrowserDriverViewportSpec {
 export interface BrowserScreencastFrame {
   dataBase64: string;
   jpeg?: Uint8Array;
+  /** Immutable, validated bridge packet. Omitted if the viewport needs correcting. */
+  jpegPacket?: Uint8Array<ArrayBuffer>;
   h264?: Uint8Array;
   isKeyframe?: boolean;
   mime: string;
@@ -523,8 +526,8 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
     if (!ep) throw new Error("Desktop browser bridge is unavailable");
 
     const ac = new AbortController();
-    const onOuterAbort = () => ac.abort();
-    signal?.addEventListener("abort", onOuterAbort, { once: true });
+    const lifetime = signal ? AbortSignal.any([ac.signal, signal]) : ac.signal;
+    lifetime.throwIfAborted();
 
     const streamId = randomUUID();
     const res = await fetch(`${ep.url}/session/stream`, {
@@ -540,49 +543,60 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
         ...(options.maxWidth !== undefined ? { maxWidth: options.maxWidth } : {}),
         ...(options.maxHeight !== undefined ? { maxHeight: options.maxHeight } : {}),
       }),
-      signal: ac.signal,
+      signal: lifetime,
     });
     if (!res.ok || !res.body || res.headers.get("content-type") !== BROWSER_STREAM_TYPE) {
       await res.body?.cancel().catch(() => {});
-      signal?.removeEventListener("abort", onOuterAbort);
       throw new Error(`Desktop frame subscription stream unavailable (${res.status})`);
     }
 
     const reader = res.body.getReader();
     const parser = new BrowserFrameReader();
-    let rate = 60;
+    let rate: number | undefined = 60;
     let updating = false;
+    let retryAt = 0;
     const updateRate = () => {
+      if (updating || lifetime.aborted) return;
       const next = options.displayHz?.() ?? 60;
-      if (rate === next || updating) return;
-      rate = next;
+      if (rate === next || performance.now() < retryAt) return;
       updating = true;
-      // Only update on a refresh-rate transition. Older bridges simply ignore the hint.
+      // A timed-out write may have taken effect. Reassert the latest rate on
+      // the next active frame after backoff, without polling a quiet session.
       void fetch(`${ep.url}/session/stream-rate`, {
         method: "POST",
         headers: { authorization: `Bearer ${ep.token}`, "content-type": "application/json" },
         body: JSON.stringify({ sessionId, streamId, displayHz: next }),
-        signal: AbortSignal.any([ac.signal, AbortSignal.timeout(2000)]),
+        signal: AbortSignal.any([lifetime, AbortSignal.timeout(2000)]),
       })
-        .then((response) => response.body?.cancel())
-        .catch(() => {})
+        .then((response) => {
+          void response.body?.cancel().catch(() => {});
+          if (response.ok) rate = next;
+          else if (response.status === 404 || response.status === 405) retryAt = Infinity;
+          else throw new Error("Rate update failed");
+        })
+        .catch(() => {
+          rate = undefined;
+          retryAt = performance.now() + 2_000;
+        })
         .finally(() => {
           updating = false;
+          if (rate === next) updateRate();
         });
     };
     void (async () => {
       try {
-        while (!ac.signal.aborted) {
+        while (!lifetime.aborted) {
           const { done, value } = await reader.read();
-          if (done || ac.signal.aborted) break;
+          if (done || lifetime.aborted) break;
           if (!value || value.byteLength === 0) continue;
-          parser.push(value, (jpeg, viewportWidth, viewportHeight) => {
-            if (ac.signal.aborted || jpeg.byteLength === 0) return;
+          parser.pushOwnedJpeg(value, (jpeg, viewportWidth, viewportHeight, packet) => {
+            if (lifetime.aborted || jpeg.byteLength === 0) return;
             updateRate();
             const dims = probeImageDimensionsFromBytes(jpeg, "image/jpeg");
             onFrame({
               dataBase64: "",
               jpeg,
+              ...(viewportWidth && viewportHeight && { jpegPacket: packet }),
               mime: "image/jpeg",
               width: dims?.width ?? viewportWidth,
               height: dims?.height ?? viewportHeight,
@@ -595,14 +609,13 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
       } catch {
         // Closed or aborted cleanly.
       } finally {
-        signal?.removeEventListener("abort", onOuterAbort);
+        ac.abort();
         await reader.cancel().catch(() => {});
       }
     })();
 
     return () => {
       ac.abort();
-      signal?.removeEventListener("abort", onOuterAbort);
       void reader.cancel().catch(() => {});
     };
   }
@@ -816,6 +829,7 @@ interface HeadlessPageHandle {
   screencastListeners: Set<(frame: BrowserScreencastFrame) => boolean | undefined>;
   screencastActive: boolean;
   screencastStart?: Promise<unknown>;
+  screencastSeed?: { cancel: () => void; pending: Set<(frame: BrowserScreencastFrame) => void> };
   consoleSeq: number;
   networkSeq: number;
 }
@@ -1246,9 +1260,16 @@ export class HeadlessCdpDriver implements BrowserDriver {
           const data = typeof params.data === "string" ? params.data : "";
           const meta = (params.metadata ?? {}) as { deviceWidth?: number; deviceHeight?: number; timestamp?: number };
           let allBackpressured = page.screencastListeners.size > 0;
-          if (data && page.screencastListeners.size > 0) {
+          if (data && page.screencastListeners.size > 0 && data.length <= Math.ceil(BROWSER_FRAME_LIMIT / 3) * 4) {
+            page.screencastSeed?.cancel();
+            let jpeg: Buffer | undefined;
             const frame: BrowserScreencastFrame = {
               dataBase64: data,
+              // Decode only if at least one subscriber consumes this capture.
+              get jpeg() {
+                jpeg ??= Buffer.from(data, "base64");
+                return jpeg;
+              },
               mime: "image/jpeg",
               width: Math.round(meta.deviceWidth || page.viewportWidth || 1440),
               height: Math.round(meta.deviceHeight || page.viewportHeight || 900),
@@ -1869,6 +1890,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
     signal?: AbortSignal,
   ): Promise<() => void> {
     const { page, proc } = this.getPageOrThrow(sessionId);
+    signal?.throwIfAborted();
     let hasLiveFrame = false;
     const live = (frame: BrowserScreencastFrame) => {
       hasLiveFrame = true;
@@ -1901,31 +1923,66 @@ export class HeadlessCdpDriver implements BrowserDriver {
       page.screencastListeners.delete(live);
       throw error;
     }
-    void this.screenshot(sessionId, { format: "jpeg" }, signal)
-      .then((shot) => {
-        if (!shot.base64 || hasLiveFrame || !page.screencastListeners.has(live)) return;
-        onFrame({
-          dataBase64: shot.base64,
-          mime: shot.mime,
-          width: page.viewportWidth || 1440,
-          height: page.viewportHeight || 900,
-          timestamp: Date.now(),
-        });
-      })
-      .catch(() => {});
+    // Chromium normally delivers an initial frame immediately. A viewer joining a
+    // still page may get no event. Share a single fallback across those viewers.
+    if (!hasLiveFrame && !signal?.aborted && page.screencastListeners.has(live)) {
+      if (!page.screencastSeed) {
+        const capture = new AbortController();
+        const pending = new Set<(frame: BrowserScreencastFrame) => void>();
+        const cancel = () => {
+          clearTimeout(timer);
+          capture.abort();
+          pending.clear();
+          if (page.screencastSeed?.pending === pending) delete page.screencastSeed;
+        };
+        const timer = setTimeout(() => {
+          void this.screenshot(sessionId, { format: "jpeg" }, capture.signal)
+            .then((shot) => {
+              if (capture.signal.aborted || !shot.base64) return;
+              const frame: BrowserScreencastFrame = {
+                dataBase64: shot.base64,
+                jpeg: Buffer.from(shot.base64, "base64"),
+                mime: shot.mime,
+                width: page.viewportWidth || 1440,
+                height: page.viewportHeight || 900,
+                timestamp: Date.now(),
+              };
+              for (const listener of pending) {
+                try {
+                  listener(frame);
+                } catch {
+                  // A closed socket cannot prevent another viewer's initial image.
+                }
+              }
+            })
+            .catch(() => {})
+            .finally(cancel);
+        }, 80);
+        timer.unref();
+        page.screencastSeed = { cancel, pending };
+      }
+      page.screencastSeed.pending.add(live);
+    }
 
-    return () => {
-      page.screencastListeners.delete(live);
+    const close = () => {
+      signal?.removeEventListener("abort", close);
+      if (!page.screencastListeners.delete(live)) return;
+      const seed = page.screencastSeed;
+      if (seed?.pending.delete(live) && !seed.pending.size) seed.cancel();
       if (page.screencastListeners.size === 0 && page.screencastActive) {
         page.screencastActive = false;
         void proc.cdp.send("Page.stopScreencast", {}, page.cdpSessionId).catch(() => {});
       }
     };
+    if (signal?.aborted) close();
+    else signal?.addEventListener("abort", close, { once: true });
+    return close;
   }
 
   async closeSession(sessionId: string): Promise<void> {
     const page = this.pages.get(sessionId);
     if (!page) return;
+    page.screencastSeed?.cancel();
     page.screencastListeners.clear();
     this.pages.delete(sessionId);
     this.pagesByCdpSessionId.delete(page.cdpSessionId);

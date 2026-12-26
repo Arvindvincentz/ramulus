@@ -25,7 +25,9 @@ On secure pages on macOS, an isolated listener can recognize a trusted click on 
 
 ### Browser pages and profiles
 
-Remote Browser viewers share a capture source for each page. Offscreen pages start at 60 FPS and can request 90 or 120 FPS while a viewer needs it. Each socket follows its own refresh limit and retains only the latest pending frame under backpressure. Visible guests use Chromium's JPEG screencast when available and fall back to full compositor frames. The bridge stops capturing when the last viewer leaves.
+Remote Browser viewers share a capture source for each page. Offscreen pages start at 60 FPS with Chromium encoding the JPEGs when available. A 90 or 120 Hz viewer or conflicting capture sizes or qualities switch the page to native paints. Input can drop offscreen paints to 60 Hz while the configured rate stays higher. The bridge reapplies the current high rate after 160 ms without input and again 850 ms after the last wheel event to cover the end of scrolling. After two seconds of compatible 60 Hz requests, the bridge can switch back to Chromium. A debugger failure leaves the current subscription on native paints. Each socket follows its own refresh limit and retains only the latest pending frame under backpressure. Visible guests use Chromium's JPEG screencast when available and fall back to full compositor frames. The bridge stops capturing when the last viewer leaves.
+
+The bridge flushes response headers before the first paint so a viewer can leave a loading page immediately. Disconnecting releases the pending surface, cached JPEG and stream listeners. A CSS viewport change is sent even when the JPEG bytes are unchanged. Consecutive commands share a wake-up. The bridge changes background throttling only when the requested state differs from the current one.
 
 Switching tabs keeps media playing. When a visible browser tab starts producing sound, Desktop pauses playing audio and video elements in hidden browser tabs in the same window. Muted previews do not interrupt playback. Other visible panes and separate windows stay independent. Return to a paused tab and press Play to resume where you left off.
 

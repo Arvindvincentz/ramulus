@@ -43,6 +43,8 @@
 }
 
 .wbb-inspect-btn {
+  /* Keep the extended touch target on this icon when the toolbar wraps. */
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: var(--radius-round);
@@ -3199,6 +3201,7 @@
 /* ── Live Interactive Remote Browser Canvas (Web / Phone / Tablet) ── */
 .wbb-remote-stage-wrap {
   position: relative;
+  container: remote-stream / inline-size;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -3208,38 +3211,212 @@
   overflow: hidden;
 }
 
+/* The address is the only inset surface. Keep stream controls on the same
+   plane as navigation, with a single divider between the two groups. */
+.wbb-stream-tools {
+  flex: none;
+  min-width: 0;
+  max-width: 44%;
+}
+.wbb-stream-tools:empty,
+.wbb-stream-toggle {
+  display: none;
+}
 .wbb-remote-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 84%, transparent);
-  -webkit-backdrop-filter: var(--glass-tip-blur);
-  backdrop-filter: var(--glass-tip-blur);
-  flex-shrink: 0;
-  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  flex: none;
+  gap: var(--viewer-gap);
 }
-
+.wbb-remote-bar::before {
+  content: "";
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin-inline-end: 6px;
+  flex: none;
+}
 .wbb-remote-pill {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: var(--inset);
+  gap: 7px;
   color: var(--secondary);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
-
-.wbb-remote-pill.is-live {
+.wbb-remote-pill.is-live .ell {
   color: var(--text);
-  border-color: color-mix(in oklab, var(--brand-accent) 28%, var(--hairline));
+  font-weight: var(--weight-semibold);
+}
+.wbb-remote-backend,
+.wbb-remote-format {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.wbb-remote-bar-acts {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.wbb-remote-bar-acts :is(.ibtn, .chip.voice-btn) {
+  width: var(--viewer-button);
+  height: var(--viewer-button);
+  min-width: var(--viewer-button);
+  min-height: var(--viewer-button);
+  padding: 0;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+}
+.wbb-remote-bar .wbb-remote-bar-acts :is(.ibtn.sm, .chip.voice-btn)::after {
+  /* Grow vertically to 44px without stealing taps from adjacent tools. */
+  inset: calc((var(--viewer-button) - 44px) / 2) 0;
+}
+.wbb-remote-bar-acts .voice-btn:disabled {
+  opacity: 0.38;
+}
+.wbb-remote-bar-acts .ibtn.is-on[aria-pressed="true"] {
+  color: var(--button-text);
+}
+.wbb-remote-bar-acts .ibtn.is-on[aria-pressed="true"]::before {
+  background: var(--button);
+}
+.wbb-remote-bar-acts .voice-btn:is(.is-listening, .is-error) {
+  background: color-mix(in oklab, var(--status-error) 12%, transparent);
+  color: var(--status-error);
 }
 
+/* Only wrap when asked. The same controls stay in the tab order across
+   resizes and the open row never covers the remote input surface. */
+@container remote-stream (width < 810px) {
+  .wbb-toolbar:has(.wbb-stream-tools:not(:empty)) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 5px;
+  }
+  .wbb-stream-tools {
+    display: contents;
+  }
+  .wbb-stream-toggle {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 32px;
+    padding-inline: 7px;
+    border-radius: var(--radius-pill);
+    color: var(--secondary);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    touch-action: manipulation;
+    transition:
+      color var(--motion-feedback) var(--ease-standard),
+      background-color var(--motion-feedback) var(--ease-standard);
+  }
+  .wbb-stream-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .wbb-stream-toggle[aria-expanded="true"],
+  .wbb-stream-toggle:active {
+    background: var(--wbb-accent-soft);
+    color: var(--wbb-accent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .wbb-stream-toggle:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
+  }
+  .wbb-stream-monitor {
+    position: relative;
+    display: inline-flex;
+  }
+  .wbb-stream-toggle .wbb-stream-monitor .wbb-remote-dot {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: -1px;
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  .wbb-stream-chev {
+    transform: rotate(90deg);
+    transition: transform var(--motion-feedback) var(--ease-standard);
+  }
+  .wbb-stream-toggle[aria-expanded="true"] .wbb-stream-chev {
+    transform: rotate(-90deg);
+  }
+  .wbb-stream-toggle[aria-expanded="false"] + .wbb-remote-bar,
+  .wbb-remote-bar::before {
+    display: none;
+  }
+  .wbb-remote-bar {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    padding-inline: 10px 0;
+  }
+  .wbb-remote-bar-acts {
+    grid-column: 3;
+    justify-self: end;
+  }
+}
+@container remote-stream (width < 620px) or (810px <= width < 1080px) {
+  .wbb-remote-format {
+    display: none;
+  }
+}
+@container remote-stream (width < 480px) or (810px <= width < 1000px) {
+  .wbb-remote-backend {
+    display: none;
+  }
+}
+/* Keep the address editable. These commands are also in the Browser menu. */
+@container remote-stream (width < 600px) {
+  .wbb-toolbar:has(.wbb-stream-tools:not(:empty)) [data-wbb-act="open-external"] {
+    display: none;
+  }
+}
+@container remote-stream (width < 480px) {
+  .wbb-toolbar:has(.wbb-stream-tools:not(:empty)) .wbb-dt-btn,
+  .wbb-stream-toggle .num {
+    display: none;
+  }
+  .wbb-remote-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+@container remote-stream (width < 360px) {
+  .wbb-remote-pill.is-live .ell {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+@container remote-stream (width < 340px) {
+  .wbb-toolbar:has(.wbb-stream-tools:not(:empty)) [data-wbb-act="copilot"],
+  .wbb-nav-btn[data-wbb-act="open-external"],
+  .wbb-omnibox-icon {
+    display: none;
+  }
+  .wbb-remote-bar {
+    --viewer-gap: 3px;
+    padding-inline-start: 6px;
+  }
+}
+@container remote-stream (width < 300px) {
+  .wbb-remote-bar > :is(.viewer-zoom, .wbb-remote-bar-acts) {
+    --viewer-button: 32px;
+  }
+}
 .wbb-remote-sep {
   opacity: 0.45;
 }
@@ -3251,21 +3428,43 @@
 }
 
 .wbb-remote-err {
-  flex: 1;
-  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-caption);
-  color: var(--danger);
+  color: var(--secondary);
 }
 
-.wbb-remote-bar-acts {
-  display: inline-flex;
+.wbb-remote-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.wbb-remote-frozen {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 10px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: var(--elevation-overlay);
+  background: var(--raised);
+  font-size: var(--text-meta);
+}
+.wbb-remote-view:has(.wbb-remote-frozen) .wbb-remote-frame {
+  opacity: 0.56;
 }
 
 .wbb-remote-stage {
   position: relative;
+  min-width: 0;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -3423,7 +3622,8 @@
   flex: none;
 }
 .wbb-remote-dot.is-accent {
-  background: var(--status-accepted, var(--brand-accent));
+  background: var(--status-accepted);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-accepted) 12%, transparent);
 }
 .wbb-remote-dot.is-muted {
   background: var(--secondary);
@@ -3606,7 +3806,7 @@
 
 /* ── Responsive 390px Phone & Narrow Pane BrowserToolbar Ergonomics ── */
 .wb-browser {
-  container-type: inline-size;
+  container: remote-stream / inline-size;
 }
 
 @container (max-width: 520px) {
@@ -3622,29 +3822,21 @@
   .wbb-status-chip {
     display: none;
   }
-
-  .wbb-remote-bar {
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 6px 8px;
-  }
 }
 
 @media (pointer: coarse) {
   .wbb-nav-btn,
-  .wbb-inspect-btn,
-  .wbb-remote-bar-acts .ibtn {
+  .wbb-inspect-btn {
     width: 34px;
     height: 34px;
     min-width: 34px;
     min-height: 34px;
   }
   .wbb-nav-btn::after,
-  .wbb-inspect-btn::after,
-  .wbb-remote-bar-acts .ibtn::after {
+  .wbb-inspect-btn::after {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -5px 0;
   }
   .wbb-omnibox {
     height: 36px;
@@ -3696,19 +3888,17 @@
 
 :root[data-pointer="coarse"] {
   .wbb-nav-btn,
-  .wbb-inspect-btn,
-  .wbb-remote-bar-acts .ibtn {
+  .wbb-inspect-btn {
     width: 34px;
     height: 34px;
     min-width: 34px;
     min-height: 34px;
   }
   .wbb-nav-btn::after,
-  .wbb-inspect-btn::after,
-  .wbb-remote-bar-acts .ibtn::after {
+  .wbb-inspect-btn::after {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -5px 0;
   }
   .wbb-omnibox {
     height: 36px;

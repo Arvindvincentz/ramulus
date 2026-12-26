@@ -41,7 +41,7 @@ import {
 } from "./browser/BrowserDialogs.tsx";
 import { BrowserFindBar } from "./browser/BrowserFindBar.tsx";
 import { BrowserMenu } from "./browser/BrowserMenu.tsx";
-import { BrowserRemoteCanvas } from "./browser/BrowserRemoteCanvas.tsx";
+import { BrowserRemoteCanvas, type BrowserViewportHandle } from "./browser/BrowserRemoteCanvas.tsx";
 import { BrowserStartPage, type BrowserStartPageProps } from "./browser/BrowserStartPage.tsx";
 import { BrowserSurface } from "./browser/BrowserSurface.tsx";
 import { BrowserToolbar } from "./browser/BrowserToolbar.tsx";
@@ -210,6 +210,8 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   }, []);
   const splitRef = useRef<HTMLDivElement>(null);
   const omniboxRef = useRef<HTMLInputElement>(null);
+  const [streamTools, setStreamTools] = useState<HTMLDivElement | null>(null);
+  const remoteViewport = useRef<BrowserViewportHandle>(null);
   const surfaceRef = useRef<BrowserSurfaceHandle>(null);
   const captureDockRef = useRef<BrowserCaptureDockHandle>(null);
 
@@ -1339,6 +1341,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   // Zoom, viewport, appearance, profile helpers
   const stepZoom = useCallback(
     (dir: -1 | 0 | 1) => {
+      if (remoteViewport.current) return remoteViewport.current.step(dir);
       updateTab((cur) => {
         const next = stepBrowserZoom(cur.zoom, dir);
         surfaceRef.current?.setZoom(next);
@@ -1920,7 +1923,8 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             nativeDesktop={nativeDesktop}
             webFallback={webFallback}
             captureMode={captureMode}
-            zoom={tab.zoom}
+            zoom={remoteViewport.current?.zoom() ?? tab.zoom}
+            streamZoom={!!remoteViewport.current}
             viewport={tab.viewport}
             {...(tab.customViewport ? { customViewport: tab.customViewport } : {})}
             rotated={!!tab.rotated}
@@ -2065,6 +2069,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   return (
     <div ref={rootRef} className="wb-browser" data-has-page={String(!!tab.url)}>
       <BrowserToolbar
+        streamToolsRef={hasRemoteLiveStream && tab.url ? setStreamTools : undefined}
         profileId={tab.profileId}
         url={tab.url}
         favicon={tab.favicon}
@@ -2076,7 +2081,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
         devToolsErrorCount={devToolsErrorCount}
         copilotOpen={copilotOpen}
         webFallback={webFallback}
-        zoom={tab.zoom}
+        zoom={hasRemoteLiveStream ? 1 : tab.zoom}
         viewportLabel={viewportLabel}
         servers={servers}
         searchEngine={browserSettings.searchEngine}
@@ -2198,6 +2203,8 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             <div className="wbb-split-main">
               {hasRemoteLiveStream && hostSession ? (
                 <BrowserRemoteCanvas
+                  toolbarHost={streamTools}
+                  viewportRef={remoteViewport}
                   session={hostSession}
                   hidden={hidden}
                   onWakeSession={() => {

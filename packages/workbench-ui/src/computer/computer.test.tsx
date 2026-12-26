@@ -37,7 +37,14 @@ import {
   webPlatform,
 } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
-import { ShellContext, setActiveCssZoom, TabVisibilityContext } from "../shell/context.ts";
+import {
+  currentFormTier,
+  ShellContext,
+  setActiveCssZoom,
+  syncViewportNow,
+  TabVisibilityContext,
+} from "../shell/context.ts";
+import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../shell/environment.ts";
 import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
@@ -74,6 +81,7 @@ afterEach(() => {
   });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  syncViewportNow();
   vi.useRealTimers();
 });
 
@@ -1049,6 +1057,14 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     fireEvent.pointerUp(surface, contact(1, 150, 350));
     fireEvent.pointerUp(surface, contact(2, 450, 350));
     present();
+
+    // Buttons and gestures share the camera. Local inspection never forwards remote input.
+    act(() => ref.current?.stepZoom(1));
+    expect(zoom).toHaveBeenLastCalledWith(1.75, expect.any(Number), expect.any(Number), true);
+    act(() => ref.current?.panView(2, -2, true));
+    expect(zoom).toHaveBeenLastCalledWith(1.75, 0.375, -0.375, true);
+    act(() => ref.current?.stepZoom(0));
+    expect(zoom).toHaveBeenLastCalledWith(1, 0, 0, true);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -2162,14 +2178,36 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     );
 
     await screen.findByRole("button", { name: "Take Over & Resolve" });
+    expect(container.querySelector(".comp-stage-frame .comp-l1-bar")).toBeNull();
+    expect(container.querySelector(".comp-viewer-head")?.hasAttribute("data-overlay")).toBe(false);
     const toolbar = within(container.querySelector<HTMLElement>(".comp-l1-bar")!);
     expect(toolbar.queryByRole("button", { name: /^(Take Over|Observe)$/ })).toBeNull();
     expect(toolbar.queryByRole("button", { name: "Keyboard & shortcuts" })).toBeNull();
-    fireEvent.click(toolbar.getByRole("button", { name: "Controls" }));
+    const openControls = toolbar.getByRole("button", { name: "Controls" });
+    fireEvent.click(openControls);
+    expect(openControls.getAttribute("aria-expanded")).toBe("true");
+    const panel = await screen.findByRole("dialog", { name: "Controls" });
+    const close = within(panel).getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    const stop = within(panel).getByRole("button", { name: "Emergency Stop" });
+    expect(document.activeElement).toBe(stop);
+    fireEvent.keyDown(stop, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(panel.isConnected).toBe(false);
+    expect(document.activeElement).toBe(openControls);
+    expect(openControls.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(openControls);
     const controls = within(await screen.findByRole("dialog", { name: "Controls" }));
-    fireEvent.click(controls.getByRole("button", { name: "1:1 Pixels" }));
+    expect(controls.getByRole("switch", { name: "Pointer lock (relative mouse)", checked: false })).toBeTruthy();
+    expect(controls.getByRole("button", { name: "Immersive fullscreen", pressed: false })).toBeTruthy();
+    const actual = controls.getByRole("button", { name: "1:1 Pixels" });
+    fireEvent.click(actual);
+    expect(actual.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("actual");
     fireEvent.click(controls.getByRole("button", { name: "Fit" }));
+    expect(actual.getAttribute("aria-pressed")).toBe("false");
     expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("fit");
     fireEvent.click(controls.getByRole("button", { name: "Close" }));
     fireEvent.click(toolbar.getByRole("button", { name: "More actions" }));
@@ -2181,6 +2219,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     const collapseBtn = screen.getByRole("button", { name: /Collapse toolbar/i });
     fireEvent.click(collapseBtn);
     expect(container.querySelector<HTMLElement>(".comp-hud-top")?.dataset.collapsed).toBe("true");
+    expect(container.querySelector(".comp-viewer-head")?.hasAttribute("data-overlay")).toBe(true);
     const expandBtn = screen.getByRole("button", { name: /Expand toolbar/i });
     fireEvent.click(expandBtn);
     expect(container.querySelector<HTMLElement>(".comp-hud-top")?.dataset.collapsed).toBe("false");
@@ -2188,6 +2227,33 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     const stopBtn = screen.getByRole("button", { name: /Emergency Stop/i });
     fireEvent.click(stopBtn);
     await waitFor(() => expect(container.querySelector(".comp-banner.is-stopped")).toBeTruthy());
+  });
+
+  it("keeps audio available without offering an ineffective fullscreen toggle in phone landscape", async () => {
+    vi.stubGlobal("innerWidth", 844);
+    vi.stubGlobal("innerHeight", 390);
+    syncViewportNow();
+    const phone = buildDeviceEnvironment(currentFormTier(), "web", {
+      primaryPointer: "coarse",
+      canHover: false,
+      lastInput: "touch",
+      keyboardMode: "virtual",
+    });
+    render(
+      <DeviceEnvironmentContext.Provider value={phone}>
+        <TestHarness>
+          <ComputerTabView sessionId="cs-fx-1" />
+        </TestHarness>
+      </DeviceEnvironmentContext.Provider>,
+    );
+
+    const trigger = await screen.findByRole("button", { name: "Controls" });
+    fireEvent.click(trigger);
+    const controls = within(await screen.findByRole("dialog", { name: "Controls" }));
+    expect(controls.queryByRole("button", { name: /immersive/i })).toBeNull();
+    expect(controls.getByRole("button", { name: "Stream remote audio" })).toBeTruthy();
+    fireEvent.click(controls.getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(trigger);
   });
 
   it.each([
@@ -2242,7 +2308,11 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       expect(screen.getByRole("toolbar", { name: "You have control" })).toBeTruthy();
 
       fireEvent.click(screen.getByRole("button", { name: "Expand toolbar" }));
-      expect(screen.getByRole("button", { name: "Hand Back to Agent" }).closest(expanded)).toBeTruthy();
+      const expandedBar = screen.getByRole("button", { name: "Hand Back to Agent" }).closest<HTMLElement>(expanded)!;
+      expect(expandedBar.getAttribute("role")).toBe("toolbar");
+      expect(within(expandedBar).getByRole<HTMLButtonElement>("button", { name: "Emergency Stop" }).disabled).toBe(
+        false,
+      );
 
       fireEvent.click(screen.getByRole("button", { name: "Collapse toolbar" }));
       fireEvent.click(screen.getByRole("button", { name: "Expand toolbar" }));

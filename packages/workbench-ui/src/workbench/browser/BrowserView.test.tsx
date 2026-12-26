@@ -18,7 +18,7 @@ import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { Workbench } from "../../Workbench.tsx";
 import { BrowserView } from "../lazy-surfaces.ts";
 import { BrowserAgentCursor } from "./BrowserAgentCursor.tsx";
-import { BrowserRemoteCanvas } from "./BrowserRemoteCanvas.tsx";
+import { BrowserRemoteCanvas, type BrowserViewportHandle } from "./BrowserRemoteCanvas.tsx";
 import { BrowserSurface } from "./BrowserSurface.tsx";
 import { BrowserToolbar } from "./BrowserToolbar.tsx";
 import type { BrowserSurfaceHandle } from "./types.ts";
@@ -808,6 +808,23 @@ describe("BrowserView end-to-end interactions", () => {
     const origRaf = globalThis.requestAnimationFrame;
     const origCancelRaf = globalThis.cancelAnimationFrame;
     const rafQueue: FrameRequestCallback[] = [];
+    const origResizeObserver = globalThis.ResizeObserver;
+    const observers = new Set<(entries: { contentRect: DOMRect }[]) => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        readonly resize: (entries: { contentRect: DOMRect }[]) => void;
+        constructor(resize: (entries: { contentRect: DOMRect }[]) => void) {
+          this.resize = resize;
+        }
+        observe(target: Element) {
+          if (target instanceof HTMLCanvasElement) observers.add(this.resize);
+        }
+        disconnect() {
+          observers.delete(this.resize);
+        }
+      },
+    );
     const closeSpy = vi.fn();
     vi.stubGlobal(
       "createImageBitmap",
@@ -887,6 +904,31 @@ describe("BrowserView end-to-end interactions", () => {
       expect(canvas.dataset.ready).toBe("true");
       expect(canvas.width).toBe(1280);
       expect(canvas.height).toBe(800);
+
+      // A static stream has no later frame to restore a discarded compositor layer.
+      const draw = canvas.getContext("2d")!.drawImage;
+      const resize = (width: number) => {
+        for (const observer of observers) observer([{ contentRect: new DOMRect(0, 0, width, 400) }]);
+      };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        act(() => {
+          resize(800);
+          vi.advanceTimersByTime(100);
+          expect(draw).toHaveBeenCalledTimes(1);
+          resize(680);
+          vi.advanceTimersByTime(50);
+          resize(640);
+          vi.advanceTimersByTime(50);
+          expect(draw).toHaveBeenCalledTimes(1);
+          vi.advanceTimersByTime(100);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(draw).toHaveBeenCalledTimes(2);
+      expect(draw).toHaveBeenLastCalledWith(canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+      expect(createImageBitmap).toHaveBeenCalledOnce();
 
       // Push 10 subsequent frames -> ZERO additional React re-renders!
       const rendersAfterFirstFrame = renders;
@@ -989,6 +1031,7 @@ describe("BrowserView end-to-end interactions", () => {
       hostStore.stop();
       client.dispose();
       context.mockRestore();
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
       vi.stubGlobal("createImageBitmap", origBitmap);
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
@@ -1656,6 +1699,7 @@ describe("BrowserView end-to-end interactions", () => {
     const i18n = createI18n("en");
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
+    const origImageDecoder = globalThis.ImageDecoder;
     let connectCount = 0;
     let latestCbs: {
       onReady?: () => void;
@@ -1739,12 +1783,20 @@ describe("BrowserView end-to-end interactions", () => {
       updatedAt: 1,
     } as never;
 
+    const viewport = createRef<BrowserViewportHandle>();
+    const toolbar = createRef<HTMLDivElement>();
     try {
       const renderTree = (hidden: boolean) => (
         <I18nProvider i18n={i18n}>
           <HostProvider store={hostStore}>
             <ShellContext.Provider value={fakeShell as never}>
-              <BrowserRemoteCanvas session={session} hidden={hidden} />
+              <div ref={toolbar} />
+              <BrowserRemoteCanvas
+                session={session}
+                toolbarHost={toolbar.current}
+                viewportRef={viewport}
+                hidden={hidden}
+              />
             </ShellContext.Provider>
           </HostProvider>
         </I18nProvider>
@@ -1762,8 +1814,105 @@ describe("BrowserView end-to-end interactions", () => {
       const canvas = container.querySelector<HTMLCanvasElement>("canvas.wbb-remote-frame")!;
       expect(canvas.dataset.ready).toBe("true");
 
-      // 1. Hiding and unhiding keeps data-ready="true" (zero blank loading screen flash!).
+      // A newly mounted toolbar can adopt the controls without replacing the live stream.
+      rerender(renderTree(false));
+      expect(toolbar.current?.querySelector(".wbb-remote-pill.is-live")).toBeTruthy();
+      expect(container.querySelectorAll(".wbb-remote-bar")).toHaveLength(1);
+      const toggle = within(toolbar.current!).getByRole("button", { name: /Expand toolbar.*Live/ });
+      const controls = toolbar.current!.querySelector<HTMLElement>(".wbb-remote-bar")!;
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.getAttribute("aria-controls")).toBe(controls.id);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(screen.getByRole("button", { name: "Zoom in" }), { key: "Escape" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(toggle);
+      expect(toolbar.current?.querySelector(".wbb-remote-bar")).toBe(controls);
+      expect(container.querySelector(".wbb-remote-frame")).toBe(canvas);
+      expect(connectCount).toBe(1);
+
+      // A decode can overlap the previous paint. Never present a stale result after hide.
+      const decoded = () => ({ displayWidth: 1280, displayHeight: 800, close: vi.fn() });
+      const first = decoded();
+      const second = decoded();
+      const delayed = decoded();
+      const newest = decoded();
+      const superseded = decoded();
+      const pending = decoded();
+      const stale = decoded();
+      let finishLate!: (value: { image: typeof stale }) => void;
+      const late = new Promise<{ image: typeof stale }>((resolve) => {
+        finishLate = resolve;
+      });
+      const closeDecoder = vi.fn();
+      const decode = vi
+        .fn()
+        .mockResolvedValueOnce({ image: first })
+        .mockResolvedValueOnce({ image: second })
+        .mockResolvedValueOnce({ image: delayed })
+        .mockResolvedValueOnce({ image: newest })
+        .mockResolvedValueOnce({ image: superseded })
+        .mockResolvedValueOnce({ image: pending })
+        .mockReturnValueOnce(late)
+        .mockRejectedValueOnce(new Error("JPEG unsupported"));
+      const bytes = new Uint8Array([1, 2, 3, 4]).subarray(2);
+      vi.stubGlobal(
+        "ImageDecoder",
+        class {
+          constructor(init: ImageDecoderInit) {
+            expect(init.data).toBe(bytes);
+          }
+          decode = decode;
+          close = closeDecoder;
+        },
+      );
+      const sendJpeg = () => latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: bytes, width: 1280, height: 800 });
+      const draw = canvas.getContext("2d")!.drawImage;
+      const adjacent = async () => {
+        sendJpeg();
+        await Promise.resolve();
+        vi.advanceTimersByTime(5);
+        sendJpeg();
+        await Promise.resolve();
+      };
+      // Adjacent images straddling a refresh are consumed on consecutive ticks.
+      await act(adjacent);
+      act(flushRaf);
+      expect(draw).toHaveBeenLastCalledWith(first, 0, 0, 1280, 800);
+      expect(first.close).toHaveBeenCalledOnce();
+      expect(second.close).not.toHaveBeenCalled();
+      act(flushRaf);
+      expect(draw).toHaveBeenLastCalledWith(second, 0, 0, 1280, 800);
+      expect(second.close).toHaveBeenCalledOnce();
+
+      // A stalled renderer catches up without painting the old image first.
+      await act(adjacent);
+      vi.advanceTimersByTime(50);
+      act(flushRaf);
+      expect(draw).toHaveBeenLastCalledWith(newest, 0, 0, 1280, 800);
+      expect(delayed.close).toHaveBeenCalledOnce();
+      expect(newest.close).toHaveBeenCalledOnce();
+      const draws = vi.mocked(draw).mock.calls.length;
+      await act(async () => {
+        for (let i = 0; i < 3; i++) {
+          vi.advanceTimersByTime(17);
+          sendJpeg();
+          await Promise.resolve();
+        }
+      });
+      expect(decode).toHaveBeenCalledTimes(7);
+      expect(superseded.close).toHaveBeenCalledOnce();
+      expect(pending.close).not.toHaveBeenCalled();
       rerender(renderTree(true));
+      expect(pending.close).toHaveBeenCalledOnce();
+      expect(closeDecoder).toHaveBeenCalledTimes(7);
+      await act(async () => {
+        finishLate({ image: stale });
+        await Promise.resolve();
+        flushRaf();
+      });
+      expect(stale.close).toHaveBeenCalledOnce();
+      expect(draw).toHaveBeenCalledTimes(draws);
       expect(canvas.dataset.ready).toBe("true");
       rerender(renderTree(false));
       expect(canvas.dataset.ready).toBe("true");
@@ -1773,8 +1922,13 @@ describe("BrowserView end-to-end interactions", () => {
       await act(async () => {
         latestCbs?.onReady?.();
         fireEvent.keyDown(stage, { key: "Enter" });
-        latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: new Uint8Array([3]), width: 1280, height: 800 });
+        // Unsupported WebCodecs must retry the original view through createImageBitmap.
+        sendJpeg();
         await Promise.resolve();
+        await Promise.resolve();
+        expect(closeDecoder).toHaveBeenCalledTimes(8);
+        const blob = vi.mocked(createImageBitmap).mock.calls.at(-1)?.[0] as Blob;
+        expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
         fireEvent.keyDown(stage, { key: "Enter" });
       });
       expect(sentInputs).toHaveLength(0);
@@ -1787,6 +1941,27 @@ describe("BrowserView end-to-end interactions", () => {
       expect(sentInputs).toHaveLength(1);
       sentInputs.length = 0;
 
+      const group = within(screen.getByRole("group", { name: "Stream zoom" }));
+      expect(group.getByRole<HTMLButtonElement>("button", { name: "Zoom out" }).disabled).toBe(true);
+      Object.defineProperties(stage, { clientWidth: { value: 400 }, clientHeight: { value: 600 } });
+      Object.defineProperties(canvas, { clientWidth: { value: 400 }, clientHeight: { value: 250 } });
+      fireEvent.click(group.getByRole("button", { name: "Zoom in" }));
+      expect(viewport.current?.zoom()).toBe(1.25);
+      act(() => viewport.current?.step(1));
+      expect(group.getByText("150%")).toBeTruthy();
+      fireEvent.click(group.getByRole("button", { name: "Drag to pan the view" }));
+      const local = screen.getByRole("application", { name: "Drag to pan the view" });
+      for (let index = 0; index < 4; index++) fireEvent.keyDown(local, { key: "ArrowRight" });
+      fireEvent.keyDown(local, { key: "ArrowDown" });
+      expect(canvas.style.transform).toBe("translate3d(-100px, 0px, 0) scale(1.5)");
+      fireEvent.keyDown(local, { key: "Escape" });
+      expect(local.isConnected).toBe(false);
+      fireEvent.click(group.getByText("150%"));
+      expect(viewport.current?.zoom()).toBe(1);
+      expect(canvas.style.transform).toBe("");
+      expect(sentInputs).toHaveLength(0);
+      expect(connectCount).toBe(2);
+
       await act(async () => {
         latestCbs?.onReconnecting?.();
         fireEvent.keyDown(stage, { key: "Enter" });
@@ -1794,6 +1969,14 @@ describe("BrowserView end-to-end interactions", () => {
       expect(sentInputs).toHaveLength(0);
       expect(canvas.dataset.ready).toBe("true");
       expect(container.querySelector(".wbb-remote-pill.is-live")).toBeNull();
+      expect(toolbar.current?.querySelector<HTMLButtonElement>(".voice-btn")?.disabled).toBe(true);
+      expect(screen.getByText("Last frame · Input paused")).toBeTruthy();
+      expect(screen.getByText("Reconnecting…")).toBeTruthy();
+      // A touch that starts on the frozen picture must not click after recovery.
+      const finger = { clientX: 50, clientY: 50 };
+      vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 250));
+      fireEvent.touchStart(stage, { touches: [finger] });
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Keyboard & IME" }).disabled).toBe(true);
       await act(async () => {
         latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: new Uint8Array([4]), width: 1280, height: 800 });
         await Promise.resolve();
@@ -1801,6 +1984,11 @@ describe("BrowserView end-to-end interactions", () => {
       });
       expect(container.querySelector(".wbb-remote-pill.is-live")).toBeTruthy();
 
+      expect(toolbar.current?.querySelector<HTMLButtonElement>(".voice-btn")?.disabled).toBe(false);
+      fireEvent.touchEnd(stage, { touches: [], changedTouches: [finger] });
+      expect(sentInputs).toHaveLength(0);
+      expect(screen.queryByText("Last frame · Input paused")).toBeNull();
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Keyboard & IME" }).disabled).toBe(false);
       // 2. Transient onClose holds the last frame and automatically retries after 800ms backoff.
       act(() => {
         latestCbs?.onClose?.();
@@ -1834,11 +2022,16 @@ describe("BrowserView end-to-end interactions", () => {
         latestCbs?.onClose?.();
       });
       expect(canvas.dataset.ready).toBe("true");
-      expect(
-        within(container.querySelector<HTMLElement>(".wbb-remote-bar")!).getByRole("button", { name: "Retry" }),
-      ).toBeTruthy();
+      // A failed stream exposes Retry directly, including in a previously collapsed pane.
+      expect(toolbar.current?.querySelector(".wbb-stream-toggle")).toBeNull();
+      const retry = within(controls).getByRole("button", { name: "Retry" });
+      fireEvent.focus(retry);
+      fireEvent.click(retry);
+      expect(toolbar.current?.querySelector(".wbb-stream-toggle")?.getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelector(".wbb-remote-frame")).toBe(canvas);
     } finally {
       context.mockRestore();
+      vi.stubGlobal("ImageDecoder", origImageDecoder);
       vi.useRealTimers();
       hostStore.stop();
       client.dispose();

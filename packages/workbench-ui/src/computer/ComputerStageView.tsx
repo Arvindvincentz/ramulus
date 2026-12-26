@@ -23,7 +23,7 @@ import {
   DEFAULT_COMPUTER_SETTINGS,
   splitHostScope,
 } from "@ramulus/core";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEventHandler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { classifyUserError } from "../errors.ts";
 import { runCommand, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
@@ -38,6 +38,7 @@ import { isShellResizing } from "../shell/resize-phase.ts";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
+import { ViewerPanSurface, ViewerZoom } from "../ui/ViewerZoom.tsx";
 import { formatRouteLabel, formatRttMs } from "../workbench/HostChip.tsx";
 import { browserKey, computerKey } from "../workbench/keys.ts";
 import { usePageHidden } from "../workbench/use-now.ts";
@@ -189,10 +190,11 @@ export function ComputerStageView({
   const [annotating, setAnnotating] = useState<{ dataUrl: string; width: number; height: number } | null>(null);
   const [stickyModifiers, setStickyModifiers] = useState<StickyModifiersMap>(DEFAULT_STICKY_MODIFIERS);
   const [dragLocked, setDragLocked] = useState(false);
+  const [panning, setPanning] = useState(false);
   const [zoomPan, setZoomPan] = useState({ zoom: 1, panX: 0, panY: 0 });
   const cameraTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportBoxRef = useRef<HTMLDivElement>(null);
-  const updateZoomPan = useCallback((zoom: number, panX: number, panY: number) => {
+  const updateZoomPan = useCallback((zoom: number, panX: number, panY: number, immediate = false) => {
     const style = viewportBoxRef.current?.style;
     const transform =
       zoom === 1 && panX === 0 && panY === 0 ? "" : `translate3d(${panX * 100}%, ${panY * 100}%, 0) scale(${zoom})`;
@@ -207,7 +209,7 @@ export function ComputerStageView({
       );
     };
     // Keep the canvas and its overlays on the same compositor transform during a gesture.
-    if (transform) cameraTimer.current = setTimeout(commit, 100);
+    if (transform && !immediate) cameraTimer.current = setTimeout(commit, 100);
     else commit();
   }, []);
   useEffect(
@@ -262,6 +264,11 @@ export function ComputerStageView({
   const [pointerLocked, setPointerLocked] = useState(false);
   const [coPilotOpen, setCoPilotOpen] = useState(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
+  const openControlCenter: MouseEventHandler<HTMLButtonElement> = (event) => {
+    // Pointer activation does not focus buttons on every platform. Remember the right return target.
+    event.currentTarget.focus({ preventScroll: true });
+    setControlCenterOpen(true);
+  };
   const [keyboardSheetOpen, setKeyboardSheetOpen] = useState(false);
   const [hudAutoTucked, setHudAutoTucked] = useState(false);
   const [handoffHud, setHandoffHud] = useState<{
@@ -436,6 +443,22 @@ export function ComputerStageView({
       ? Boolean(localPrefs.topHudCollapsed)
       : Boolean(localPrefs.hudCollapsed) || hudAutoTucked;
   const immersive = Boolean(localPrefs.immersive) || isPhoneLandscape;
+  const showZoom =
+    livePicture &&
+    !stopped &&
+    !recovering &&
+    !pointerLocked &&
+    !annotating &&
+    !isHidden &&
+    !diagHudOpen &&
+    !controlCenterOpen &&
+    !keyboardSheetOpen &&
+    !imePillOpen &&
+    !(enableTouchInput && localPrefs.dockExpanded) &&
+    (!isLiveSession || toolsOpen);
+  useEffect(() => {
+    if (!showZoom || zoomPan.zoom <= 1) setPanning(false);
+  }, [showZoom, zoomPan.zoom]);
 
   const setHudCollapsed = useCallback(
     (next: boolean) => {
@@ -2879,6 +2902,7 @@ export function ComputerStageView({
 
   const liveViewer = isLiveSession && !stopped && canView;
   const showTools = !liveViewer || toolsOpen || !!activeHandoffId;
+  const showTouchStop = canControl && !stopped && (!!lease || sessionState === "agent_acting" || liveViewer);
   const viewerActions = (
     <div className="comp-viewer-actions">
       <button
@@ -3005,7 +3029,8 @@ export function ComputerStageView({
             onToggleRecord={() => void handleToggleRecord()}
             onToggleCoPilot={() => setCoPilotOpen((o) => !o)}
             onToggleImmersive={toggleImmersive}
-            onOpenControlCenter={() => setControlCenterOpen(true)}
+            controlCenterOpen={controlCenterOpen}
+            onOpenControlCenter={openControlCenter}
             onToggleAutoHideHud={() =>
               api.ui.getState().set((s) => ({
                 computerPrefs: { ...s.computerPrefs, autoHideHud: !s.computerPrefs.autoHideHud },
@@ -3043,6 +3068,8 @@ export function ComputerStageView({
           >
             <div
               className="comp-mob-pill"
+              role="toolbar"
+              aria-label={t("computer.title")}
               data-handoff={activeHandoffId ? "true" : undefined}
               aria-hidden={hudCollapsed}
               inert={hudCollapsed ? true : undefined}
@@ -3070,8 +3097,30 @@ export function ComputerStageView({
 
               <button
                 type="button"
+                className="comp-mob-pill-target"
+                aria-haspopup="dialog"
+                onClick={openTargetPicker}
+                aria-label={t("computer.targetSwitch")}
+              >
+                <Icon name={isRemoteHost ? "server" : "monitor"} />
+                <span className="ell">
+                  {isRemoteHost && hostSource?.name
+                    ? `${hostSource.name} · ${session?.target.label ?? t("computer.target")}`
+                    : (session?.target.label ?? t("computer.target"))}
+                </span>
+                <Icon name="down" cls="sm" />
+              </button>
+
+              <button
+                type="button"
                 className={`comp-mob-pill-mode${sessionState === "human_control" ? " is-active" : ""}`}
                 disabled={busyControl || !canControl || (!lease && (sessionState === "stopped" || !livePicture))}
+                aria-busy={busyControl || undefined}
+                aria-label={
+                  lease && !stopped
+                    ? t(sharedInput ? "computer.liveBar.resumeControl" : "computer.mode.observe")
+                    : undefined
+                }
                 onClick={handleToggleControlQuick}
               >
                 <span className={`comp-status-dot is-${statusTone}`} aria-hidden="true" />
@@ -3083,7 +3132,9 @@ export function ComputerStageView({
                         : "computer.state.stopped"
                       : lease
                         ? interactive
-                          ? "computer.state.human_control"
+                          ? sharedInput
+                            ? "computer.liveBar.resumeControl"
+                            : "computer.mode.observe"
                           : "computer.inputPaused"
                         : sharedInput
                           ? "computer.liveBar.onlyMe"
@@ -3093,44 +3144,43 @@ export function ComputerStageView({
                 {recording ? <span className="comp-rec-pulse" aria-hidden="true" /> : null}
               </button>
 
-              <span className="comp-hud-notch-sep" aria-hidden="true" />
+              {showTouchStop ? (
+                <button
+                  type="button"
+                  className="comp-mob-stop-pill"
+                  aria-label={t("computer.mode.emergencyStop")}
+                  onClick={() => void handleEmergencyStop()}
+                >
+                  <Icon name="stop" />
+                  <span>{t("computer.mode.emergencyStop")}</span>
+                </button>
+              ) : null}
 
-              <button
-                type="button"
-                className="comp-mob-pill-target"
-                onClick={openTargetPicker}
-                aria-label={t("computer.targetSwitch")}
-              >
-                <span className="ell">
-                  {isRemoteHost && hostSource?.name
-                    ? `${hostSource.name} · ${session?.target.label ?? t("computer.target")}`
-                    : (session?.target.label ?? t("computer.target"))}
-                </span>
-              </button>
+              <span className="comp-hud-tools-sep" aria-hidden="true" />
 
               {enableTouchInput ? (
                 <button
                   type="button"
                   className="comp-mob-pill-icon comp-mob-pill-mode-entry"
+                  aria-haspopup="menu"
                   aria-label={t("computer.gesture.touchMode")}
                   data-tip={t(`computer.gesture.mode.${touchMode}`)}
                   onClick={(e) => openTouchActions(e.currentTarget)}
                 >
-                  <Icon
-                    name={touchMode === "touchpad" ? "cursor" : touchMode === "direct" ? "hand" : "search"}
-                    cls="xs"
-                  />
+                  <Icon name={touchMode === "touchpad" ? "cursor" : touchMode === "direct" ? "hand" : "search"} />
                 </button>
               ) : null}
 
               <button
                 type="button"
                 className="comp-mob-pill-icon"
+                aria-haspopup="dialog"
+                aria-expanded={controlCenterOpen}
                 aria-label={t("computer.hud.moreControls")}
                 data-tip={t("computer.hud.moreControls")}
-                onClick={() => setControlCenterOpen(true)}
+                onClick={openControlCenter}
               >
-                <Icon name="sliders" cls="xs" />
+                <Icon name="sliders" />
               </button>
 
               {liveViewer ? null : liveLaunch}
@@ -3141,19 +3191,7 @@ export function ComputerStageView({
                   aria-label={t("computer.gesture.locateCursor")}
                   onClick={() => gestureRef.current?.locateCursor()}
                 >
-                  <Icon name="target" cls="xs" />
-                </button>
-              ) : null}
-
-              {(sessionState === "agent_acting" || liveViewer) && canControl ? (
-                <button
-                  type="button"
-                  className="comp-mob-stop-pill"
-                  aria-label={t("computer.mode.emergencyStop")}
-                  onClick={() => void handleEmergencyStop()}
-                >
-                  <Icon name="stop" cls="xs" />
-                  <span>{t("computer.mode.emergencyStop")}</span>
+                  <Icon name="target" />
                 </button>
               ) : null}
 
@@ -3164,7 +3202,7 @@ export function ComputerStageView({
                   aria-label={t("computer.card.handBack")}
                   data-tip={t("computer.card.handBack")}
                 >
-                  {busyHandoff ? <span className="spin" /> : <Icon name="reply" cls="xs" />}
+                  {busyHandoff ? <span className="spin" /> : <Icon name="reply" />}
                 </button>
               ) : null}
 
@@ -3174,7 +3212,7 @@ export function ComputerStageView({
                 aria-label={t("computer.hud.collapse")}
                 onClick={() => setHudCollapsed(true)}
               >
-                <Icon name="up" cls="xs" />
+                <Icon name="down" cls="sm comp-chevron-up" />
               </button>
             </div>
 
@@ -3192,7 +3230,7 @@ export function ComputerStageView({
                   <span className="comp-hud-peek-bar" aria-hidden="true" />
                   {recording ? <span className="comp-rec-pulse" aria-hidden="true" /> : null}
                 </button>
-                {sessionState === "agent_acting" && canControl ? (
+                {showTouchStop ? (
                   <button
                     type="button"
                     className="comp-mob-stop-pill"
@@ -3285,6 +3323,11 @@ export function ComputerStageView({
       <div className="comp-workspace-row">
         {/* Full-bleed viewer canvas (supports drag-and-drop file transfer onto remote Host) */}
         <div className="comp-stage-col" data-sharing={showLiveModeBar || undefined}>
+          {!liveViewer && tools ? (
+            <div className="comp-viewer-head" data-overlay={immersive || hudCollapsed || undefined}>
+              {tools}
+            </div>
+          ) : null}
           {/* biome-ignore lint/a11y/noStaticElementInteractions: stage container accepts drag-and-drop file transfers onto remote Host */}
           <div
             className="comp-stage-frame"
@@ -3626,7 +3669,24 @@ export function ComputerStageView({
               </div>
             ) : null}
 
-            {!liveViewer ? tools : null}
+            {showZoom && (!hudCollapsed || panning) ? (
+              <>
+                <div className="comp-viewer-zoom viewer-tools">
+                  <ViewerZoom
+                    zoom={zoomPan.zoom}
+                    onStep={(direction) => gestureRef.current?.stepZoom(direction)}
+                    panning={panning}
+                    onPanToggle={() => setPanning((value) => !value)}
+                  />
+                </div>
+                {panning ? (
+                  <ViewerPanSurface
+                    onPan={(dx, dy, done) => gestureRef.current?.panView(dx, dy, done)}
+                    onExit={() => setPanning(false)}
+                  />
+                ) : null}
+              </>
+            ) : null}
 
             {/* Interactive Quiet Floating Telemetry Pill + On-Stage Live Diagnostics HUD */}
             {!stopped &&
@@ -3958,7 +4018,7 @@ export function ComputerStageView({
               immersive={immersive}
               onClose={() => setControlCenterOpen(false)}
               onOpenTarget={openTargetPicker}
-              onToggleImmersive={toggleImmersive}
+              onToggleImmersive={isPhoneLandscape ? undefined : toggleImmersive}
               onToggleAudio={handleToggleAudio}
               onTogglePointerLock={() => gestureRef.current?.setPointerLock(!pointerLocked)}
               onToggleClipboard={() =>

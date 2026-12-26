@@ -1,3 +1,5 @@
+import { EventEmitter, once } from "node:events";
+import type { WebContents } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 interface FakeWindowRecord {
@@ -139,6 +141,11 @@ const mockState = vi.hoisted(() => {
     setWindowOpenHandler(): void {}
 
     setZoomFactor(): void {}
+
+    getBackgroundThrottling(): boolean {
+      this.rec.events.push("getBackgroundThrottling");
+      return this.rec.backgroundThrottling;
+    }
 
     setBackgroundThrottling(allowed: boolean): void {
       this.rec.backgroundThrottling = allowed;
@@ -335,6 +342,36 @@ async function postBridge(
 }
 
 describe("Desktop Browser Live Bridge", () => {
+  it("releases a quiet subscription before first paint and after repeated reconnects", async () => {
+    const image = { getSize: () => ({ width: 1280, height: 800 }), toJPEG: () => Buffer.from("frame") };
+    const wc = Object.assign(new EventEmitter(), {
+      id: 91,
+      isDestroyed: () => false,
+      isOffscreen: () => true,
+      setFrameRate: vi.fn(),
+      startPainting: vi.fn(),
+      stopPainting: () => wc.emit("stopped"),
+      invalidate: vi.fn(),
+      capturePage: vi.fn(async () => image),
+    });
+    wc.capturePage.mockImplementationOnce(() => new Promise(() => {}));
+    activeBridge = await startDesktopBrowserBridge({ getBoundGuest: () => wc as unknown as WebContents });
+    const body = { sessionId: "br-quiet" };
+    for (let cycle = 0; cycle < 12; cycle++) {
+      const controller = new AbortController();
+      const response = await postBridge(activeBridge, "/session/stream", body, controller.signal);
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      if (cycle) expect((await reader.read()).value?.length).toBeGreaterThan(0);
+      const stopped = once(wc, "stopped");
+      controller.abort();
+      await reader.cancel().catch(() => {});
+      await stopped;
+      expect(wc.listenerCount("destroyed")).toBe(1); // The page instrumentation survives.
+      expect(wc.listenerCount("paint")).toBe(0);
+    }
+  });
+
   it("initializes about:blank before Emulation.setEmulatedMedia on fresh offscreen BrowserWindow with appearance=light", async () => {
     activeBridge = await startDesktopBrowserBridge({ getBoundGuest: () => null });
 
@@ -545,8 +582,11 @@ describe("Desktop Browser Live Bridge", () => {
     mockState.onRepaint(() => frame);
     const shot = postBridge(activeBridge, "/session/screenshot", body);
     await vi.waitFor(() => expect(rec.events).toContain("repaint"));
+    const wakeChecks = () => rec.events.filter((e) => e === "getBackgroundThrottling").length;
+    const initialChecks = wakeChecks();
     const nextShot = postBridge(activeBridge, "/session/screenshot", body);
-    await vi.waitFor(() => expect(rec.throttlingHistory.slice(-2)).toEqual([false, false]));
+    await vi.waitFor(() => expect(wakeChecks()).toBeGreaterThan(initialChecks));
+    expect(rec.throttlingHistory).toEqual([false, true, false]);
     expect(rec.backgroundThrottling).toBe(false);
     expect(rec.events.filter((event) => event.startsWith("readback:"))).toEqual(["readback:1x1"]);
     expect(rec.events).not.toContain("capturePage");

@@ -19,6 +19,7 @@ const EMPTY_HISTORY: BrowserHistoryItem[] = [];
 const EMPTY_BOOKMARKS: BrowserBookmark[] = [];
 
 export interface BrowserToolbarProps {
+  streamToolsRef?: React.RefCallback<HTMLDivElement> | undefined;
   profileId?: string;
   url: string;
   favicon: string | null;
@@ -442,7 +443,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
           <button
             type="button"
             className="ibtn wbb-nav-btn"
-            data-wbb-act={p.webFallback ? undefined : "open-external"}
+            data-wbb-act="open-external"
             aria-label={externalLabel}
             data-tip={externalLabel}
             data-kbd={isVirtualKb ? undefined : externalKbd}
@@ -488,6 +489,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
           <button
             type="button"
             className={`wbb-inspect-btn${p.copilotOpen ? " is-active" : ""}`}
+            data-wbb-act="copilot"
             aria-label={t("browser.copilot.title")}
             aria-pressed={Boolean(p.copilotOpen)}
             data-tip={t("browser.copilot.title")}
@@ -507,6 +509,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
           <Icon name="more" cls="sm" />
         </button>
       </div>
+      {p.streamToolsRef ? <div className="wbb-stream-tools" ref={p.streamToolsRef} /> : null}
     </nav>
   );
 });

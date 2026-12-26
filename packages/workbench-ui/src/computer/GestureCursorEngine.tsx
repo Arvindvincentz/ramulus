@@ -29,6 +29,7 @@ import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.t
 import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import { UiContext } from "../state/ui-store.ts";
 import { AgentCursorBadge, CursorArrow } from "../ui/AgentCursor.tsx";
+import { boundViewerPan, MAX_VIEWER_ZOOM, stepViewerZoom, type ZoomStep } from "../ui/viewer-zoom.ts";
 import {
   applyPointerBallistics,
   applyTargetMagnetism,
@@ -72,6 +73,8 @@ export interface GestureCursorHandle {
   focusKeyboard(): void;
   /** Resets zoom & pan back to 1:1. */
   resetZoom(): void;
+  stepZoom(direction: ZoomStep): void;
+  panView(dx: number, dy: number, done: boolean): void;
   /** Triggers a synthetic right click at the current cursor position. */
   triggerRightClick(): void;
   /** Current normalized cursor coordinate and latest hit_test result (for annotation context). */
@@ -104,7 +107,7 @@ export interface GestureCursorEngineProps {
   haptics?: WorkbenchHaptics | undefined;
   frameWidth: number;
   frameHeight: number;
-  onZoomPanChange(zoom: number, panX: number, panY: number): void;
+  onZoomPanChange(zoom: number, panX: number, panY: number, immediate?: boolean): void;
   onSendAction(action: ComputerInputAction): void;
   onHitTest(nx: number, ny: number): void;
   onEmergencyStop(): void;
@@ -178,8 +181,7 @@ function clamp(v: number, min: number, max: number): number {
 
 function boundPan(offset: number, frameSize: number, viewportSize: number, zoom: number): number {
   if (viewportSize <= 0) return 0;
-  const limit = Math.max(0, ((frameSize * zoom) / viewportSize - 1) / 2);
-  return clamp(offset, -limit, limit);
+  return boundViewerPan(offset, frameSize / viewportSize, 1, zoom);
 }
 
 function mouseButtonToComputer(button: number): ComputerPointerButton {
@@ -907,6 +909,28 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       for (const actorId of agentTargetsRef.current.keys()) scheduleIdle(actorId);
     }, [scheduleIdle]);
 
+    const moveView = useCallback(
+      (next: number, dx: number, dy: number, immediate: boolean) => {
+        const { w, h } = surfaceSize;
+        const frame = computerFrameRect(
+          w,
+          h,
+          frameWidth,
+          frameHeight,
+          scaleMode,
+          (window.devicePixelRatio || 1) * cssZoom,
+        );
+        const ratio = next / zoomRef.current;
+        const x = next === 1 ? 0 : boundPan(panRef.current.x * ratio + dx, frame?.width ?? w, w, next);
+        const y = next === 1 ? 0 : boundPan(panRef.current.y * ratio + dy, frame?.height ?? h, h, next);
+        autoZoomedRef.current = false;
+        zoomRef.current = next;
+        panRef.current = { x, y };
+        onZoomPanChange(next, x, y, immediate);
+      },
+      [cssZoom, frameHeight, frameWidth, onZoomPanChange, scaleMode, surfaceSize],
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -1078,6 +1102,12 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         resetZoom() {
           updateCamera(1, 0, 0);
         },
+        stepZoom(direction) {
+          moveView(stepViewerZoom(zoomRef.current, direction), 0, 0, true);
+        },
+        panView(dx, dy, done) {
+          moveView(zoomRef.current, dx, dy, done);
+        },
         triggerRightClick() {
           touchScrollRef.current = null;
           const pos = cursorPosRef.current;
@@ -1125,6 +1155,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       }),
       [
         cursorSettings.rotate,
+        moveView,
         retireCursor,
         scheduleIdle,
         ensureLoopRunning,
@@ -1210,7 +1241,8 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       } else {
         const box = surfaceRef.current?.getBoundingClientRect();
         if (!box?.width || !box.height) return;
-        const nextZoom = pair.intent === "pinch" ? clamp((pair.zoom * distance) / pair.distance, 1, 4) : pair.zoom;
+        const nextZoom =
+          pair.intent === "pinch" ? clamp((pair.zoom * distance) / pair.distance, 1, MAX_VIEWER_ZOOM) : pair.zoom;
         const scale = nextZoom / pair.zoom;
         const anchorX = (pair.startX - box.left) / box.width - 0.5;
         const anchorY = (pair.startY - box.top) / box.height - 0.5;

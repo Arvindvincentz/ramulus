@@ -1,5 +1,9 @@
 import type { ViewerRefreshRate } from "@ramulus/core/viewer-timing";
 
+// Probe at most once per second while frames are arriving. A viewer moved
+// between displays should not keep its old capture ceiling for several seconds.
+const REFRESH_PROBE_MS = 1_000;
+
 /** Sample only during playback. A single short callback or a missed refresh should not
  * cause an encoder reconfiguration. Background tabs keep their last reliable measurement. */
 export class ViewerRefresh {
@@ -11,7 +15,7 @@ export class ViewerRefresh {
   sample(): ViewerRefreshRate | undefined {
     if (
       this.raf !== null ||
-      performance.now() - this.sampledAt < 5_000 ||
+      performance.now() - this.sampledAt < REFRESH_PROBE_MS ||
       typeof requestAnimationFrame !== "function" ||
       document.hidden
     )
