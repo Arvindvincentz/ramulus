@@ -34,10 +34,13 @@ describe("visible Companion attention", () => {
       );
       const head = container.querySelector(".companion-layer-head")!;
       expect(head.querySelector(".companion-svg-head")).toBeTruthy();
-      for (const node of head.querySelectorAll('[fill^="url("]')) {
+      for (const node of container.querySelectorAll(
+        ':is(.companion-layer-head, .companion-layer-ear-l, .companion-layer-ear-r) [fill^="url("]',
+      )) {
         const id = node.getAttribute("fill")?.slice(5, -1);
         expect(head.querySelector(`[id="${id}"]`)).toBeTruthy();
       }
+      expect(container.querySelector(":is(.companion-layer-ear-l, .companion-layer-ear-r) defs")).toBeNull();
       expect(container.querySelectorAll(".companion-svg-sockets > g")).toHaveLength(2);
       expect(container.querySelectorAll(".companion-layer-eyes .companion-svg-eyes > g")).toHaveLength(2);
       expect(container.querySelector(".companion-acc-glasses")).toBeTruthy();

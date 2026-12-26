@@ -96,7 +96,7 @@ function Paint({ uid, p, part }: { uid: string; p: CompanionColorPalette; part: 
   const all = part === "all";
   return (
     <defs>
-      {all || part === "head" || part === "earL" || part === "earR" ? (
+      {all || part === "head" ? (
         <>
           <radialGradient id={`${uid}-fur`} cx=".38" cy=".26" r=".75" fx=".34" fy=".2">
             <stop stopColor={blend(p.coatLight, "#fff7e5", 0.26)} />
@@ -776,7 +776,7 @@ export const SpeciesArtwork = memo(function SpeciesArtwork({ layer = "all", ...a
     ) : null;
   return (
     <>
-      <Paint {...art} part={layer} />
+      {layer === "earL" || layer === "earR" ? null : <Paint {...art} part={layer} />}
       {ears("back")}
       {layer === "all" || layer === "head" ? <Skull {...art} /> : null}
       {ears("front")}

@@ -104,7 +104,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(miniature).not.toMatch(/\.disp-prev-pane\s*\{[^}]*transition:[^;]*background/);
     expect(preview).toMatch(/\.glass-label::before\s*\{[^}]*content: attr\(data-reserve\);[^}]*visibility: hidden/);
     expect(shell).toMatch(
-      /(?:^|\})\s*\.stage\s*>\s*\[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden;[^}]*opacity: 0;/,
+      /^\s*\.stage\s*>\s*\[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden;[^}]*opacity: 0;/m,
     );
   });
 
@@ -219,7 +219,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
   it("keeps the window tint between rounded panes and paints each stage edge once", () => {
     const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
     expect(shell).toMatch(
-      /:not\(\[data-settings="on"\]\):has\([^)]*\[data-stage-active="true"\] > \[data-split-layout\]\)::before\s*\{[^}]*background: transparent/,
+      /:not\(\[data-settings="on"\]\)\[data-stage-split\]::before\s*\{[^}]*background: transparent/,
     );
     expect(shell).toMatch(/\.pane-slot > \.pane-tint\s*\{[^}]*overflow: clip/);
     expect(shell).toMatch(/\.pane-tint::before\s*\{[^}]*var\(--stage-fill\)[^}]*var\(--glass-chrome\)/);

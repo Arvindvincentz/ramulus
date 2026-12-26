@@ -66,6 +66,7 @@ import {
   useCompanionActions,
   useCompanionPendingQuestions,
   useCompanionStream,
+  useCompanionTurns,
   useCompanionVoice,
 } from "./use-companion.ts";
 
@@ -487,6 +488,50 @@ it("localizes the default opening without replacing custom greetings or addressi
   expect(companionOpening("zh-TW", name, greeting, "Custom")).toMatchObject({ tone: "Custom" });
   expect(companionOpening("en", "Mimi", greeting, tone).greeting).toBeUndefined();
   expect(companionOpening("en", name, "你好呀", "亲切")).toEqual({ greeting: "你好呀", tone: "亲切" });
+});
+
+it("shares warm turn reads across Talk and Overview while retaining explicit refresh", async () => {
+  function Reader({ id }: { id: string }) {
+    const { refresh } = useCompanionTurns(id);
+    return (
+      <button type="button" onClick={() => void refresh()}>
+        Refresh
+      </button>
+    );
+  }
+  function Pair() {
+    const [id, setId] = useState("companion-owl");
+    return (
+      <>
+        <button type="button" onClick={() => setId(id === "companion-owl" ? "companion-otter" : "companion-owl")}>
+          Switch
+        </button>
+        <Reader id={id} />
+        <Reader id={id} />
+      </>
+    );
+  }
+  const reads = vi.fn();
+  const ctx = mountWithShell(
+    () => <Pair />,
+    "en",
+    (fixture) => {
+      const original = fixture.companion!.turns.bind(fixture.companion);
+      fixture.companion!.turns = (id, options) => {
+        reads(id);
+        return original(id, options);
+      };
+    },
+  );
+  await waitFor(() => expect(ctx.host.getState().companionTurns?.["companion-owl"]).toBeDefined());
+  fireEvent.click(screen.getByText("Switch"));
+  await waitFor(() => expect(ctx.host.getState().companionTurns?.["companion-otter"]).toBeDefined());
+  await act(async () => {
+    fireEvent.click(screen.getByText("Switch"));
+  });
+  expect(reads.mock.calls).toEqual([["companion-owl"], ["companion-otter"]]);
+  fireEvent.click(screen.getAllByText("Refresh")[0]!);
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
 });
 
 it("keeps capability selection local to the open Companion", async () => {
@@ -3308,6 +3353,64 @@ describe("CompanionStream live updates", () => {
     } finally {
       motion.cancel();
       inner.remove();
+    }
+  });
+
+  it("reattaches a kept transcript after layout and preserves a reader's position across interruptions", async () => {
+    const { Harness, pushNextMessage } = liveStream();
+    let hide!: (next: boolean) => void;
+    function Panel() {
+      const [hidden, setHidden] = useState(false);
+      hide = setHidden;
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <Harness />
+        </TabVisibilityContext.Provider>
+      );
+    }
+
+    const { container } = mountWithShell(() => <Panel />, "en");
+    await waitFor(() => expect(container.querySelector(".companion-stream-inner")).toBeTruthy());
+    const scroll = container.querySelector<HTMLElement>(".companion-stream-scroll")!;
+    const width = vi.fn(() => 600);
+    Object.defineProperties(scroll, {
+      clientWidth: { get: width },
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+      scrollTop: { value: 500, writable: true },
+    });
+    fireEvent.wheel(scroll, { deltaY: -15 });
+    expect(scroll.dataset.pin).toBe("reading");
+    const original = globalThis.ResizeObserver;
+    const callbacks = new Set<() => void>();
+    globalThis.ResizeObserver = class extends original {
+      notify: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        this.notify = () => cb([], this);
+        callbacks.add(this.notify);
+      }
+      override disconnect() {
+        callbacks.delete(this.notify);
+        super.disconnect();
+      }
+    };
+    try {
+      act(() => hide(true));
+      act(() => pushNextMessage(makeCompanionMessage(3, "While away")));
+      width.mockClear();
+      act(() => hide(false));
+      act(() => hide(true));
+      act(() => hide(false));
+      expect(width).not.toHaveBeenCalled();
+      act(() => {
+        for (const notify of [...callbacks]) notify();
+      });
+      expect(width).toHaveBeenCalled();
+      expect(scroll.scrollTop).toBe(500);
+      expect(scroll.dataset.pin).toBe("reading");
+    } finally {
+      globalThis.ResizeObserver = original;
     }
   });
 

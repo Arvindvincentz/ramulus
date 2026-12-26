@@ -2,7 +2,7 @@
 // Workbench cold boot never parses CompanionAvatar (17-species SVGs + 45 KB CSS), use-companion.ts (85 KB),
 // or @ramulus/companion (315 KB 10-language species/colorway/pat-line catalog).
 
-import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
+import { binaryFilePreview, type CompanionRef, type CompanionSummary } from "@ramulus/core";
 import { useMemo, useState } from "react";
 import { CompanionActivityLabel } from "../companion/CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
@@ -19,10 +19,9 @@ import {
   toCompanionRef,
   useCompanionActions,
   useCompanionSlice,
-  useCompanionSummary,
-  useCompanionsDirectory,
   useCompanionTurns,
 } from "../companion/use-companion.ts";
+import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { companionCopyItems } from "../model/entity-copy.ts";
@@ -90,35 +89,21 @@ function openCompanionCreateWizardLazy(api: ShellApi, opts?: { onCreated?: () =>
   void import("../companion/CompanionCreateWizard.tsx").then((m) => m.openCompanionCreateWizard(api, opts));
 }
 
-function useActiveCompanion(explicitCompanionId?: string | null) {
-  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
-  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
-  const explicitCompanion = useMemo(
-    () => (explicitCompanionId ? (allCompanions.find((p) => p.companionId === explicitCompanionId) ?? null) : null),
-    [allCompanions, explicitCompanionId],
-  );
-  const targetRef = explicitCompanion ? toCompanionRef(explicitCompanion) : selectedCompanionRef;
-  const summaryState = useCompanionSummary(targetRef);
-  const resolved = useMemo(
-    () =>
-      explicitCompanion ??
-      summaryState.companion ??
-      resolveCompanionFromList(allCompanions, selectedCompanionRef, primaryCompanion?.companionId) ??
-      null,
-    [allCompanions, explicitCompanion, primaryCompanion?.companionId, selectedCompanionRef, summaryState.companion],
-  );
-  const companionRef: CompanionRef | null = useMemo(() => {
-    if (resolved) return toCompanionRef(resolved);
-    return selectedCompanionRef ?? null;
-  }, [resolved, selectedCompanionRef]);
+const EMPTY_COMPANIONS: readonly CompanionSummary[] = [];
 
-  return {
-    companion: resolved,
-    companionRef,
-    hostId: resolved?.hostId ?? null,
-    companions: allCompanions,
-    summary: summaryState,
-  };
+function useActiveCompanion(explicitCompanionId?: string | null) {
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions ?? EMPTY_COMPANIONS);
+  const explicit = explicitCompanionId ? companions.find((p) => p.companionId === explicitCompanionId) : null;
+  // A kept tab already knows its identity. Switching the sidebar selection
+  // should not rebuild every hidden tab's config, capabilities and avatar.
+  const selected = useUi((s) => (explicit ? null : s.selectedCompanionRef));
+  const primary = useHostTree((s) => (explicit ? null : s.primaryCompanionId));
+  const companion = explicit ?? resolveCompanionFromList(companions, selected, primary);
+  const companionRef: CompanionRef | null = useMemo(
+    () => (companion ? toCompanionRef(companion) : selected),
+    [companion, selected],
+  );
+  return { companion, companionRef, companions };
 }
 
 function CompanionTurnTabView({

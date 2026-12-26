@@ -1211,13 +1211,13 @@
 }
 
 /* CSS Custom Highlight API matches for zero-DOM-mutation document & PDF find */
-::highlight(ramulus-doc-find),
-::highlight(ramulus-pdf-find) {
+.preview-document ::highlight(ramulus-doc-find),
+.preview-pdf-sheet ::highlight(ramulus-pdf-find) {
   background-color: color-mix(in oklab, var(--status-attention) 28%, transparent);
   color: inherit;
 }
-::highlight(ramulus-doc-find-active),
-::highlight(ramulus-pdf-find-active) {
+.preview-document ::highlight(ramulus-doc-find-active),
+.preview-pdf-sheet ::highlight(ramulus-pdf-find-active) {
   background-color: color-mix(in oklab, var(--brand-accent) 44%, transparent);
   color: inherit;
 }
@@ -2934,7 +2934,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent);
   backdrop-filter: var(--glass-tip-blur);
   -webkit-backdrop-filter: var(--glass-tip-blur);
-  pointer-events: auto;
+  pointer-events: var(--video-head-events, auto);
 }
 .att-preview-backdrop[data-expanded-video] .att-preview-head > .att-preview-title-group {
   border-radius: var(--radius-pill);
@@ -2968,12 +2968,10 @@
 }
 .att-preview-backdrop[data-expanded-video]:is([data-pulling], .is-closing, :has(.preview-video-shell[data-resting]))
   .att-preview-head:not(:has(:focus-visible, [aria-busy="true"])) {
+  --video-head-events: none;
   opacity: 0;
   transform: translateY(-6px);
 }
-.att-preview-backdrop[data-expanded-video]:is([data-pulling], .is-closing, :has(.preview-video-shell[data-resting]))
-  .att-preview-head:not(:has(:focus-visible, [aria-busy="true"]))
-  > *,
 .att-preview-backdrop:is([data-pulling], .is-closing) .preview-video-hud {
   pointer-events: none;
 }

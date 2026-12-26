@@ -1,6 +1,7 @@
 import { createHostStore } from "@ramulus/client";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
@@ -204,6 +205,55 @@ describe("workspace switching reliability and performance", () => {
     }
   });
 
+  it("follows the conversation tree in Files without moving the Agent or leaking a manual preview to another tab", async () => {
+    setViewport(1440, 900);
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const files = vi.spyOn(client, "listFiles");
+    try {
+      render(
+        <StrictMode>
+          <Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />
+        </StrictMode>,
+      );
+      await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });
+      fireEvent.click(document.querySelector<HTMLButtonElement>('.topbar [data-act="toggle-right"]')!);
+      const right = document.getElementById("right-sidebar")!;
+      const title = () => right.querySelector(".rctx-top b")?.textContent;
+      const select = (id: string) =>
+        fireEvent.click(document.querySelector<HTMLElement>(`#destination-sidebar .row.agent[data-node="a:${id}"]`)!);
+      await waitFor(() => expect(right.querySelector(".fpanel")).toBeTruthy());
+      const panel = right.querySelector(".fpanel");
+      await waitFor(() => expect(files).toHaveBeenCalledTimes(1));
+      select("a-theme");
+      expect(title()).toBe("主检出");
+      select("a-review");
+      expect(title()).toBe("渲染器实验");
+      expect(document.querySelector('[data-stage-active="true"]')?.getAttribute("data-stage-scope")).toBe(
+        "workbench@w-main",
+      );
+      expect(store.getState().agents.find((a) => a.id === "a-review")?.workspaceId).toBe("w-main");
+      select("a-sub2");
+      expect(title()).toBe("渲染器实验");
+      fireEvent.click(right.querySelector<HTMLButtonElement>(".rctx-wt-btn")!);
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /主检出/ }));
+      expect(title()).toBe("主检出");
+      expect(right.querySelector(".rctx-wt-banner")).toBeTruthy();
+      // Parent and child share both the runtime workspace and linked worktree.
+      select("a-review");
+      expect(title()).toBe("渲染器实验");
+      expect(right.querySelector(".rctx-wt-banner")).toBeNull();
+      select("a-sub2");
+      expect(title()).toBe("渲染器实验");
+      expect(right.querySelector(".fpanel")).toBe(panel);
+      select("a-theme");
+      expect(title()).toBe("主检出");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  }, 15_000);
+
   it("handles repeated sidebar clicks on an agent-created empty worktree, reuses right-sidebar panels in place, and avoids eager worktree telemetry storms", async () => {
     setViewport(1440, 900);
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -258,6 +308,7 @@ describe("workspace switching reliability and performance", () => {
       fireEvent.change(filterInput, { target: { value: "stale-search" } });
       expect(filterInput.value).toBe("stale-search");
 
+      const originalStage = document.querySelector<HTMLElement>('[data-stage-active="true"]')!;
       // 1st click on agent-created empty worktree -> switches to it and keeps FilesPanel mounted in place.
       fireEvent.click(emptyWtRow);
       await waitFor(() => {
@@ -265,6 +316,10 @@ describe("workspace switching reliability and performance", () => {
       });
       expect(right.querySelector(".fpanel")).toBe(filesPanelBefore);
       expect(filterInput.value).toBe("");
+      expect(originalStage.hasAttribute("data-still")).toBe(true);
+      const draftStage = document.querySelector<HTMLElement>('[data-stage-active="true"]')!;
+      const tab = draftStage.querySelector(".tab")!;
+      tab.dispatchEvent(new Event("animationstart", { bubbles: true }));
 
       // Clicking anywhere on an expandable workspace row body toggles expand/collapse without hijacking workspace focus.
       const mainLabel = mainWsRow.querySelector<HTMLElement>(".ws-two")!;
@@ -286,6 +341,8 @@ describe("workspace switching reliability and performance", () => {
       });
       expect(right.querySelector(".fpanel")).toBe(filesPanelBefore);
 
+      expect(originalStage.hasAttribute("data-still")).toBe(false);
+      expect(draftStage.hasAttribute("data-still")).toBe(false);
       // 2nd click on agent-created empty worktree -> MUST switch back cleanly (previously a silent no-op!).
       fireEvent.click(emptyWtRow);
       await waitFor(() => {

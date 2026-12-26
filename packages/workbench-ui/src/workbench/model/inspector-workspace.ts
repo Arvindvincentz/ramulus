@@ -6,6 +6,7 @@ import { useHostTree } from "../../host.tsx";
 import { MOBILE_CREATE_TARGET } from "../../shell/mobile-shell-meta.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { keyArg, keyType, wsAndRest } from "../keys.ts";
+import { sidebarAgentWorktrees } from "./agent-ownership.ts";
 
 export function resolveDefaultCreateWorkspace(
   workspaces: readonly Workspace[],
@@ -41,8 +42,19 @@ function useActiveWorkspaceId(activeKey: string | null, enabled = true): string 
     if (!enabled || !activeKey) return null;
     const type = keyType(activeKey);
     const arg = keyArg(activeKey);
-    if (type === "agent" || type === "context" || type === "goal")
-      return s.agents.find((a) => a.id === arg)?.workspaceId ?? null;
+    if (type === "agent" || type === "context" || type === "goal") {
+      const home = s.agents.find((a) => a.id === arg)?.workspaceId;
+      if (!home || type !== "agent") return home ?? null;
+      // Match the conversation's placement in the tree. Keep the runtime,
+      // composer and explicitly opened file tabs in their own workspaces.
+      const linked = sidebarAgentWorktrees(s.agents, s.workspaces).get(arg);
+      if (!linked) return home;
+      const source = s.workspaces.find((w) => w.id === home);
+      const target = s.workspaces.find((w) => w.id === linked);
+      return source?.git?.repoKey && target?.hostId === source.hostId && target?.git?.repoKey === source.git.repoKey
+        ? linked
+        : home;
+    }
     if (type === "graph") {
       const asgn = s.assignments?.find((a) => a.coordinationId === arg);
       return asgn?.rootAgent.workspaceId ?? asgn?.targetWorkspaceId ?? null;
@@ -78,7 +90,10 @@ function useActiveWorkspaceId(activeKey: string | null, enabled = true): string 
 export function useWorkbenchInspectorWorkspace(activeKey: string | null, enabled = true) {
   const activeWsId = useActiveWorkspaceId(activeKey, enabled);
   const workspaces = useHostTree((s) => (enabled ? s.workspaces : EMPTY_WORKSPACES));
-  const browsedWsId = useUi((s) => (enabled ? s.inspectedWorktreeId : null));
+  const browsedWsId = useUi((s) => {
+    const preview = s.inspectedWorktree;
+    return enabled && preview?.tabKey === activeKey && preview.source === activeWsId ? preview.target : null;
+  });
 
   const activeWs = enabled ? workspaces.find((w) => w.id === activeWsId) : undefined;
   // Only accept a sibling override in the active workspace's repository family.

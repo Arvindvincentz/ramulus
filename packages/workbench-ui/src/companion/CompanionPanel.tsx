@@ -46,7 +46,7 @@ import { SidebarCollapse } from "../shell/SidebarPrimitives.tsx";
 import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
-import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
+import { KeepAlivePanels, useSelectionReveal } from "../ui/KeepAlivePanels.tsx";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
@@ -151,6 +151,8 @@ export const CompanionPanel = memo(function CompanionPanel({
   const api = useShell();
   const stored = useUi((s) => s.rtab.companion);
   const backToOverview = () => api.setRtab("overview");
+  const panelRef = useRef<HTMLDivElement>(null);
+  useSelectionReveal(panelRef, visible ? companion?.companionId : null);
 
   if (!companion) {
     return (
@@ -181,7 +183,7 @@ export const CompanionPanel = memo(function CompanionPanel({
       : "overview";
 
   return (
-    <div className="rb-wb companion-panel">
+    <div ref={panelRef} className="rb-wb companion-panel">
       <KeepAlivePanels
         activeKey={activeTab}
         order={COMPANION_RIGHT_TAB_ORDER}

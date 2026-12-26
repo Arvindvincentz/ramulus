@@ -60,7 +60,7 @@ import { popSystemChromeOverride, pushSystemChromeOverride, transitionThemePrefs
 import { DisplayZoomControl } from "../ui/DisplayZoomControl.tsx";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { releaseTiming, releaseVelocity } from "../ui/gesture-motion.ts";
-import { animatePanelReveal, cancelPanelReveal } from "../ui/KeepAlivePanels.tsx";
+import { animatePanelReveal, cancelPanelReveal, useSelectionReveal } from "../ui/KeepAlivePanels.tsx";
 import { deferredSurface, recoverableLazy, SurfacePending } from "../ui/lazy-chunk.tsx";
 import { StageScaleControl } from "../ui/StageScaleControl.tsx";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
@@ -127,7 +127,7 @@ import {
 } from "./mobile-shell-meta.ts";
 import { useNavigationSheet } from "./navigation-sheet.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
-import { Stage } from "./Stage.tsx";
+import { Stage, trackPanelKeyframes } from "./Stage.tsx";
 import { UpdateNotice, useUpdateAttention } from "./UpdateNotice.tsx";
 import { useWebLinks } from "./use-web-links.ts";
 
@@ -375,6 +375,13 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const leftFromPeekRef = useRef(false);
   const rightFromPeekRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
+  useSelectionReveal(
+    stageRef,
+    !seats.compact && (destId === "workbench" || destId === "companion") ? key : null,
+    destId === "companion"
+      ? '[data-stage-active="true"] .pane[data-focus="true"] > .pane-body > [data-tab-panel]:not([inert]) > .companion-talk-stage > .companion-stream-host'
+      : '[data-stage-active="true"] .pane[data-focus="true"] > .pane-body > [data-tab-panel]:not([inert]) > .conv > .scroll-stage',
+  );
   const hdLeftRowRef = useRef<HTMLDivElement>(null);
   const hdRightInRef = useRef<HTMLDivElement>(null);
   const rbInRef = useRef<HTMLDivElement>(null);
@@ -2210,13 +2217,27 @@ const KeepAliveStage = memo(function KeepAliveStage({
   useHostTree((s) => (s.allCompanions ?? s.companions ?? [])[0]?.companionId ?? s.primaryCompanionId ?? null);
   const scope = useUi((s) => api.scope(s));
   const destId = useUi((s) => s.dest);
-  const browserScopesSig = useUi((s) => browserScopesSignature(s.groups));
+  const groups = useUi((s) => s.groups);
+  const browserScopesSig = useMemo(() => browserScopesSignature(groups), [groups]);
   const mruRef = useRef<{ scope: string; destId: DestId }[]>([]);
   const mountedRef = useRef<{ scope: string; destId: DestId }[]>([]);
   const reduceMotion = usePrefersReducedMotion();
   const canFade = animateModeSwitch && !reduceMotion;
   const [visit, setVisit] = useState({ destId, scope, leaving: null as string | null });
   const activeStage = useRef<HTMLDivElement>(null);
+  const attachStage = useCallback((el: HTMLDivElement | null) => {
+    activeStage.current = el;
+    if (!el) return;
+    el.removeAttribute("data-still");
+    const stop = trackPanelKeyframes(el);
+    return () => {
+      stop();
+      activeStage.current = null;
+      // Only make a departing scope resolve styles for a pause when
+      // something was actually playing in its tabs or surrounding chrome.
+      el.toggleAttribute("data-still", !el.querySelector("[data-tab-keyframes]"));
+    };
+  }, []);
   useLayoutEffect(() => {
     if (!visit.leaving) return;
     const el = activeStage.current;
@@ -2310,7 +2331,7 @@ const KeepAliveStage = memo(function KeepAliveStage({
         return (
           <div
             key={entry.scope}
-            ref={isHidden ? undefined : activeStage}
+            ref={isHidden ? undefined : attachStage}
             data-stage-scope={entry.scope}
             data-stage-active={isHidden ? "false" : "true"}
             data-has-browser={hasBrowser ? "true" : undefined}
@@ -2344,7 +2365,8 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
   const t = useT();
   const cur = useUi((s) => s.dest);
   const companionKbd = useShortcutChord("go-companion");
-  const companionSummary = useCompanionChromeSummary(null);
+  const selected = useUi((s) => (s.dest === "companion" ? s.selectedCompanionRef : null));
+  const companionSummary = useCompanionChromeSummary(selected);
   const nightly = api.platform.distribution === "nightly";
   const appName = nightly ? t("nightly.appName") : "Ramulus";
   if (railVisible) {

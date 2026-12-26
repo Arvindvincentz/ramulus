@@ -36,7 +36,11 @@ export function JumpToLatest({ visible, unseen, executing, attention, onJump }: 
         <span className={`jump${attention ? " is-att" : replying ? " is-live" : ""}`}>
           {replying || attention ? <span className="jump-pulse" aria-hidden="true" /> : null}
           <Icon name="down" cls="xs" />
-          <MotionLabel className="jump-caption" value={caption} />
+          {visible ? (
+            <MotionLabel className="jump-caption" value={caption} />
+          ) : (
+            <span className="jump-caption">{caption}</span>
+          )}
         </span>
       </button>
     </div>

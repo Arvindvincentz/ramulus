@@ -142,11 +142,13 @@ export function useThreadHighlights(
       }
     };
 
+    scroller.setAttribute("data-thread-find", "");
     syncHighlights();
     const observer = new MutationObserver(scheduleSync);
     observer.observe(scroller, { childList: true, characterData: true, subtree: true });
     return () => {
       observer.disconnect();
+      scroller.removeAttribute("data-thread-find");
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId);
       }

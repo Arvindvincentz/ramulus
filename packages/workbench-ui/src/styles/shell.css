@@ -93,7 +93,7 @@
   }
   /* A fitted split owns the whole rectangular opening. A shared rounded
      fill here would bridge adjacent corners and tint the divider twice. */
-  &:not([data-settings="on"]):has(> .stage > [data-stage-active="true"] > [data-split-layout])::before {
+  &:not([data-settings="on"])[data-stage-split]::before {
     border-radius: 0;
     background: transparent;
   }
@@ -3021,6 +3021,9 @@ img.wm {
   transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 800px;
 }
+.stage > [data-stage-scope][data-stage-active="false"][data-still]:not([data-mode-layer]) {
+  transition: none;
+}
 /* Keep-alive scopes holding open Browser tabs preserve their exact viewport box while hidden so
    embedded `<webview>` OOPIFs never collapse/resize or flash when switching workspaces/modes. */
 .stage > [data-stage-scope][data-has-browser="true"][data-stage-active="false"]:not([data-mode-layer]) {
@@ -3028,21 +3031,20 @@ img.wm {
   contain-intrinsic-size: none;
   opacity: 0;
 }
+/* Use the same content box at rest and during motion. With auto end lines
+   an absolute, inactive scope expands into the stage padding, rewrapping
+   messages and clamping scrollTop before the browser can skip the pane. */
+.stage[data-mode-switch="true"] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  isolation: isolate;
+}
+.stage[data-mode-switch="true"] > [data-stage-scope] {
+  grid-area: 1 / 1 / 2 / 2;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .stage[data-mode-switch="true"] {
-    display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    isolation: isolate;
-  }
-  /* Lock every scope wrapper to grid cell 1/1 so switching away from a mode fade never creates an implicit 2nd column. */
-  .stage[data-mode-switch="true"] > [data-stage-scope] {
-    grid-area: 1 / 1;
-  }
   /* Only the incoming page paints during the reveal. This also prevents
      double text when switching between fully opaque pages. */
-  .stage > [data-mode-layer] {
-    grid-area: 1 / 1;
-  }
   .stage > [data-mode-layer][data-stage-active="false"] {
     pointer-events: none;
     content-visibility: hidden;
@@ -3887,7 +3889,7 @@ img.wm {
 }
 /* Still panels have no keyframes to pause. A retiring pane is already
    offscreen and should never rewrap behind the visible one either. */
-.pane-body > [data-tab-panel][data-inactive="true"]:not(:has([data-tab-keyframes])),
+.pane-body > [data-tab-panel][data-inactive="true"]:not([data-pausing]),
 .pane-body > [data-tab-panel][data-inactive="true"][data-merged] {
   transition: none;
 }

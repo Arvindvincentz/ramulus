@@ -49,6 +49,7 @@ export function CompanionAccessoriesLayer({
   if (accessoryIds.length === 0) return null;
   return (
     <>
+      <AccessoryGradientDefs uid={uid} ids={accessoryIds} />
       {accessoryIds.map((id) => (
         <CompanionAccessoryLayer key={id} accessoryId={id} anchors={anchors} uid={uid} accent={accentById(id)} />
       ))}
@@ -498,49 +499,68 @@ export function CompanionAccessoryLayer({
   }
 }
 
-export function AccessoryGradientDefs({ uid }: { uid: string }) {
+// Keep shared paints unique within a portrait and omit unused stops in repeated thumbnails.
+function AccessoryGradientDefs({ uid, ids }: { uid: string; ids: readonly CompanionAccessoryId[] }) {
   return (
-    <>
-      <linearGradient id={`${uid}-acc-leaf`} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#a7d787" />
-        <stop offset="100%" stopColor="#659b56" />
-      </linearGradient>
-      <linearGradient id={`${uid}-acc-leaf2`} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#bfe497" />
-        <stop offset="100%" stopColor="#77ad64" />
-      </linearGradient>
-      <radialGradient id={`${uid}-acc-orange`} cx="35%" cy="30%" r="70%">
-        <stop offset="0%" stopColor="#ffbe63" />
-        <stop offset="65%" stopColor="#ef8e38" />
-        <stop offset="100%" stopColor="#cf6d21" />
-      </radialGradient>
-      <linearGradient id={`${uid}-acc-bow`} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#f7b4c8" />
-        <stop offset="100%" stopColor="#d97b97" />
-      </linearGradient>
-      <radialGradient id={`${uid}-acc-star`} cx="38%" cy="32%" r="70%">
-        <stop offset="0%" stopColor="#fff3b5" />
-        <stop offset="65%" stopColor="#f5c956" />
-        <stop offset="100%" stopColor="#dda133" />
-      </radialGradient>
-      <radialGradient id={`${uid}-acc-beret`} cx="34%" cy="28%" r="74%">
-        <stop offset="0%" stopColor="#d99384" />
-        <stop offset="58%" stopColor="#b96d5e" />
-        <stop offset="100%" stopColor="#8d4d42" />
-      </radialGradient>
-      <linearGradient id={`${uid}-acc-halo`} x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stopColor="#e8cc82" />
-        <stop offset="50%" stopColor="#fff3c9" />
-        <stop offset="100%" stopColor="#d9b464" />
-      </linearGradient>
-      <linearGradient id={`${uid}-acc-shades`} x1="20%" y1="0%" x2="80%" y2="100%">
-        <stop offset="0%" stopColor="#7c5e48" stopOpacity="0.86" />
-        <stop offset="100%" stopColor="#3c2b22" stopOpacity="0.92" />
-      </linearGradient>
-      <linearGradient id={`${uid}-acc-bandaid`} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#f7cfc0" />
-        <stop offset="100%" stopColor="#e5a793" />
-      </linearGradient>
-    </>
+    <defs>
+      {ids.includes("sprout") ? (
+        <linearGradient id={`${uid}-acc-leaf`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#a7d787" />
+          <stop offset="100%" stopColor="#659b56" />
+        </linearGradient>
+      ) : null}
+      {ids.includes("sprout") || ids.includes("clover") ? (
+        <linearGradient id={`${uid}-acc-leaf2`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#bfe497" />
+          <stop offset="100%" stopColor="#77ad64" />
+        </linearGradient>
+      ) : null}
+      {ids.includes("tangerine") ? (
+        <radialGradient id={`${uid}-acc-orange`} cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor="#ffbe63" />
+          <stop offset="65%" stopColor="#ef8e38" />
+          <stop offset="100%" stopColor="#cf6d21" />
+        </radialGradient>
+      ) : null}
+      {ids.includes("bow") || ids.includes("heart") ? (
+        <linearGradient id={`${uid}-acc-bow`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#f7b4c8" />
+          <stop offset="100%" stopColor="#d97b97" />
+        </linearGradient>
+      ) : null}
+      {ids.includes("crown") || ids.includes("flower") || ids.includes("star") ? (
+        <radialGradient id={`${uid}-acc-star`} cx="38%" cy="32%" r="70%">
+          <stop offset="0%" stopColor="#fff3b5" />
+          <stop offset="65%" stopColor="#f5c956" />
+          <stop offset="100%" stopColor="#dda133" />
+        </radialGradient>
+      ) : null}
+      {ids.includes("beret") ? (
+        <radialGradient id={`${uid}-acc-beret`} cx="34%" cy="28%" r="74%">
+          <stop offset="0%" stopColor="#d99384" />
+          <stop offset="58%" stopColor="#b96d5e" />
+          <stop offset="100%" stopColor="#8d4d42" />
+        </radialGradient>
+      ) : null}
+      {ids.includes("halo") ? (
+        <linearGradient id={`${uid}-acc-halo`} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#e8cc82" />
+          <stop offset="50%" stopColor="#fff3c9" />
+          <stop offset="100%" stopColor="#d9b464" />
+        </linearGradient>
+      ) : null}
+      {ids.includes("shades") ? (
+        <linearGradient id={`${uid}-acc-shades`} x1="20%" y1="0%" x2="80%" y2="100%">
+          <stop offset="0%" stopColor="#7c5e48" stopOpacity="0.86" />
+          <stop offset="100%" stopColor="#3c2b22" stopOpacity="0.92" />
+        </linearGradient>
+      ) : null}
+      {ids.includes("bandaid") ? (
+        <linearGradient id={`${uid}-acc-bandaid`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#f7cfc0" />
+          <stop offset="100%" stopColor="#e5a793" />
+        </linearGradient>
+      ) : null}
+    </defs>
   );
 }

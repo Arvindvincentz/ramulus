@@ -90,8 +90,20 @@ function linkedWorktreeAgent(ws: Workspace, agents: Map<string, Agent>, homes: M
   return agent && canLinkWorktreeAgent(ws, agent, homes.get(agent.workspaceId)) ? agent : null;
 }
 
+// The sidebar, Inspector and its badges share the same immutable SDK arrays.
+// Avoid rebuilding the ownership and descendant indexes per reader or per tab.
+const placements = new WeakMap<readonly Agent[], { workspaces: readonly Workspace[]; byAgent: Map<string, string> }>();
+
 /** Place each conversation tree once, without changing the workspace used to open its tabs. */
 export function sidebarAgentWorktrees(agents: readonly Agent[], workspaces: readonly Workspace[]): Map<string, string> {
+  const cached = placements.get(agents);
+  if (cached?.workspaces === workspaces) return cached.byAgent;
+  const byAgent = buildPlacements(agents, workspaces);
+  placements.set(agents, { workspaces, byAgent });
+  return byAgent;
+}
+
+function buildPlacements(agents: readonly Agent[], workspaces: readonly Workspace[]) {
   const latest = new Map<string, Workspace>();
   const byId = new Map(workspaces.map((ws) => [ws.id, ws]));
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));

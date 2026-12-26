@@ -27,6 +27,16 @@ describe("workbench UI performance invariants", () => {
     vi.useRealTimers();
   });
 
+  it("keeps per-frame SVG geometry and unrelated find styles out of navigation", () => {
+    const sidebar = read("styles/sidebar.css");
+    expect(sidebar).not.toMatch(/svg\.elbow[^{}]*path\s*\{[^}]*transition:[^;]*(?:stroke-width|\ball\b)/);
+    expect(sidebar).toMatch(/svg\.elbow\[data-path\] path\s*\{[^}]*stroke-width:/);
+    for (const file of ["styles/thread.css", "workbench/preview/preview.css"]) {
+      const css = read(file).replace(/\/\*[\s\S]*?\*\//g, "");
+      expect(css).not.toMatch(/(?:^|[,}])\s*\*?::highlight\(/);
+    }
+  });
+
   it("drives CompanionAvatar on GPU-composited whole-SVG surfaces without infinite inner-SVG repaints", () => {
     const css = read("companion/companion-avatar.css");
     const shell = read("styles/shell.css");
@@ -400,6 +410,17 @@ describe("workbench UI performance invariants", () => {
     expect(read("shell/ShortcutCheatsheet.tsx")).toContain('import "../styles/settings.css"');
     // CompanionAvatar colocates companion-avatar.css so cold boots without an active Companion never parse 45 KB of puppet CSS.
     expect(read("companion/CompanionAvatar.tsx")).toContain('import "./companion-avatar.css"');
+  });
+
+  it("retains the stage content box without watching unrelated tab descendants for split changes", () => {
+    const shell = read("styles/shell.css");
+    expect(shell).toMatch(
+      /\.stage\[data-mode-switch="true"\] > \[data-stage-scope\]\s*\{\s*grid-area: 1 \/ 1 \/ 2 \/ 2;/,
+    );
+    for (const css of [shell, read("styles/sidebar.css"), read("companion/companion-shell.css")]) {
+      expect(css).toContain("[data-stage-split]");
+      expect(css).not.toContain(":has(> .stage >");
+    }
   });
 
   it("stabilizes useSyncExternalStore i18n subscribe and pauses animations in hidden keep-alive surfaces and windows", () => {

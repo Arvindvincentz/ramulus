@@ -21,6 +21,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,7 +53,7 @@ import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
-import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
+import { KeepAlivePanels, useSelectionReveal } from "../ui/KeepAlivePanels.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
@@ -153,15 +154,18 @@ export const WorkbenchRight = memo(function WorkbenchRight({
   const store = useHostStore();
   const t = useT();
   const { activeWsId, workspaces, ws, isBrowsingSibling } = useWorkbenchInspectorWorkspace(activeKey);
-  const setBrowsedWsId = (id: string | null) => api.ui.getState().set(() => ({ inspectedWorktreeId: id }));
-  const prevActiveWsIdRef = useRef<string | null>(activeWsId);
+  const setBrowsedWsId = (id: string | null) =>
+    api.ui.getState().set(() => ({
+      inspectedWorktree: id && activeWsId ? { tabKey: activeKey, source: activeWsId, target: id } : null,
+    }));
+  // The selector rejects an expired preview on the very first render, before
+  // Files or Changes can subscribe. Forget it when leaving the originating tab.
   useEffect(() => {
-    const prev = prevActiveWsIdRef.current;
-    prevActiveWsIdRef.current = activeWsId;
-    if (prev !== null && activeWsId !== null && prev !== activeWsId && api.ui.getState().inspectedWorktreeId !== null) {
-      api.ui.getState().set(() => ({ inspectedWorktreeId: null }));
+    const preview = api.ui.getState().inspectedWorktree;
+    if (preview && (preview.tabKey !== activeKey || preview.source !== activeWsId)) {
+      api.ui.getState().set(() => ({ inspectedWorktree: null }));
     }
-  }, [activeWsId, api.ui]);
+  }, [activeKey, activeWsId, api.ui]);
 
   const workspaceId = ws?.id;
   const unavailable = ws?.unavailable;
@@ -190,6 +194,8 @@ export const WorkbenchRight = memo(function WorkbenchRight({
   const wsSource = useWorkspaceHostSource(ws?.id ?? null);
   const changesBranch = useHostTree((s) => (workspaceId ? s.changesByWorkspace[workspaceId]?.data?.branch : undefined));
   const showWorkspaceCard = tab === "files" || tab === "changes";
+  const panelRef = useRef<HTMLDivElement>(null);
+  useSelectionReveal(panelRef, visible && showWorkspaceCard ? workspaceId : null);
   const [wtPrimedRepoKey, setWtPrimedRepoKey] = useState<string | null>(null);
   const wsRepoKey = ws?.git?.repoKey ?? null;
   const wtTelemetry = useWorktreeFamilyTelemetry(
@@ -458,7 +464,7 @@ export const WorkbenchRight = memo(function WorkbenchRight({
   ) as (typeof WORKBENCH_RIGHT_TAB_ORDER)[number];
 
   return (
-    <div className="rb-wb">
+    <div ref={panelRef} className="rb-wb">
       <Collapsible open={showWorkspaceCard} className="rctx-collapse">
         <div className="rctx">
           <button
@@ -746,17 +752,31 @@ export const FilesPanel = memo(function FilesPanel({
   const pendingRefresh = useRef({ all: false, paths: new Set<string>() });
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
-  const dirScope = useRef({ host, wsId, unavailable });
+  const [dirScope, setDirScope] = useState({ host, wsId, unavailable });
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const subsRef = useRef<Map<string, () => void>>(new Map());
   const mountedRef = useRef(true);
   const [q, setQ] = useState("");
+  // Never commit rows (or a deferred search) from the previous checkout
+  // under the incoming branch name. Keep the panel and filter input mounted.
+  const sameScope = dirScope.host === host && dirScope.wsId === wsId;
+  if (!sameScope || dirScope.unavailable !== unavailable) {
+    setDirScope({ host, wsId, unavailable });
+    if (!sameScope) {
+      setQ("");
+      setMenuRowPath(null);
+      setRecheckingHost(false);
+    }
+    if (!sameScope || !unavailable || !Object.values(dirs).some((d) => d.status === "ready")) {
+      setDirs(seedCachedDirs());
+    }
+  }
   const deferredQ = useDeferredValue(q);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tree = useRef<HTMLDivElement>(null);
   const closing = useRef<{ top: number; rows: Element[] } | null>(null);
-  const needle = deferredQ.trim().toLowerCase();
+  const needle = q ? deferredQ.trim().toLowerCase() : "";
   const search = useWorkspaceFiles(wsId, visible && !!needle && !unavailable);
   const dirtyPaths = useDirtyFilePaths(wsId);
   const connection = useHostTree((s) => host.connectionForWorkspace?.(wsId) ?? s.connection);
@@ -776,14 +796,10 @@ export const FilesPanel = memo(function FilesPanel({
     if (visible) scheduleWorkbenchIdlePrewarm({ files: true });
   }, [visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      for (const ctrl of controllersRef.current.values()) ctrl.abort();
-      controllersRef.current.clear();
-      for (const unsub of subsRef.current.values()) unsub();
-      subsRef.current.clear();
     };
   }, []);
 
@@ -820,14 +836,23 @@ export const FilesPanel = memo(function FilesPanel({
         if (cur?.status === "loading") return prev;
         return { ...prev, [path]: { status: "loading" } };
       });
+      // As in useHostResource, let discarded cold readers detach before
+      // starting I/O. The shared signal remains live if another pane joined.
+      const readDirectory = async (signal: AbortSignal) => {
+        if (!cached && !opts?.force) {
+          await Promise.resolve();
+          signal.throwIfAborted();
+        }
+        return host.client.listFiles(wsId, path, signal);
+      };
       const readPromise = host.resources
-        ? host.resources.read(key, (signal) => host.client.listFiles(wsId, path, signal), {
+        ? host.resources.read(key, readDirectory, {
             tags: ["files", `files:${wsId}`],
             staleTimeMs: 10_000,
             force: !!opts?.force,
             signal: controller.signal,
           })
-        : host.client.listFiles(wsId, path, controller.signal);
+        : readDirectory(controller.signal);
 
       return readPromise.then(
         (entries) => {
@@ -925,28 +950,24 @@ export const FilesPanel = memo(function FilesPanel({
   const wasPanelActiveRef = useRef(isPanelActive);
   const previousOpen = useRef(open);
 
-  useEffect(() => {
-    const previous = dirScope.current;
-    const sameScope = previous.host === host && previous.wsId === wsId;
-    if (sameScope && previous.unavailable === unavailable) return;
-    dirScope.current = { host, wsId, unavailable };
-    if (!sameScope) {
+  // Release the old readers during the commit, before subscribing to the
+  // new root. Preserve queued invalidations across a same-workspace outage.
+  const readers = useRef(dirScope);
+  useLayoutEffect(() => {
+    const previous = readers.current;
+    readers.current = dirScope;
+    if (previous.host !== dirScope.host || previous.wsId !== dirScope.wsId) {
       pendingRefresh.current = { all: false, paths: new Set() };
       wasPanelActiveRef.current = false;
-      setQ("");
-      setMenuRowPath(null);
-      setRecheckingHost(false);
+      closing.current = null;
     }
-    for (const ctrl of controllersRef.current.values()) ctrl.abort();
-    controllersRef.current.clear();
-    for (const unsub of subsRef.current.values()) unsub();
-    subsRef.current.clear();
-    // Retain the tree across a temporary outage of the same workspace.
-    if (sameScope && unavailable && Object.values(dirsRef.current).some((d) => d.status === "ready")) return;
-    const seeded = seedCachedDirs();
-    dirsRef.current = seeded;
-    setDirs(seeded);
-  }, [host, seedCachedDirs, unavailable, wsId]);
+    return () => {
+      for (const ctrl of controllersRef.current.values()) ctrl.abort();
+      controllersRef.current.clear();
+      for (const unsub of subsRef.current.values()) unsub();
+      subsRef.current.clear();
+    };
+  }, [dirScope]);
 
   // Revalidate cached root and open folders selectively after reopening or reconnecting.
   useEffect(() => {
@@ -1067,10 +1088,11 @@ export const FilesPanel = memo(function FilesPanel({
   useEffect(() => {
     const before = previousOpen.current;
     previousOpen.current = open;
-    if (!isPanelActive) return;
-    // On reveal/reconnect (`!wasPanelActiveRef.current`), let the deferred reveal revalidation
-    // above deduplicate pending invalidations and stale open directories in a single pass.
     const revalidateStale = wasPanelActiveRef.current;
+    wasPanelActiveRef.current = isPanelActive;
+    if (!isPanelActive) return;
+    // On reveal or reconnect, let the deferred reveal revalidation
+    // above deduplicate pending invalidations and stale open directories in a single pass.
     for (const [k, v] of Object.entries(open)) {
       if (!v || !k.startsWith(dirPrefix)) continue;
       const dirPath = k.slice(dirPrefix.length);
@@ -1089,10 +1111,6 @@ export const FilesPanel = memo(function FilesPanel({
       }
     }
   }, [dirPrefix, host.resources, isPanelActive, load, open, wsId]);
-
-  useEffect(() => {
-    wasPanelActiveRef.current = isPanelActive;
-  }, [isPanelActive]);
 
   const openFileTab = useCallback(
     (path: string, split?: "right" | "down" | "up", force = false) => {
@@ -1371,7 +1389,14 @@ export const FilesPanel = memo(function FilesPanel({
   useFileTreeMotion(tree, scrollRef, flatTreeItems, visible && !needle ? wsId : null, closing);
 
   const hasCachedTree = Object.values(dirs).some((d) => d.status === "ready");
-  const savedTop = useSidebarScroll(scrollRef, wsId, "files", needle, visible && (!unavailable || hasCachedTree));
+  const savedTop = useSidebarScroll(
+    scrollRef,
+    wsId,
+    "files",
+    needle,
+    visible && (!unavailable || hasCachedTree),
+    "after-layout",
+  );
 
   const visibleTreeCount = needle ? searchMatches.length : count;
 

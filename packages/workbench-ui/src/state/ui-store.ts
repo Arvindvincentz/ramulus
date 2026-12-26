@@ -984,7 +984,8 @@ export interface UiState {
   sbw: number;
   rbw: number;
   rtab: Partial<Record<DestId, string>>;
-  inspectedWorktreeId: string | null;
+  /** A temporary sibling preview belongs only to the tab and checkout that opened it. */
+  inspectedWorktree: { tabKey: string | null; source: string; target: string } | null;
   /** Current Workspace of the Workbench destination (window groups are per Workspace). */
   ws: string | null;
   groups: Record<string, Group>;
@@ -1864,7 +1865,7 @@ type ExcludedUiKeys =
   | "nav"
   | "sheet"
   | "rightSheet"
-  | "inspectedWorktreeId"
+  | "inspectedWorktree"
   | "workbenchPeek"
   | "dockPriority"
   | "browsing"
@@ -2243,7 +2244,7 @@ export function createUiStore(
     sbw: 296,
     rbw: 316,
     rtab: {},
-    inspectedWorktreeId: null,
+    inspectedWorktree: null,
     ws: null,
     groups: {},
     closed: [],

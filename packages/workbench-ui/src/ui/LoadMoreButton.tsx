@@ -24,6 +24,7 @@ export function LoadMoreButton({
       type="button"
       className={`btn page-load ${className}`.trim()}
       disabled={disabled || pending}
+      data-loading={showDots || undefined}
       aria-busy={pending || undefined}
       aria-label={showDots ? label : undefined}
       onClick={onClick}

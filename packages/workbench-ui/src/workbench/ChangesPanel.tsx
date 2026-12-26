@@ -407,7 +407,7 @@ export const ChangesPanel = memo(function ChangesPanel({
   const filterKey = `changes:${ws}`;
   const open = useOpenPrefix(folderPrefix);
   const query = useUi((s) => s.filter[filterKey] ?? "");
-  const deferredQuery = useDeferredValue(query);
+  const search = useDeferredValue(useMemo(() => ({ ws, query }), [ws, query]));
   const [commitQuery, setCommitQuery] = useState("");
   const deferredCommitQuery = useDeferredValue(commitQuery);
   const [expandedCommits, setExpandedCommits] = useState<Record<string, boolean>>({});
@@ -443,8 +443,8 @@ export const ChangesPanel = memo(function ChangesPanel({
     setLoadingMoreCommits(false);
   }, []);
 
-  // Reset ephemeral workspace-local UI state in place when switching workspaces without remounting.
-  useEffect(() => {
+  // Discard old commit pages and pending actions before the new branch can paint.
+  useLayoutEffect(() => {
     if (prevWsRef.current === ws) return;
     prevWsRef.current = ws;
     manualRefreshIdRef.current = null;
@@ -468,8 +468,8 @@ export const ChangesPanel = memo(function ChangesPanel({
 
   const rawFiles = readData?.files ?? noFiles;
   const branch = readData?.branch ?? null;
-  const needle = deferredQuery.trim().toLowerCase();
-  const commitNeedle = deferredCommitQuery.trim().toLowerCase();
+  const needle = (search.ws === ws ? search.query : query).trim().toLowerCase();
+  const commitNeedle = commitQuery ? deferredCommitQuery.trim().toLowerCase() : "";
 
   const unifiedFiles = useMemo(() => unifyChanges(rawFiles), [rawFiles]);
   const stagedFiles = useMemo(
@@ -611,7 +611,14 @@ export const ChangesPanel = memo(function ChangesPanel({
     return () => clearInterval(timer);
   }, [activeTab, committing, hasActiveAgent, host, live, visible, workspace.unavailable, ws]);
 
-  const savedTop = useSidebarScroll(scrollRef, ws, activeTab, activeTab === "changes" ? needle : commitNeedle, visible);
+  const savedTop = useSidebarScroll(
+    scrollRef,
+    ws,
+    activeTab,
+    activeTab === "changes" ? needle : commitNeedle,
+    visible,
+    "after-layout",
+  );
 
   // Auto-resize commit textarea before paint up to 4 lines (skip forced reflow on empty mount).
   useLayoutEffect(() => {

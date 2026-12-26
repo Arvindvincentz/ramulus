@@ -224,6 +224,7 @@
   z-index: -1;
   top: 0;
   left: 0;
+  transform-origin: top left;
   width: var(--tw, 0px);
   height: var(--th, 0px);
   transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0);
@@ -234,18 +235,6 @@
 
 .companion-selection[data-ready] {
   visibility: visible;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .companion-list[data-animated] > .companion-selection {
-    transition:
-      transform var(--motion-sheet) var(--ease-sheet),
-      width var(--motion-sheet) var(--ease-sheet),
-      height var(--motion-sheet) var(--ease-sheet),
-      border-radius var(--motion-sheet) var(--ease-sheet),
-      background-color var(--motion-surface) var(--ease-standard),
-      border-color var(--motion-surface) var(--ease-standard);
-  }
 }
 
 /* The sidebar body already supplies the top inset expected by a leading
@@ -264,7 +253,7 @@
 
 /* Match .grp[data-multi] .tabs: the pane gap and rim consume 7px of the
    header, but the scaled tab still needs both insets and the two hairlines. */
-.app:has(> .stage > [data-stage-active="true"] > [data-split-layout]) .companion-list > .sb-filter.lead {
+.app[data-stage-split] .companion-list > .sb-filter.lead {
   --companion-tab-content: calc(var(--tab-h) * var(--stage-scale, 1) + 2 * var(--space-1) + 2px);
   --workspace-header-height: max(42px, var(--companion-tab-content), var(--companion-tab-row) - 7px);
 }

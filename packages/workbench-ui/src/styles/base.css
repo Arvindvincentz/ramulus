@@ -1594,7 +1594,7 @@ code {
   }
 }
 .btn.ghost,
-.btn.page-load:has(> .loading-dots) {
+.btn.page-load[data-loading] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -1654,7 +1654,7 @@ code {
   opacity: 1;
   cursor: wait;
 }
-.btn.page-load:has(> .loading-dots) > :not(.loading-dots) {
+.btn.page-load[data-loading] > :not(.loading-dots) {
   visibility: hidden;
 }
 .btn.page-load > .loading-dots {
@@ -6054,7 +6054,7 @@ fieldset {
     align-items: center;
     gap: 10px;
   }
-  .avm-theme-block:has(.theme-color-form) :is(.avm-sub-head, .dots button:not(.dot-add)) {
+  .avm-theme-block:has(.theme-color-form) :is(.avm-sub-head, .dots [data-tv], .dots .dot-custom) {
     display: none;
   }
   .avm-theme-block .theme-color-form {

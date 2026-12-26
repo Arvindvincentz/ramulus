@@ -124,8 +124,8 @@ export function switchWorkspace(api: ShellApi, workspaceId: string): void {
     return true;
   };
 
-  if (uiState.inspectedWorktreeId !== null) {
-    api.ui.getState().set(() => ({ inspectedWorktreeId: null }));
+  if (uiState.inspectedWorktree !== null) {
+    api.ui.getState().set(() => ({ inspectedWorktree: null }));
   }
 
   if (storedGroup) {

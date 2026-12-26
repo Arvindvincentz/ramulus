@@ -3,7 +3,7 @@
 // 4-tier Custom Avatar rendering (still, stickers, spritesheet, layered_svg),
 // and LookStudio + CustomAvatarWorkshop interactive workflows.
 import { createHostStore } from "@ramulus/client";
-import { encodeCompanionShareCode, LEGACY_8X11_SPRITESHEET_SPEC } from "@ramulus/companion";
+import { COMPANION_ACCESSORIES, encodeCompanionShareCode, LEGACY_8X11_SPRITESHEET_SPEC } from "@ramulus/companion";
 import { type CompanionAppearance, type CompanionCustomAvatar, DEFAULT_COMPANION_APPEARANCE } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -179,6 +179,19 @@ describe("Multi-layer GPU CompanionAvatar puppet engine", () => {
     expect(container.querySelector("svg.companion-layer-ear-l")).not.toBeNull();
     expect(container.querySelector("svg.companion-layer-face")).not.toBeNull();
     expect(container.querySelector(".companion-acc-bandaid")).not.toBeNull();
+  });
+
+  it("keeps only the paints used by a thumbnail, including shared accessory gradients", () => {
+    const { container, rerender } = render(<CompanionAvatar appearance={DEFAULT_COMPANION_APPEARANCE} size={24} />);
+    for (const accessoryIds of [...COMPANION_ACCESSORIES.map(({ id }) => [id]), ["crown", "flower", "star"]]) {
+      rerender(<CompanionAvatar appearance={{ ...DEFAULT_COMPANION_APPEARANCE, accessoryIds }} size={24} />);
+      const ids = Array.from(container.querySelectorAll('[id*="-acc-"]'), (el) => el.id);
+      const refs = Array.from(container.querySelectorAll("[fill], [stroke]")).flatMap((el) =>
+        ["fill", "stroke"].flatMap((attr) => el.getAttribute(attr)?.match(/^url\(#(.+-acc-.+)\)$/)?.[1] ?? []),
+      );
+      expect(ids.sort()).toEqual([...new Set(refs)].sort());
+      expect(container.querySelector('[id$="-shadow"]')).toBeNull();
+    }
   });
 
   it("uses compact single-SVG rendering in calm mode and renders HTML overlays per pose", () => {

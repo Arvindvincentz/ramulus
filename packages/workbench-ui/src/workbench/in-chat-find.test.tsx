@@ -1465,6 +1465,7 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       await waitFor(() => {
         expect(highlightMap.has("ramulus-find")).toBe(true);
         expect(highlightMap.has("ramulus-find-active")).toBe(true);
+        expect(convEl.querySelector("[data-thread-find] [data-find-entry]")).toBeTruthy();
       });
 
       // Closing find cleans up both CSS highlights
@@ -1472,6 +1473,7 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       await waitFor(() => {
         expect(highlightMap.has("ramulus-find")).toBe(false);
         expect(highlightMap.has("ramulus-find-active")).toBe(false);
+        expect(convEl.querySelector("[data-thread-find]")).toBeNull();
       });
 
       // Cross-destination jump while already mounted opens find with query and focuses `p1`

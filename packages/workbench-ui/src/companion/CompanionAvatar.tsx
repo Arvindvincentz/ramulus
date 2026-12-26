@@ -20,7 +20,7 @@ import type {
 } from "@ramulus/core";
 import { DEFAULT_COMPANION_AVATAR_STYLE } from "@ramulus/core";
 import { type CSSProperties, memo, useId, useMemo } from "react";
-import { AccessoryGradientDefs, CompanionAccessoriesLayer, DEFAULT_CUSTOM_ANCHORS } from "./accessories.tsx";
+import { CompanionAccessoriesLayer, DEFAULT_CUSTOM_ANCHORS } from "./accessories.tsx";
 import { useCompanionGaze } from "./companion-attention.ts";
 import { useCompanionAvatarAssetUrls } from "./companion-avatar-assets.ts";
 import { useOrganicBlink } from "./companion-motion.ts";
@@ -359,9 +359,6 @@ export const CompanionAvatar = memo(function CompanionAvatar({
                 height="192"
                 aria-hidden="true"
               >
-                <defs>
-                  <AccessoryGradientDefs uid={uid} />
-                </defs>
                 <CompanionAccessoriesLayer
                   accessoryIds={accessoryIds}
                   anchors={DEFAULT_CUSTOM_ANCHORS}
@@ -468,9 +465,6 @@ export const CompanionAvatar = memo(function CompanionAvatar({
                     height="192"
                     aria-hidden="true"
                   >
-                    <defs>
-                      <AccessoryGradientDefs uid={uid} />
-                    </defs>
                     <CompanionAccessoriesLayer
                       accessoryIds={accessoryIds}
                       anchors={DEFAULT_CUSTOM_ANCHORS}
@@ -540,9 +534,6 @@ export const CompanionAvatar = memo(function CompanionAvatar({
                 height="192"
                 aria-hidden="true"
               >
-                <defs>
-                  <AccessoryGradientDefs uid={uid} />
-                </defs>
                 <CompanionAccessoriesLayer
                   accessoryIds={accessoryIds}
                   anchors={DEFAULT_CUSTOM_ANCHORS}
@@ -633,6 +624,9 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
   // ── 3. Hero Multi-Layer GPU-Composited Head Puppet (independent ears + 3D head turn) ──
   if (motion === "hero") {
+    // Keep the paint servers in the head so it can still be cloned on its
+    // own for PortraitSurface. Both moving ears use the same local palette.
+    const headUid = `${uid}-h`;
     const heroStyle = {
       ...baseStyle,
       "--ear-l-ox": `${(rigMeta.earLPivot[0] / 192) * 100}%`,
@@ -653,7 +647,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
           height="192"
           aria-hidden="true"
         >
-          <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-el`} layer="earL" />
+          <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={headUid} layer="earL" />
         </svg>
         {species.id !== "penguin" ? (
           <svg
@@ -663,7 +657,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
             height="192"
             aria-hidden="true"
           >
-            <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-er`} layer="earR" />
+            <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={headUid} layer="earR" />
           </svg>
         ) : null}
       </>
@@ -701,7 +695,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
               height="192"
               aria-hidden="true"
             >
-              <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-h`} layer="head" />
+              <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={headUid} layer="head" />
             </svg>
 
             {active && size >= 52 ? (
@@ -777,9 +771,6 @@ export const CompanionAvatar = memo(function CompanionAvatar({
                 height="192"
                 aria-hidden="true"
               >
-                <defs>
-                  <AccessoryGradientDefs uid={`${uid}-a`} />
-                </defs>
                 <CompanionAccessoriesLayer
                   accessoryIds={accessoryIds}
                   anchors={anchors}
@@ -816,17 +807,17 @@ export const CompanionAvatar = memo(function CompanionAvatar({
       aria-hidden="true"
     >
       <svg className="companion-svg" viewBox="0 0 192 192" width="192" height="192" aria-hidden="true">
-        <defs>
-          <radialGradient id={`${uid}-shadow`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#26221e" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#26221e" stopOpacity="0" />
-          </radialGradient>
-          <AccessoryGradientDefs uid={uid} />
-        </defs>
-
         {/* Subtle ambient cushion shadow (hidden at very small chrome icon sizes) */}
         {!compact ? (
-          <ellipse className="companion-svg-shadow" cx="96" cy="176" rx="46" ry="7.5" fill={`url(#${uid}-shadow)`} />
+          <>
+            <defs>
+              <radialGradient id={`${uid}-shadow`} cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#26221e" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#26221e" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse className="companion-svg-shadow" cx="96" cy="176" rx="46" ry="7.5" fill={`url(#${uid}-shadow)`} />
+          </>
         ) : null}
 
         {/* Head character layers */}

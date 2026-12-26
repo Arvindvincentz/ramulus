@@ -272,22 +272,16 @@ export function useCompanionSummary(targetRef?: CompanionRef | null): CompanionS
     void directoryExecutorsTick;
     return hostStore.directory ? hostStore.directory.executors("local") : rawExecutors;
   }, [hostStore, rawExecutors, directoryExecutorsTick]);
-  const selectedRef = useUi((s) => s.selectedCompanionRef);
   const locale: CompanionLocale = useLocale();
 
   const primaryCompanion = useMemo(
     () => resolveCompanionFromList(allCompanions, null, primaryCompanionId),
     [allCompanions, primaryCompanionId],
   );
-  const effectiveCompanion = useMemo(() => {
-    const activeCompanion =
-      targetRef !== undefined
-        ? resolveCompanionFromList(allCompanions, targetRef, primaryCompanionId)
-        : primaryCompanion;
-    return (
-      activeCompanion ?? resolveCompanionFromList(allCompanions, selectedRef, primaryCompanionId) ?? primaryCompanion
-    );
-  }, [allCompanions, primaryCompanion, primaryCompanionId, selectedRef, targetRef]);
+  const effectiveCompanion = useMemo(
+    () => (targetRef ? resolveCompanionFromList(allCompanions, targetRef, primaryCompanionId) : primaryCompanion),
+    [allCompanions, primaryCompanion, primaryCompanionId, targetRef],
+  );
 
   const effectiveCompanionId = effectiveCompanion?.companionId ?? null;
   const config = useCompanionSlice(effectiveCompanionId, (s) =>
@@ -1448,8 +1442,18 @@ export function useCompanionTurns(companionId: string | null | undefined, limit 
 
   useEffect(() => {
     if (!companionId || tabHidden) return;
-    void refresh();
-  }, [companionId, refresh, tabHidden]);
+    // Talk and Overview consume the same live projection. Match the short
+    // message freshness window on warm reveals. Manual refresh always reads.
+    const cached = hostStore.getState().companionTurns?.[companionId];
+    void runDedupedLoad(
+      hostStore,
+      `turns:${companionId}:${limit}`,
+      cached ? COMPANION_MESSAGES_TTL_MS : 0,
+      refresh,
+    ).catch(() => {
+      // Keep the projection usable offline. A failed read never stamps freshness.
+    });
+  }, [companionId, hostStore, limit, refresh, tabHidden]);
 
   const activeTurn = useMemo(() => foregroundCompanionTurn(turns), [turns]);
 

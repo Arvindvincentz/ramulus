@@ -81,7 +81,7 @@
   right: 50%;
   transform: translateX(50%);
 }
-.comp-stage-frame:has(.comp-viewer-zoom) .comp-stage-telemetry > span:not(.comp-status-dot) {
+.comp-stage-frame > .comp-viewer-zoom ~ .comp-stage-telemetry > span:not(.comp-status-dot) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -106,7 +106,7 @@
   }
 }
 @container comp-viewer (max-width: 368px) {
-  .comp-stage-frame:has(.comp-viewer-zoom) .comp-stage-telemetry > span:not(.comp-status-dot) {
+  .comp-stage-frame > .comp-viewer-zoom ~ .comp-stage-telemetry > span:not(.comp-status-dot) {
     display: none;
   }
   .comp-tab[data-touch-input="true"] .comp-viewer-zoom {
@@ -2362,7 +2362,7 @@ button.comp-hud-stop {
 }
 
 @container settings (max-width: 460px) {
-  .comp-set-block .set-row:has(.ctl > .seg) .seg.comp-stream-scope > button {
+  .comp-set-block .set-row > .ctl > .seg.comp-stream-scope > button[aria-pressed] {
     height: auto;
     min-height: 34px;
     padding: 5px 7px;

@@ -618,6 +618,14 @@
   will-change: auto;
 }
 
+/* A calm portrait moves as one surface. Pause that surface with its panel,
+   but skip its static paths and gradient stops immediately on departure. */
+:is([data-stage-active="false"], [data-tab-panel][data-inactive="true"])
+  .companion-avatar.is-svg[data-motion="calm"]
+  > .companion-svg {
+  content-visibility: hidden;
+}
+
 .companion-avatar.is-svg[data-state="sleeping"] .companion-svg,
 .companion-avatar.is-puppet[data-state="sleeping"] .companion-puppet-rig {
   opacity: 0.94;

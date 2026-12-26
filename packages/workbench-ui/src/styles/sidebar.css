@@ -119,7 +119,7 @@
   height: 11px;
 }
 
-:root[data-form-factor="tablet"] .app:has(> .stage > [data-stage-active="true"] > [data-split-layout]) .sb {
+:root[data-form-factor="tablet"] .app[data-stage-split] .sb {
   --split-inset: 7px;
 }
 
@@ -1753,12 +1753,13 @@
 }
 
 .sbb[data-tree="rails"] svg.elbow path {
+  /* The elbow already fades its color. Interpolating stroke width also
+     invalidates SVG layout on every frame of a selection change. */
   fill: none;
   stroke: currentColor;
   stroke-width: 1.2;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
-  transition: stroke-width var(--motion-surface) var(--ease-standard);
 }
 
 /* Illuminated active lineage path from Workspace → Parent → Selected Agent */

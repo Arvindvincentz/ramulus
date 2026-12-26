@@ -15,7 +15,6 @@ import {
 } from "@ramulus/core";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
-import { useUi } from "../state/ui-store.ts";
 import { foregroundCompanionTurn, resolveCompanionDisplayStatus, resolveForegroundPhase } from "./display-status.ts";
 
 const EMPTY_COMPANIONS: readonly CompanionSummary[] = [];
@@ -159,21 +158,15 @@ export interface CompanionChromeSummary {
 export function useCompanionChromeSummary(targetRef?: CompanionRef | null): CompanionChromeSummary {
   const allCompanions = useHostTree((s) => s.allCompanions ?? s.companions ?? EMPTY_COMPANIONS);
   const primaryCompanionId = useHostTree((s) => s.primaryCompanionId);
-  const selectedRef = useUi((s) => s.selectedCompanionRef);
 
   const primaryCompanion = useMemo(
     () => resolveCompanionFromList(allCompanions, null, primaryCompanionId),
     [allCompanions, primaryCompanionId],
   );
-  const effectiveCompanion = useMemo(() => {
-    const activeCompanion =
-      targetRef !== undefined
-        ? resolveCompanionFromList(allCompanions, targetRef, primaryCompanionId)
-        : primaryCompanion;
-    return (
-      activeCompanion ?? resolveCompanionFromList(allCompanions, selectedRef, primaryCompanionId) ?? primaryCompanion
-    );
-  }, [allCompanions, primaryCompanion, primaryCompanionId, selectedRef, targetRef]);
+  const effectiveCompanion = useMemo(
+    () => (targetRef ? resolveCompanionFromList(allCompanions, targetRef, primaryCompanionId) : primaryCompanion),
+    [allCompanions, primaryCompanion, primaryCompanionId, targetRef],
+  );
 
   const effectiveCompanionId = effectiveCompanion?.companionId ?? null;
   const config = useCompanionSlice(effectiveCompanionId, (s) =>

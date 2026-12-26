@@ -12764,12 +12764,13 @@ button.switch-divider-pill:active {
   flex: none;
 }
 
-/* Word-level native CSS Custom Highlights */
-::highlight(ramulus-find) {
+/* Bare ::highlight selectors make even unrelated animated controls resolve
+   every find style each frame. Only a searching thread owns these ranges. */
+[data-thread-find] ::highlight(ramulus-find) {
   background-color: color-mix(in oklab, var(--status-attention) 28%, transparent);
   color: var(--text);
 }
-::highlight(ramulus-find-active) {
+[data-thread-find] ::highlight(ramulus-find-active) {
   background-color: var(--brand-accent);
   color: var(--surface);
 }

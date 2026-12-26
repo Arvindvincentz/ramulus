@@ -1751,9 +1751,13 @@ export const CompanionStream = memo(function CompanionStream({
     },
     [following],
   );
+  // A retained list already has a range for the reveal frame. Reattach
+  // the virtualizer from the first resize notification, after normal layout,
+  // so reading clientWidth cannot flush all panes mid-switch.
+  const [observing, setObserving] = useState(true);
   const virtualizer = useVirtualizer({
     count: items.length,
-    getScrollElement: () => (tabHidden ? null : scrollRef.current),
+    getScrollElement: () => (tabHidden || !observing ? null : scrollRef.current),
     getItemKey,
     observeElementOffset: following ? observeElementOffset : observeReadingOffset,
     measureElement: (el, entry, instance) => {
@@ -1948,7 +1952,7 @@ export const CompanionStream = memo(function CompanionStream({
       if (message.seq > (prev.message?.seq ?? 0)) growth = "reply";
       else if (message.messageId === prev.message?.messageId && message.text !== prev.message.text) growth = "line";
     }
-    pinCommittedTail(growth);
+    if (observing) pinCommittedTail(growth);
     // The new local bubble owns the send. A receipt replaces it at rest.
     if (growth && growth !== "line" && following && !tabHidden && !hasNewer && canAnimateStage()) {
       if (growth === "outbox") {
@@ -1978,6 +1982,7 @@ export const CompanionStream = memo(function CompanionStream({
       following && !tabHidden ? { message, pending, typing: showTyping ? (replyTurnId ?? null) : null } : null;
   }, [
     pinCommittedTail,
+    observing,
     following,
     tabHidden,
     items,
@@ -2021,9 +2026,13 @@ export const CompanionStream = memo(function CompanionStream({
   useLayoutEffect(() => {
     const inner = innerRef.current;
     const el = scrollRef.current;
-    if (!inner || !el || tabHidden || typeof ResizeObserver === "undefined") return;
-    syncScrollEdges(el);
+    if (!inner || !el || typeof ResizeObserver === "undefined") return;
+    if (tabHidden) {
+      setObserving(false);
+      return;
+    }
     const ro = new ResizeObserver(() => {
+      if (!observing) setObserving(true);
       if (canFitTranscript && !atBottomRef.current && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 1) {
         setFollowing(true);
       }
@@ -2033,7 +2042,7 @@ export const CompanionStream = memo(function CompanionStream({
     ro.observe(inner);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [canFitTranscript, pinCommittedTail, setFollowing, syncScrollEdges, tabHidden]);
+  }, [canFitTranscript, observing, pinCommittedTail, setFollowing, syncScrollEdges, tabHidden]);
 
   // A final page of requested history is still a baseline, even though hasNewer flips to false.
   const pagingRef = useRef(hasNewer);
