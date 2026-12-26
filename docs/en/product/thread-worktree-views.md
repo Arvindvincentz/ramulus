@@ -22,11 +22,11 @@ Orbit                                    Orbit
   Plan the back gesture  12 min               fix/swipe
   Prepare release notes  Yesterday              Fix swipe back
                                                 Cover landscape
-                                                Plan the back gesture · Runs in main
+                                                Plan the back gesture
 ```
 
 1. Write half a reply in “Fix swipe back” and click `fix/swipe` next to the title. The sidebar reveals that conversation in Worktrees. Select “Back to threads” to return. A temporary reveal leaves your saved preference untouched.
-2. “Plan the back gesture” is linked to `fix/swipe`. Its row says “Runs in main”. A new thread from this conversation inherits the execution location. Use the plus on a worktree row to specify a different location.
+2. “Plan the back gesture” appears under `fix/swipe` and still runs in `main`. A new thread from this conversation inherits the execution location. Use the plus on a worktree row to specify a different location.
 3. To continue in a different folder with context, use the existing transfer wizard and confirm the source, target and file handling. Changing views never creates a worktree, transfers a conversation or changes permissions. Archiving a conversation and removing a worktree also have separate controls.
 
 ## Finding your work

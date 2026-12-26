@@ -1654,12 +1654,10 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   }
 
   const agentLocation = (agent: Agent) => {
+    if (!threads || !isTopLevelAgent(agent, idx.byId) || displayWorktrees.has(agent.id)) return;
     const ws = workspacesById.get(agent.workspaceId);
-    if (!ws) return;
-    const other = displayWorktrees.get(agent.id);
-    const name = ws.branch || labels.workspace(ws);
-    if (other && other !== ws.id) return t("wb.view.execution", { name });
-    return threads && isTopLevelAgent(agent, idx.byId) && ws.role !== "home" ? name : undefined;
+    if (!ws || ws.role === "home") return;
+    return ws.branch || labels.workspace(ws);
   };
 
   const hasPersonal = visibleProjects.some((entry) => entry.project.personal);

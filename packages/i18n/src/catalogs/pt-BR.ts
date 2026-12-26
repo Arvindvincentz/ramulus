@@ -836,7 +836,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "Voltar às conversas",
   "wb.view.findWorktree": "Mostrar nos worktrees",
   "wb.view.findThread": "Mostrar nas conversas",
-  "wb.view.execution": "Em execução em {name}",
   "wb.view.clear": "Limpar filtros e mostrar",
   "wb.view.empty": "Nenhuma conversa",
   "wb.view.start": "Iniciar uma conversa",

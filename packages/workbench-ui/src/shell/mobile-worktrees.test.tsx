@@ -42,10 +42,12 @@ describe("phone Workbench presentation", () => {
       await choose(/^对话 · 简洁/);
       expect(ids()).toEqual(originalIds);
       expect(el(".mob-ws-rail")).toBeTruthy();
+      expect(el(`${linked} .mob-ws-cap`)).toBeNull();
+      expect(el('[data-mobile-agent-id="a-wiki"] .mob-ws-cap')?.textContent).toContain("main");
       await choose(/^工作树 · 专业/);
       expect(ids()).toEqual(originalIds);
       expect(el(".mob-ws-rail")).toBeNull();
-      expect(el(`${group} ${linked}`)?.textContent).toContain("在 main 运行");
+      expect(el(`${group} ${linked} .mob-ws-cap`)).toBeNull();
       expect(el(`${group} ${linked}`)?.closest(".swipe-row")).toBeTruthy();
       const toggle = el(`${group} .mob-tree-label`)!;
       fireEvent.click(toggle);

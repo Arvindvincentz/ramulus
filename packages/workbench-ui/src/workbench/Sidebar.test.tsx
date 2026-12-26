@@ -283,6 +283,7 @@ describe("rebuilt destination sidebars", () => {
       expect(document.querySelector(".sb-proj-head .sb-seg")).toBeNull();
       const row = (node: string) => document.querySelector<HTMLElement>(`[data-node="${node}"]`)!;
       await waitFor(() => expect(row("a:a-review")).toBeTruthy());
+      expect(row("a:a-review").querySelector(".sb-agent-location")).toBeNull();
       const rootIds = () =>
         [...document.querySelectorAll<HTMLElement>(".sb-agent-node > .row.agent")]
           .filter((el) => !el.parentElement?.parentElement?.closest(".sb-agent-node"))
@@ -301,6 +302,8 @@ describe("rebuilt destination sidebars", () => {
       expect(rootIds()).toEqual(expected);
       expect(row("w:w-main")).toBeNull();
       expect(row("a:a-review").getAttribute("aria-current")).toBeTruthy();
+      expect(row("a:a-review").querySelector(".sb-agent-location")).toBeNull();
+      expect(row("a:a-wiki").querySelector(".sb-agent-location")?.textContent).toBe("main");
       expect(panel()).toBe(before);
       fireEvent.click(await screen.findByRole("button", { name: "在工作树中定位" }));
       expect(row("w:w-main")).toBeTruthy();
@@ -608,6 +611,7 @@ describe("rebuilt destination sidebars", () => {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
       await waitFor(() => expect(row("a:a-sub3")).toBeTruthy());
+      expect(row("a:a-sub3")!.querySelector(".sb-agent-location")).toBeNull();
       fireEvent.click(row("a:a-sub3")!);
       await waitFor(() => expect(row("a:a-sub3")?.hasAttribute("aria-current")).toBe(true));
       const button = screen.getByRole("button", { name: "收拢项目树" });

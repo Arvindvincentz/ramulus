@@ -836,7 +836,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "Volver a los hilos",
   "wb.view.findWorktree": "Mostrar en worktrees",
   "wb.view.findThread": "Mostrar en hilos",
-  "wb.view.execution": "Se ejecuta en {name}",
   "wb.view.clear": "Borrar filtros y mostrar",
   "wb.view.empty": "Aún no hay hilos",
   "wb.view.start": "Iniciar un hilo",

@@ -842,7 +842,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "К чатам",
   "wb.view.findWorktree": "Показать в рабочих деревьях",
   "wb.view.findThread": "Показать в чатах",
-  "wb.view.execution": "Запуск в {name}",
   "wb.view.clear": "Сбросить фильтры и показать",
   "wb.view.empty": "Чатов пока нет",
   "wb.view.start": "Начать новый чат",

@@ -836,7 +836,6 @@ export const en: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "Back to threads",
   "wb.view.findWorktree": "Show in worktrees",
   "wb.view.findThread": "Show in threads",
-  "wb.view.execution": "Runs in {name}",
   "wb.view.clear": "Clear filters and reveal",
   "wb.view.empty": "No threads yet",
   "wb.view.start": "Start a new thread",

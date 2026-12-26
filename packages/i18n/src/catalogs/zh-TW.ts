@@ -813,7 +813,6 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "回到對話檢視",
   "wb.view.findWorktree": "在工作樹中定位",
   "wb.view.findThread": "在對話中定位",
-  "wb.view.execution": "在 {name} 執行",
   "wb.view.clear": "清除篩選並定位",
   "wb.view.empty": "還沒有對話",
   "wb.view.start": "開始新對話",

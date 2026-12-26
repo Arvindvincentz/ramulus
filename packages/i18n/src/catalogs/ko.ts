@@ -825,7 +825,6 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "wb.view.backThreads": "대화로 돌아가기",
   "wb.view.findWorktree": "워크트리에서 보기",
   "wb.view.findThread": "대화에서 보기",
-  "wb.view.execution": "{name}에서 실행",
   "wb.view.clear": "필터 지우고 표시",
   "wb.view.empty": "아직 대화가 없습니다",
   "wb.view.start": "새 대화 시작",
