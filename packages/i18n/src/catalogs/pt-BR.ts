@@ -8509,7 +8509,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "voice.ttsDisabledTitle": "Leitura em voz alta desativada",
   "usage.title": "Uso e orçamento",
   "usage.lead":
-    "Acompanhe tokens, gasto estimado, eficiência do cache de prompts, cotas em tempo real e orçamentos mensais no Ramulus e em CLIs locais.",
+    "Cada turno soma as chamadas ao modelo registradas. A entrada inclui os tokens lidos do cache. Os custos ausentes são estimados pelas tarifas conhecidas.",
   "usage.range.7d": "7 dias",
   "usage.range.30d": "30 dias",
   "usage.range.90d": "90 dias",
@@ -8517,6 +8517,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "usage.source.label": "Escopo de uso",
   "usage.source.ramulus": "Ramulus",
   "usage.source.all": "+ CLIs externos",
+  "usage.updatedAt": "Atualizado {time}",
   "usage.refresh": "Atualizar",
   "usage.exportCsv": "Exportar CSV",
   "usage.exportDone": "CSV de uso exportado",
@@ -8542,8 +8543,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "usage.kpiTurnsSub":
     "{sessions, plural, one {# sessão} other {# sessões}} · {days, plural, one {# dia ativo} other {# dias ativos}}",
   "usage.sourcesTitle": "Fontes conectadas",
-  "usage.sourcesDedupNote": "{n} sessões nativas sobrepostas desduplicadas",
-  "usage.sourcesTruncatedNote": "{n} registros muito grandes amostrados pelo resumo final",
+  "usage.sourcesDedupNote":
+    "{n, plural, one {# sessão nativa duplicada foi contada uma só vez} other {# sessões nativas duplicadas foram contadas uma só vez}}",
+  "usage.sourcesTruncatedNote":
+    "{n, plural, one {# log foi lido parcialmente ou ignorado} other {# logs foram lidos parcialmente ou ignorados}}. Os dados podem estar incompletos.",
   "usage.sourcesEmpty": "Nenhuma telemetria local de CLI detectada ainda",
   "usage.quotasSection": "Assinaturas e janelas de limite de taxa",
   "usage.quotasTip":
@@ -8603,9 +8606,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "usage.legend.fresh": "Nova entrada",
   "usage.legend.cache": "Leitura de cache",
   "usage.legend.output": "Saída",
-  "usage.daySummaryDefault": "{days} dias ativos · Média {cost} / {tokens} tokens · Pico {peak}",
+  "usage.daySummaryDefault":
+    "{days, plural, one {# dia ativo} other {# dias ativos}} · Média {cost} / {tokens} tokens · Pico {peak}",
   "usage.dayInspector":
-    "{day} · {cost} · {tokens} tokens (novos {fresh} / cache {cache} / saída {output}) · {turns} turnos",
+    "{day} · {cost} · {tokens} tokens (novos {fresh} / cache {cache} / saída {output}) · {turns, plural, one {# turno} other {# turnos}}",
   "usage.dayInspectorEmpty": "{day} · Nenhum uso registrado",
   "usage.breakdownSection": "Detalhamento",
   "usage.tab.executor": "Por Agente",
@@ -11342,7 +11346,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "companion.ref.graph": "Grafo",
   "chat.usage.in": "{count} entrada",
   "chat.usage.out": "{count} saída",
-  "chat.usage.cached": "{count} em cache",
+  "chat.usage.cached": "inclui {count} em cache",
   "graph.inspector.model": "Modelo",
   "composer.trigger.badge.library": "Biblioteca",
   "composer.trigger.badge.skill": "Skill",

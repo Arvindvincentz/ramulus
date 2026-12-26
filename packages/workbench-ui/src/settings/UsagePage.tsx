@@ -10,11 +10,13 @@ import type {
   UsageSourceScope,
   UsageSummaryReport,
 } from "@ramulus/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatNumber, formatTime } from "@ramulus/i18n/runtime";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { ExecLogo, Icon } from "../icons.tsx";
+import { useHostResource } from "../model/use-host-resource.ts";
 import { saveClientFile } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -34,7 +36,7 @@ const BUDGET_PRESETS = [20, 50, 100, 200] as const;
 type BreakdownTab = "executor" | "model" | "project" | "workspace" | "sessions";
 type ChartMetric = "cost" | "tokens" | "turns";
 function isForbidden(err: unknown): boolean {
-  return err instanceof HostRequestError && err.status === 403;
+  return err instanceof HostRequestError && (err.status === 401 || err.status === 403);
 }
 
 function computeBudgetAlert(
@@ -60,6 +62,14 @@ function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(tokens >= 100_000 ? 0 : 1)}K`;
   return String(Math.round(tokens));
+}
+
+// Cache creation still consumes input. Only cache hits are broken out in the legend.
+function tokenMix({ inputTokens, cacheReadTokens, outputTokens }: UsageSummaryReport["totals"]) {
+  const total = inputTokens + outputTokens;
+  const hits = Math.min(inputTokens, cacheReadTokens);
+  const pct = (value: number) => (total ? (value * 100) / total : 0);
+  return { fresh: pct(inputTokens - hits), cache: pct(hits), output: pct(outputTokens) };
 }
 
 function localDayKeyFromMs(ms: number): string {
@@ -99,8 +109,10 @@ function buildContinuousTimeline(
   if (range === "7d" || range === "30d" || range === "90d") {
     const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
     const out: UsageDailyBucket[] = [];
+    const anchor = new Date(anchorMs);
     for (let i = days - 1; i >= 0; i--) {
-      const key = localDayKeyFromMs(anchorMs - i * 86_400_000);
+      const day = new Date(anchor);
+      const key = localDayKeyFromMs(day.setDate(anchor.getDate() - i));
       out.push(map.get(key) ?? zeroDayBucket(key));
     }
     // Preserve any bucket outside local anchor window (e.g. UTC fixtures/tests with fixed clocks)
@@ -214,104 +226,88 @@ export function UsagePage({
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
-  const usageCacheKey = (nextRange: UsageRange, nextSource: UsageSourceScope) =>
-    `usageSummary:${effectiveHostKey}:${nextRange}:${nextSource}`;
-  const cachedUsage = api.host.resources?.peek<UsageSummaryReport>(usageCacheKey(range, source))?.data ?? null;
-
-  const [report, setReport] = useState<UsageSummaryReport | null>(() => cachedUsage);
-  const [loading, setLoading] = useState(() => cachedUsage === null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [readOnly, setReadOnly] = useState(false);
-
-  const [limitDraft, setLimitDraft] = useState(() =>
-    cachedUsage?.budget.monthlyLimitUsd != null ? String(cachedUsage.budget.monthlyLimitUsd) : "",
+  const visible = usePanelVisible();
+  const canRead = !activeHost?.capabilities || activeHost.capabilities.includes("read");
+  const scope = activeHost?.reference ?? effectiveHostKey;
+  const tzOffsetMinutes = -new Date().getTimezoneOffset();
+  const prefix = `usageSummary:${scope}:`;
+  const key = `${prefix}${range}:${source}:${tzOffsetMinutes}:${localDayKeyFromMs(Date.now())}`;
+  const summaryPolicy = { staleTimeMs: 30_000, gcTimeMs: 30 * 60_000, tags: [scope] };
+  const clearOtherReports = () =>
+    api.host.resources.invalidateWhere((other) => other !== key && other.startsWith(prefix), { hard: true });
+  const quotaResource = accountQuotaResource(activeHost);
+  const separateQuotas = source === "ramulus" && !!targetClient.getUsageQuotas;
+  const manualKey = useRef<string | null>(null);
+  const summary = useHostResource(
+    api.host,
+    available && canRead ? key : null,
+    async (signal) => {
+      if (!targetClient.getUsageSummary) return null;
+      const refresh = manualKey.current === key;
+      manualKey.current = null;
+      const split = separateQuotas && !refresh;
+      try {
+        const next = await targetClient.getUsageSummary(
+          {
+            range,
+            source,
+            tzOffsetMinutes,
+            ...(split ? { includeQuotas: false } : {}),
+            ...(refresh ? { refresh: true } : {}),
+          },
+          signal,
+        );
+        signal.throwIfAborted();
+        // Older Hosts return the combined report even when asked for totals only.
+        if (!split || next.quotas.length) api.host.resources.prime(quotaResource.key, next.quotas, quotaResource);
+        // Keep the account cache authoritative if access changes after a combined read.
+        return separateQuotas && next.quotas.length ? { ...next, quotas: [] } : next;
+      } catch (err) {
+        signal.throwIfAborted();
+        if (!isForbidden(err)) throw err;
+        clearOtherReports();
+        api.host.resources.invalidate(quotaResource.key, { hard: true, exact: true });
+        return "forbidden" as const;
+      }
+    },
+    { ...summaryPolicy, enabled: visible },
   );
-  const [warnDraft, setWarnDraft] = useState(() => cachedUsage?.budget.warnAtPercent ?? 80);
+  const readOnly = !canRead || summary.data === "forbidden";
+  const quotas = useHostResource(
+    api.host,
+    available && !readOnly && separateQuotas ? quotaResource.key : null,
+    async (signal) => {
+      try {
+        return (await targetClient.getUsageQuotas?.(signal)) ?? null;
+      } catch (err) {
+        if (isForbidden(err)) return null;
+        throw err;
+      }
+    },
+    { ...quotaResource, enabled: visible },
+  );
+  const report = summary.data === "forbidden" ? null : summary.data;
+  const { loading, refreshing, error } = summary;
+  const refreshUsage = () => {
+    manualKey.current = key;
+    void summary.refresh();
+  };
+
+  const [draftLimit, setLimitDraft] = useState<string | null>(null);
+  const [draftWarn, setWarnDraft] = useState<number | null>(null);
+  const limitDraft =
+    draftLimit ?? (report?.budget.monthlyLimitUsd != null ? String(report.budget.monthlyLimitUsd) : "");
+  const warnDraft = draftWarn ?? report?.budget.warnAtPercent ?? 80;
   const [savingBudgetAction, setSavingBudgetAction] = useState<"save" | "clear" | null>(null);
   const savingBudget = savingBudgetAction !== null;
-
   const mountedRef = useRef(true);
-  const abortRef = useRef<AbortController | null>(null);
   const limitInputRef = useRef<HTMLInputElement | null>(null);
-  const reportRef = useRef(report);
-  reportRef.current = report;
-  const activeHostRef = useRef(activeHost);
-  activeHostRef.current = activeHost;
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      abortRef.current?.abort();
     };
   }, []);
-
-  const loadUsage = useCallback(
-    async (
-      nextRange: UsageRange,
-      nextSource: UsageSourceScope,
-      opts?: { silent?: boolean; forceRefresh?: boolean },
-    ) => {
-      if (!targetClient.getUsageSummary) {
-        setLoading(false);
-        return;
-      }
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      if (opts?.silent) setRefreshing(true);
-      else {
-        setLoading(true);
-        setError(null);
-        setReadOnly(false);
-      }
-      try {
-        const tzOffsetMinutes = -new Date().getTimezoneOffset();
-        const query = {
-          range: nextRange,
-          source: nextSource,
-          ...(tzOffsetMinutes !== 0 ? { tzOffsetMinutes } : {}),
-          ...(opts?.forceRefresh ? { refresh: true } : {}),
-        };
-        const next = await targetClient.getUsageSummary(query, ctrl.signal);
-        if (!mountedRef.current || ctrl.signal.aborted) return;
-        const resource = accountQuotaResource(activeHostRef.current);
-        api.host.resources?.prime(resource.key, next.quotas, resource);
-        api.host.resources?.prime(`usageSummary:${effectiveHostKey}:${nextRange}:${nextSource}`, next, {
-          staleTimeMs: 30_000,
-        });
-        setReport(next);
-        setLimitDraft(next.budget.monthlyLimitUsd != null ? String(next.budget.monthlyLimitUsd) : "");
-        setWarnDraft(next.budget.warnAtPercent);
-        setSelectedDay(null);
-        setHoveredDay(null);
-        setError(null);
-      } catch (err) {
-        if (!mountedRef.current || ctrl.signal.aborted) return;
-        if (isForbidden(err)) setReadOnly(true);
-        else if (!opts?.silent || !reportRef.current) setError(err);
-      } finally {
-        if (mountedRef.current && abortRef.current === ctrl) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    },
-    [api.host.resources, effectiveHostKey, targetClient],
-  );
-
-  useEffect(() => {
-    const cached =
-      api.host.resources?.peek<UsageSummaryReport>(`usageSummary:${effectiveHostKey}:${range}:${source}`)?.data ?? null;
-    if (cached) {
-      setReport(cached);
-      setLimitDraft(cached.budget.monthlyLimitUsd != null ? String(cached.budget.monthlyLimitUsd) : "");
-      setWarnDraft(cached.budget.warnAtPercent);
-      setLoading(false);
-    }
-    void loadUsage(range, source, { silent: Boolean(cached ?? reportRef.current) });
-  }, [api.host.resources, effectiveHostKey, loadUsage, range, source]);
 
   const effectiveMetric: ChartMetric = useMemo(() => {
     if (chartMetric) return chartMetric;
@@ -397,17 +393,22 @@ export function UsagePage({
       });
       if (!mountedRef.current) return;
       const nextBudget = saved ?? { monthlyLimitUsd, warnAtPercent: normalizedWarn };
-      setReport((prev) =>
-        prev
-          ? {
-              ...prev,
-              budget: nextBudget,
-              budgetAlert: computeBudgetAlert(prev.currentMonthCostUsd, nextBudget),
-            }
-          : prev,
-      );
-      setLimitDraft(nextBudget.monthlyLimitUsd != null ? String(nextBudget.monthlyLimitUsd) : "");
-      setWarnDraft(nextBudget.warnAtPercent);
+      // A budget is shared by every range and source for this Host.
+      const latest = api.host.resources.peek<typeof summary.data>(key)?.data;
+      clearOtherReports();
+      if (latest && latest !== "forbidden") {
+        api.host.resources.prime(
+          key,
+          {
+            ...latest,
+            budget: nextBudget,
+            budgetAlert: computeBudgetAlert(latest.currentMonthCostUsd, nextBudget),
+          },
+          summaryPolicy,
+        );
+      }
+      setLimitDraft(null);
+      setWarnDraft(null);
       triggerHaptic(api.platform, api.ui, "selection");
       api.overlays.toast(clearedLimit ? t("usage.budgetCleared") : t("usage.budgetSaved"), { kind: "ok" });
     } catch (err) {
@@ -479,30 +480,27 @@ export function UsagePage({
   }, [limitDraft, report, warnDraft]);
   const canClearBudget = budgetLimit != null || limitDraft.trim().length > 0;
 
-  const nowTs = report?.generatedAt || Date.now();
+  const nowTs = Date.now();
   const totalTokens = report ? report.totals.inputTokens + report.totals.outputTokens : 0;
-  const freshInputTokens = report
-    ? Math.max(0, report.totals.inputTokens - report.totals.cacheReadTokens - report.totals.cacheWriteTokens)
-    : 0;
-  const freshPct = totalTokens > 0 ? Math.round((freshInputTokens / totalTokens) * 100) : 0;
-  const cachePctOfTotal =
-    totalTokens > 0 && report ? Math.round((report.totals.cacheReadTokens / totalTokens) * 100) : 0;
-  const outPct = totalTokens > 0 && report ? Math.max(0, 100 - freshPct - cachePctOfTotal) : 0;
+  const mix = report && tokenMix(report.totals);
+  const deduplicated = report?.sources.reduce((n, s) => n + s.deduplicatedSessions, 0) ?? 0;
+  const truncated = report?.sources.reduce((n, s) => n + s.truncatedFiles, 0) ?? 0;
 
-  // Determine sparse X-axis tick step so dates never crowd on narrow viewports
-  const labelStride = timeline.length <= 8 ? 1 : timeline.length <= 18 ? 3 : timeline.length <= 35 ? 5 : 12;
+  // Space a few ticks evenly between both endpoints. The inspector shows the selected day.
+  const intervals = timeline.length <= 7 ? Math.max(1, timeline.length - 1) : 5;
+  const tickIndices = new Set(
+    Array.from({ length: intervals + 1 }, (_, i) => Math.round((i * (timeline.length - 1)) / intervals)),
+  );
 
-  const liveQuotas = report
-    ? report.quotas.filter(
-        (q) =>
-          q.windows.length > 0 ||
-          Boolean(q.balanceDisplay) ||
-          q.resetCreditsAvailable != null ||
-          q.status === "error" ||
-          q.status === "expired" ||
-          q.status === "rate_limited",
-      )
-    : [];
+  const liveQuotas = ((separateQuotas ? quotas.data : report?.quotas) ?? []).filter(
+    (q) =>
+      q.windows.length > 0 ||
+      Boolean(q.balanceDisplay) ||
+      q.resetCreditsAvailable != null ||
+      q.status === "error" ||
+      q.status === "expired" ||
+      q.status === "rate_limited",
+  );
 
   return (
     <div className="usage-page">
@@ -512,26 +510,86 @@ export function UsagePage({
         actions={<HostPicker sources={hostSources} value={effectiveHostKey} onChange={setHostKey} />}
       />
 
+      {available && !readOnly ? (
+        <div className="usage-toolbar">
+          <div className="usage-toolbar-filters">
+            <fieldset className="seg" aria-label={t("usage.title")}>
+              {RANGES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  aria-pressed={range === r}
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    setSelectedDay(null);
+                    setHoveredDay(null);
+                    setRange(r);
+                  }}
+                >
+                  {t(`usage.range.${r}`)}
+                </button>
+              ))}
+            </fieldset>
+            <fieldset className="seg" aria-label={t("usage.source.label")}>
+              {SOURCES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={source === s}
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    setSelectedDay(null);
+                    setHoveredDay(null);
+                    setSource(s);
+                  }}
+                >
+                  {t(s === "ramulus" ? "usage.source.ramulus" : "usage.source.all")}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+          <div className="usage-toolbar-actions">
+            {report ? (
+              <small className="dim num">
+                {t("usage.updatedAt", { time: formatTime(report.generatedAt, locale, { timeStyle: "short" }) })}
+              </small>
+            ) : null}
+            <button type="button" className="btn sm ghost" disabled={!report?.totals.turns} onClick={handleExportCsv}>
+              <Icon name="download" cls="xs" />
+              <span>{t("usage.exportCsv")}</span>
+            </button>
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={loading || refreshing}
+              aria-busy={refreshing || undefined}
+              onClick={refreshUsage}
+            >
+              {refreshing ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+              <span>{t("usage.refresh")}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div role="status" className="set-note err voice-error-row usage-state-notice">
+          <span>{t("usage.loadFailed", { message: error })}</span>
+          <button type="button" className="btn sm" onClick={refreshUsage}>
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
+
       {!available ? (
         <div className="set-note usage-state-notice">{t("usage.unavailable")}</div>
       ) : readOnly ? (
         <div className="set-note usage-state-notice">{t("usage.readOnly")}</div>
       ) : loading && !report ? (
         <DelayedUsageSkeleton label={t("usage.loading")} />
-      ) : error && !report ? (
-        <div className="set-note err voice-error-row usage-state-notice">
-          <span>{t("usage.loadFailed", { message: formatUserError(error, t) })}</span>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => void loadUsage(range, source, { forceRefresh: true })}
-          >
-            {t("common.retry")}
-          </button>
-        </div>
       ) : report ? (
         <>
-          {/* 1. Monthly Soft Budget Alert Banner (calendar-month scope) */}
+          {/* Monthly Soft Budget Alert Banner (calendar-month scope) */}
           {report.budgetAlert === "exceeded" && budgetLimit != null ? (
             <div className="notice err usage-alert-banner" role="alert">
               <Icon name="shield" cls="sm" />
@@ -555,83 +613,7 @@ export function UsagePage({
             </div>
           ) : null}
 
-          {/* 2. Live Subscription Quotas (real-time scope — clearly separated above time-range toolbar) */}
-          {liveQuotas.length > 0 ? (
-            <SetSection
-              setting="usage.quotasSection"
-              title={t("usage.quotasSection")}
-              tip={t("usage.quotasTip")}
-              actions={
-                onNavigate ? (
-                  <button type="button" className="btn xs ghost" onClick={() => onNavigate("providers")}>
-                    <span>{t("usage.quotasManage")}</span>
-                    <Icon name="arrowR" cls="xs" />
-                  </button>
-                ) : undefined
-              }
-            >
-              <AccountQuotaList quotas={liveQuotas} now={nowTs} />
-            </SetSection>
-          ) : null}
-
-          {/* 3. Range Filter, Source Scope & Action Toolbar (governs KPIs, Daily Activity, and Breakdown below) */}
-          <div className="usage-toolbar">
-            <div className="usage-toolbar-filters">
-              <fieldset className="seg" aria-label={t("usage.title")}>
-                {RANGES.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    aria-pressed={range === r}
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      setRange(r);
-                    }}
-                  >
-                    {t(`usage.range.${r}`)}
-                  </button>
-                ))}
-              </fieldset>
-              <fieldset className="seg" aria-label={t("usage.source.label")}>
-                {SOURCES.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    aria-pressed={source === s}
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      setSource(s);
-                    }}
-                  >
-                    {t(s === "ramulus" ? "usage.source.ramulus" : "usage.source.all")}
-                  </button>
-                ))}
-              </fieldset>
-            </div>
-            <div className="usage-toolbar-actions">
-              <button
-                type="button"
-                className="btn sm ghost"
-                disabled={report.totals.turns === 0}
-                onClick={handleExportCsv}
-              >
-                <Icon name="download" cls="xs" />
-                <span>{t("usage.exportCsv")}</span>
-              </button>
-              <button
-                type="button"
-                className="btn sm ghost"
-                disabled={refreshing}
-                aria-busy={refreshing || undefined}
-                onClick={() => void loadUsage(range, source, { silent: true, forceRefresh: true })}
-              >
-                {refreshing ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-                <span>{t("usage.refresh")}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 4. Hero KPI Strip */}
+          {/* Hero KPI Strip */}
           <div className="usage-kpi-grid">
             <article className="usage-kpi-card" data-kpi="cost">
               <div className="usage-kpi-head">
@@ -661,18 +643,20 @@ export function UsagePage({
                   </span>
                 ) : null}
               </div>
-              <strong className="usage-kpi-val num">{formatCompactTokens(totalTokens)}</strong>
-              {totalTokens > 0 ? (
+              <strong className="usage-kpi-val num">
+                {totalTokens < 1_000_000 ? formatNumber(totalTokens, locale) : formatCompactTokens(totalTokens)}
+              </strong>
+              {mix && totalTokens > 0 ? (
                 <div className="usage-mix-bar" aria-hidden="true">
-                  {freshPct > 0 ? <span className="is-fresh" style={{ width: `${freshPct}%` }} /> : null}
-                  {cachePctOfTotal > 0 ? <span className="is-cache" style={{ width: `${cachePctOfTotal}%` }} /> : null}
-                  {outPct > 0 ? <span className="is-output" style={{ width: `${outPct}%` }} /> : null}
+                  {mix.fresh > 0 ? <span className="is-fresh" style={{ width: `${mix.fresh}%` }} /> : null}
+                  {mix.cache > 0 ? <span className="is-cache" style={{ width: `${mix.cache}%` }} /> : null}
+                  {mix.output > 0 ? <span className="is-output" style={{ width: `${mix.output}%` }} /> : null}
                 </div>
               ) : null}
               <small className="usage-kpi-sub dim">
                 {t("usage.kpiTokensSub", {
-                  input: formatCompactTokens(report.totals.inputTokens),
-                  output: formatCompactTokens(report.totals.outputTokens),
+                  input: formatNumber(report.totals.inputTokens, locale),
+                  output: formatNumber(report.totals.outputTokens, locale),
                 })}
               </small>
             </article>
@@ -688,7 +672,7 @@ export function UsagePage({
               </div>
               <strong className="usage-kpi-val num">{formatUsd(report.totals.estimatedCacheSavingsUsd)}</strong>
               <small className="usage-kpi-sub dim">
-                {t("usage.kpiCacheSub", { tokens: formatCompactTokens(report.totals.cacheReadTokens) })}
+                {t("usage.kpiCacheSub", { tokens: formatNumber(report.totals.cacheReadTokens, locale) })}
               </small>
             </article>
 
@@ -706,7 +690,15 @@ export function UsagePage({
             </article>
           </div>
 
-          {/* 5. Interactive Daily Activity Chart */}
+          {deduplicated || truncated ? (
+            <div className="set-note usage-state-notice">
+              {deduplicated ? t("usage.sourcesDedupNote", { n: deduplicated }) : null}
+              {deduplicated && truncated ? " · " : null}
+              {truncated ? t("usage.sourcesTruncatedNote", { n: truncated }) : null}
+            </div>
+          ) : null}
+
+          {/* Interactive Daily Activity Chart */}
           <SetSection
             setting="usage.dailySection"
             title={t("usage.dailySection")}
@@ -743,24 +735,20 @@ export function UsagePage({
                         ? t("usage.dayInspector", {
                             day: inspectedBucket.day,
                             cost: formatUsd(inspectedBucket.estimatedCostUsd),
-                            tokens: formatCompactTokens(inspectedBucket.inputTokens + inspectedBucket.outputTokens),
-                            fresh: formatCompactTokens(
-                              Math.max(
-                                0,
-                                inspectedBucket.inputTokens -
-                                  inspectedBucket.cacheReadTokens -
-                                  inspectedBucket.cacheWriteTokens,
-                              ),
+                            tokens: formatNumber(inspectedBucket.inputTokens + inspectedBucket.outputTokens, locale),
+                            fresh: formatNumber(
+                              Math.max(0, inspectedBucket.inputTokens - inspectedBucket.cacheReadTokens),
+                              locale,
                             ),
-                            cache: formatCompactTokens(inspectedBucket.cacheReadTokens),
-                            output: formatCompactTokens(inspectedBucket.outputTokens),
+                            cache: formatNumber(inspectedBucket.cacheReadTokens, locale),
+                            output: formatNumber(inspectedBucket.outputTokens, locale),
                             turns: inspectedBucket.turns,
                           })
                         : t("usage.dayInspectorEmpty", { day: inspectedBucket.day })
                       : t("usage.daySummaryDefault", {
                           days: report.activeDays,
                           cost: formatUsd(report.avgDailyCostUsd),
-                          tokens: formatCompactTokens(report.avgDailyTokens),
+                          tokens: formatNumber(report.avgDailyTokens, locale),
                           peak: chartScale.peakDay ? chartScale.peakDay.day.slice(5) : "—",
                         })}
                   </div>
@@ -810,25 +798,17 @@ export function UsagePage({
                               : bucket.turns;
                         const heightPct = val > 0 ? Math.max(5, Math.round((val / chartScale.max) * 100)) : 0;
                         const shortDay = bucket.day.slice(5);
-                        const showLabel = idx === 0 || idx === timeline.length - 1 || idx % labelStride === 0;
+                        const showLabel = tickIndices.has(idx);
                         const isActive = (hoveredDay ?? selectedDay) === bucket.day;
 
-                        const bucketFresh = Math.max(
-                          0,
-                          bucket.inputTokens - bucket.cacheReadTokens - bucket.cacheWriteTokens,
-                        );
-                        const segFresh =
-                          bucketTotalTokens > 0 ? Math.round((bucketFresh / bucketTotalTokens) * 100) : 0;
-                        const segCache =
-                          bucketTotalTokens > 0 ? Math.round((bucket.cacheReadTokens / bucketTotalTokens) * 100) : 0;
-                        const segOut = Math.max(0, 100 - segFresh - segCache);
+                        const { fresh: segFresh, cache: segCache, output: segOut } = tokenMix(bucket);
 
                         return (
                           <li key={bucket.day} className={`usage-bar-col${isActive ? " is-active" : ""}`}>
                             <button
                               type="button"
                               className="usage-bar-btn"
-                              aria-label={`${bucket.day}: ${formatUsd(bucket.estimatedCostUsd)} · ${formatCompactTokens(bucketTotalTokens)} · ${bucket.turns}`}
+                              aria-label={`${bucket.day}: ${formatUsd(bucket.estimatedCostUsd)} · ${formatNumber(bucketTotalTokens, locale)} · ${bucket.turns}`}
                               aria-pressed={selectedDay === bucket.day}
                               onMouseEnter={() => setHoveredDay(bucket.day)}
                               onFocus={() => setHoveredDay(bucket.day)}
@@ -866,7 +846,7 @@ export function UsagePage({
             )}
           </SetSection>
 
-          {/* 7. Multi-Dimension Breakdown & Top Sessions */}
+          {/* Multi-Dimension Breakdown & Top Sessions */}
           <SetSection
             setting="usage.breakdownSection"
             title={t("usage.breakdownSection")}
@@ -926,7 +906,7 @@ export function UsagePage({
                           <div className="usage-item-metrics num">
                             <strong>{formatUsd(sess.estimatedCostUsd)}</strong>
                             <small className="dim">
-                              {formatCompactTokens(sessTokens)}
+                              {formatNumber(sessTokens, locale)}
                               {sessCachePct > 0 ? ` · ${t("usage.rowCachePct", { pct: sessCachePct })}` : ""}
                             </small>
                           </div>
@@ -987,8 +967,8 @@ export function UsagePage({
                         <div className="usage-item-sub dim num">
                           <span>
                             {t("usage.rowMetaTokens", {
-                              input: formatCompactTokens(row.inputTokens),
-                              output: formatCompactTokens(row.outputTokens),
+                              input: formatNumber(row.inputTokens, locale),
+                              output: formatNumber(row.outputTokens, locale),
                             })}
                           </span>
                           {rowCacheHit > 0 ? (
@@ -1013,7 +993,7 @@ export function UsagePage({
                         <strong title={t(`usage.costSource.${row.costSource}`)}>
                           {formatUsd(row.estimatedCostUsd)}
                         </strong>
-                        <small className="dim">{formatCompactTokens(rowTokens)}</small>
+                        <small className="dim">{formatNumber(rowTokens, locale)}</small>
                       </div>
                     </li>
                   );
@@ -1022,7 +1002,34 @@ export function UsagePage({
             )}
           </SetSection>
 
-          {/* 8. Monthly Budget & Forecast */}
+          {/* Quota probes can finish later without moving the chart or filters. */}
+          {quotas.error && !liveQuotas.length ? (
+            <div role="status" className="set-note usage-state-notice">
+              {t("usage.quotasSection")} · {quotas.error}
+              <button type="button" className="btn sm ghost" onClick={() => void quotas.refresh()}>
+                {t("common.retry")}
+              </button>
+            </div>
+          ) : null}
+          {liveQuotas.length > 0 ? (
+            <SetSection
+              setting="usage.quotasSection"
+              title={t("usage.quotasSection")}
+              tip={t("usage.quotasTip")}
+              actions={
+                onNavigate ? (
+                  <button type="button" className="btn xs ghost" onClick={() => onNavigate("providers")}>
+                    <span>{t("usage.quotasManage")}</span>
+                    <Icon name="arrowR" cls="xs" />
+                  </button>
+                ) : undefined
+              }
+            >
+              <AccountQuotaList quotas={liveQuotas} now={nowTs} />
+            </SetSection>
+          ) : null}
+
+          {/* Monthly Budget & Forecast */}
           <SetSection setting="usage.budgetSection" title={t("usage.budgetSection")} tip={t("usage.budgetTip")}>
             {budgetLimit != null ? (
               <div className="usage-budget-overview">

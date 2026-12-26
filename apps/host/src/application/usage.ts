@@ -74,14 +74,14 @@ interface JoinedUsageRow {
   cache_write_tokens: number;
   cost_usd: number | null;
   recorded_at: number;
-  turn_data: string | null;
-  agent_executor: string | null;
+  executor: string | null;
+  model: string | null;
+  reasoning_tokens: number | null;
   agent_title: string | null;
   agent_native_executor: string | null;
   agent_native_id: string | null;
   workspace_id: string | null;
   workspace_name: string | null;
-  agent_data: string | null;
   project_id: string | null;
   project_name: string | null;
 }
@@ -109,6 +109,7 @@ export interface UsageAnalyticsServiceOptions {
 export interface GetUsageSummaryOptions {
   source?: string;
   tzOffsetMinutes?: number;
+  includeQuotas?: boolean;
   refresh?: boolean;
   allowedWorkspaceIds?: ReadonlySet<string> | null;
   signal?: AbortSignal;
@@ -146,17 +147,11 @@ function localMonthBounds(
   return { monthStartMs, dayOfMonth, daysInMonth };
 }
 
-function rangeCutoff(range: UsageRange, now: number): number {
-  switch (range) {
-    case "7d":
-      return now - 7 * DAY_MS;
-    case "30d":
-      return now - 30 * DAY_MS;
-    case "90d":
-      return now - 90 * DAY_MS;
-    case "all":
-      return 0;
-  }
+function rangeCutoff(range: UsageRange, now: number, tzOffsetMinutes: number): number {
+  if (range === "all") return 0;
+  const offset = tzOffsetMinutes * 60_000;
+  const today = Math.floor((now + offset) / DAY_MS) * DAY_MS - offset;
+  return today - (Number.parseInt(range, 10) - 1) * DAY_MS;
 }
 
 interface TotalsAccumulator extends UsageTotals {
@@ -250,55 +245,6 @@ function finalizeTotals(acc: TotalsAccumulator): UsageTotals {
     estimatedCacheSavingsUsd: acc.estimatedCacheSavingsUsd,
     costSource: resolveCostSource(acc),
   };
-}
-
-type CachedAgentTurnMeta = { executor?: string | undefined; model?: string | null | undefined };
-
-function parseTurnMeta(
-  turnData: string | null,
-  agentData: string | null,
-  fallbackExecutor: string | null,
-  agentMetaCache?: Map<string, CachedAgentTurnMeta>,
-  agentId?: string,
-): { executor: string; model: string | null; reasoningTokens: number } {
-  let executor = fallbackExecutor?.trim() || "";
-  let model: string | null = null;
-  let reasoningTokens = 0;
-  if (turnData) {
-    try {
-      const parsed = JSON.parse(turnData) as {
-        usage?: { executor?: string; model?: string | null; reasoningTokens?: number };
-      };
-      if (parsed.usage?.executor) executor = parsed.usage.executor;
-      if (parsed.usage?.model) model = parsed.usage.model;
-      if (
-        typeof parsed.usage?.reasoningTokens === "number" &&
-        Number.isFinite(parsed.usage.reasoningTokens) &&
-        parsed.usage.reasoningTokens > 0
-      ) {
-        reasoningTokens = Math.trunc(parsed.usage.reasoningTokens);
-      }
-    } catch {
-      // ignore malformed turn json
-    }
-  }
-  if ((!executor || !model) && agentData) {
-    let parsed = agentId && agentMetaCache ? agentMetaCache.get(agentId) : undefined;
-    if (!parsed) {
-      let resolved: CachedAgentTurnMeta = {};
-      try {
-        const raw = JSON.parse(agentData) as { executor?: string; model?: string | null };
-        resolved = { executor: raw.executor, model: raw.model };
-      } catch {
-        resolved = {};
-      }
-      parsed = resolved;
-      if (agentId && agentMetaCache) agentMetaCache.set(agentId, resolved);
-    }
-    if (!executor && parsed.executor) executor = parsed.executor;
-    if (!model && parsed.model) model = parsed.model;
-  }
-  return { executor: executor || "unknown", model, reasoningTokens };
 }
 
 function computeEffectiveCost(
@@ -1152,29 +1098,20 @@ export class UsageAnalyticsService {
     const sourceScope = parsedSource.data;
     const tzOffset = clampTzOffsetMinutes(options?.tzOffsetMinutes);
     const now = this.#now();
-    const cutoff = rangeCutoff(range, now);
+    const cutoff = rangeCutoff(range, now, tzOffset);
     const { monthStartMs, dayOfMonth, daysInMonth } = localMonthBounds(now, tzOffset);
     const allowedWs = options?.allowedWorkspaceIds ?? null;
     const querySince = Math.min(cutoff, monthStartMs);
 
-    // Build normalized workspace lookup for matching native session cwds to Ramulus projects/workspaces.
-    const projectsById = new Map(this.#repo.projects().map((p) => [p.id, p]));
-    const workspaceEntries: WorkspaceMatchEntry[] = (
-      await Promise.all(
-        this.#repo.workspaces().map(async (ws) => ({
-          id: ws.id,
-          name: ws.name,
-          projectId: ws.projectId,
-          projectName: projectsById.get(ws.projectId)?.name ?? ws.name,
-          normPath: await normalizeCwdKey(ws.path),
-        })),
-      )
-    ).sort((a, b) => b.normPath.length - a.normPath.length);
-
     // 1. Read Ramulus SQLite `turn_usage` rows
-    const ramulusRows = this.#db
-      .stmt<[number], JoinedUsageRow>(
-        `SELECT
+    // Extract only billing metadata. Returning full turn messages and repeating an Agent's
+    // entire JSON document for every row makes the heap grow with transcript size.
+    const ramulusRows =
+      sourceScope === "native"
+        ? []
+        : this.#db
+            .stmt<[number, number], JoinedUsageRow>(
+              `SELECT
            tu.turn_id,
            tu.agent_id,
            tu.input_tokens,
@@ -1183,14 +1120,25 @@ export class UsageAnalyticsService {
            tu.cache_write_tokens,
            tu.cost_usd,
            tu.recorded_at,
-           t.data AS turn_data,
-           a.executor AS agent_executor,
+           coalesce(
+             CASE WHEN json_valid(t.data) THEN coalesce(
+               json_extract(t.data, '$.usage.executor'), json_extract(t.data, '$.executor')) END,
+             nullif(a.executor, ''),
+             CASE WHEN json_valid(a.data) THEN json_extract(a.data, '$.executor') END
+           ) AS executor,
+           coalesce(
+             CASE WHEN json_valid(t.data) THEN coalesce(
+               json_extract(t.data, '$.runtimeModel.model'),
+               json_extract(t.data, '$.usage.model'),
+               json_extract(t.data, '$.model')) END,
+             CASE WHEN json_valid(a.data) THEN json_extract(a.data, '$.model') END
+           ) AS model,
+           CASE WHEN json_valid(t.data) THEN json_extract(t.data, '$.usage.reasoningTokens') END AS reasoning_tokens,
            a.title AS agent_title,
            a.native_executor AS agent_native_executor,
            a.native_id AS agent_native_id,
            a.workspace_id AS workspace_id,
            w.name AS workspace_name,
-           a.data AS agent_data,
            w.project_id AS project_id,
            p.name AS project_name
          FROM turn_usage tu
@@ -1198,10 +1146,10 @@ export class UsageAnalyticsService {
          LEFT JOIN agents a ON a.id = tu.agent_id
          LEFT JOIN workspaces w ON w.id = a.workspace_id
          LEFT JOIN projects p ON p.id = w.project_id
-         WHERE tu.recorded_at >= ?
+         WHERE tu.recorded_at BETWEEN ? AND ?
          ORDER BY tu.recorded_at ASC`,
-      )
-      .all(querySince);
+            )
+            .all(querySince, now);
 
     // Track native session keys already recorded in Ramulus `turn_usage` so `"all"` mode never double-counts.
     // Also detect legacy context-only sessions (all rows have 0 output, 0 cache, null cost) so richer
@@ -1216,7 +1164,7 @@ export class UsageAnalyticsService {
       workspaceLabel: string | null;
     }
     const ramulusNativeSessions = new Map<string, RamulusNativeSessionMeta>();
-    for (const row of ramulusRows) {
+    for (const row of sourceScope === "all" ? ramulusRows : []) {
       if (row.agent_native_executor && row.agent_native_id) {
         const nativeKey = `${row.agent_native_executor.toLowerCase()}:${row.agent_native_id}`;
         const rowIsRich =
@@ -1242,17 +1190,21 @@ export class UsageAnalyticsService {
     }
 
     // 2. Scan native local CLI sessions AND probe live account/gateway quotas concurrently
-    const { nativeScan, quotas } = await this.#readQuotaSources(
-      sourceScope === "ramulus" ? null : querySince,
-      Boolean(options?.refresh),
-      options?.signal,
-    );
+    const scanSince = sourceScope === "ramulus" ? null : querySince;
+    const refresh = Boolean(options?.refresh);
+    const { nativeScan, quotas } =
+      options?.includeQuotas === false
+        ? {
+            nativeScan: scanSince === null ? null : await this.#scanNative(scanSince, refresh, options.signal),
+            quotas: [],
+          }
+        : await this.#readQuotaSources(scanSince, refresh, options?.signal);
 
     const supersededRamulusNativeKeys = new Set<string>();
     if (sourceScope === "all" && nativeScan) {
       const nativeKeysWithOutput = new Set<string>();
       for (const rec of nativeScan.records) {
-        if (rec.outputTokens > 0 && rec.timestamp >= querySince) {
+        if (rec.outputTokens > 0 && rec.timestamp >= querySince && rec.timestamp <= now) {
           nativeKeysWithOutput.add(`${rec.executor.toLowerCase()}:${rec.nativeId}`);
         }
       }
@@ -1363,6 +1315,7 @@ export class UsageAnalyticsService {
       agentId: string | null;
       nativeId: string | null;
     }): void => {
+      if (rec.timestamp > now || rec.timestamp < querySince) return;
       const cost = computeEffectiveCost(rec.reportedCostUsd, rec.model, {
         inputTokens: rec.inputTokens,
         outputTokens: rec.outputTokens,
@@ -1453,7 +1406,6 @@ export class UsageAnalyticsService {
 
     // Ingest Ramulus rows (unless source === "native")
     if (sourceScope !== "native") {
-      const agentMetaCache = new Map<string, CachedAgentTurnMeta>();
       for (const row of ramulusRows) {
         if (allowedWs && (!row.workspace_id || !allowedWs.has(row.workspace_id))) {
           continue;
@@ -1465,13 +1417,9 @@ export class UsageAnalyticsService {
         if (nativeKey && supersededRamulusNativeKeys.has(nativeKey)) {
           continue;
         }
-        const { executor, model, reasoningTokens } = parseTurnMeta(
-          row.turn_data,
-          row.agent_data,
-          row.agent_executor,
-          agentMetaCache,
-          row.agent_id,
-        );
+        const executor = row.executor?.trim() || "unknown";
+        const model = row.model || null;
+        const reasoningTokens = Math.max(0, Math.trunc(row.reasoning_tokens || 0));
         const inputTokens = Math.max(0, Math.trunc(row.input_tokens || 0));
         const outputTokens = Math.max(0, Math.trunc(row.output_tokens || 0));
         const cacheReadTokens = Math.max(0, Math.trunc(row.cache_read_tokens || 0));
@@ -1502,6 +1450,19 @@ export class UsageAnalyticsService {
 
     // Ingest Native CLI records (when source !== "ramulus")
     if (nativeScan && sourceScope !== "ramulus") {
+      // Local usage rows already carry their workspace. Only native logs require filesystem lookups.
+      const projectsById = new Map(this.#repo.projects().map((p) => [p.id, p]));
+      const workspaceEntries: WorkspaceMatchEntry[] = (
+        await Promise.all(
+          this.#repo.workspaces().map(async (ws) => ({
+            id: ws.id,
+            name: ws.name,
+            projectId: ws.projectId,
+            projectName: projectsById.get(ws.projectId)?.name ?? ws.name,
+            normPath: await normalizeCwdKey(ws.path),
+          })),
+        )
+      ).sort((a, b) => b.normPath.length - a.normPath.length);
       const uniqueCwds = new Set<string>();
       for (const rec of nativeScan.records) {
         if (rec.cwd) uniqueCwds.add(rec.cwd);

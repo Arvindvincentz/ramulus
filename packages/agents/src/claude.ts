@@ -2536,20 +2536,23 @@ class ClaudeSession implements AgentSession {
           .find((v) => v !== null && Number.isFinite(v) && Math.trunc(v) > 0) ?? null;
       const contextWindow = rawCw !== null ? Math.trunc(rawCw) : null;
       if (contextWindow !== null) this.#lastContextWindow = contextWindow;
-      const cacheRead = lastUsage?.cacheReadTokens ?? Math.max(0, Math.trunc(num(usage.cache_read_input_tokens) ?? 0));
-      const cacheWrite =
-        lastUsage?.cacheWriteTokens ?? Math.max(0, Math.trunc(num(usage.cache_creation_input_tokens) ?? 0));
-      const inputTokens =
-        lastUsage?.inputTokens ?? Math.max(0, Math.trunc((num(usage.input_tokens) ?? 0) + cacheRead + cacheWrite));
-      const rawResultOutput = num(usage.output_tokens);
-      const outputTokens =
-        rawResultOutput !== null && Number.isFinite(rawResultOutput) && rawResultOutput >= 0
-          ? Math.trunc(rawResultOutput)
-          : (lastUsage?.outputTokens ?? 0);
+      // Result usage covers the whole prompt. The last assistant message only
+      // describes the final request, which determines context occupancy.
+      const count = (raw: unknown, fallback = 0) => {
+        const value = num(raw);
+        return value !== null && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : fallback;
+      };
+      const cacheRead = count(usage.cache_read_input_tokens, lastUsage?.cacheReadTokens);
+      const cacheWrite = count(usage.cache_creation_input_tokens, lastUsage?.cacheWriteTokens);
+      const lastFresh = lastUsage ? lastUsage.inputTokens - lastUsage.cacheReadTokens - lastUsage.cacheWriteTokens : 0;
+      const inputTokens = count(usage.input_tokens, lastFresh) + cacheRead + cacheWrite;
+      const outputTokens = count(usage.output_tokens, lastUsage?.outputTokens);
+      const contextTokens = lastUsage ? lastUsage.inputTokens + lastUsage.outputTokens : 0;
       const costUsd = num(frame.total_cost_usd);
-      if (inputTokens > 0) this.#lastContextTokens = inputTokens;
+      if (inputTokens > 0) this.#lastContextTokens = contextTokens || inputTokens + outputTokens;
       this.#core.emit({
         type: "usage",
+        ...(contextTokens && contextTokens !== inputTokens + outputTokens ? { scope: "turn", contextTokens } : {}),
         inputTokens,
         outputTokens,
         ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),

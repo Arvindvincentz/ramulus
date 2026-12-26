@@ -728,6 +728,21 @@ function scenario(text, turnId) {
     notify("item/completed", { ...base, item: { ...item, id: "cmp-2" } });
     complete(turnId, "completed");
     report(775042, 0, 0, 4200);
+  } else if (text === "multi-step-usage") {
+    const report = (totalTokens, inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens) =>
+      notify("thread/tokenUsage/updated", {
+        ...base,
+        tokenUsage: {
+          total: { totalTokens },
+          last: { inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens },
+          modelContextWindow: 200000,
+        },
+      });
+    report(101100, 1000, 100, 800, 60);
+    report(101100, 1000, 100, 800, 60);
+    report(102320, 1200, 20, 900, 10);
+    report(101100, 1000, 100, 800, 60);
+    complete(turnId, "completed");
   } else if (text === "wrong-turn-usage") {
     notify("thread/tokenUsage/updated", {
       threadId,

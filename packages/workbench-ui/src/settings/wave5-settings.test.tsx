@@ -48,6 +48,7 @@ async function openSettingsPage(navLabel: string, headingLabel = navLabel) {
   const btn = within(dlg).getAllByRole("button", { name: navLabel })[0];
   if (!btn) throw new Error(`Expected settings nav button ${navLabel}`);
   fireEvent.click(btn);
+  await vi.dynamicImportSettled();
   await within(dlg).findByRole("heading", { name: headingLabel });
   return dlg;
 }

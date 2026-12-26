@@ -7741,7 +7741,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       await wait();
       const range = typeof query === "string" ? query : (query.range ?? "30d");
       const source = typeof query === "string" ? "ramulus" : (query.source ?? "ramulus");
-      return buildFixtureUsage(range, source);
+      const report = buildFixtureUsage(range, source);
+      return typeof query === "object" && query.includeQuotas === false ? { ...report, quotas: [] } : report;
     },
     async getUsageQuotas() {
       await wait();

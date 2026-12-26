@@ -675,6 +675,7 @@ function MessageMoreButton({
 }) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const { text, turnId } = entry.item;
   if (!text || (entry.k === "prose" && entry.item.streaming)) return null;
 
@@ -707,7 +708,7 @@ function MessageMoreButton({
     }
     if (restore) items.push({ label: t("msg.restoreHere"), icon: "reset", run: () => restore(turnId) });
     const agent = committed && api.host.getState().agents.find((a) => a.id === entry.item.agentId);
-    if (liveUsage) items.unshift({ group: usageLabels(t, liveUsage).join(" · ") }, { sep: true });
+    if (liveUsage) items.unshift({ group: usageLabels(t, liveUsage, locale).join(" · ") }, { sep: true });
     if (agent) items.push({ sep: true }, ...agentCopyItems(api, agent));
     api.overlays.menu(ev.currentTarget, items, { align: entry.k === "user" ? "end" : "start" });
   };
@@ -2903,19 +2904,15 @@ function Live({
   );
 }
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
-function usageLabels(t: ReturnType<typeof useT>, usage: NonNullable<Turn["usage"]>) {
-  const labels = [
-    t("chat.usage.in", { count: formatTokens(usage.inputTokens) }),
-    t("chat.usage.out", { count: formatTokens(usage.outputTokens) }),
-  ];
-  if ("cacheReadTokens" in usage && usage.cacheReadTokens)
-    labels.push(t("chat.usage.cached", { count: formatTokens(usage.cacheReadTokens) }));
+function usageLabels(
+  t: ReturnType<typeof useT>,
+  usage: NonNullable<Turn["usage"]>,
+  locale: ReturnType<typeof useLocale>,
+) {
+  const labels = [t("chat.usage.in", { count: formatNumber(usage.inputTokens, locale) })];
+  if (usage.cacheReadTokens)
+    labels.push(t("chat.usage.cached", { count: formatNumber(usage.cacheReadTokens, locale) }));
+  labels.push(t("chat.usage.out", { count: formatNumber(usage.outputTokens, locale) }));
   if ("costUsd" in usage && usage.costUsd) labels.push(`$${usage.costUsd.toFixed(4)}`);
   return labels;
 }
@@ -3848,7 +3845,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
           {branch && branch.total >= 2 ? <BranchSwitcher branch={branch} onSwitch={actions.switchBranch} /> : null}
           {usage ? (
             <span className="turn-usage-line">
-              {usageLabels(t, usage).map((label) => (
+              {usageLabels(t, usage, locale).map((label) => (
                 <span key={label}>{label}</span>
               ))}
             </span>

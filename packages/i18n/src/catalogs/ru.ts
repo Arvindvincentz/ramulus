@@ -8337,7 +8337,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.ttsDisabledTitle": "Чтение вслух выключено",
   "usage.title": "Расход и бюджет",
   "usage.lead":
-    "Отслеживайте токены, расчётные затраты, эффективность кэша промптов, текущие квоты и месячные бюджеты в Ramulus и локальных CLI.",
+    "В каждом раунде суммируются все зарегистрированные вызовы модели. Ввод включает чтение из кэша. Если стоимость не указана, она оценивается по известным тарифам.",
   "usage.range.7d": "7 дней",
   "usage.range.30d": "30 дней",
   "usage.range.90d": "90 дней",
@@ -8345,6 +8345,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "usage.source.label": "Охват данных",
   "usage.source.ramulus": "Ramulus",
   "usage.source.all": "+ Внешние CLI",
+  "usage.updatedAt": "Обновлено {time}",
   "usage.refresh": "Обновить",
   "usage.exportCsv": "Экспорт CSV",
   "usage.exportDone": "Таблица расхода экспортирована в CSV",
@@ -8370,8 +8371,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "usage.kpiTurnsSub":
     "{sessions, plural, one {# сессия} few {# сессии} many {# сессий} other {# сессии}} · {days, plural, one {# активный день} few {# активных дня} many {# активных дней} other {# активного дня}}",
   "usage.sourcesTitle": "Подключённые источники",
-  "usage.sourcesDedupNote": "Дедуплицировано пересекающихся нативных сессий: {n}",
-  "usage.sourcesTruncatedNote": "Слишком крупных журналов с выборкой по сводке в конце: {n}",
+  "usage.sourcesDedupNote":
+    "{n, plural, one {# повторяющийся нативный сеанс учтён один раз} few {# повторяющихся нативных сеанса учтены один раз} many {# повторяющихся нативных сеансов учтены один раз} other {# повторяющегося нативного сеанса учтены один раз}}",
+  "usage.sourcesTruncatedNote":
+    "{n, plural, one {# журнал прочитан частично или пропущен} few {# журнала прочитаны частично или пропущены} many {# журналов прочитаны частично или пропущены} other {# журнала прочитано частично или пропущено}}. Данные могут быть неполными.",
   "usage.sourcesEmpty": "Локальная телеметрия CLI пока не обнаружена",
   "usage.quotasSection": "Подписки и окна лимитов",
   "usage.quotasTip":
@@ -8431,9 +8434,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "usage.legend.fresh": "Новые входные",
   "usage.legend.cache": "Из кэша",
   "usage.legend.output": "Выходные",
-  "usage.daySummaryDefault": "Активных дней: {days} · В среднем {cost} / {tokens} токенов · Пик {peak}",
+  "usage.daySummaryDefault":
+    "{days, plural, one {# активный день} few {# активных дня} many {# активных дней} other {# активного дня}} · В среднем {cost} / {tokens} токенов · Пик {peak}",
   "usage.dayInspector":
-    "{day} · {cost} · токенов: {tokens} (новых {fresh} / из кэша {cache} / выход {output}) · раундов: {turns}",
+    "{day} · {cost} · {tokens} токенов (новых {fresh} / кэш {cache} / выход {output}) · {turns, plural, one {# раунд} few {# раунда} many {# раундов} other {# раунда}}",
   "usage.dayInspectorEmpty": "{day} · Использование не зафиксировано",
   "usage.breakdownSection": "Детализация",
   "usage.tab.executor": "По Агентам",
@@ -11193,7 +11197,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.ref.graph": "Граф",
   "chat.usage.in": "{count} вх.",
   "chat.usage.out": "{count} исх.",
-  "chat.usage.cached": "{count} из кэша",
+  "chat.usage.cached": "из них {count} из кэша",
   "graph.inspector.model": "Модель",
   "composer.trigger.badge.library": "Библиотека",
   "composer.trigger.badge.skill": "Skill",

@@ -1394,6 +1394,7 @@ class CodexSession implements AgentSession {
   #pendingModel = false;
   /** Last cumulative `tokenUsage.total.totalTokens` observed on this thread (filters stale fork/interrupt replays). */
   #lastTotalTokens: number | null = null;
+  #turnUsage = { input: 0, output: 0, read: 0, write: 0, reasoning: 0 };
   /** Last observed context occupancy on this thread (for `tokensBefore` on compaction). */
   #lastContextTokens: number | null = null;
   #emittedCompactionTurns = new Set<string>();
@@ -1962,6 +1963,7 @@ class CodexSession implements AgentSession {
 
   #beginTurn() {
     this.#core.beginTurn();
+    this.#turnUsage = { input: 0, output: 0, read: 0, write: 0, reasoning: 0 };
     this.#steerBoundary = null;
     this.#terminalCandidates.clear();
     this.#turnId = null;
@@ -3603,7 +3605,8 @@ class CodexSession implements AgentSession {
           if (totalTokens !== null) this.#lastTotalTokens = totalTokens;
           return;
         }
-        if (totalTokens !== null && this.#lastTotalTokens !== null && totalTokens === this.#lastTotalTokens) {
+        if (eventTurnId && this.#settledTurns.has(eventTurnId)) return;
+        if (totalTokens !== null && this.#lastTotalTokens !== null && totalTokens <= this.#lastTotalTokens) {
           return;
         }
         if (this.#interruptWanted && !this.#turnProducedActivity) {
@@ -3615,14 +3618,25 @@ class CodexSession implements AgentSession {
         const cacheRead = Math.max(0, Math.trunc(num(last.cachedInputTokens) ?? 0));
         const cacheWrite = Math.max(0, Math.trunc(num(last.cacheWriteInputTokens) ?? 0));
         const reasoningTokens = Math.max(0, Math.trunc(num(last.reasoningOutputTokens ?? last.reasoningTokens) ?? 0));
-        if (inputTokens > 0) this.#lastContextTokens = inputTokens + outputTokens;
+        // The thread total includes earlier turns (and inherited history on resume).
+        // Each advancing sample contributes one request to this turn's snapshot.
+        const contextTokens = inputTokens + outputTokens;
+        if (!contextTokens) return;
+        this.#lastContextTokens = contextTokens;
+        const turn = this.#turnUsage;
+        turn.input += inputTokens;
+        turn.output += outputTokens;
+        turn.read += cacheRead;
+        turn.write += cacheWrite;
+        turn.reasoning += reasoningTokens;
         core.emit({
           type: "usage",
-          inputTokens,
-          outputTokens,
-          ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
-          ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
-          ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+          ...(turn.input + turn.output > contextTokens ? { scope: "turn", contextTokens } : {}),
+          inputTokens: turn.input,
+          outputTokens: turn.output,
+          ...(turn.read > 0 ? { cacheReadTokens: turn.read } : {}),
+          ...(turn.write > 0 ? { cacheWriteTokens: turn.write } : {}),
+          ...(turn.reasoning > 0 ? { reasoningTokens: turn.reasoning } : {}),
           contextWindow,
         });
         return;

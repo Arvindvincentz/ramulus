@@ -100,6 +100,8 @@ Nightly pins the selected Host for preference reads and conditional writes. A PA
 
 `getUsageQuotas` reads account and subscription details for one Host. The Workbench caches the list for 30 seconds per Host and grant. Executor, profile and Vault events invalidate it.
 
+`getUsageSummary({ includeQuotas: false })` requests totals without waiting for account probes. Older Hosts may still return quotas. A terminal turn event carrying usage marks that Host’s cached summaries stale across date ranges and sources.
+
 Does not perform authorized writes.
 
 Workspace file-index invalidations may carry changed workspace-relative paths. File trees refresh the affected directory listings. When a watcher confirms that a file is absent or reports its size, subscribers with matching listing rows can reuse them. Unscoped filesystem events request workspace-wide revalidation.

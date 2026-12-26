@@ -147,6 +147,8 @@ Workspace-scoped session discovery reads metadata from Kilo, MiniMax Code and Cl
 
 Codex manual and automatic compaction read the recomputed window from `thread/tokenUsage/updated` when `last.totalTokens` carries occupancy with zero input and output. The cumulative total can stay unchanged. The adapter keeps the summarizer’s request separate from the resulting window.
 
+Codex adds each new model request to the current turn and ignores repeated thread totals. Claude uses the cumulative usage from the result when available. For both adapters, input includes cache reads and writes. The most recent request measures context occupancy separately.
+
 Codex identifies each child by its native thread ID. When the ID arrives late, the adapter keeps the spawn prompt and model by call ID until it can attach them to the thread. Waiting, listing and closing do not name or create children. A follow-up keeps the original title and records its own prompt, even when the input receipt includes a previous result.
 
 When ACP supplies both a launch call and a child session, the session ID owns subsequent messages. The Host keeps the same card and conversation if content arrived under the call ID first. Metadata updates and delayed Pi message endings do not start another turn. Claude Code correlates missing tool IDs only with an unambiguous active launch under the same parent and waits for explicit links between identical tasks.

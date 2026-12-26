@@ -8608,7 +8608,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "voice.ttsDisabledTitle": "Vorlesen ist aus",
   "usage.title": "Nutzung & Budget",
   "usage.lead":
-    "Verfolge Token, geschätzte Ausgaben, Prompt-Cache-Effizienz, Live-Kontingente und Monatsbudgets über Ramulus und lokale CLIs hinweg.",
+    "Jede Runde umfasst alle gemeldeten Modellaufrufe. Die Eingabe enthält Cache-Treffer. Fehlende Kosten werden anhand bekannter Preise geschätzt.",
   "usage.range.7d": "7 Tage",
   "usage.range.30d": "30 Tage",
   "usage.range.90d": "90 Tage",
@@ -8616,6 +8616,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "usage.source.label": "Nutzungsbereich",
   "usage.source.ramulus": "Ramulus",
   "usage.source.all": "+ Externe CLIs",
+  "usage.updatedAt": "Aktualisiert {time}",
   "usage.refresh": "Aktualisieren",
   "usage.exportCsv": "CSV exportieren",
   "usage.exportDone": "Nutzungs-CSV exportiert",
@@ -8642,8 +8643,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "usage.kpiTurnsSub":
     "{sessions, plural, one {# Sitzung} other {# Sitzungen}} · {days, plural, one {# aktiver Tag} other {# aktive Tage}}",
   "usage.sourcesTitle": "Verbundene Quellen",
-  "usage.sourcesDedupNote": "{n} überlappende native Sitzungen dedupliziert",
-  "usage.sourcesTruncatedNote": "{n} übergroße Protokolle per End-Zusammenfassung erfasst",
+  "usage.sourcesDedupNote":
+    "{n, plural, one {# doppelte native Sitzung wurde nur einmal gezählt} other {# doppelte native Sitzungen wurden nur einmal gezählt}}",
+  "usage.sourcesTruncatedNote":
+    "{n, plural, one {# Protokoll wurde nur teilweise gelesen oder übersprungen} other {# Protokolle wurden nur teilweise gelesen oder übersprungen}}. Daten können fehlen.",
   "usage.sourcesEmpty": "Noch keine lokale CLI-Telemetrie erkannt",
   "usage.quotasSection": "Abos & Rate-Limit-Fenster",
   "usage.quotasTip":
@@ -8703,9 +8706,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "usage.legend.fresh": "Neue Eingabe",
   "usage.legend.cache": "Cache-Treffer",
   "usage.legend.output": "Ausgabe",
-  "usage.daySummaryDefault": "{days} aktive Tage · Ø {cost} / {tokens} Tokens · Spitze {peak}",
+  "usage.daySummaryDefault":
+    "{days, plural, one {# aktiver Tag} other {# aktive Tage}} · Ø {cost} / {tokens} Tokens · Spitze {peak}",
   "usage.dayInspector":
-    "{day} · {cost} · {tokens} Tokens (neu {fresh} / Cache {cache} / Ausg. {output}) · {turns} Runden",
+    "{day} · {cost} · {tokens} Tokens (neu {fresh} / Cache {cache} / Ausg. {output}) · {turns, plural, one {# Runde} other {# Runden}}",
   "usage.dayInspectorEmpty": "{day} · Keine Nutzung erfasst",
   "usage.breakdownSection": "Aufschlüsselung",
   "usage.tab.executor": "Nach Agent",
@@ -11460,7 +11464,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "companion.ref.graph": "Graph",
   "chat.usage.in": "{count} Eingabe",
   "chat.usage.out": "{count} Ausgabe",
-  "chat.usage.cached": "{count} gecacht",
+  "chat.usage.cached": "davon {count} aus dem Cache",
   "graph.inspector.model": "Modell",
   "composer.trigger.badge.library": "Bibliothek",
   "composer.trigger.badge.skill": "Skill",

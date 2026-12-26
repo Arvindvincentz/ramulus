@@ -165,6 +165,8 @@ export interface UsageSummaryQuery {
   source?: UsageSourceScope;
   /** Client timezone offset in minutes east of UTC (e.g. +480 for Asia/Shanghai, -300 for America/New_York). */
   tzOffsetMinutes?: number;
+  /** Set false when reading account quotas separately via getUsageQuotas. Defaults to true. */
+  includeQuotas?: boolean;
   refresh?: boolean;
 }
 

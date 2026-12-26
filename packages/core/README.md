@@ -154,6 +154,8 @@ Account summaries in `McpHealthReport` cover the server’s MCP OAuth accounts a
 
 `UsageExecutorQuota` describes a single account, profile or gateway entry. The quota list and usage summary share this contract.
 
+`UsageSummaryQuery.includeQuotas` defaults to true. When false, the Host can return a summary with an empty `quotas` list so clients can fetch account quotas independently.
+
 [Browser streaming](src/browser-stream.ts) uses an eight-byte big-endian header followed by a JPEG. The header carries a 32-bit payload length and two 16-bit viewport dimensions in CSS pixels. Zero length signals a heartbeat. `BrowserFrameReader` accepts fragmented or consecutive packets and rejects payloads above 8 MiB before allocation. [Image probes](src/image-dimensions.ts) read the encoded size separately.
 
 The [viewer clock](src/viewer-timing.ts) keeps frame deadlines on the same cadence through small timing variations. It starts a fresh schedule after a stall or rate change. A complete single-frame WebSocket message can supply its payload directly to `BrowserFrameReader.pushMessage`. An immutable Desktop bridge read passed to `pushOwnedJpeg` keeps its header for forwarding. A split packet is assembled once. Callers must keep the backing buffer intact until all consumers finish.

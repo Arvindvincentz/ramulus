@@ -4016,7 +4016,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         usage.cacheWriteTokens ?? 0,
         usage.contextWindow,
         usage.costUsd ?? null,
-        Date.now(),
+        usage.updatedAt,
       );
     this.emit({ type: "turn.usage.updated", usage });
   }

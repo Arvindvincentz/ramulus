@@ -8415,7 +8415,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   // Wave 5 — Usage & Budget Analytics
   "usage.title": "Usage & budget",
   "usage.lead":
-    "Track tokens, estimated spend, prompt cache efficiency, live quotas and monthly budgets across Ramulus and local CLIs.",
+    "Each turn includes all reported model calls. Input includes cache hits. Missing costs use known model rates.",
   "usage.range.7d": "7 days",
   "usage.range.30d": "30 days",
   "usage.range.90d": "90 days",
@@ -8423,6 +8423,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "usage.source.label": "Usage scope",
   "usage.source.ramulus": "Ramulus",
   "usage.source.all": "+ External CLIs",
+  "usage.updatedAt": "Updated {time}",
   "usage.refresh": "Refresh",
   "usage.exportCsv": "Export CSV",
   "usage.exportDone": "Exported usage CSV",
@@ -8443,13 +8444,15 @@ export const en: Record<keyof typeof zhCN, string> = {
   "usage.kpiReasoning": "Reasoning {tokens}",
   "usage.kpiCache": "Cache savings",
   "usage.kpiCacheHit": "{pct}% hit",
-  "usage.kpiCacheSub": "{tokens} cached read",
+  "usage.kpiCacheSub": "{tokens} from cache",
   "usage.kpiTurns": "Active turns",
   "usage.kpiTurnsSub":
     "{sessions, plural, one {# session} other {# sessions}} · {days, plural, one {# active day} other {# active days}}",
   "usage.sourcesTitle": "Connected sources",
-  "usage.sourcesDedupNote": "{n} overlapping native sessions deduplicated",
-  "usage.sourcesTruncatedNote": "{n} oversized logs sampled from tail summary",
+  "usage.sourcesDedupNote":
+    "{n, plural, one {# overlapping native session counted once} other {# overlapping native sessions counted once}}",
+  "usage.sourcesTruncatedNote":
+    "{n, plural, one {# log was sampled or skipped} other {# logs were sampled or skipped}}. Details may be incomplete.",
   "usage.sourcesEmpty": "No local CLI telemetry detected yet",
   "usage.quotasSection": "Subscriptions & rate-limit windows",
   "usage.quotasTip":
@@ -8508,9 +8511,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "usage.legend.fresh": "Fresh in",
   "usage.legend.cache": "Cache read",
   "usage.legend.output": "Output",
-  "usage.daySummaryDefault": "{days} active days · Avg {cost} / {tokens} tokens · Peak {peak}",
+  "usage.daySummaryDefault":
+    "{days, plural, one {# active day} other {# active days}} · Avg {cost} / {tokens} tokens · Peak {peak}",
   "usage.dayInspector":
-    "{day} · {cost} · {tokens} tokens (fresh {fresh} / cache {cache} / out {output}) · {turns} turns",
+    "{day} · {cost} · {tokens} tokens (fresh {fresh} / cached {cache} / out {output}) · {turns, plural, one {# turn} other {# turns}}",
   "usage.dayInspectorEmpty": "{day} · No usage recorded",
   "usage.breakdownSection": "Breakdown",
   "usage.tab.executor": "By Agent",
@@ -11291,7 +11295,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "companion.ref.graph": "Graph",
   "chat.usage.in": "{count} in",
   "chat.usage.out": "{count} out",
-  "chat.usage.cached": "{count} cached",
+  "chat.usage.cached": "incl. {count} cached",
   "graph.inspector.model": "Model",
   "composer.trigger.badge.library": "Library",
   "composer.trigger.badge.skill": "Skill",

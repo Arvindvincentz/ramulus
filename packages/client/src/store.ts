@@ -5093,6 +5093,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         break;
       case "turn.upserted":
         invalidateResource("history:");
+        if (e.turn.usage && e.turn.status !== "running") invalidateResource("usageSummary:");
         invalidateResource(`agentContextDetail:${e.turn.agentId}`, { exact: true });
         break;
       case "turn.usage.updated":

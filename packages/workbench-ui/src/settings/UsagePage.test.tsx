@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
 import { createI18n } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
@@ -72,6 +72,104 @@ function renderUsagePage(client: HostClient, onNavigate = vi.fn()) {
 }
 
 describe("UsagePage", () => {
+  it("shows exact counts before quotas settle and reuses a fresh range without another read", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    if (!fixture.getUsageSummary) throw new Error("Missing fixture summary");
+    const base = await fixture.getUsageSummary("30d");
+    const totals = {
+      ...base.totals,
+      inputTokens: 18_000,
+      outputTokens: 2_000,
+      cacheReadTokens: 12_000,
+      cacheWriteTokens: 4_000,
+    };
+    const report = { ...base, totals, quotas: [] };
+    const getUsageSummary = vi
+      .fn()
+      .mockResolvedValueOnce(report)
+      .mockResolvedValueOnce({ ...report, range: "7d" });
+    const getUsageQuotas = vi.fn(() => new Promise<never>(() => {}));
+    const view = renderUsagePage({ ...fixture, getUsageSummary, getUsageQuotas });
+    try {
+      const text = "输入 18,000 · 输出 2,000";
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(getUsageSummary.mock.calls[0]?.[0]).toMatchObject({ includeQuotas: false, source: "ramulus" });
+      expect(getUsageQuotas).toHaveBeenCalledTimes(1);
+      const bar = view.container.querySelector(".usage-mix-bar");
+      expect(bar?.querySelector<HTMLElement>(".is-output")?.style.width).toBe("10%");
+      expect(bar?.querySelector<HTMLElement>(".is-fresh")?.style.width).toBe("30%");
+      fireEvent.click(screen.getByRole("button", { name: "近 7 天" }));
+      expect(await screen.findByText(text)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "近 30 天" }));
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(getUsageSummary).toHaveBeenCalledTimes(2);
+      expect(getUsageQuotas).toHaveBeenCalledTimes(1);
+    } finally {
+      view.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("does not attribute another range's counts to a failed query and can retry it", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = await fixture.getUsageSummary!("30d");
+    const getUsageSummary = vi
+      .fn()
+      .mockResolvedValueOnce(base)
+      .mockRejectedValueOnce(new HostRequestError(500, "failed", "Read failed"))
+      .mockResolvedValueOnce({ ...base, range: "7d", totals: { ...base.totals, inputTokens: 100, outputTokens: 30 } });
+    const view = renderUsagePage({ ...fixture, getUsageSummary });
+    try {
+      await screen.findByLabelText("月度预算上限（美元）");
+      fireEvent.click(screen.getByRole("button", { name: "近 7 天" }));
+      const retry = await screen.findByRole("button", { name: "重试" });
+      expect(view.container.querySelector('[data-kpi="tokens"]')).toBeNull();
+      fireEvent.click(retry);
+      expect(await screen.findByText("输入 100 · 输出 30")).toBeTruthy();
+      expect(getUsageSummary.mock.calls[2]?.[0]).toMatchObject({ range: "7d", refresh: true });
+    } finally {
+      view.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps matching results and budget edits through revalidation and clears data on a denied reload", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    if (!fixture.getUsageSummary) throw new Error("Missing fixture summary");
+    const base = await fixture.getUsageSummary("30d");
+    let finishRefresh!: (report: typeof base) => void;
+    const pending = new Promise<typeof base>((resolve) => {
+      finishRefresh = resolve;
+    });
+    const getUsageSummary = vi
+      .fn()
+      .mockResolvedValueOnce(base)
+      .mockReturnValueOnce(pending)
+      .mockRejectedValueOnce(new HostRequestError(403, "forbidden", "Access revoked"));
+    const view = renderUsagePage({ ...fixture, getUsageSummary });
+    try {
+      const input = (await screen.findByLabelText("月度预算上限（美元）")) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "42" } });
+      act(() => view.api.host.resources.invalidate("usageSummary:"));
+      await waitFor(() => expect(getUsageSummary).toHaveBeenCalledTimes(2));
+      expect(view.container.querySelector('[data-kpi="tokens"]')).toBeTruthy();
+      expect(view.container.querySelector(".usage-skeleton")).toBeNull();
+      finishRefresh({ ...base, totals: { ...base.totals, inputTokens: 12345, outputTokens: 67 } });
+      expect(await screen.findByText("输入 12,345 · 输出 67")).toBeTruthy();
+      expect(input.value).toBe("42");
+      const otherKey = "usageSummary:local:7d:ramulus:0";
+      view.api.host.resources.prime(otherKey, base);
+      fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+      expect(await screen.findByText(/当前会话无权查看/)).toBeTruthy();
+      expect(view.api.host.resources.peek(otherKey)).toBeNull();
+      expect(getUsageSummary.mock.calls[2]?.[0]).toMatchObject({ refresh: true });
+      expect(view.container.querySelector('[data-kpi="tokens"]')).toBeNull();
+    } finally {
+      view.dispose();
+      fixture.dispose();
+    }
+  });
+
   it("renders KPIs, connected sources, live quotas, interactive daily chart, 5 breakdown tabs, and monthly budget controls", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     if (!fixture.getUsageSummary || !fixture.updateUsageBudget) {

@@ -102,6 +102,8 @@ Nightly 读取偏好和条件写入时会固定所选 Host。带 `baseRevision` 
 
 `getUsageQuotas` 用于读取单个 Host 的账号与订阅用量详情。Workbench 按 Host 与授权上下文将该列表缓存 30 秒，并在执行器、Profile 或 Vault 事件到达时使其失效。
 
+`getUsageSummary({ includeQuotas: false })` 请求汇总时无需等待账号探测。旧版 Host 仍可能返回额度。收到带用量的轮次结束事件时，客户端会将该 Host 各时间范围和来源的缓存汇总标记为过期。
+
 本包本身不执行授权写入操作。
 
 Workspace 文件索引失效事件可能携带发生变更的 Workspace 相对路径。文件树会定向刷新受影响的目录列表；当文件监听器确认文件不存在或回报其大小时，持有匹配列表行的订阅方可复用这些行。不带路径范围的文件系统事件则会请求全 Workspace 重新校验。

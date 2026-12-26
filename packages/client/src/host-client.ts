@@ -4934,6 +4934,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         const qs = new URLSearchParams();
         if (query.range) qs.set("range", query.range);
         if (query.source) qs.set("source", query.source);
+        if (query.includeQuotas === false) qs.set("includeQuotas", "0");
         if (typeof query.tzOffsetMinutes === "number" && Number.isFinite(query.tzOffsetMinutes)) {
           qs.set("tzOffset", String(Math.trunc(query.tzOffsetMinutes)));
         }

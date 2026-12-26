@@ -668,11 +668,12 @@ describe("Wave 5 Host Backend", () => {
           startedAt: fixedNow - 1000,
           endedAt: fixedNow,
           message: null,
+          runtimeModel: { model: "gpt-6-luna", effort: null },
           usage: {
             turnId: t2Id,
             agentId: a1Id,
             executor: "codex",
-            model: "gpt-6-luna",
+            model: "configured-default",
             inputTokens: 5_000,
             outputTokens: 1_000,
             cacheReadTokens: 50_000,
@@ -735,6 +736,16 @@ describe("Wave 5 Host Backend", () => {
       // Lower monthly limit to $8 -> triggers "exceeded"
       h.host.usage.updateBudget({ monthlyLimitUsd: 8, warnAtPercent: 80 });
       expect((await h.host.usage.getSummary("30d")).budgetAlert).toBe("exceeded");
+
+      // 7 local calendar days at UTC+8 begin on Dec 9 at 00:00, even for a noon query.
+      const start = Date.UTC(2026, 11, 8, 16);
+      const move = h.host.repo.db.prepare("UPDATE turn_usage SET recorded_at = ? WHERE turn_id = ?");
+      move.run(start - 1, t1Id);
+      move.run(start, t2Id);
+      const week = await h.host.usage.getSummary("7d", { tzOffsetMinutes: 480, includeQuotas: false });
+      expect(week.byDay.map((b) => b.day)).toEqual(["2026-12-09"]);
+      expect(week.totals).toMatchObject({ turns: 1, inputTokens: 5_000, outputTokens: 1_000 });
+      expect(week.currentMonthTokens).toBe(18_000);
     });
 
     it("shares live quota refreshes and keeps the probe joinable after one request disconnects", async () => {
@@ -752,8 +763,13 @@ describe("Wave 5 Host Backend", () => {
         return pending;
       });
       adapter.auth = { readRateLimits };
-      const { host } = await startHarness({ hostOptions: { adapters: [adapter] } });
+      const { host, origin, operator } = await startHarness({ hostOptions: { adapters: [adapter] } });
       const workspaces = vi.spyOn(host.repo, "workspaces").mockReturnValue([]);
+
+      const fast = await fetch(`${origin}${UsageRoutes.summary}?includeQuotas=0`, { headers: operator });
+      expect(await fast.json()).toMatchObject({ quotas: [], totals: { turns: 0 } });
+      expect(readRateLimits).not.toHaveBeenCalled();
+      expect(workspaces).not.toHaveBeenCalled();
 
       const caller = new AbortController();
       const disconnected = host.usage.getSummary("30d", { source: "ramulus", refresh: true, signal: caller.signal });
@@ -1040,7 +1056,7 @@ describe("Wave 5 Host Backend", () => {
           contextWindow: 1_048_576,
         });
 
-        // 2. Context-only fallback when an older ACP agent never emits PromptResponse.usage
+        // 2. Older ACP agents may only report window occupancy. Keep it out of turn I/O.
         const createdFallback = await executeCommand(cmdCtx, {
           commandId: "cmd-agy-usage-fallback",
           type: "agent.create",
@@ -1067,11 +1083,13 @@ describe("Wave 5 Host Backend", () => {
         });
         sess2.emit({ type: "turn.done", status: "completed", message: null });
         await vi.waitFor(() => expect(h.host.repo.agent(fallbackAgentId)?.state).toBe("idle"));
-        expect(h.host.repo.turns(fallbackAgentId)[0]?.usage).toMatchObject({
-          inputTokens: 12_000,
-          outputTokens: 0,
+        expect(h.host.repo.agent(fallbackAgentId)?.lastContextUsage).toMatchObject({
+          contextTokens: 12_000,
+          breakdownAvailable: false,
           costUsd: 0.02,
         });
+        expect(h.host.repo.turns(fallbackAgentId)[0]?.usage).toBeFalsy();
+        expect(h.host.repo.turnUsageForAgent(fallbackAgentId)).toEqual([]);
 
         // 3. Legacy pre-fix agy session in host.db (out=0, cache=0, cost=null) gets cleanly upgraded
         //    from native agy transcript in `all` mode, while fresh rich session deduplicates native log.
@@ -1159,11 +1177,10 @@ describe("Wave 5 Host Backend", () => {
 
         const summary = await h.host.usage.getSummary("30d", { source: "all", refresh: true });
         // Expect: fresh Ramulus turn (12,054,748 in / 52,654 out / 11,909,372 cache / 38,000 reasoning)
-        //       + fallback Ramulus turn (12,000 in / 0 out)
         //       + legacy upgraded from native transcript (600,000 in / 6,500 out / 500,000 cache)
         //       with fresh native transcript deduplicated (not double-counted!).
-        expect(summary.totals.turns).toBe(3);
-        expect(summary.totals.inputTokens).toBe(12_054_748 + 12_000 + 600_000);
+        expect(summary.totals.turns).toBe(2);
+        expect(summary.totals.inputTokens).toBe(12_054_748 + 600_000);
         expect(summary.totals.outputTokens).toBe(52_654 + 6_500);
         expect(summary.totals.cacheReadTokens).toBe(11_909_372 + 500_000);
         expect(summary.totals.reasoningTokens).toBe(38_000);

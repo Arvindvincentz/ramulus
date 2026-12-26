@@ -1327,6 +1327,28 @@ describe("store", () => {
     expect(store.resources.peek("graph:tree")?.stale).toBe(true);
     expect(store.resources.peek("vault:status")?.stale).toBe(true);
 
+    const usageKey = "usageSummary:local:30d:ramulus:0";
+    store.resources.prime(usageKey, {});
+    const usage = {
+      turnId: turn.id,
+      agentId: turn.agentId,
+      executor: "codex",
+      model: null,
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 40,
+      cacheWriteTokens: 0,
+      contextWindow: 200000,
+      costUsd: null,
+      updatedAt: 2,
+    };
+    stream.send({ seq: 8, type: "turn.upserted", turn: { ...turn, usage } });
+    await waitForState(store, (s) => s.seq === 8);
+    expect(store.resources.peek(usageKey)?.stale).toBe(false);
+    stream.send({ seq: 9, type: "turn.upserted", turn: { ...turn, usage, status: "completed", endedAt: 3 } });
+    await waitForState(store, (s) => s.seq === 9);
+    expect(store.resources.peek(usageKey)?.stale).toBe(true);
+
     offTree();
     offConv();
   });

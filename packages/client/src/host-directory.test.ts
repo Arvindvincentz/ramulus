@@ -2765,6 +2765,11 @@ it("hard-evicts only the invalidated remote Host's cached resources while preser
   store.resources.prime("files:local-w1", ["local.ts"], { tags: ["workspace:local-w1"] });
   store.resources.prime(`files:${scopedRemoteWsId}`, ["secret.ts"], { tags: [`workspace:${scopedRemoteWsId}`] });
   store.resources.prime("agentSoftware:host-revoked", ["codex"]);
+  const scope = store.getState().hostSources?.find((s) => s.key === "host-revoked")?.reference;
+  if (!scope) throw new Error("Missing remote Host reference");
+  const remoteUsage = `usageSummary:${scope}:30d:ramulus:0`;
+  store.resources.prime(remoteUsage, {}, { tags: [scope] });
+  store.resources.prime("usageSummary:local:30d:ramulus:0", {}, { tags: ["local"] });
 
   let localNotified = 0;
   const unsubLocal = store.resources.subscribe("host:authorizedDevices", () => localNotified++);
@@ -2779,6 +2784,8 @@ it("hard-evicts only the invalidated remote Host's cached resources while preser
   // Revoked remote Host's cached resources must be purged, while local Host resources remain intact.
   expect(store.resources.peek(`files:${scopedRemoteWsId}`)).toBeNull();
   expect(store.resources.peek("agentSoftware:host-revoked")).toBeNull();
+  expect(store.resources.peek(remoteUsage)).toBeNull();
+  expect(store.resources.peek("usageSummary:local:30d:ramulus:0")?.data).toEqual({});
   expect(store.resources.peek("files:local-w1")?.data).toEqual(["local.ts"]);
   expect(store.resources.peek("host:authorizedDevices")?.data).toEqual([{ id: "dev-local" }]);
   expect(store.resources.peek("host:remoteAccess")?.data).toEqual({ ok: true });

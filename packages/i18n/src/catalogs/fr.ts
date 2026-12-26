@@ -8649,7 +8649,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "voice.ttsDisabledTitle": "Lecture vocale désactivée",
   "usage.title": "Utilisation et budget",
   "usage.lead":
-    "Suivez les jetons, les dépenses estimées, l’efficacité du cache de prompt, les quotas en direct et les budgets mensuels sur Ramulus et les CLI locaux.",
+    "Chaque tour regroupe les appels au modèle signalés. Les entrées incluent les jetons lus en cache. Les coûts manquants sont estimés selon les tarifs connus.",
   "usage.range.7d": "7 jours",
   "usage.range.30d": "30 jours",
   "usage.range.90d": "90 jours",
@@ -8657,6 +8657,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "usage.source.label": "Périmètre d’utilisation",
   "usage.source.ramulus": "Ramulus",
   "usage.source.all": "+ CLI externes",
+  "usage.updatedAt": "Mis à jour {time}",
   "usage.refresh": "Actualiser",
   "usage.exportCsv": "Exporter CSV",
   "usage.exportDone": "CSV d’utilisation exporté",
@@ -8683,8 +8684,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "usage.kpiTurnsSub":
     "{sessions, plural, one {# session} other {# sessions}} · {days, plural, one {# jour actif} other {# jours actifs}}",
   "usage.sourcesTitle": "Sources connectées",
-  "usage.sourcesDedupNote": "{n} sessions natives redondantes dédupliquées",
-  "usage.sourcesTruncatedNote": "{n} journaux volumineux échantillonnés depuis le résumé de fin",
+  "usage.sourcesDedupNote":
+    "{n, plural, one {# session native en double comptée une seule fois} other {# sessions natives en double comptées une seule fois}}",
+  "usage.sourcesTruncatedNote":
+    "{n, plural, one {# journal a été échantillonné ou ignoré} other {# journaux ont été échantillonnés ou ignorés}}. Les données peuvent être incomplètes.",
   "usage.sourcesEmpty": "Aucune télémétrie CLI locale détectée pour l’instant",
   "usage.quotasSection": "Abonnements et fenêtres de limite de débit",
   "usage.quotasTip":
@@ -8744,9 +8747,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "usage.legend.fresh": "Entrée fraîche",
   "usage.legend.cache": "Lecture en cache",
   "usage.legend.output": "Sortie",
-  "usage.daySummaryDefault": "{days} jours actifs · Moy. {cost} / {tokens} tokens · Pic {peak}",
+  "usage.daySummaryDefault":
+    "{days, plural, one {# jour actif} other {# jours actifs}} · Moyenne {cost} / {tokens} jetons · Pic {peak}",
   "usage.dayInspector":
-    "{day} · {cost} · {tokens} tokens (nouveaux {fresh} / cache {cache} / sortie {output}) · {turns} tours",
+    "{day} · {cost} · {tokens} jetons (nouveaux {fresh} / cache {cache} / sortie {output}) · {turns, plural, one {# tour} other {# tours}}",
   "usage.dayInspectorEmpty": "{day} · Aucune utilisation enregistrée",
   "usage.breakdownSection": "Répartition",
   "usage.tab.executor": "Par Agent",
@@ -11521,7 +11525,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "companion.ref.graph": "Graphe",
   "chat.usage.in": "{count} en entrée",
   "chat.usage.out": "{count} en sortie",
-  "chat.usage.cached": "{count} en cache",
+  "chat.usage.cached": "dont {count} en cache",
   "graph.inspector.model": "Modèle",
   "composer.trigger.badge.library": "Bibliothèque",
   "composer.trigger.badge.skill": "Skill",

@@ -736,6 +736,11 @@ export function createHostDirectoryStore(
   const wsFilesInvalidatedListeners = new Set<WorkspaceFilesInvalidatedListener>();
 
   function forwardResourceInvalidation(entry: Entry, prefixOrTag: string, invOpts?: ResourceInvalidationOptions) {
+    if (prefixOrTag === "usageSummary:") {
+      const scope = sourceId(entry.store.getState(), entry.binding) ?? entry.key;
+      resources.invalidate(`usageSummary:${scope}:`, invOpts);
+      return;
+    }
     if (prefixOrTag === "accountQuotas:") {
       const scope = sourceId(entry.store.getState(), entry.binding) ?? entry.key;
       resources.invalidate(`accountQuotas:${scope}`, { ...invOpts, exact: true });

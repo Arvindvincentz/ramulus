@@ -334,6 +334,8 @@ On macOS, discovery records the login session that produced each result. After a
 
 `GET /api/usage/quotas` returns individual account quotas under the same read authorization as the usage summary. Both reads combine native accounts, isolated profiles, gateway subscriptions, Vault metadata and recent native quota snapshots. The quota-only read skips the turn, cost and budget aggregations.
 
+`GET /api/usage/summary?includeQuotas=0` skips live probes. Omitting the parameter preserves the combined response. The 7, 30 and 90 day ranges include today at the supplied UTC offset. The monthly budget always uses the calendar month. Turn input and output come from reported usage. A context occupancy sample alone cannot establish either count. Existing stored rows are unchanged.
+
 Concurrent checks of the same isolated account profile share one native probe. The Host checks that the profile still exists and matches the probed settings before saving its account summary.
 
 After an isolated sign-in the Host invalidates earlier profile reads and checks the selected profile again. A failed or inconclusive check leaves the sign-in unconfirmed. A verified active or available profile can start a turn when the default CLI account is signed out. A missing or mismatched profile stops dispatch before it can use a different account.

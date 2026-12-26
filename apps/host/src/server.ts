@@ -10275,6 +10275,7 @@ export function createApp(
     return c.json(
       await host.usage.getSummary(range, {
         source,
+        includeQuotas: c.req.query("includeQuotas") !== "0",
         ...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
         refresh,
         allowedWorkspaceIds,

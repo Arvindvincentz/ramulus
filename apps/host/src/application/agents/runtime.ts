@@ -220,8 +220,6 @@ interface ActiveTurn {
   /** True when the turn was intentionally admitted on a hidden/ephemeral archived system agent. */
   allowArchived?: boolean;
   usage: TurnUsage | null;
-  /** Context-only fallback captured from ACP `usage_update` in case the Agent never sends `PromptResponse.usage`. */
-  contextUsageFallback?: TurnUsage | null;
   /** Timestamp of last persisted mid-turn context usage write (throttles rapid-fire SQLite updates). */
   lastContextPersistAt?: number;
   /** Buffered mid-turn context usage update awaiting throttle expiry or turn completion. */
@@ -6747,21 +6745,7 @@ export class AgentRuntime {
             updatedAt: nowTs,
           });
           if (!parsed.success) return;
-          if (t && (ctxTokens > 0 || (costUsd !== null && costUsd > 0))) {
-            t.contextUsageFallback = {
-              turnId: t.turn.id,
-              agentId,
-              executor: curAgent.executor,
-              model: curAgent.model,
-              inputTokens: ctxTokens,
-              outputTokens: 0,
-              cacheReadTokens: 0,
-              cacheWriteTokens: 0,
-              contextWindow,
-              costUsd,
-              updatedAt: nowTs,
-            };
-          }
+          // Occupancy can include the entire previous conversation. It cannot supply turn I/O.
           // A delayed occupancy sample completes the boundary without reviving the prior turn's I/O.
           const pendingCompaction =
             curAgent.lastContextUsage?.contextTokens == null ? curAgent.lastContextUsage?.compaction : undefined;
@@ -6840,7 +6824,7 @@ export class AgentRuntime {
               turnId: t.turn.id,
               agentId,
               executor: curAgent.executor,
-              model: curAgent.model,
+              model: t.turn.runtimeModel?.model ?? t.turn.model ?? curAgent.model,
               inputTokens,
               outputTokens,
               cacheReadTokens,
@@ -6851,7 +6835,6 @@ export class AgentRuntime {
               updatedAt: nowTs,
             };
             t.usage = usage;
-            t.contextUsageFallback = null;
             t.pendingContextUsage = null;
             t.turn = { ...t.turn, usage };
             this.repo.saveTurn(t.turn);
@@ -7630,10 +7613,6 @@ export class AgentRuntime {
           waitingForHuman = true;
         this.saveItem({ ...i, status: "expired" });
       }
-    }
-    if (!t.usage && t.contextUsageFallback) {
-      t.usage = t.contextUsageFallback;
-      this.repo.saveTurnUsage(t.turn.id, agentId, t.contextUsageFallback);
     }
     const effectiveInterruptionKind: TurnInterruptionKind | null =
       explicitInterruptionKind ??

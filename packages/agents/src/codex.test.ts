@@ -1122,6 +1122,27 @@ rl.on("line", (line) => {
     ]);
   });
 
+  it("accumulates unique requests per turn while keeping the latest window separate", async () => {
+    const { session, events } = await open();
+    await session.send(text("multi-step-usage"));
+    await events.waitFor("turn.done");
+    expect(events.of("usage")).toMatchObject([
+      { inputTokens: 1000, outputTokens: 100 },
+      {
+        scope: "turn",
+        inputTokens: 2200,
+        outputTokens: 120,
+        cacheReadTokens: 1700,
+        reasoningTokens: 70,
+        contextTokens: 1220,
+      },
+    ]);
+    events.events.length = 0;
+    await session.send(text("wrong-turn-usage"));
+    await events.waitFor("turn.done");
+    expect(events.of("usage")).toMatchObject([{ inputTokens: 100, outputTokens: 20 }]);
+  });
+
   it("drops stale tokenUsage replays on interrupted turns, wrong turnIds, and unchanged cumulative totals", async () => {
     const fx = fixtureEnv("codex", "fake-codex.mjs");
     const adapter = createCodexAdapter({ env: { ...fx.env, FAKE_REPLAY_USAGE_ON_INTERRUPT: "1" } });

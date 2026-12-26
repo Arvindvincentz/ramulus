@@ -1050,9 +1050,11 @@ rl.on("line", (line) => {
     expect(events.of("usage")).toEqual([
       {
         type: "usage",
-        inputTokens: 3200,
+        scope: "turn",
+        contextTokens: 3260,
+        inputTokens: 4700,
         outputTokens: 460,
-        cacheReadTokens: 1800,
+        cacheReadTokens: 2300,
         cacheWriteTokens: 200,
         contextWindow: 200000,
       },
