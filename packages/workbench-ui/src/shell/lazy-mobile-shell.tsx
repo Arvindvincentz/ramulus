@@ -12,7 +12,8 @@ export function preloadMobileShell(): Promise<void> {
 
 export const LazyMobileTopBar = mobileShellMod.pick("MobileTopBar", null);
 export const LazyMobileSubStrip = mobileShellMod.pick("MobileSubStrip", null);
-export const LazyMobileHubOverlay = mobileShellMod.pick("MobileHubOverlay", null);
+// The shell chooses the fallback based on whether the Hub covers the Stage.
+export const LazyMobileHubOverlay = mobileShellMod.pick("MobileHubOverlay");
 export const LazyMobileBottomNav = mobileShellMod.pick("MobileBottomNav", null);
 export const LazyMobileInspectorSheet = mobileShellMod.pick("MobileInspectorSheet", null);
 

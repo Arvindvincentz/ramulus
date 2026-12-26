@@ -221,6 +221,24 @@
   padding: 28px 24px 6dvh;
 }
 
+/* A failed shell import leaves no pane to scroll the recovery actions into view. */
+:is(#root, .ramulus-root) > .stage-empty[role="alert"] {
+  height: 100%;
+  overflow: auto;
+  justify-content: safe center;
+  padding: max(16px, var(--sat)) max(24px, var(--sar)) max(16px, var(--sab)) max(24px, var(--sal));
+  @media (max-height: 540px) {
+    .es-art {
+      display: none;
+    }
+  }
+  @media (pointer: coarse) {
+    .es-acts .btn {
+      min-height: 44px;
+    }
+  }
+}
+
 /* First visits only. A cache refresh keeps its content and thin progress bar. */
 .surface-pending {
   display: flex;
@@ -239,10 +257,17 @@
   min-height: 100%;
 }
 
-.surface-pending[data-variant="pane"] > .loading-dots {
-  --loading-dot-size: 7px;
-  gap: 6px;
+@keyframes surface-breathe {
+  from {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
+
 .surface-pending:is([data-variant="inline"], [data-variant="value"]) {
   display: inline-flex;
   flex: none;
@@ -401,6 +426,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .surface-pending {
     animation: fade var(--motion-surface) var(--ease-standard) var(--motion-feedback) backwards;
+  }
+  .surface-pending-mark {
+    animation: surface-breathe var(--motion-activity) ease-in-out var(--motion-feedback) infinite alternate backwards;
   }
   .pending-rows,
   .pending-value,

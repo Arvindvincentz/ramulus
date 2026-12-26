@@ -1,5 +1,6 @@
 import type { MessageKey } from "@ramulus/i18n/runtime";
 import { useOptionalT } from "../i18n.tsx";
+import { BrandEmblem } from "../icons.tsx";
 
 export function LoadingDots({ className }: { className?: string }) {
   return (
@@ -25,7 +26,9 @@ export function SurfacePending({
   return (
     <span className="surface-pending" data-variant={variant} role="status" aria-busy="true">
       <progress className="sr-only" aria-label={label} />
-      {rows ? (
+      {variant === "pane" ? (
+        <BrandEmblem size={48} className="surface-pending-mark" />
+      ) : rows ? (
         <span className="pending-rows" aria-hidden="true">
           {[1, 2, 3, 4, 5].map((row) => (
             <span className="pending-row" key={row}>

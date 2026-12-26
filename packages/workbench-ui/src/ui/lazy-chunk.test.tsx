@@ -33,7 +33,7 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the launch mark out of first visits and skips feedback on a warm reopen", async () => {
+  it("shows the launch mark on a first pane visit and skips feedback on a warm reopen", async () => {
     const Page = deferredSurface(async () => ({ default: () => <div>Ready</div> }));
     const view = render(
       <I18nProvider i18n={createI18n("en")}>
@@ -41,10 +41,8 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
       </I18nProvider>,
     );
     expect(view.getByRole("progressbar", { name: "Loading…" })).toBeTruthy();
-    expect(view.container.querySelectorAll('.surface-pending .loading-dots[aria-hidden="true"] > span')).toHaveLength(
-      3,
-    );
-    expect(view.container.querySelector(".brand-emblem, .swr-bar")).toBeNull();
+    expect(view.container.querySelector('[data-variant="pane"] > .brand-emblem[aria-hidden="true"]')).toBeTruthy();
+    expect(view.container.querySelector(".loading-dots, .swr-bar")).toBeNull();
     await view.findByText("Ready");
     expect(view.container.querySelector(".surface-pending")).toBeNull();
     view.unmount();
@@ -58,11 +56,11 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
       </I18nProvider>,
     );
     expect(getByRole("progressbar", { name: "加载中…" })).toBeTruthy();
-    expect(container.querySelector('[data-variant="inline"] > .loading-dots')).toBeTruthy();
+    expect(container.querySelectorAll('[data-variant="inline"] > .loading-dots > span')).toHaveLength(3);
     expect(container.querySelector(".stage-empty, .pending-rows, .brand-emblem")).toBeNull();
   });
 
-  it.each(["pane", "lines", "list", "sidebar", "inline"] as const)(
+  it.each(["pane", "lines", "list", "sidebar", "inline", "value"] as const)(
     "keeps a specific read label accessible without printing it in a %s",
     (variant) => {
       const i18n = createI18n("en");
@@ -74,6 +72,7 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
       expect(getByRole("progressbar", { name: i18n.t("file.loading") })).toBeTruthy();
       expect(container.textContent).toBe("");
       expect(container.querySelector('.surface-pending > [aria-hidden="true"]')).toBeTruthy();
+      expect(Boolean(container.querySelector(".surface-pending-mark"))).toBe(variant === "pane");
     },
   );
 

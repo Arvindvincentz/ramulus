@@ -1907,7 +1907,9 @@ function Root({
             pendingAgentDeepLinkRef={pendingAgentDeepLinkRef}
           />
           {platform.distribution === "nightly" ? <NightlyFirstRun /> : null}
-          <Shell synthetic={synthetic} settings={settingsNode} />
+          <ErrorBoundary label={surfaceErrorLabel} retry={retryLabel}>
+            <Shell synthetic={synthetic} settings={settingsNode} />
+          </ErrorBoundary>
           {onboardingOpen ? (
             <ErrorBoundary label={surfaceErrorLabel} retry={retryLabel}>
               <Onboarding />

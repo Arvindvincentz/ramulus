@@ -142,6 +142,13 @@
   transition: transform var(--motion-surface) var(--ease-standard);
 }
 
+/* The Hub replaces the launch screen while the Stage is hidden. Skip the pane reveal delay. */
+.app[data-mobile-hub-cover="true"] > .surface-pending[data-variant="pane"] {
+  position: absolute;
+  inset: 0;
+  animation: none;
+}
+
 .app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back, [data-page-slide]) .stage {
   visibility: hidden;
   pointer-events: none;
