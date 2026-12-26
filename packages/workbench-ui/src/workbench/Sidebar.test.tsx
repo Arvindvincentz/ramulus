@@ -274,6 +274,33 @@ describe("sidebar tree model", () => {
 });
 
 describe("rebuilt destination sidebars", () => {
+  it("shows the checked view without focusing another row on a pointer click and keeps keyboard navigation", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const trigger = await screen.findByRole("button", { name: "工作台视图 · 工作树" });
+      trigger.focus();
+      fireEvent.click(trigger, { detail: 1 });
+      const views = await screen.findAllByRole("menuitemradio");
+      expect(views.map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      expect(document.activeElement).toBe(trigger);
+      fireEvent.click(trigger, { detail: 1 });
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      fireEvent.click(trigger, { detail: 0 });
+      const [threads, worktrees] = await screen.findAllByRole("menuitemradio");
+      expect(document.activeElement).toBe(threads);
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(worktrees);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("shows the same roots across projects, preserves the selected panel and returns from a temporary reveal", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);

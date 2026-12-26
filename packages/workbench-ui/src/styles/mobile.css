@@ -1990,7 +1990,16 @@ button.mob-title-btn:active {
 .mob-sec-h .wb-view-menu {
   min-height: 44px;
   margin-inline-start: -8px;
-  font-size: var(--text-body);
+  padding-inline-start: 8px;
+  gap: 6px;
+  font-size: var(--text-control);
+  color: var(--text);
+}
+.mob-sec-h .wb-view-menu > .i {
+  color: var(--secondary);
+}
+.mob-sec-h .wb-view-menu > .i:first-child {
+  margin-inline-end: 3px;
 }
 .mob-sec-h:has(.wb-view-menu) .mob-sort-trigger {
   min-height: 40px;

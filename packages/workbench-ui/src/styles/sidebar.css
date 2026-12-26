@@ -407,6 +407,7 @@
 }
 
 .sb .sbb[data-tree] .sh {
+  --sb-action-hover: color-mix(in oklab, var(--text) 7%, transparent);
   padding: 10px 6px 5px;
   gap: 4px;
   font-size: var(--text-caption, 12px);
@@ -430,8 +431,8 @@
 }
 
 .sb .sbb[data-tree] .sh .ibtn {
-  width: 24px;
-  height: 24px;
+  width: var(--sb-action-size, 24px);
+  height: var(--sb-action-size, 24px);
   border-radius: var(--radius-round);
   color: var(--secondary);
 }
@@ -451,7 +452,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .sb .sbb[data-tree] .sh .ibtn:hover {
-    background: color-mix(in oklab, var(--text) 7%, transparent);
+    background: var(--sb-action-hover);
     color: var(--text);
   }
 }
@@ -3317,7 +3318,7 @@
     padding: 0 8px 16px;
   }
 
-  .sb .sbb[data-tree] .sh {
+  .sb .sbb[data-tree] .sh:not(.sb-proj-head) {
     padding-block: 7px 3px;
   }
 
@@ -3380,13 +3381,16 @@
   }
 }
 
-/* Revealing a deep conversation must leave the view selector within reach. */
+/* Keep the sticky heading flush with the scrollport so tree rails can't peek above it. */
 .sb .sbb[data-sb-dest="workbench"] {
   --wb-view-height: 30px;
+  padding-block-start: 0;
   scroll-padding-block-start: calc(var(--wb-view-height) + 12px);
   scroll-padding-block-end: 14px;
 }
 .sb .sbb[data-tree] .sb-proj-head {
+  --sb-action-size: 26px;
+  container: wb-view-header / inline-size;
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
@@ -3394,26 +3398,44 @@
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   padding-inline: 0;
+  padding-block-end: 6px;
   gap: 2px;
 }
 .wb-view-menu {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   min-height: var(--wb-view-height, 30px);
-  padding-inline: 8px 6px;
+  padding-inline: 6px;
   border-radius: var(--radius-pill);
   margin-inline-end: auto;
-  font-size: var(--text-control);
+  font-size: var(--text-meta);
   letter-spacing: normal;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
+  transition: color var(--motion-feedback) var(--ease-standard);
+}
+/* Match the toolbar buttons without shrinking the pointer or touch target. */
+.wb-view-menu::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  height: var(--sb-action-size, 100%);
+  border-radius: inherit;
   transition: background var(--motion-feedback) var(--ease-standard);
 }
-.wb-view-menu > .i {
-  flex: none;
-  color: var(--secondary);
+.wb-view-menu > .i:first-child {
+  margin-inline-end: 1px;
+}
+/* Give the view name priority over its icon alongside the four toolbar actions. */
+@container wb-view-header (width < 240px) {
+  .wb-view-menu > .i:first-child {
+    display: none;
+  }
 }
 .wb-view-menu > .i:last-child {
   transition: rotate var(--motion-feedback) var(--ease-standard);
@@ -3421,17 +3443,31 @@
 .wb-view-menu[aria-expanded="true"] > .i:last-child {
   rotate: 180deg;
 }
-.wb-view-menu:is(:active, [aria-expanded="true"]) {
-  background: var(--selection);
-}
 @media (hover: hover) and (pointer: fine) {
   .wb-view-menu:hover {
-    background: var(--hover);
+    color: var(--text);
   }
+  .wb-view-menu:hover::before {
+    background: var(--sb-action-hover, var(--hover));
+  }
+}
+.wb-view-menu:is(:active, [aria-expanded="true"]) {
+  color: var(--text);
+}
+.wb-view-menu:is(:active, [aria-expanded="true"])::before {
+  background: var(--selection);
+}
+.wb-view-options:not(.is-sheet) .mi {
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+.wb-view-options:not(.is-sheet) .mi-icon-slot > .i {
+  width: var(--chrome-icon);
+  height: var(--chrome-icon);
 }
 @media (pointer: coarse) {
   .sb .sbb[data-sb-dest="workbench"] {
-    --wb-view-height: 42px;
+    --wb-view-height: 44px;
   }
 }
 .sbb[data-tree] .row.agent .lbl .s:has(.sb-agent-location) {
