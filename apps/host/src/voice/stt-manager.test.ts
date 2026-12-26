@@ -5,8 +5,9 @@ import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS } from "@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Repo } from "../storage/repo.ts";
 import { kokoroModelForSpeech, kokoroSpeechText } from "./kokoro.ts";
+import { resolveSherpaAsrThreads } from "./recognizer.ts";
 import * as sherpa from "./sherpa-worker.ts";
-import { LocalVoiceManager, type VoiceError, wrapPcm16kMonoWav } from "./stt-manager.ts";
+import { LocalVoiceManager, type VoiceError, type VoiceExecFileFn, wrapPcm16kMonoWav } from "./stt-manager.ts";
 
 function createFakeRepo(): Repo {
   const kv = new Map<string, unknown>();
@@ -314,7 +315,8 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
       modelsDir,
       getEnv: () => ({ RAMULUS_SHERPA_ONNX_BIN: fakeBin }),
       autoInstallRuntime: false,
-      execFileFn: async (_file, _args, opts) => {
+      execFileFn: async (_file, args, opts) => {
+        expect(args.filter((arg) => arg.startsWith("--num-threads="))).toEqual(["--num-threads=2"]);
         observedSignal = opts.signal;
         return {
           stdout: "",
@@ -324,7 +326,7 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     });
 
     const res = await manager.transcribeAudio({
-      bytes: Buffer.alloc(128, 1),
+      bytes: wrapPcm16kMonoWav(Buffer.alloc(128, 1)),
       mime: "audio/wav",
       fileName: "speech.wav",
       signal: controller.signal,
@@ -334,6 +336,39 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     expect(res.language).toBe("zh");
     expect(res.engine).toBe("sherpa_onnx");
     await manager.close();
+  });
+
+  it("passes exactly one adaptive thread count to the Qwen3-ASR CLI fallback", async () => {
+    const modelsDir = makeModelsDir();
+    const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;
+    const modelDir = join(modelsDir, model.dirName!);
+    mkdirSync(join(modelDir, "tokenizer"), { recursive: true });
+    writeFileSync(join(modelDir, "tokenizer", "vocab.json"), "{}");
+    for (const file of ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx"]) {
+      writeFileSync(join(modelDir, file), "fixture");
+    }
+    const fakeBin = join(modelsDir, "fake-sherpa");
+    writeFileSync(fakeBin, "fixture");
+    const execFileFn = vi.fn<VoiceExecFileFn>().mockResolvedValue({ stdout: '{"text":""}', stderr: "" });
+    const manager = new LocalVoiceManager({
+      repo: createFakeRepo(),
+      modelsDir,
+      getEnv: () => ({ RAMULUS_SHERPA_ONNX_BIN: fakeBin }),
+      autoInstallRuntime: false,
+      execFileFn,
+    });
+    try {
+      const result = await manager.transcribeAudio({ bytes: wrapPcm16kMonoWav(Buffer.alloc(128)), mime: "audio/wav" });
+      expect(result.modelId).toBe(model.id);
+      expect(execFileFn).toHaveBeenCalledTimes(1);
+      const [file, args] = execFileFn.mock.calls[0]!;
+      expect(file).toBe(fakeBin);
+      expect(args.filter((arg) => arg.startsWith("--num-threads="))).toEqual([
+        `--num-threads=${resolveSherpaAsrThreads("qwen_asr")}`,
+      ]);
+    } finally {
+      await manager.close();
+    }
   });
 
   it("uses macOS afconvert fallback for m4a clips when ffmpeg is not installed", async () => {

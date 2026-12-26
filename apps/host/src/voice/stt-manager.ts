@@ -1388,7 +1388,7 @@ export class LocalVoiceManager {
       const { stdout, stderr } =
         json !== null
           ? { stdout: json, stderr: "" }
-          : await this.#execFileFn(executable ?? sherpaBin, [...args, "--num-threads=2", "--debug=false", wavPath], {
+          : await this.#execFileFn(executable ?? sherpaBin, [...args, "--debug=false", wavPath], {
               env: this.#sherpa.buildExecEnv(executable ?? sherpaBin),
               timeout: DEFAULT_TRANSCRIBE_TIMEOUT_MS,
               maxBuffer: 4 * 1024 * 1024,

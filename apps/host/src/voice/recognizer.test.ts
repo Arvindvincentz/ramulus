@@ -1,8 +1,58 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_VOICE_TERMS, LOCAL_STT_MODELS, VOICE_ASR_HOTWORDS_MAX, VoiceTerms } from "@ramulus/core";
-import { expect, it } from "vitest";
-import { recognizerFor } from "./recognizer.ts";
+import { expect, it, onTestFinished } from "vitest";
+import { recognizerFor, resolveSherpaAsrThreads } from "./recognizer.ts";
 import { compressSpeech } from "./speech-encoding.ts";
 import { applyVoiceTerms, createDictationMatcher } from "./voice-terms.ts";
+
+function expectThreads({ args, config }: ReturnType<typeof recognizerFor>, numThreads: number) {
+  expect(config.modelConfig).toMatchObject({ numThreads, provider: "cpu" });
+  expect(args.filter((arg) => arg.startsWith("--num-threads="))).toEqual([`--num-threads=${numThreads}`]);
+}
+
+it.each([
+  [1, 2],
+  [2, 2],
+  [4, 2],
+  [6, 3],
+  [7, 3],
+  [8, 4],
+  [16, 4],
+])("maps parallelism %i to %i threads in both Qwen3-ASR adapters", (parallelism, expected) => {
+  expect(resolveSherpaAsrThreads("qwen_asr", parallelism)).toBe(expected);
+  const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;
+  expectThreads(recognizerFor(model, "model", "auto", [], parallelism), expected);
+});
+
+const invalidParallelism = [0, -4, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+it.each(invalidParallelism)("uses two Qwen3-ASR threads for invalid parallelism %s", (parallelism) => {
+  expect(resolveSherpaAsrThreads("qwen_asr", parallelism)).toBe(2);
+});
+
+it.each(["sense_voice", "x_asr", "whisper", "whisper_ggml", "fun_asr"] as const)(
+  "keeps %s at two threads regardless of parallelism",
+  (kind) => {
+    for (const parallelism of [8, 16, ...invalidParallelism]) {
+      expect(resolveSherpaAsrThreads(kind, parallelism)).toBe(2);
+    }
+  },
+);
+
+it("keeps native and CLI thread counts at two for SenseVoice, X-ASR and Whisper on eight cores", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ramulus-recognizer-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  for (const file of ["model.int8.onnx", "encoder.onnx", "decoder.onnx", "tokens.txt"]) {
+    writeFileSync(join(dir, file), "fixture");
+  }
+  const senseVoice = LOCAL_STT_MODELS.find((m) => m.modelKind === "sense_voice")!;
+  const xAsr = LOCAL_STT_MODELS.find((m) => m.modelKind === "x_asr")!;
+  const whisper = { ...senseVoice, modelKind: "whisper" as const };
+  for (const model of [senseVoice, xAsr, whisper]) {
+    expectThreads(recognizerFor(model, dir, "auto", [], 8), 2);
+  }
+});
 
 it("uses the same model files in both adapters without leaking vocabulary via argv", () => {
   const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;

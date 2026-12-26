@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type LocalSttModelSpec, VOICE_ASR_HOTWORDS_MAX, type VoiceTerm } from "@ramulus/core";
 export class VoiceError extends Error {
@@ -96,12 +97,22 @@ export function hasRecognitionFiles(spec: LocalSttModelSpec, dir: string) {
   });
 }
 
-/** Keep the native bridge and the executable fallback on the same model files. */
+export function resolveSherpaAsrThreads(
+  modelKind: LocalSttModelSpec["modelKind"],
+  parallelism = availableParallelism(),
+): number {
+  if (modelKind !== "qwen_asr") return 2;
+  if (!Number.isFinite(parallelism) || parallelism <= 0) return 2;
+  return Math.min(4, Math.max(2, Math.floor(parallelism / 2)));
+}
+
+/** Keep the native bridge and the executable fallback on the same model files and thread count. */
 export function recognizerFor(
   activeSpec: LocalSttModelSpec,
   modelPath: string,
   language: string,
   terms: readonly VoiceTerm[] = [],
+  parallelism?: number,
 ) {
   const args: string[] = [];
   let modelConfig: Record<string, unknown>;
@@ -185,11 +196,13 @@ export function recognizerFor(
     args.push(`--sense-voice-language=${svLang}`);
   }
 
+  const numThreads = resolveSherpaAsrThreads(activeSpec.modelKind, parallelism);
+  args.push(`--num-threads=${numThreads}`);
   return {
     args,
     config: {
       featConfig: { sampleRate: 16000, featureDim: 80 },
-      modelConfig: { ...modelConfig, numThreads: 2, provider: "cpu" },
+      modelConfig: { ...modelConfig, numThreads, provider: "cpu" },
       decodingMethod: "greedy_search",
     },
   };
