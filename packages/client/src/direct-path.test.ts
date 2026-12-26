@@ -96,6 +96,66 @@ function setup(open = true, capabilities?: { trickleIce?: boolean }, offerSdp = 
 }
 
 describe("automatic direct path", () => {
+  it("reports sustained steps without flashing fast ones or republishing the last failure", async () => {
+    const { path, relay, changed } = setup(false);
+    let answer!: (response: Response) => void;
+    relay.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(649);
+    expect(path.diagnostics().stage).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(path.diagnostics()).toMatchObject({ state: "checking", stage: "signaling" });
+    expect(changed).toHaveBeenCalledWith(false);
+    answer(Response.json({ type: "answer", sdp }));
+    await vi.advanceTimersByTimeAsync(499);
+    expect(path.diagnostics().stage).toBe("signaling");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(path.diagnostics().stage).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(path.diagnostics()).toMatchObject({ state: "retrying", stage: "connecting", reason: "timeout" });
+    const retry = path.retry();
+    expect(path.diagnostics().state).toBe("checking");
+    expect(path.diagnostics().reason).toBeUndefined();
+    expect(path.diagnostics().stage).toBeUndefined();
+    expect(path.diagnostics().retryAt).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    path.foreground(false);
+    await retry;
+    changed.mockClear();
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(changed).not.toHaveBeenCalled();
+    expect(path.diagnostics().stage).toBeUndefined();
+  });
+
+  it("uses the step that actually timed out even when it was too short to display", async () => {
+    const { path, verify } = setup();
+    verify.mockRejectedValueOnce(new DOMException("proof", "TimeoutError"));
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(path.diagnostics()).toMatchObject({ state: "retrying", reason: "timeout", stage: "verifying" });
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(path.state).toBe("active");
+    expect(path.diagnostics().stage).toBeUndefined();
+  });
+
+  it("keeps a short ICE refresh in checking without offering a competing manual retry", async () => {
+    const local = `${sdp}a=candidate:1 1 UDP 1 203.0.113.9 41010 typ srflx\r\n`;
+    const { path, peerCreated } = setup(false, { trickleIce: true }, local);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(3_400);
+    expect(peerCreated).toHaveBeenCalledOnce();
+    expect(path.state).toBe("checking");
+    expect(path.diagnostics().reason).toBeUndefined();
+    expect(path.diagnostics().retryAt).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+  });
+
   it("rechecks a missed STUN mapping once before parking on repeated failure", async () => {
     const local = `${sdp}a=candidate:1 1 UDP 1 10.0.0.2 41010 typ host\r\n`;
     const { path, peerCreated } = setup(false, undefined, local);

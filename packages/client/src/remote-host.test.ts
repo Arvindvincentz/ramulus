@@ -656,7 +656,7 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     expect(paths).toHaveLength(2);
   });
 
-  it.each(["read", "write", "reject", "mismatch", "manual"] as const)(
+  it.each(["read", "write", "reject", "mismatch", "manual", "idle"] as const)(
     "uses a verified channel only for automatic paired sessions and handles %s safely",
     async (scenario) => {
       const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
@@ -724,8 +724,22 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
       document.visibilityState = "hidden";
       await conn.setMode("auto");
       expect(created).not.toHaveBeenCalled();
+      if (scenario === "idle") conn.setBackgroundIdle(true);
       document.visibilityState = "visible";
       document.dispatchEvent(new Event("visibilitychange"));
+      if (scenario === "idle") {
+        expect(conn.directDiagnostics()?.idle).toBe(true);
+        expect(conn.directDiagnostics()?.retryAt).toBeUndefined();
+        await conn.retryDirect();
+        expect(created).not.toHaveBeenCalled();
+        const changed = vi.fn();
+        const unsubscribe = conn.subscribe(changed);
+        conn.setBackgroundIdle(false);
+        expect(changed).toHaveBeenCalledWith(false);
+        unsubscribe();
+        expect(conn.directDiagnostics()?.idle).toBeUndefined();
+        await conn.retryDirect();
+      }
       if (scenario === "reject" || scenario === "mismatch") {
         await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
         expect(conn.directState()).toBe("retrying");
@@ -737,6 +751,12 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
       await vi.waitFor(() => expect(conn.directState()).toBe("active"), { timeout: 2_500 });
       expect(proofs).toBe(2);
       expect(offers).toBe(1);
+      if (scenario === "idle") {
+        conn.setBackgroundIdle(true);
+        expect(conn.directDiagnostics()?.idle).toBeUndefined();
+        expect(conn.directState()).toBe("active");
+        return;
+      }
       if (scenario === "read") {
         await conn.client.listFiles("w1", "");
         expect(reads).toEqual(["direct", "relay"]);

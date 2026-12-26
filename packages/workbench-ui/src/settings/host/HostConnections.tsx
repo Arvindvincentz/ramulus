@@ -46,10 +46,10 @@ import { createPortal } from "react-dom";
 import { AccessButton } from "../../device-management/DevicePanel.tsx";
 import { OwnerReview } from "../../device-management/OwnerReview.tsx";
 import { formatRelayRuntimeError, formatUserError } from "../../errors.ts";
-import { DirectRetryTime } from "../../host/ConnectionHealth.tsx";
+import { DirectStatus } from "../../host/ConnectionHealth.tsx";
 import { hasCloudRoute, recheckCloudHost } from "../../host/cloud-host-setup.ts";
 import { useCloudHostName, useHostLabels } from "../../host/display-names.ts";
-import { connectionPath, missingLanRoute, rttQuality } from "../../host/use-connection-state.ts";
+import { connectionPath, directDisplayState, missingLanRoute, rttQuality } from "../../host/use-connection-state.ts";
 import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon, type IconName } from "../../icons.tsx";
@@ -2087,7 +2087,7 @@ function HostNetcheckStrip({ source }: { source: HostSourceSummary }) {
   const lq = source.linkQuality;
   const dDiag = source.directDiagnostics;
   const natProfile = dDiag?.natProfile;
-  const jitterMs = dDiag?.jitterMs ?? lq?.jitterMs ?? null;
+  const jitterMs = (source.directState === "active" ? dDiag?.jitterMs : undefined) ?? lq?.jitterMs ?? null;
   const locale = useLocale();
   const lossPct =
     lq && (lq.jitterMs != null || lq.lossRate > 0) ? formatNumber(lq.lossRate, locale, { style: "percent" }) : "—";
@@ -2288,6 +2288,11 @@ function HostDetailSheet({
     source.enabled && source.connection === "live" && typeof source.rttMs === "number" && Number.isFinite(source.rttMs)
       ? Math.max(0, Math.round(source.rttMs))
       : null;
+
+  const directState = directDisplayState(source);
+  const { directRttMs, relayRttMs, transportMode } = source.directDiagnostics ?? {};
+  const directRtt = directRttMs == null ? activeRttMs : Math.round(directRttMs);
+  const compareDirect = directRttMs != null && relayRttMs != null;
 
   const grantExpiryInfo = useMemo(() => {
     if (!source.authorization) return null;
@@ -2519,17 +2524,7 @@ function HostDetailSheet({
                 </fieldset>
                 {source.mode === "auto" && source.allowNatTraversal !== undefined && setNatTraversal ? (
                   <div className="set-group" style={{ marginTop: 10 }}>
-                    <Row
-                      title={t("remoteAccess.natTraversal")}
-                      sub={t("host.path.directHint")}
-                      extra={
-                        source.directState && source.directState !== "active" ? (
-                          <span className="set-sub" role="status">
-                            {t(`host.direct.${source.directState}`)}
-                          </span>
-                        ) : null
-                      }
-                    >
+                    <Row title={t("remoteAccess.natTraversal")} sub={t("host.path.directHint")}>
                       <button
                         className="switch"
                         type="button"
@@ -2549,116 +2544,44 @@ function HostDetailSheet({
 
             <HostNetcheckStrip source={source} />
             <div className="host-route-matrix">
-              {source.paths.includes("relay") && source.allowNatTraversal !== false && source.directState
-                ? (() => {
-                    const dState = source.directState;
-                    const dDiag = source.directDiagnostics;
-                    const directActive = source.enabled && dState === "active";
-                    const directRtt =
-                      typeof dDiag?.directRttMs === "number"
-                        ? Math.round(dDiag.directRttMs)
-                        : directActive && typeof source.rttMs === "number" && Number.isFinite(source.rttMs)
-                          ? Math.round(source.rttMs)
-                          : null;
-                    const directStatusInfo =
-                      dState === "active"
-                        ? {
-                            label: t(
-                              dDiag?.transportMode === "dtls-bound"
-                                ? "conn.directActiveFast"
-                                : "host.detail.routeActiveBadge",
-                            ),
-                            tone: "ok",
-                          }
-                        : dState === "checking"
-                          ? { label: t("conn.directChecking"), tone: "att" }
-                          : { label: t("conn.directRetrying"), tone: "" };
-                    const directSummary = (
-                      <span className="host-route-card-top">
-                        <span className="host-route-badges">
-                          <span className="host-chip-route" data-route="direct">
-                            {t("host.path.direct")}
-                          </span>
-                          {directActive ? (
-                            <span className="set-status ok host-route-active-pill">
-                              <span className="host-route-live-dot" aria-hidden="true" />
-                              <span>{directStatusInfo.label}</span>
-                            </span>
-                          ) : null}
+              {directState ? (
+                <div
+                  className={`host-route-card${directState === "active" ? " is-active" : ""}`}
+                  data-route="direct"
+                  data-status={directState}
+                >
+                  {directState === "active" ? (
+                    <span className="host-route-card-top">
+                      <span className="host-route-badges">
+                        <span className="host-chip-route" data-route="direct">
+                          {t("host.path.direct")}
                         </span>
-                        <span className="host-route-right">
-                          {directRtt !== null ? (
-                            <span className="host-chip-rtt num" data-quality={rttQuality(directRtt)}>
-                              {directRtt}ms
-                            </span>
-                          ) : null}
-                          {!directActive ? (
-                            <span className={`set-status ${directStatusInfo.tone}`}>{directStatusInfo.label}</span>
-                          ) : null}
+                        <span className="set-status ok host-route-active-pill">
+                          <span className="host-route-live-dot" aria-hidden="true" />
+                          {t("host.detail.routeActiveBadge")}
                         </span>
                       </span>
-                    );
-                    const hasDirectDetails = Boolean(
-                      dDiag?.reason ||
-                        typeof dDiag?.relayRttMs === "number" ||
-                        (dState !== "active" && dir?.retryDirect),
-                    );
-                    return (
-                      <div
-                        className={`host-route-card${directActive ? " is-active" : ""}`}
-                        data-route="direct"
-                        data-status={dState}
-                      >
-                        {hasDirectDetails ? (
-                          <Disclosure
-                            variant="card"
-                            summary={directSummary}
-                            open={directActive || dState === "unavailable" || dState === "retrying"}
-                            bodyClassName="host-route-details"
-                          >
-                            {dDiag?.reason && dState !== "checking" ? (
-                              <div className="host-route-meta">
-                                <span>{t(`conn.directReason.${dDiag.reason}`)}</span>
-                              </div>
-                            ) : null}
-                            {typeof dDiag?.directRttMs === "number" && typeof dDiag?.relayRttMs === "number" ? (
-                              <div className="host-route-meta num">
-                                <span>
-                                  {t("host.path.direct")}: {Math.round(dDiag.directRttMs)}ms · {t("host.path.relay")}:{" "}
-                                  {Math.round(dDiag.relayRttMs)}ms
-                                </span>
-                              </div>
-                            ) : null}
-                            {dState === "retrying" && dDiag?.retryAt ? <DirectRetryTime at={dDiag.retryAt} /> : null}
-                            {dState !== "active" &&
-                            dState !== "checking" &&
-                            dir?.retryDirect &&
-                            dDiag?.reason !== "webrtc_unavailable" &&
-                            dDiag?.reason !== "host_unsupported" ? (
-                              <div className="host-route-meta">
-                                <button
-                                  type="button"
-                                  className="btn xs ghost"
-                                  disabled={working}
-                                  onClick={() =>
-                                    runForHost(source.key, async () => {
-                                      await dir.retryDirect?.(source.key);
-                                    })
-                                  }
-                                >
-                                  <Icon name="reload" cls="xs" />
-                                  <span>{t("conn.directRetryNow")}</span>
-                                </button>
-                              </div>
-                            ) : null}
-                          </Disclosure>
-                        ) : (
-                          directSummary
-                        )}
-                      </div>
-                    );
-                  })()
-                : null}
+                      {compareDirect ? (
+                        <span className="set-sub">
+                          {transportMode === "dtls-bound" ? "DTLS" : transportMode === "noise" ? "Noise" : null}
+                        </span>
+                      ) : directRtt !== null ? (
+                        <span className="host-chip-rtt num" data-quality={rttQuality(directRtt)}>
+                          {directRtt}ms
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : null}
+                  {directState !== "active" || compareDirect ? (
+                    <DirectStatus
+                      key={source.key}
+                      source={source}
+                      directory={dir}
+                      disabled={working || source.connection !== "live"}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
               {missingLan && dir ? <MissingRouteCard kind="lan" {...missingLan} /> : null}
               {routes.map((row) => {
                 const obs = row.observation;

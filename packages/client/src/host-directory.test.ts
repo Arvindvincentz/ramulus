@@ -16,6 +16,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { createHostClient } from "./host-client.ts";
 import { createHostDirectoryStore } from "./host-directory.ts";
+import * as remoteHost from "./remote-host.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -323,6 +324,47 @@ function source(hostId: string, grantId = "grant") {
   };
   return { binding, cached, enabled: false };
 }
+
+it("wakes just the requested sibling for a fresh idle window before a Direct retry", async () => {
+  vi.useFakeTimers();
+  const create = remoteHost.createRemoteHostConnection;
+  const events: string[] = [];
+  const spy = vi.spyOn(remoteHost, "createRemoteHostConnection").mockImplementation((...args) => {
+    const conn = create(...args);
+    const key = args[0].hostId;
+    conn.setBackgroundIdle = (idle) => events.push(`${key}:${idle ? "idle" : "wake"}`);
+    conn.retryDirect = async () => {
+      events.push(`${key}:retry`);
+    };
+    return conn;
+  });
+  const store = createHostDirectoryStore(createHostClient({ baseUrl: "https://local.invalid" }), () => fetch, {
+    remoteOnly: true,
+    initialHosts: ["a", "b"].map((key) => {
+      const row = source(key);
+      row.binding.grant.expiresAt += 600_000;
+      return { ...row, enabled: true };
+    }),
+  });
+  try {
+    store.directory.setActiveHostKeys!([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(events).toEqual(["a:idle", "b:idle"]);
+    events.length = 0;
+    await store.directory.retryDirect!("b");
+    expect(events).toEqual(["b:wake", "b:retry"]);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(events).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(events.at(-1)).toBe("b:idle");
+    store.directory.setActiveHostKeys!(["b"]);
+    expect(events.at(-1)).toBe("b:wake");
+  } finally {
+    store.dispose?.();
+    spy.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 it("rejects cancelled reviews before sending, including commands through a remote Host client", async () => {
   const row = { ...source("review"), enabled: true };

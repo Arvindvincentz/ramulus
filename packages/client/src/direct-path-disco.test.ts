@@ -91,8 +91,14 @@ describe("Direct Disco promotion", () => {
     );
     try {
       path.foreground(true);
-      await vi.advanceTimersByTimeAsync(16_000);
-      expect(path.state).toBe("retrying");
+      const settled = vi.fn();
+      void path.retry().then(settled);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(settled).not.toHaveBeenCalled();
+      expect(path.diagnostics().stage).toBe("authorizing");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledOnce();
+      expect(path.diagnostics()).toMatchObject({ state: "retrying", reason: "timeout", stage: "authorizing" });
       await vi.advanceTimersByTimeAsync(18_000);
       expect(path.state).toBe("active");
       finish();
@@ -116,7 +122,7 @@ describe("Direct Disco promotion", () => {
         expect(original).toBeTruthy();
         iceState("disconnected");
         expect(path.active).toBeNull();
-        expect(path.state).toBe("checking");
+        expect(path.diagnostics()).toMatchObject({ state: "checking", stage: "recovering" });
         expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
         await vi.advanceTimersByTimeAsync(5_000);
         if (mode === "failed" || mode === "checking") {
@@ -140,6 +146,7 @@ describe("Direct Disco promotion", () => {
         expect(verify).toHaveBeenCalledTimes(2);
         expect(path.diagnostics().attemptCount).toBe(1);
         expect(path.active).toBe(mode === "denied" ? null : original);
+        expect(path.diagnostics().stage).toBeUndefined();
         expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(mode === "denied" ? 2 : 3);
       } finally {
         path.close();
@@ -353,8 +360,9 @@ describe("Direct Disco promotion", () => {
     pingDirectMuxFetch.mockResolvedValueOnce(40).mockResolvedValueOnce(42);
     try {
       path.foreground(true);
-      await vi.advanceTimersByTimeAsync(600);
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(beforePromotion).toHaveBeenCalledOnce();
+      expect(path.diagnostics().stage).toBe("switching");
       reference = 22;
       done();
       await vi.advanceTimersByTimeAsync(20);

@@ -40,6 +40,7 @@ const HARD_NAT_PARK_MS = 600_000;
 const CHECK_MS = 15_000;
 const DIRECT_AUTH_REVALIDATE_MS = 5 * 60_000;
 const OPEN_MS = 15_000;
+const REPORT_STAGE_AFTER_MS = 500;
 const DIRECT_DISCO_CONFIRM_DELAY_MS = 100;
 const DIRECT_PROOF_CONFIRM_DELAY_MS = 350;
 const GATHER_TRICKLE_CAP_MS = 450;
@@ -76,8 +77,14 @@ function hasMappingPair(local: readonly string[], remote: Set<string>) {
   return [...families(remote)].some((family) => ours.has(family));
 }
 
+type DirectStage = "authorizing" | "gathering" | "signaling" | "connecting" | "verifying" | "switching";
+
 export interface DirectPathDiagnostics {
   state: "active" | "checking" | "retrying" | "unavailable";
+  /** A sustained setup step, the step that timed out, or an interrupted channel being rechecked. */
+  stage?: DirectStage | "recovering" | undefined;
+  /** This sibling Host is idle. No Direct negotiation or retry timer is running. */
+  idle?: boolean | undefined;
   reason?: DirectFailureReason | undefined;
   /** Tailscale `netcheck`-style NAT mapping classification derived from multi-STUN reflexive candidates. */
   natProfile?: NatMappingProfile | undefined;
@@ -326,6 +333,7 @@ function browserDirectRtc(relay: typeof fetch): DirectRtc {
 async function openChannel(
   options: Options,
   signal: AbortSignal,
+  stage: (value: DirectStage) => void,
   close: (reason?: DirectFailureReason) => void,
   onTransientDegraded: (degraded: boolean) => void,
   onNatProfile: (profile: NatMappingProfile) => void,
@@ -476,6 +484,7 @@ async function openChannel(
     exchange?.enqueue(candidate);
   };
 
+  stage("gathering");
   await prepareOffer(signal, trickle);
   signal.throwIfAborted();
   const { gatherCompleted } = await gatherInitialCandidates(pc, signal, trickle, enqueueLateCandidate, (cand) => {
@@ -500,6 +509,7 @@ async function openChannel(
     ...(wantDtlsBound && clientBinding ? { mode: "dtls-bound", clientBinding } : {}),
     ...(trickle ? { trickle: true } : {}),
   };
+  stage("signaling");
   const response = await options.relay(options.origin + HostAccessRoutes.directOffer, {
     method: "POST",
     headers: { ...options.headers, "content-type": "application/json" },
@@ -517,6 +527,7 @@ async function openChannel(
   }
   const answer = DirectAnswer.parse(await response.json());
   signal.throwIfAborted();
+  stage("connecting");
   await pc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
   signal.throwIfAborted();
   for (const line of answer.sdp.split(/\r?\n/)) noteRemote(line);
@@ -594,6 +605,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
   let retryAt = 0;
   let lastFailureAt: number | undefined;
   let lastFailureReason: DirectFailureReason | undefined;
+  let stage: DirectStage | undefined;
   let natProfile: NatMappingProfile = "unknown";
   let fallbackHint: "symmetric" | "no_pair" | "legacy" | undefined;
   let completeOffer = false;
@@ -623,6 +635,9 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
 
   function refineFailureReason(detail?: DirectFailureReason): DirectFailureReason {
     if (detail && detail !== "nat_blocked" && detail !== "timeout") return detail;
+    // Missing STUN replies do not explain a slow Host response or a write
+    // still in progress on an already verified channel.
+    if (detail === "timeout" && stage !== "connecting") return detail;
     if (natProfile === "udp_blocked") return "udp_blocked";
     if (natProfile === "hard_symmetric") return "symmetric_nat";
     return detail ?? "nat_blocked";
@@ -689,13 +704,17 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     stopWatchingEvents();
     active = null;
     attempt = undefined;
+    if (detail !== "timeout" || previous || reason === "refresh") stage = undefined;
     clearTimeout(timer);
     timer = undefined;
     if (old && previous && (reason === "slower" || reason === "retire")) retire(previous, old);
     else old?.abort(new Error("Relay channel disconnected"));
     if (retry) {
       lastFailureAt = Date.now();
-      lastFailureReason = reason === "slower" ? "slower_than_relay" : refineFailureReason(detail);
+      // A fresh ICE checklist after late candidates is still a check. Avoid
+      // flashing a failed attempt and a retry button during the short reset.
+      lastFailureReason =
+        reason === "refresh" ? undefined : reason === "slower" ? "slower_than_relay" : refineFailureReason(detail);
       // An established channel may have lost a transient mapping. Try once
       // soon, then respect the normal backoff even if the link keeps flapping.
       // Background tabs never dial. Let the recovery delay elapse while
@@ -738,21 +757,41 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     natProfile = "unknown";
   }
 
-  async function connectOnce() {
-    if (paused || closed || attempt) return;
-    const owner = new AbortController();
+  async function connectOnce(owner: AbortController) {
     attempt = owner;
+    stage = undefined;
+    lastFailureReason = undefined;
+    retryAt = 0;
     resetDiscoveryEvidence();
     attemptCount++;
-    if (lastFailureAt !== undefined) options.changed(false);
     const { signal } = owner;
+    let step: DirectStage | undefined;
+    let stageTimer: ReturnType<typeof setTimeout> | undefined;
+    // Fast steps should not churn the Host list or its live region.
+    const reportStage = (value: DirectStage) => {
+      if (attempt !== owner || options.openPeerRelay) return;
+      step = value;
+      clearTimeout(stageTimer);
+      stageTimer = setTimeout(() => {
+        stage = value;
+        options.changed(false);
+      }, REPORT_STAGE_AFTER_MS);
+    };
     const fail = (detail?: DirectFailureReason) => {
-      if (attempt === owner) disconnect("failure", detail);
+      if (attempt !== owner) return;
+      if (detail === "timeout") stage = step;
+      disconnect("failure", detail);
     };
     const deadline = setTimeout(() => fail("timeout"), OPEN_MS);
-    const clearDeadline = () => clearTimeout(deadline);
-    signal.addEventListener("abort", clearDeadline, { once: true });
+    const clearTimers = () => {
+      clearTimeout(deadline);
+      clearTimeout(stageTimer);
+    };
+    signal.addEventListener("abort", clearTimers, { once: true });
     try {
+      if (lastFailureAt !== undefined) options.changed(false);
+      signal.throwIfAborted();
+      if (options.beforeConnect) reportStage("authorizing");
       await options.beforeConnect?.(lastFailureAt);
       signal.throwIfAborted();
       let promotedLink: DirectLink | null = null;
@@ -762,6 +801,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
         : await openChannel(
             completeOffer ? { ...options, capabilities: { ...options.capabilities, trickleIce: false } } : options,
             signal,
+            reportStage,
             fail,
             (degraded) => {
               iceDisconnected = degraded;
@@ -791,7 +831,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
               )
                 return;
               nextIceRefresh = Date.now() + RECOVERY_COOLDOWN_MS;
-              disconnect("refresh", "timeout");
+              disconnect("refresh");
             },
             (reason) => {
               if (signal.aborted || attempt !== owner || active) return;
@@ -803,6 +843,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
           );
       signal.throwIfAborted();
       const { send, transportMode, discoPing } = channel;
+      reportStage("verifying");
       const verified = await options.verify(send, signal);
       signal.throwIfAborted();
       let rttMs: number;
@@ -846,6 +887,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
         rttMs = speed.rttMs;
         jitterMs = speed.jitterMs;
       }
+      if (options.beforePromotion) reportStage("switching");
       await options.beforePromotion?.(signal);
       signal.throwIfAborted();
       if (iceDisconnected) throw new DirectFailureError("nat_blocked", "ICE disconnected before handoff");
@@ -872,6 +914,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       if (!options.openPeerRelay && natProfile === "udp_blocked") natProfile = "unknown";
       fallbackHint = undefined;
       active = promotedLink;
+      stage = undefined;
       recordProbeOutcome(true);
       failures = 0;
       retryAt = 0;
@@ -882,10 +925,12 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       schedule(CHECK_MS);
       options.changed(true);
     } catch (error) {
-      fail(error instanceof DirectFailureError ? error.reason : undefined);
+      if (error instanceof DirectFailureError) fail(error.reason);
+      else if (error instanceof Error && error.name === "TimeoutError") fail("timeout");
+      else fail(step === "signaling" ? "signaling_error" : undefined);
     } finally {
-      signal.removeEventListener("abort", clearDeadline);
-      clearDeadline();
+      signal.removeEventListener("abort", clearTimers);
+      clearTimers();
     }
   }
 
@@ -897,7 +942,18 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
    */
   function connect(): Promise<void> {
     if (connectingPromise) return connectingPromise;
-    const run = connectOnce();
+    if (paused || closed || attempt) return Promise.resolve();
+    const owner = new AbortController();
+    // A pending proof or native gather can outlive its deadline. Settle the
+    // retry action as soon as this attempt loses ownership of the path.
+    const run = new Promise<void>((resolve, reject) => {
+      const done = () => {
+        owner.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      owner.signal.addEventListener("abort", done, { once: true });
+      void connectOnce(owner).then(done, reject);
+    });
     connectingPromise = run;
     void run.then(
       () => {
@@ -1083,7 +1139,12 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       const loss = currentDiscoLossRate();
       return {
         state,
-        ...(lastFailureReason ? { reason: lastFailureReason } : {}),
+        ...(state === "retrying" && lastFailureReason ? { reason: lastFailureReason } : {}),
+        ...(active && state === "checking" && !options.openPeerRelay
+          ? { stage: "recovering" as const }
+          : stage && (state === "checking" || lastFailureReason === "timeout")
+            ? { stage }
+            : {}),
         ...(natProfile !== "unknown" ? { natProfile } : {}),
         ...(active
           ? { transportMode: active.transportMode, directRttMs: active.rttMs, jitterMs: active.jitterMs }
@@ -1091,7 +1152,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
         ...(loss !== undefined ? { discoLossRate: loss } : {}),
         ...(hedgedFallbackCount > 0 ? { hedgedFallbackCount } : {}),
         ...(relayMs !== null ? { relayRttMs: Math.round(relayMs) } : {}),
-        ...(retryAt > Date.now() ? { retryAt } : {}),
+        ...(state === "retrying" && retryAt > Date.now() ? { retryAt } : {}),
         attemptCount,
       };
     },

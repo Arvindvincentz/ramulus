@@ -1184,6 +1184,13 @@
 .host-route-card > .host-route-card-top {
   padding: 12px 14px;
 }
+.host-route-card > .conn-pop-direct {
+  margin: 8px 14px;
+}
+.host-route-card-top + .conn-pop-direct {
+  margin-top: 0;
+  border-top: 1px solid var(--hairline);
+}
 .host-route-details {
   display: flex;
   flex-direction: column;

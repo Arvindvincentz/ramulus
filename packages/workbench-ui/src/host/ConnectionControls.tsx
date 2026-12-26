@@ -348,8 +348,6 @@ function ConnectionPopover({ close }: { close: () => void }) {
       async () => api.host.directory?.setMode(key, mode),
       t("conn.switchFailed"),
     );
-  const runRetryDirect = (key: string) =>
-    runConnectionAction(`direct:${key}`, key, async () => api.host.directory?.retryDirect?.(key));
 
   const runForgetHost = async (key: string, name: string) => {
     const directory = api.host.directory;
@@ -937,10 +935,9 @@ function ConnectionPopover({ close }: { close: () => void }) {
                   <>
                     <ConnectionMetrics source={row.source} />
                     <DirectStatus
-                      retrying={busyKey === `direct:${row.key}`}
                       source={row.source}
                       disabled={busyKey !== null || startingLocal}
-                      retry={api.host.directory?.retryDirect ? () => void runRetryDirect(row.key) : undefined}
+                      directory={api.host.directory}
                     />
                   </>
                 ) : (

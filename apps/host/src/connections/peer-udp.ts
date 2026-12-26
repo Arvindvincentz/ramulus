@@ -1,5 +1,7 @@
 import { createSocket } from "node:dgram";
+import dns from "node:dns/promises";
 import { once } from "node:events";
+import { isIP } from "node:net";
 import type { DirectRtc, NativePeerDial } from "@ramulus/client";
 import {
   DIRECT_CHANNEL_LABEL,
@@ -21,12 +23,37 @@ import {
   waitForDirectMuxIdle,
 } from "@ramulus/relay-transport";
 import { connectPeerRelayUdp } from "@ramulus/relay-transport/udp";
-import { type RTCDataChannel, RTCPeerConnection } from "werift";
+import { type RTCDataChannel, type RTCIceServer, RTCPeerConnection } from "werift";
 
-// werift discards STUN replies past this deadline, even with trickle ICE.
-// Let the 750 ms retransmission and its reply fit without extending the
-// overall handshake. Gathering still ends early when the servers answer.
+// Legacy peers need a complete SDP. Only trickle peers can use a late mapping.
 export const DIRECT_STUN_GATHER_SECONDS = 1.5;
+const TRICKLE_STUN_GATHER_SECONDS = 3;
+const STUN_LOOKUP_MS = 500;
+
+// werift looks up each STUN name for route selection and again per IPv4
+// socket. Share a system lookup within this gather only, so a network
+// change cannot inherit stale addresses. Slow names keep their original URL.
+async function resolveDirectStun(servers: RTCIceServer[], signal: AbortSignal) {
+  let release!: () => void;
+  const deadline = new Promise<undefined>((resolve) => {
+    release = () => resolve(undefined);
+  });
+  const timer = setTimeout(release, STUN_LOOKUP_MS);
+  signal.addEventListener("abort", release, { once: true });
+  try {
+    return await Promise.all(
+      servers.map(async (server) => {
+        const match = typeof server.urls === "string" && /^stun:([^:]+):(\d+)$/.exec(server.urls);
+        if (!match || !match[1] || isIP(match[1])) return server;
+        const result = await Promise.race([dns.lookup(match[1], { family: 4 }).catch(() => undefined), deadline]);
+        return result ? { ...server, urls: `stun:${result.address}:${match[2]}` } : server;
+      }),
+    );
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", release);
+  }
+}
 
 // For trickle-capable application channels start gathering on the actual
 // transport before applying SDP. werift otherwise waits for every STUN
@@ -45,6 +72,7 @@ export async function gatherDirectCandidates(
   const ready = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const initial = setTimeout(release, DIRECT_STUN_GATHER_SECONDS * 1_000);
   let grace: ReturnType<typeof setTimeout> | undefined;
   let ipv6Grace: ReturnType<typeof setTimeout> | undefined;
   const canUseV6 = remoteSdp === undefined || /^a=candidate:\S+ \d+ udp \d+ [23][\da-f]{3}:/im.test(remoteSdp);
@@ -65,9 +93,19 @@ export async function gatherDirectCandidates(
   });
   signal.addEventListener("abort", release, { once: true });
   try {
+    const servers = pc.getConfiguration().iceServers;
+    if (servers.length) {
+      const iceServers = await resolveDirectStun(servers, signal);
+      signal.throwIfAborted();
+      if (iceServers.some((server, i) => server !== servers[i])) pc.setConfiguration({ iceServers });
+    }
+    // createDataChannel already created the transport. setConfiguration
+    // updates its servers but does not propagate the STUN timeout to it.
+    ice.connection.options.stunGatherTimeout = TRICKLE_STUN_GATHER_SECONDS;
     await Promise.race([ice.gather(), ready]);
     signal.throwIfAborted();
   } finally {
+    clearTimeout(initial);
     clearTimeout(grace);
     clearTimeout(ipv6Grace);
     signal.removeEventListener("abort", release);

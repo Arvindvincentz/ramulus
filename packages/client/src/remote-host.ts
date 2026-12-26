@@ -4220,7 +4220,15 @@ export function createRemoteHostConnection(
     directDiagnostics(): DirectPathDiagnostics | undefined {
       if (active?.nativeRelayAvailable && !fetchRoute.nativeDirect) return undefined;
       if (mode !== "auto" || !allowNatTraversal || active?.route.kind !== "relay") return undefined;
-      if (active.direct) return active.direct.diagnostics();
+      if (active.direct) {
+        const diagnostics = active.direct.diagnostics();
+        if (backgroundIdle && diagnostics.state !== "active") {
+          diagnostics.idle = true;
+          delete diagnostics.retryAt;
+          delete diagnostics.stage;
+        }
+        return diagnostics;
+      }
       return {
         state: "unavailable",
         reason:
@@ -4263,6 +4271,7 @@ export function createRemoteHostConnection(
       if (backgroundIdle === idle) return;
       backgroundIdle = idle;
       if (active) syncDirect(active);
+      if (active?.direct && active.direct.state !== "active") publish();
       schedulePreferredCheck();
       scheduleLatencyRefresh(LATENCY_FOREGROUND_SETTLE_MS);
     },

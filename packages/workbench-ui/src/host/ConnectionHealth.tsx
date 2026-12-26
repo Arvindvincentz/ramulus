@@ -1,13 +1,14 @@
-import type { HostSourceSummary } from "@ramulus/client";
+import type { HostSourceSummary, HostStore } from "@ramulus/client";
 import { formatNumber } from "@ramulus/i18n/runtime";
 import { useEffect, useState } from "react";
-import { useLocale, useT } from "../i18n.tsx";
+import { formatUserError } from "../errors.ts";
+import { type T, useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { rttQuality } from "./use-connection-state.ts";
+import { directDisplayState, directProgress, rttQuality } from "./use-connection-state.ts";
 
 // The transport owns retry scheduling. Tick only the visible label and
 // recompute from the absolute deadline after a frozen WebView resumes.
-export function DirectRetryTime({ at }: { at: number }) {
+function DirectRetryTime({ at }: { at: number }) {
   const t = useT();
   const locale = useLocale();
   const [now, setNow] = useState(Date.now);
@@ -71,56 +72,104 @@ export function ConnectionMetrics({ source }: { source: HostSourceSummary }) {
   );
 }
 
+const directIcons = { active: "check", idle: "pause", unavailable: "info", retrying: "clock" } as const;
+
+function directResult(t: T, source: HostSourceSummary) {
+  const { reason, stage } = source.directDiagnostics ?? {};
+  if (reason === "timeout" && stage && stage !== "recovering") return t(`conn.directTimeout.${stage}`);
+  if (reason) return t(`conn.directReason.${reason}`);
+  return t(source.directState === "unavailable" ? "host.direct.unavailable" : "conn.directRetrying");
+}
+
+function ActiveDirect({ source }: { source: HostSourceSummary }) {
+  const t = useT();
+  const locale = useLocale();
+  const { relayRttMs, directRttMs, transportMode } = source.directDiagnostics ?? {};
+  if (relayRttMs == null || directRttMs == null)
+    return t(transportMode === "dtls-bound" ? "conn.directActiveFast" : "conn.directActive");
+  return (
+    <span className="conn-direct-comparison">
+      <span>
+        {t("host.path.relay")} {formatNumber(Math.round(relayRttMs), locale)}ms
+      </span>
+      <Icon name="arrowR" cls="xs" />
+      <span>
+        {t("host.path.direct")} {formatNumber(Math.round(directRttMs), locale)}ms
+      </span>
+    </span>
+  );
+}
+
 export function DirectStatus({
   source,
   disabled,
-  retry,
-  retrying,
+  directory,
 }: {
   source: HostSourceSummary;
   disabled: boolean;
-  retrying: boolean;
-  retry?: (() => void) | undefined;
+  directory: HostStore["directory"];
 }) {
   const t = useT();
-  const locale = useLocale();
   const { directDiagnostics: diagnostics } = source;
-  const state = retrying && source.directState !== "active" ? "checking" : source.directState;
-  if (!state || source.mode !== "auto" || source.path !== "relay" || source.allowNatTraversal === false) return null;
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<{ attempt: number | undefined; message: string } | null>(null);
+  const current = directDisplayState(source);
+  if (!current) return null;
+  const state = retrying && current !== "active" ? "checking" : current;
   const reason = diagnostics?.reason;
   const active = state === "active";
-  const checking = state === "checking";
-  const canRetry = retry && !active && !checking && reason !== "host_unsupported" && reason !== "webrtc_unavailable";
+  const [title, step] = state === "checking" ? directProgress(t, source) : [];
+  const canRetry =
+    directory?.retryDirect &&
+    !active &&
+    state !== "checking" &&
+    (state !== "unavailable" || reason) &&
+    reason !== "host_unsupported" &&
+    reason !== "webrtc_unavailable";
   const rescues = diagnostics?.hedgedFallbackCount ?? source.linkQuality?.hedgedFallbacks;
+  // Keep an optimistic retry local to this Host until its transport publishes.
+  const retry = async () => {
+    if (!canRetry || disabled) return;
+    setError(null);
+    setRetrying(true);
+    try {
+      await directory.retryDirect?.(source.key);
+    } catch (err) {
+      setError({ attempt: diagnostics?.attemptCount, message: formatUserError(err, t) });
+    } finally {
+      setRetrying(false);
+    }
+  };
   return (
     <div className="conn-pop-direct" data-direct={state}>
+      <span className="conn-direct-icon" aria-hidden="true">
+        {state === "checking" ? <span className="spin" /> : <Icon name={directIcons[state]} cls="sm" />}
+      </span>
       <div className="conn-direct-info">
-        <span className="conn-direct-message" role="status">
-          {checking ? <span aria-hidden="true" className="spin" /> : active ? <Icon name="check" cls="xs" /> : null}
-          {active && diagnostics?.relayRttMs != null && diagnostics.directRttMs != null ? (
-            <>
-              {t("host.path.relay")} {formatNumber(Math.round(diagnostics.relayRttMs), locale)}ms
-              <Icon name="arrowR" cls="xs" />
-              {t("host.path.direct")} {formatNumber(Math.round(diagnostics.directRttMs), locale)}ms
-            </>
-          ) : active ? (
-            t(diagnostics?.transportMode === "dtls-bound" ? "conn.directActiveFast" : "conn.directActive")
-          ) : checking ? (
-            t("conn.directChecking")
-          ) : reason ? (
-            t(`conn.directReason.${reason}`)
+        <span role="status" className="conn-direct-message">
+          {active ? (
+            <ActiveDirect source={source} />
+          ) : state === "idle" && !reason ? (
+            t("conn.directIdle")
           ) : (
-            t("conn.directRetrying")
+            (title ?? directResult(t, source))
           )}
+          {step ? <span className="conn-direct-step">{step}</span> : null}
         </span>
+        {state === "idle" && reason ? <span>{t("conn.directIdle")}</span> : null}
         {state === "retrying" && diagnostics?.retryAt ? <DirectRetryTime at={diagnostics.retryAt} /> : null}
         {active && rescues ? <span>{t("conn.netcheck.hedged", { count: rescues })}</span> : null}
       </div>
       {canRetry ? (
-        <button type="button" className="btn xs conn-pop-direct-retry" disabled={disabled} onClick={retry}>
+        <button type="button" className="btn xs conn-pop-direct-retry" disabled={disabled} onClick={() => void retry()}>
           <Icon name="reload" cls="xs" />
           {t("conn.directRetryNow")}
         </button>
+      ) : null}
+      {canRetry && error && error.attempt === diagnostics?.attemptCount ? (
+        <span className="conn-pop-err" role="alert">
+          {error.message}
+        </span>
       ) : null}
     </div>
   );

@@ -336,8 +336,14 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
     await waitFor(() => expect(setNatTraversal).toHaveBeenCalledWith("desk", false));
   });
 
-  it("shows direct P2P failure diagnostics and 1-tap Retry direct in Host Detail Sheet", async () => {
-    const retryDirect = vi.fn(async () => {});
+  it("keeps Relay and route controls available during a Direct retry in the Host Detail Sheet", async () => {
+    let finish!: () => void;
+    const retryDirect = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
     const source = makeSource({
       key: "desk",
       name: "Studio",
@@ -363,9 +369,42 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
     const sheet = await screen.findByRole("dialog", { name: "Studio" });
     const directCard = sheet.querySelector<HTMLElement>('.host-route-card[data-route="direct"]');
     expect(directCard).toBeTruthy();
-    expect(directCard?.textContent).toContain("Blocked by firewall or symmetric NAT");
+    expect(directCard?.textContent).toContain("Direct is temporarily unreachable");
+    expect(directCard?.querySelector('[role="timer"]')).toBeNull();
     fireEvent.click(within(directCard!).getByRole("button", { name: "Retry direct" }));
     await waitFor(() => expect(retryDirect).toHaveBeenCalledWith("desk"));
+    expect(directCard?.textContent).toContain("Trying Direct in the background");
+    expect(sheet.querySelector('.host-route-card[data-route="relay"].is-active')).toBeTruthy();
+    expect(sheet.querySelector<HTMLButtonElement>(".host-route-seg button")?.disabled).toBe(false);
+    await act(async () => finish());
+    expect(within(directCard!).getByRole("button", { name: "Retry direct" })).toBeTruthy();
+  });
+
+  it.each([
+    ["checking", "signaling", undefined, "Waiting for the Host"],
+    ["checking", "recovering", undefined, "Restoring Direct"],
+    ["unavailable", undefined, "host_unsupported", "Host does not allow"],
+    ["unavailable", undefined, "webrtc_unavailable", "unavailable in this runtime"],
+    ["unavailable", undefined, undefined, "isn’t offering a direct connection"],
+  ] as const)("shows %s (%s, %s) without a misleading retry action", async (state, stage, reason, message) => {
+    const source = makeSource({
+      key: "desk",
+      name: "Studio",
+      path: "relay",
+      directState: state,
+      directDiagnostics: { state, stage, reason, attemptCount: 1 },
+    });
+    render(
+      <Harness directory={makeDirectory({ retryDirect: vi.fn() })} sources={[source]}>
+        <HostConnections active={source} sources={[source]} select={vi.fn()} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
+    const sheet = await screen.findByRole("dialog", { name: "Studio" });
+    const card = sheet.querySelector('.host-route-card[data-route="direct"]')!;
+    expect(card.textContent).toContain(message);
+    expect(card.querySelector("button")).toBeNull();
+    expect(card.querySelector('[role="timer"]')).toBeNull();
   });
 
   it("defaults to idle updates for the selected Web Host and submits only the confirmed operation", async () => {

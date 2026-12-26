@@ -291,6 +291,20 @@ export function connectionPath(source?: HostSourceSummary | null) {
   return source?.directState === "active" ? "direct" : (source?.path ?? null);
 }
 
+export function directDisplayState(source: HostSourceSummary) {
+  if (!source.enabled || source.mode !== "auto" || source.path !== "relay" || source.allowNatTraversal === false)
+    return undefined;
+  if (source.directState !== "active" && source.directDiagnostics?.idle) return "idle";
+  return source.directState;
+}
+
+export function directProgress(t: T, source: HostSourceSummary) {
+  const stage = source.directState === "checking" ? source.directDiagnostics?.stage : undefined;
+  if (stage === "recovering") return [t("conn.directStage.recovering")];
+  const title = t("conn.directChecking");
+  return stage ? [title, t(`conn.directStage.${stage}`)] : [title];
+}
+
 export function routeLabelKey(path: RouteKind | "direct") {
   return `host.path.${path}` as const;
 }
@@ -931,6 +945,7 @@ export function useConnectionOverview(): ConnectionOverview {
         ? displaySource.error
         : connectionError;
   const activeRoute = connectionPath(displaySource);
+  const direct = displaySource && directDisplayState(displaySource);
   const jitterNote = linkQuality?.jitterMs != null && linkQuality.jitterMs >= 30 ? `±${linkQuality.jitterMs}ms` : null;
   const liveRemoteTip =
     phase === "live" && isRemoteDisplay && activeRoute
@@ -942,7 +957,8 @@ export function useConnectionOverview(): ConnectionOverview {
             ? [t(`conn.quality.${linkQuality.grade}`)]
             : []),
           ...(linkQuality?.constrained && linkQuality.reason !== "relay_metered" ? [t("conn.saverActive")] : []),
-          ...(displaySource?.directState === "checking" ? [t("conn.directChecking")] : []),
+          ...(direct === "idle" ? [t("conn.directIdle")] : []),
+          ...(direct === "checking" && displaySource ? directProgress(t, displaySource) : []),
           ...(pendingOutboxCount > 0 ? [t("conn.outboxPendingBadge", { count: pendingOutboxCount })] : []),
         ].join(" · ")
       : null;
