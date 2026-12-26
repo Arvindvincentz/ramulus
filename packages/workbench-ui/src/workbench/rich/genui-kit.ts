@@ -1152,6 +1152,9 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-sc-thumb-frame > .rm-img-fallback .rm-btn{display:none;}
 @keyframes rmShimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}
 
+/* The authored host is the grid/flex item. Let it shrink even when the
+   gallery's controls, captions or thumbnails would prefer a wider track. */
+:where([data-rm-showcase],[data-rm-compare]){min-width:0;max-width:100%;overflow-wrap:anywhere;}
 .rm-sc-root{display:flex;flex-direction:column;gap:12px;min-width:0;}
 .rm-sc-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
 .rm-sc-filters{
@@ -1241,7 +1244,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-sc-copy{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:2px;}
 .rm-sc-cap{font-size:var(--text-meta,13.5px);font-weight:var(--weight-semibold,600);color:var(--text);line-height:1.35;}
 .rm-sc-note{font-size:var(--text-caption,12px);color:var(--secondary);line-height:1.45;}
-.rm-sc-acts{display:inline-flex;align-items:center;gap:6px;flex:none;margin-inline-start:auto;}
+.rm-sc-acts{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;max-width:100%;margin-inline-start:auto;}
 .rm-sc-pager{
   display:inline-flex;align-items:center;gap:2px;padding:2px;
   border-radius:var(--radius-pill,999px);border:1px solid var(--hairline);
@@ -1262,10 +1265,11 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 
 .rm-sc-strip{
   display:flex;align-items:stretch;gap:8px;overflow-x:auto;padding:2px 2px 4px;
-  scroll-snap-type:x proximity;scrollbar-width:thin;
+  /* Keep the combined thumbnail width out of ancestor grid sizing. */
+  contain:inline-size;scroll-snap-type:x proximity;scroll-padding-inline:2px;scrollbar-width:thin;
 }
 .rm-sc-thumb{
-  position:relative;flex:none;width:116px;padding:4px;
+  position:relative;width:116px;min-width:92px;padding:4px;
   display:flex;flex-direction:column;gap:4px;text-align:left;
   border-radius:var(--radius-nav,12px);border:1.5px solid var(--hairline);
   background:var(--rm-block-fill);scroll-snap-align:start;
@@ -1337,7 +1341,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-shot-body{display:flex;flex-direction:column;gap:3px;padding:0 2px;min-width:0;}
 .rm-shot-cap{font-size:var(--text-caption,12px);font-weight:var(--weight-semibold,600);color:var(--text);line-height:1.35;}
 .rm-shot-note{font-size:var(--text-micro,11px);color:var(--secondary);line-height:1.4;}
-.rm-shot-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:2px;}
+.rm-shot-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:2px;}
 @media(hover:hover) and (pointer:fine){
   .rm-shot-card:hover{border-color:color-mix(in oklab,var(--brand-accent) 34%,var(--border));box-shadow:var(--elevation-raised);}
 }
@@ -1392,7 +1396,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   display:flex;flex-direction:column;gap:6px;align-items:center;
 }
 .rm-cmp-pane > :is(img,.rm-img-fallback){width:100%;aspect-ratio:4/3;max-height:360px;object-fit:contain;border-radius:var(--radius-mark,8px);}
-.rm-cmp-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;}
+.rm-cmp-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;}
 
 /* Suppress raw browser <details> black triangles inside GenUI */
 :where(summary){list-style:none;}
@@ -3858,7 +3862,9 @@ function buildGenuiBridgeScript(
         });
         body.appendChild(stage);
       }
-      hydrateLocalImages(body);
+      // The containing widget hydrates the initial images after mounting.
+      // A cache hit here would try to commit to a still-detached image.
+      if (body.isConnected) hydrateLocalImages(body);
       scheduleMeasure();
     }
 
@@ -6981,7 +6987,7 @@ function buildGenuiBridgeScript(
     }
     hydrateAllWidgets(root);
     var h = measure();
-    if (h && Math.abs(h - lastH) > 2) {
+    if (needsHeightUpdate(h)) {
       lastH = h;
       try { parent.postMessage({ __ramulusGenuiHeight: true, nonce: nonce, height: h }, "*"); } catch (_) {}
     }
@@ -7140,6 +7146,11 @@ function buildGenuiBridgeScript(
     prevVh = vh;
     return Math.min(Math.max(Math.ceil(h), 80), ${GENUI_MAX_INLINE_HEIGHT});
   }
+  function needsHeightUpdate(h) {
+    // Ignore rounding noise unless even a small increase removes a real scroll range.
+    return h > 0 && (Math.abs(h - lastH) > 2 ||
+      (h > lastH && document.documentElement.scrollHeight > global.innerHeight));
+  }
   function postHeight() {
     raf = 0;
     // document.fonts.ready can resolve while only the head exists.
@@ -7147,7 +7158,7 @@ function buildGenuiBridgeScript(
     if (document.readyState === "loading" || !document.body) return;
     var now = Date.now();
     var h = measure();
-    if (!h || Math.abs(h - lastH) <= 2) return;
+    if (!needsHeightUpdate(h)) return;
     if (lockH && now < lockUntil && h <= lockH) return;
     // Detect A -> B -> A oscillation within 800ms and lock to max(A, B) to break feedback loops.
     hist.push({ h: h, t: now });
@@ -7158,7 +7169,7 @@ function buildGenuiBridgeScript(
       if (Math.abs(h - prev2) <= 4 && Math.abs(h - prev1) > 4) {
         lockH = Math.max(h, prev1);
         lockUntil = now + 1200;
-        if (Math.abs(lockH - lastH) <= 2) return;
+        if (!needsHeightUpdate(lockH)) return;
         h = lockH;
       }
     }
@@ -7275,6 +7286,13 @@ function buildGenuiBridgeScript(
 
 // In messages, keep vertical scrolling with the conversation and bound automatic thumbnails.
 const GENUI_INLINE_CSS = `
+/* Keep the frame at full width while its height follows the content. Otherwise
+   a transient vertical scrollbar can keep a responsive card narrow enough to
+   fit only with the scrollbar present. Explicit root overflow keeps horizontal
+   scrolling on the body so its scrollbar is included in body.offsetHeight. */
+@media (height < ${GENUI_MAX_INLINE_HEIGHT}px){
+  :where(html){overflow:auto;scrollbar-width:none;}
+}
 .rm-code-scroll,.rm-diff-scroll{max-height:none;}
 :where(body, #__rm_stream_root__, .rm-card) > img[data-rm-img]:where(:not([width],[height],[style])){
   max-width:min(100%,360px);max-height:260px;object-fit:contain;
