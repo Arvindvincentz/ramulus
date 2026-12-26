@@ -442,7 +442,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
         {p.url && p.onOpenExternal ? (
           <button
             type="button"
-            className="ibtn wbb-nav-btn"
+            className="wbb-tool-btn"
             data-wbb-act="open-external"
             aria-label={externalLabel}
             data-tip={externalLabel}
@@ -455,7 +455,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
         {!p.webFallback ? (
           <button
             type="button"
-            className={`wbb-inspect-btn${captureActive ? " is-active" : ""}`}
+            className={`wbb-tool-btn${captureActive ? " is-active" : ""}`}
             aria-label={t("browser.grabElement")}
             aria-pressed={captureActive}
             data-tip={t("browser.grabElement")}
@@ -469,7 +469,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
         {p.onToggleDevTools ? (
           <button
             type="button"
-            className={`wbb-inspect-btn wbb-dt-btn${p.devToolsOpen ? " is-active" : ""}`}
+            className={`wbb-tool-btn wbb-dt-btn${p.devToolsOpen ? " is-active" : ""}`}
             aria-label={p.devToolsOpen ? t("browser.devtoolsClose") : t("browser.devtools")}
             aria-pressed={Boolean(p.devToolsOpen)}
             data-tip={p.devToolsOpen ? t("browser.devtoolsClose") : t("browser.devtools")}
@@ -488,7 +488,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
         {p.onToggleCopilot ? (
           <button
             type="button"
-            className={`wbb-inspect-btn${p.copilotOpen ? " is-active" : ""}`}
+            className={`wbb-tool-btn${p.copilotOpen ? " is-active" : ""}`}
             data-wbb-act="copilot"
             aria-label={t("browser.copilot.title")}
             aria-pressed={Boolean(p.copilotOpen)}

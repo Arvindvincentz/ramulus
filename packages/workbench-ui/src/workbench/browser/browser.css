@@ -36,18 +36,37 @@
   flex: none;
 }
 
-.wbb-nav-btn {
+.wbb-nav-btn,
+.wbb-tool-btn {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-round);
 }
 
-.wbb-inspect-btn {
+/* Even-sized buttons need even SVG boxes to avoid half-pixel rounding in Chromium. */
+:is(.wbb-nav-btn, .wbb-tool-btn) > .i.sm {
+  width: round(var(--icon-sm), 2px);
+  height: round(var(--icon-sm), 2px);
+}
+
+/* Balance the denser outlines around the code brackets' centerline. */
+.wbb-tool-btn > :is([data-ic="externalLink"], [data-ic="sparkles"]) {
+  scale: 0.94;
+}
+
+/* The inspect frame carries most of its weight in the upper left of the 24-unit grid. */
+.wbb-tool-btn > [data-ic="inspect"] > path {
+  translate: 1px 1px;
+}
+
+/* Balance the two accents without moving the central star. */
+.wbb-tool-btn .ic-spark-a {
+  scale: 0.7;
+}
+
+.wbb-tool-btn {
   /* Keep the extended touch target on this icon when the toolbar wraps. */
   position: relative;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-round);
   display: inline-grid;
   place-items: center;
   color: var(--secondary);
@@ -59,29 +78,29 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .wbb-inspect-btn:hover:not(:disabled) {
+  .wbb-tool-btn:hover:not(:disabled) {
     background: var(--hover-strong);
     color: var(--text);
   }
 }
 
-.wbb-inspect-btn:active:not(:disabled) {
+.wbb-tool-btn:active:not(:disabled) {
   transform: scale(0.93);
 }
 
-.wbb-inspect-btn.is-active {
+.wbb-tool-btn.is-active {
   background: var(--button);
   color: var(--button-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .wbb-inspect-btn.is-active:hover {
+  .wbb-tool-btn.is-active:hover {
     background: color-mix(in oklab, var(--button) 88%, var(--text));
     color: var(--button-text);
   }
 }
 
-.wbb-inspect-btn:disabled {
+.wbb-tool-btn:disabled {
   opacity: 0.38;
 }
 
@@ -2219,12 +2238,12 @@
     gap: 1px;
   }
   .wbb-nav-btn,
-  .wbb-inspect-btn {
+  .wbb-tool-btn {
     width: 26px;
     height: 26px;
   }
   /* Keep the address editable in the narrowest splits. More still offers Open in default browser. */
-  .wbb-nav-btn[data-wbb-act="open-external"] {
+  .wbb-tool-btn[data-wbb-act="open-external"] {
     display: none;
   }
   .wbb-omnibox {
@@ -3403,7 +3422,7 @@
 }
 @container remote-stream (width < 340px) {
   .wbb-toolbar:has(.wbb-stream-tools:not(:empty)) [data-wbb-act="copilot"],
-  .wbb-nav-btn[data-wbb-act="open-external"],
+  .wbb-tool-btn[data-wbb-act="open-external"],
   .wbb-omnibox-icon {
     display: none;
   }
@@ -3826,14 +3845,14 @@
 
 @media (pointer: coarse) {
   .wbb-nav-btn,
-  .wbb-inspect-btn {
+  .wbb-tool-btn {
     width: 34px;
     height: 34px;
     min-width: 34px;
     min-height: 34px;
   }
   .wbb-nav-btn::after,
-  .wbb-inspect-btn::after {
+  .wbb-tool-btn::after {
     content: "";
     position: absolute;
     inset: -5px 0;
@@ -3888,14 +3907,14 @@
 
 :root[data-pointer="coarse"] {
   .wbb-nav-btn,
-  .wbb-inspect-btn {
+  .wbb-tool-btn {
     width: 34px;
     height: 34px;
     min-width: 34px;
     min-height: 34px;
   }
   .wbb-nav-btn::after,
-  .wbb-inspect-btn::after {
+  .wbb-tool-btn::after {
     content: "";
     position: absolute;
     inset: -5px 0;
