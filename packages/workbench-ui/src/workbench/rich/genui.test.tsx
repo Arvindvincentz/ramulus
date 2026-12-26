@@ -3001,6 +3001,86 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(buildGenuiSrcDoc(markup, opts)).not.toContain(":where(html){overflow:auto;scrollbar-width:none;}");
   });
 
+  it.each([false, true])(
+    "keeps the showcase strip mounted and reveals only clipped slides (reduced motion: %s)",
+    (reducedMotion) => {
+      const html = `<div data-rm-showcase>${[1, 2, 3, 4, 5]
+        .map((n) => `<figure data-rm-shot data-src="data:image/png;base64,AAAA#${n}" data-title="Shot ${n}"></figure>`)
+        .join("")}</div>`;
+      const nonce = "slide-nav";
+      const doc = buildGenuiSrcDoc(html, { nonce, snapshot: { ...readRamulusVisualSnapshot(), reducedMotion } });
+      const prevHtml = document.body.innerHTML;
+      try {
+        document.body.innerHTML = html;
+        new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+        const strip = document.querySelector<HTMLElement>(".rm-sc-strip")!;
+        const thumbs = Array.from(strip.querySelectorAll("button"));
+        const pager = document.querySelector<HTMLButtonElement>(".rm-sc-pager button:last-child")!;
+        const preview = thumbs[3]!.querySelector("img");
+        const scroll = vi.spyOn(strip, "scrollTo");
+        Object.defineProperty(strip, "clientWidth", { value: 320 });
+        thumbs.forEach((thumb, i) => {
+          Object.defineProperties(thumb, {
+            offsetLeft: { value: 2 + i * 100 },
+            offsetWidth: { value: 92 },
+          });
+        });
+        strip.scrollLeft = 153;
+        thumbs[3]!.focus();
+        thumbs[3]!.click();
+        expect(document.querySelector(".rm-sc-strip")).toBe(strip);
+        expect(thumbs[3]!.querySelector("img")).toBe(preview);
+        expect(document.activeElement).toBe(thumbs[3]);
+        expect(strip.scrollLeft).toBe(153);
+        expect(strip.querySelector("[aria-current]")).toBe(thumbs[3]);
+        expect(document.querySelector(".rm-sc-copy:not([aria-hidden])")?.textContent).toBe("Shot 4");
+
+        fireEvent.keyDown(thumbs[3]!, { key: "ArrowRight" });
+        expect(document.activeElement).toBe(thumbs[4]);
+        expect(scroll).toHaveBeenLastCalledWith({ left: 176, behavior: reducedMotion ? "instant" : "smooth" });
+        expect(document.querySelector(".rm-sc-count")?.textContent).toBe("5 / 5");
+        pager.click();
+        expect(scroll).toHaveBeenLastCalledWith({ left: 0, behavior: reducedMotion ? "instant" : "smooth" });
+        expect(strip.querySelector("[aria-current]")).toBe(thumbs[0]);
+        expect(document.querySelector(".rm-sc-stage-img")?.getAttribute("alt")).toBe("Shot 1");
+        expect(document.querySelector(".rm-sc-pager button:last-child")).toBe(pager);
+      } finally {
+        document.body.innerHTML = prevHtml;
+      }
+    },
+  );
+
+  it("keeps comparison keys local and syncs a new slide without replacing the filmstrip", () => {
+    const html = `<div data-rm-showcase data-state-key="demo" data-layout="spotlight">
+      <figure data-rm-shot data-src="data:image/png;base64,AAAA" data-before="data:image/png;base64,BBBB"></figure>
+      <figure data-rm-shot data-src="data:image/png;base64,CCCC" data-title="After"></figure>
+    </div>`;
+    const nonce = "slide-sync";
+    const doc = buildGenuiSrcDoc(html, { nonce, snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      const strip = document.querySelector(".rm-sc-strip")!;
+      const slider = document.querySelector(".rm-cmp-line")!;
+      fireEvent.keyDown(slider, { key: "ArrowRight" });
+      expect(slider.getAttribute("aria-valuenow")).toBe("55");
+      expect(document.querySelector(".rm-sc-count")?.textContent).toBe("1 / 2");
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: { __ramulusGenuiStateSync: true, nonce, state: { __rm_sc_demo: '__rm_json:{"activeIdx":1}' } },
+        }),
+      );
+      expect(document.querySelector(".rm-sc-strip")).toBe(strip);
+      expect(document.querySelector(".rm-cmp-line")).toBeNull();
+      expect(strip.querySelector("[aria-current]")).toBe(strip.lastElementChild);
+      expect(document.querySelector(".rm-sc-stage-img")?.getAttribute("alt")).toBe("After");
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("bounds standalone images and showcases only inside conversation frames", () => {
     const opts = { nonce: "image-size", snapshot: readRamulusVisualSnapshot() };
     const markup = '<img data-rm-img="cover.png">';
