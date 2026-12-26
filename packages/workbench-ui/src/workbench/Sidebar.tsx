@@ -414,6 +414,9 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
   );
 });
 
+type Disclosures = Record<string, boolean>;
+type FilteredTree = { key: string; open: Disclosures; folds: Disclosures | null };
+
 const workbenchOpenSliceCache = new WeakMap<Record<string, boolean>, Record<string, boolean>>();
 function selectWorkbenchOpen(s: { open: Record<string, boolean> }): Record<string, boolean> {
   const cached = workbenchOpenSliceCache.get(s.open);
@@ -631,6 +634,8 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const status = useUi((s) => s.wbStatus);
   const tier = useFormTier();
   const view = useUi(workbenchView);
+  const filtering = Boolean(q || status !== "all");
+  const filterKey = `${view}:${status}:${q}`;
   const threads = view === "threads";
   const { input } = useDeviceEnvironment();
   const threadActions = input.canHover && input.primaryPointer === "fine" ? "hover" : "inline";
@@ -641,9 +646,19 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const showArchived = useUi((s) => s.showArchived);
   const open = useUi(useShallow(selectWorkbenchOpen));
   // Temporary disclosures never replace the user's saved tree, even on reload.
-  const [treeFolds, setTreeFolds] = useState<Record<string, boolean> | null>(null);
-  const [threadFolds, setThreadFolds] = useState<Record<string, boolean> | null>(null);
-  const [folds, setFolds] = threads ? ([threadFolds, setThreadFolds] as const) : ([treeFolds, setTreeFolds] as const);
+  const [treeFolds, setTreeFolds] = useState<Disclosures | null>(null);
+  const [threadFolds, setThreadFolds] = useState<Disclosures | null>(null);
+  // Reveal a new set of matches once. Keep manual changes through live updates,
+  // separate from both the saved tree and any fold active before filtering.
+  const [filtered, setFiltered] = useState<FilteredTree | null>(null);
+  if (filtered && filtered.key !== filterKey) setFiltered(null);
+  const revealingMatches = filtering && !filtered;
+  const folds = filtering ? (filtered?.folds ?? null) : threads ? threadFolds : treeFolds;
+  const setFolds = (next: Disclosures | null) => {
+    if (filtering) setFiltered({ key: filterKey, open: filtered?.open ?? {}, folds: next });
+    else if (threads) setThreadFolds(next);
+    else setTreeFolds(next);
+  };
   const current = useUi((s) => (s.dest === "workbench" ? activeKey(api.group(s)) : null));
   const selectedWsId = useUi((s) => {
     if (s.dest !== "workbench") return null;
@@ -859,7 +874,6 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     () => sortProjects(projects, sidebarOrder.projects),
     [projects, sidebarOrder.projects],
   );
-  const filtering = Boolean(q || status !== "all");
   const scrollRef = useRef<HTMLElement | null>(null);
   // Scroll can retarget pointerenter without any mouse movement. Only a move
   // starts a dwell, and the scroller cancels it even if the row stays under the pointer.
@@ -1045,7 +1059,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     [api, t, label, startDrag, clearDrag, scheduleAgentPrefetch, cancelAgentPrefetch, withTouchReorder],
   );
 
-  const folded = folds !== null && !filtering;
+  const folded = folds !== null;
   // Workspaces with visible activity stay open while their other rows disappear.
   // Animate those height changes alongside the normal disclosure transitions.
   const resizing = useRef<{ list: HTMLElement; height: number }[]>([]);
@@ -1056,7 +1070,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
         ?.querySelectorAll<HTMLElement>('.sb-ws-group > .sb-collapse[data-open="true"] > .sb-collapse-inner');
       resizing.current = Array.from(lists ?? [], (list) => ({ list, height: list.offsetHeight }));
     }
-    setFolds((prev) => (prev ? null : {}));
+    setFolds(folded ? null : {});
   };
   useLayoutEffect(() => {
     const before = resizing.current;
@@ -1076,15 +1090,22 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
       for (const animation of animations) animation.cancel();
     };
   }, [folded]);
-  const toggle = (id: string, dflt = !threads || !id.startsWith("a:")) => {
-    if (filtering) return;
-    if (folds) {
-      setFolds({ ...folds, [id]: !isOpen(id, dflt) });
+  const updateOpen = (update: (current: Disclosures) => Disclosures) => {
+    if (filtering) {
+      setFiltered({ key: filterKey, open: update(filtered?.open ?? {}), folds: null });
       return;
     }
+    if (folded) setFolds(null);
+    api.ui.getState().set((s) => ({ open: update(s.open) }));
+  };
+  const toggle = (id: string, dflt = !threads || !id.startsWith("a:")) => {
     const next = !isOpen(id, dflt);
-    if (reveal.has(id)) setSelection((prev) => ({ ...prev, dismissed: new Set(prev.dismissed).add(id) }));
-    api.ui.getState().set((s) => ({ open: { ...s.open, [prefix + id]: next } }));
+    if (folds) {
+      setFolds({ ...folds, [id]: next });
+      return;
+    }
+    if (!filtering && reveal.has(id)) setSelection((prev) => ({ ...prev, dismissed: new Set(prev.dismissed).add(id) }));
+    updateOpen((current) => ({ ...current, [prefix + id]: next }));
   };
 
   const sortLabel = t(`wb.sort.${sort}`);
@@ -1094,7 +1115,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const hasRemoteHost = Boolean(hostSources?.some((src) => !src.local));
   const multiHost = labels.multiple;
 
-  const viewHeader = (
+  const renderViewHeader = () => (
     <div ref={attachHeader} className="sh sb-proj-head">
       {tier === "mobile" ? (
         <span className="t">{t("wb.projects")}</span>
@@ -1107,7 +1128,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
         data-folded={!!folds}
         aria-label={foldLabel}
         data-tip={foldLabel}
-        disabled={filtering || !orderedProjects.length}
+        disabled={!orderedProjects.length || (!visibleProjects.length && !visibleUnboundSessions.length)}
         onClick={(e) => toggleTree(e.currentTarget)}
       >
         <Icon name="collapseAll" cls="sm" />
@@ -1201,25 +1222,22 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
               {
                 label: t("wb.expandAll"),
                 icon: "down",
-                run: () => {
-                  setFolds(null);
-                  api.ui.getState().set((s) => ({
-                    open: {
-                      ...Object.fromEntries(Object.entries(s.open).filter(([k]) => !k.startsWith(prefix))),
-                      ...(threads ? Object.fromEntries(agents.map((a) => [`${prefix}a:${a.id}`, true])) : {}),
-                    },
-                  }));
-                },
+                run: () =>
+                  updateOpen((current) => ({
+                    ...Object.fromEntries(Object.entries(current).filter(([k]) => !k.startsWith(prefix))),
+                    ...(threads && !filtering
+                      ? Object.fromEntries(agents.map((a) => [`${prefix}a:${a.id}`, true]))
+                      : {}),
+                  })),
               },
               {
                 label: t("wb.collapseAll"),
                 icon: "minus",
-                run: () => {
-                  setFolds(null);
-                  api.ui.getState().set((s) => ({
-                    open: { ...s.open, ...Object.fromEntries(agents.map((a) => [`${prefix}a:${a.id}`, false])) },
-                  }));
-                },
+                run: () =>
+                  updateOpen((current) => ({
+                    ...current,
+                    ...Object.fromEntries(agents.map((a) => [`${prefix}a:${a.id}`, false])),
+                  })),
               },
             ],
             { align: "end" },
@@ -1500,7 +1518,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   }, [visible, revealKey, current, hiddenByFilter]);
   const head = (
     <>
-      {viewHeader}
+      {renderViewHeader()}
       {hiddenByFilter && tier !== "mobile" ? (
         <button
           type="button"
@@ -1548,7 +1566,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
         const selectedSession = sessions.some(isRuntimeSessionActive);
         let revealChild = selectedSession;
         let running = agentStatusFilter(agent) === "progress" || sessions.some(keepSession);
-        for (const child of visibleKids(idx, agent.id, showArchived)) {
+        for (const child of filtering ? [] : visibleKids(idx, agent.id, showArchived)) {
           const state = visit(child);
           if (state === "selected") revealChild = true;
           if (state === "running") running = true;
@@ -1558,17 +1576,22 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
         return running ? "running" : null;
       };
       for (const { project, workspaces } of visibleProjects) {
-        for (const { ws, roots } of workspaces) {
-          const sessions = runtimeSessionsByWs.get(ws.id) ?? [];
+        for (const { ws, roots, filteredRows } of workspaces) {
+          const sessions = filterSessionList(runtimeSessionsByWs.get(ws.id) ?? []);
           let keep = sessions.some((s) => !mountedWorkspaceByTab.has(s.tabKey) && keepSession(s));
           if (sessions.some((s) => !mountedWorkspaceByTab.has(s.tabKey) && isRuntimeSessionActive(s))) {
             expanded.add(`sess:${ws.id}`);
           }
-          for (const root of roots) {
+          for (const root of filteredRows ?? roots) {
             keptRoots.add(root.id);
             if (visit(root)) keep = true;
           }
-          if (roots.length > 0) {
+          if (filteredRows) {
+            // Filter results are already flat. Keep matching rows reachable
+            // without forcing the workspace open after a manual collapse.
+            keep ||= filteredRows.length > 0;
+            if (keep) expanded.add(`w:${ws.id}`);
+          } else if (roots.length > 0) {
             keptWorkspaces.add(ws.id);
             keep = true;
           }
@@ -1583,6 +1606,8 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     return { expanded, keptRoots, keptWorkspaces };
   }, [
     folded,
+    filtering,
+    filterSessionList,
     activeWsId,
     visibleProjects,
     current,
@@ -1597,10 +1622,9 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   ]);
 
   function isOpen(id: string, dflt = !threads || !id.startsWith("a:")) {
-    if (filtering) return true;
-    const saved = open[prefix + id] ?? dflt;
+    const saved = filtering ? (filtered?.open[prefix + id] ?? true) : (open[prefix + id] ?? dflt);
     // The folded tree already keeps the selected path visible in compact rows.
-    if (!folds) return saved || (revealSelection && reveal.has(id) && !selection.dismissed.has(id));
+    if (!folds) return saved || (!filtering && revealSelection && reveal.has(id) && !selection.dismissed.has(id));
     const project = id.startsWith("p:") || id.startsWith("cp:");
     return folds[id] ?? (foldView.expanded.has(id) || (project && saved));
   }
@@ -1967,7 +1991,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
           toggle={toggle}
           moveAgent={moveAgent}
         />
-        <SidebarCollapse open={expanded && hasAttachedChildren} instant={filtering}>
+        <SidebarCollapse open={expanded && hasAttachedChildren} instant={revealingMatches}>
           {() => (
             <>
               {!flat && childPendingForks.length > 0 ? (
@@ -2310,7 +2334,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
               </span>
             }
             signals={
-              !pOpen && discCount > 0 ? (
+              !filtering && !pOpen && discCount > 0 ? (
                 <button
                   type="button"
                   className="sb-wt-disc-pill num"
@@ -2383,7 +2407,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
             }
           />
         )}
-        <SidebarCollapse open={pOpen} instant={filtering}>
+        <SidebarCollapse open={pOpen} instant={revealingMatches}>
           {() => (
             <>
               {!wsEntries.length ? (
@@ -2736,7 +2760,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                             })}
                           />
                           {wsOwnChildren ? (
-                            <SidebarCollapse open={meta.showContents} instant={filtering}>
+                            <SidebarCollapse open={meta.showContents} instant={revealingMatches}>
                               {() => (
                                 <>
                                   {ws.unavailable ? (
@@ -2851,7 +2875,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                       </FlipList>
                                     </>
                                   )}
-                                  <SidebarCollapse open={wsSessions.length > 0} instant={filtering}>
+                                  <SidebarCollapse open={wsSessions.length > 0} instant={revealingMatches}>
                                     {() => (
                                       <div className="sb-sess-subgroup">
                                         <TreeRow
@@ -2883,7 +2907,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                                             !sessExpanded && meta.sessionAttention ? "ws-count is-att" : "ws-count"
                                           }
                                         />
-                                        <SidebarCollapse open={sessExpanded} instant={filtering}>
+                                        <SidebarCollapse open={sessExpanded} instant={revealingMatches}>
                                           {() => {
                                             const sessAncestors = meta.hasDirectChildWt
                                               ? [...childAncestors, { g: childDepth, path: descendantWtActive }]
@@ -3081,7 +3105,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                 meta={String(hostSessions.length)}
                 metaCls={!hostGroupOpen && hasAtt ? "ws-count is-att" : "ws-count"}
               />
-              <SidebarCollapse open={hostGroupOpen} instant={filtering}>
+              <SidebarCollapse open={hostGroupOpen} instant={revealingMatches}>
                 {() => (
                   <SidebarPresenceList
                     items={hostSessions}
@@ -3270,7 +3294,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                       </span>
                     }
                     signals={
-                      !cpOpen && totalDisc > 0 ? (
+                      !filtering && !cpOpen && totalDisc > 0 ? (
                         <button
                           type="button"
                           className="sb-wt-disc-pill num"
@@ -3350,7 +3374,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                       </>
                     }
                   />
-                  <SidebarCollapse open={cpOpen}>
+                  <SidebarCollapse open={cpOpen} instant={revealingMatches}>
                     {() => (
                       <div className="sb-comp-members">
                         {bucket.members.map((m) => (
