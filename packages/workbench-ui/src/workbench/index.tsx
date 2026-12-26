@@ -27,7 +27,7 @@ import { draftKey, type ShellApi } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import type { DestDef, PaletteItem, TabInfo } from "../shell/types.ts";
-import { activeKey, allKeys } from "../state/layout.ts";
+import { activeKey, allKeys, findPane } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import { type UiState, useShortcutChord, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
@@ -48,8 +48,10 @@ import {
   terminalMenuItems,
   toggleArchive,
 } from "./actions.tsx";
+import { deviceHostKey, tabletDevice } from "./device-selection.ts";
 import {
   agentKey,
+  devicesKey,
   diffTarget,
   FLEX_TYPES,
   keyArg,
@@ -66,6 +68,7 @@ import {
   ComputerTabView,
   ContextInspector,
   Conversation,
+  DevicesView,
   DiffView,
   FileView,
   GoalEditorView,
@@ -209,6 +212,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
   const termWsId = term?.workspaceId ?? hostTerm?.workspaceId;
   const termWs = useHostTree((s) => (termWsId ? s.workspaces.find((w) => w.id === termWsId) : undefined));
   const termRuntime = useTerminalRuntime(type === "term" ? arg : null);
+  const deviceTab = useUi((s) => (type === "devices" ? s.deviceTabs[key] : undefined));
   const browserTab = useUi((s) => (type === "browser" ? s.browsers[key] : undefined));
   const hostBrowser = useHostTree((s) =>
     type === "browser" ? s.browserSessions?.find((sess) => sess.id === arg) : undefined,
@@ -536,6 +540,13 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
           : {}),
       };
     }
+    case "devices":
+      return {
+        title:
+          deviceTab?.device.name ??
+          t(key === devicesKey(deviceHostKey(key)) ? "mobileTools.title" : "mobileTools.choose"),
+        icon: deviceTab && tabletDevice(deviceTab.device) ? "tablet" : "phone",
+      };
     case "computer": {
       const compTitle = computerSession ? computerSessionTitle(computerSession, t("tab.computer")) : t("tab.computer");
       const compTip = [compTitle, sessionOwnerTitle ? t("sessions.ownerBy", { name: sessionOwnerTitle }) : null]
@@ -629,6 +640,10 @@ export function WorkbenchTabRender({ tabKey, paneId, hidden }: { tabKey: string;
       );
     case "browser":
       return <BrowserView tabKey={tabKey} hidden={!!hidden} paneId={paneId} />;
+    case "devices":
+      return (
+        <DevicesView key={tabKey} tabKey={tabKey} hostKey={deviceHostKey(tabKey)} hidden={!!hidden} paneId={paneId} />
+      );
     case "computer":
       return <ComputerTabView sessionId={arg} hidden={!!hidden} paneId={paneId} />;
     case "context": {
@@ -1250,6 +1265,22 @@ export function workbenchDest(): DestDef {
             label: t("wb.newComputer"),
             icon: "monitor",
             run: () => void import("../computer/ComputerWizard.tsx").then((m) => m.openComputerWizard(api, { paneId })),
+          },
+          {
+            label: t("mobileTools.title"),
+            icon: "phone",
+            run: () => {
+              const ui = api.ui.getState();
+              const pane = findPane(api.group(ui, "workbench"), paneId);
+              const key = pane?.tabs[pane.act];
+              const host = api.host.getState();
+              const workspace = (key && wsOfKey(key, host, ui)) || ui.ws;
+              const source = workspace ? api.host.directory?.sourceForWorkspace(workspace) : null;
+              api.openTab(devicesKey(source?.key ?? host.hostSources?.[0]?.key ?? "local"), {
+                paneId,
+                dest: "workbench",
+              });
+            },
           },
           {
             label: t("wb.newTerminal"),

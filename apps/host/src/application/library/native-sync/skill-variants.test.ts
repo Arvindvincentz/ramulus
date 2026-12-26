@@ -70,7 +70,7 @@ it("preserves the Library and Agent copies when importing a variant", async () =
   const home = join(root, "home");
   const source = join(home, ".codex", "skills", "review");
   mkdirSync(source, { recursive: true });
-  const local = "---\nname: review\ndescription: Local copy\n---\n\nLocal review\n";
+  const local = "---\nname: review\ndescription: Local copy\nnativeTools: [adb, simctl]\n---\n\nLocal review\n";
   writeFileSync(join(source, "SKILL.md"), local);
   const host = createHost(
     {
@@ -123,6 +123,7 @@ it("preserves the Library and Agent copies when importing a variant", async () =
     });
     const variant = copy.installed[0];
     expect(variant?.name).toBe("review-review");
+    expect(host.libraryCatalog.getSkill("review-review")?.nativeTools).toEqual(["adb", "simctl"]);
     const again = (await host.nativeSync.scanNativeInventory()).items.find(
       (i) => i.executor === "codex" && i.name === "review",
     );

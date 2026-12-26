@@ -88,7 +88,7 @@ describe("BuiltinSkillsPolicy", () => {
   });
 
   it("registers ramulus-computer-live right after ramulus-computer and supports independent policy toggling", () => {
-    expect(BUILTIN_GENERAL_SKILL_SLUGS).toHaveLength(15);
+    expect(BUILTIN_GENERAL_SKILL_SLUGS).toHaveLength(16);
     const computerIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer");
     const liveIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer-live");
     expect(computerIdx).toBeGreaterThanOrEqual(0);

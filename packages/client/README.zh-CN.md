@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+可选的 `HostClient.nativeDevices` 接口提供设备列表、二进制画面、限量日志和类型化操作。提交中断时使用原实例与命令标识调用 `result` 查询结果，不自动重试输入。传入同一台设备的上一帧 Blob 后，若画面无变化，Host 可返回 204。客户端以弱引用跟踪摘要并复用传入的 Blob。仅当 `simulatorInput` 为 `axe` 时开启模拟器输入。点击和滑动携带当前画面的原始像素尺寸，由 Host 换算坐标。
+
+管理会话通过 `HostClient.getNativeCliTools` 获取类型化的 `NativeCliReport`。调用方可区分方法缺失、旧版 Host（404）和权限不足（403）。
+
 [受信设备管理](../../docs/zh-CN/architecture/remote-device-access.md) — 配对设备通过目标主机的 `deviceGrant` 和 `deviceManagement` 操作，结果不明时按回执编号与索引核对。本机机主通过 `deviceAccess.reviewManagement` 处理登记请求。
 
 `@ramulus/client/release-policy` 入口不携带凭据，限制公开策略响应的大小。原生客户端按来源在本地保存通过验签的策略和灰度分组，交接安装前重新验签。参见[跨端发布](../../docs/zh-CN/engineering/releases.md#跨端发布修复)。获取策略时若收到 502、503 或 504，可在原超时期限内重试一次，默认等待 250 毫秒。若响应指定了 `Retry-After`，仅当值为 0 或 1 秒时按指定时间重试。

@@ -67,7 +67,12 @@ import { loadSkillDirectory, type ProfileCatalog, parseFrontmatter } from "@ramu
 import { newId } from "../../../util/ids.ts";
 import type { CommandStore, NativeAppliedRecord } from "../../ports.ts";
 import { resolveEntryResource, resolveInstructionText } from "../catalog.ts";
-import { copySkillDirFiltered, extractSkillMetadataFromDir, SkillStoreService } from "../skill-store.ts";
+import {
+  copySkillDirFiltered,
+  extractSkillMetadataFromDir,
+  renderSkillMarkdown,
+  SkillStoreService,
+} from "../skill-store.ts";
 import { nativeAssetStatus, syncNativeAssets } from "./assets.ts";
 import { NativeSyncBackupStore } from "./backups.ts";
 import { formatConfigText, readJsonConfig, readJsonObject } from "./config-text.ts";
@@ -564,6 +569,7 @@ export class NativeSyncService {
           name: pkg.name,
           description: pkg.description,
           text: pkg.entryMarkdown,
+          ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
           ...(Object.keys(pkg.references ?? {}).length ? { references: pkg.references } : {}),
           version: pkg.version,
           digest: pkg.digest,
@@ -592,14 +598,7 @@ export class NativeSyncService {
     const dir = join(this.canonicalSkillsRoot(), dirName);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const front = [
-      `name: ${skill.name}`,
-      `description: ${JSON.stringify(skill.description)}`,
-      ...(skill.disableModelInvocation ? [`disable-model-invocation: true`] : []),
-      ...(skill.userInvocable === false ? [`user-invocable: false`] : []),
-      ...(skill.argumentHint ? [`argument-hint: ${JSON.stringify(skill.argumentHint)}`] : []),
-    ].join("\n");
-    writeFileSync(join(dir, "SKILL.md"), `---\n${front}\n---\n\n${skill.text.trim()}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, "SKILL.md"), renderSkillMarkdown(skill), { mode: 0o600 });
     for (const [rel, body] of Object.entries(skill.references ?? {})) {
       if (rel.includes("..") || rel.startsWith("/") || rel.startsWith("\\")) continue;
       const target = join(dir, "references", rel);
@@ -1766,6 +1765,7 @@ export class NativeSyncService {
           name: pkg.name,
           description: pkg.description,
           text: pkg.entryMarkdown,
+          ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
           ...(Object.keys(pkg.references).length ? { references: pkg.references } : {}),
           version: pkg.version,
           digest: pkg.digest,
@@ -1822,6 +1822,7 @@ export class NativeSyncService {
             name: pkg.name,
             description: pkg.description,
             text: pkg.entryMarkdown,
+            ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
             ...(Object.keys(pkg.references).length ? { references: pkg.references } : {}),
             version: pkg.version,
             digest: pkg.digest,

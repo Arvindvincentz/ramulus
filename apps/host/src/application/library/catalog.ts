@@ -163,6 +163,7 @@ export function resolveCompanionLibraryAdoption(input: {
         description: resource.description,
         domain: "custom",
         entryMarkdown: resource.text,
+        ...(resource.nativeTools?.length ? { nativeTools: resource.nativeTools } : {}),
         references: resource.references ?? {},
         readOnly: false,
       };

@@ -114,6 +114,10 @@ import {
   mayTrustDevice,
   NativeImportItemSpec,
   NativeInventorySource,
+  NativeOperationKey,
+  NativeRead,
+  NativeRequest,
+  NativeRoutes,
   NotificationClearInput,
   NotificationReadAllInput,
   NotificationRoutes,
@@ -269,6 +273,10 @@ import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
 import { hostPerfEnd, hostPerfStart } from "./perf-instrumentation.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
+import { inspectNativeCli } from "./runtime/native-cli.ts";
+import { inventory, readDevice } from "./runtime/native-devices.ts";
+import { installPlans } from "./runtime/native-installer.ts";
+import { nativeOperations } from "./runtime/native-operations.ts";
 import { SecretVaultError } from "./security/vault.ts";
 import { registerSpecRoutes } from "./spec-routes.ts";
 import { AttachmentError, SAFE_INLINE_IMAGE_MIMES } from "./storage/attachments.ts";
@@ -6177,6 +6185,60 @@ export function createApp(
     }
     const result = await host.runtimeManager.installRuntime(parsed.data, c.req.raw.signal);
     return c.json(result);
+  });
+  app.get(SystemDoctorRoutes.nativeCli, async (c) => {
+    c.header("cache-control", "no-store");
+    const env = host.runtimeManager.resolveEnv();
+    const ops = nativeOperations(host.runtimeManager);
+    return c.json({
+      ...(await inspectNativeCli(env, host.libraryCatalog.listSkills())),
+      instance: ops.instance,
+      plans: installPlans(env),
+      installation: ops.installation(),
+    });
+  });
+  app.get(NativeRoutes.inventory, async (c) => {
+    c.header("cache-control", "no-store");
+    const env = host.runtimeManager.resolveEnv();
+    const ops = nativeOperations(host.runtimeManager);
+    const report = await inventory(env, ops.instance, c.req.raw.signal);
+    ops.screens.remember(env, report.devices);
+    return c.json(report);
+  });
+  app.post(NativeRoutes.read, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    c.header("cache-control", "no-store");
+    const parsed = NativeRead.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid device read");
+    try {
+      const output = await readDevice(
+        host.runtimeManager.resolveEnv(),
+        parsed.data,
+        c.req.raw.signal,
+        nativeOperations(host.runtimeManager).screens,
+      );
+      if (output.bytes) {
+        const digest = createHash("sha256").update(output.bytes).digest("hex");
+        if (parsed.data.kind === "screen" && parsed.data.previous === digest) return c.body(null, 204);
+        c.header("etag", `"${digest}"`);
+        c.header("content-type", output.mime);
+        return c.body(new Uint8Array(output.bytes));
+      }
+      return c.json({ text: output.text });
+    } catch {
+      return fail(c, 409, "device_unavailable", "Device unavailable");
+    }
+  });
+  app.post(NativeRoutes.perform, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    c.header("cache-control", "no-store");
+    const parsed = NativeRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid native action");
+    return c.json(await nativeOperations(host.runtimeManager).submit(parsed.data));
+  });
+  app.post(NativeRoutes.result, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    c.header("cache-control", "no-store");
+    const parsed = NativeOperationKey.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid operation key");
+    return c.json(nativeOperations(host.runtimeManager).result(parsed.data));
   });
   app.get(SystemDoctorRoutes.cliStatus, (c) => {
     c.header("cache-control", "no-store");

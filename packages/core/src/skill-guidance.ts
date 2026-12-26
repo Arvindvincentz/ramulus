@@ -47,6 +47,11 @@ export function builtinSkillRoutingSteps(skills: readonly { name: string }[]): s
       "Use `ramulus-worktree` to isolate parallel writes. In a writable Git workspace, use `worktree create` for a new checkout or `worktree transfer` to continue the conversation there. Inspect with `list`, `diff` or `check-conflicts`.",
     );
   }
+  if (names.has("ramulus-native-cli")) {
+    steps.push(
+      "For GitHub, Android and Xcode tasks use the official CLI on the task Host. Read `ramulus-native-cli` to check availability. If a needed tool is missing, point the user to Settings → Native CLI tools on that Host.",
+    );
+  }
   if (names.has("ramulus-video-studio")) {
     steps.push(
       "For requested video edits or exports read `ramulus-video-studio` for `computer studio`. Skip Studio for routine tasks, screenshots and raw capture. Never start recording from an edit request.",

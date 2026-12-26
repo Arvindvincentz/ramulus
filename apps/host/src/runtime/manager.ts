@@ -1,6 +1,7 @@
 // Managed Runtime Layer: private toolchain management under `<RAMULUS_HOME>/runtimes/` with
 // `<RAMULUS_HOME>/runtimes/bin/` shims (bun/bunx/npx, uv/uvx, rg, git, ffmpeg), deterministic
 // discovery precedence, atomic on-demand installation, and clean child-process PATH injection.
+
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -41,6 +42,7 @@ import {
   type RuntimeStatusEntry,
 } from "@ramulus/core";
 import { batchPath } from "../util/paths.ts";
+import { androidSdkRoot } from "./android-sdk.ts";
 
 export const RUNTIME_SHIM_MARKER = "ramulus-managed-runtime-shim";
 
@@ -804,6 +806,8 @@ function assertExtractedInside(rootDir: string): void {
 export class RuntimeManager {
   readonly runtimesDir: string;
   readonly managedBinDir: string;
+  /** Persistent vendor launchers must live outside the regenerated shim directory. */
+  readonly nativeBinDir: string;
   readonly bundledRuntimesDir: string | null;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
@@ -837,6 +841,7 @@ export class RuntimeManager {
 
     this.runtimesDir = resolve(options.runtimesDir);
     this.managedBinDir = join(this.runtimesDir, "bin");
+    this.nativeBinDir = join(this.runtimesDir, "native", "bin");
     mkdirSync(this.runtimesDir, { recursive: true, mode: 0o700 });
     mkdirSync(this.managedBinDir, { recursive: true, mode: 0o700 });
 
@@ -1066,6 +1071,22 @@ export class RuntimeManager {
     let resolved = preferManaged
       ? prependPathDirs(baseEnv, [this.managedBinDir], this.platform)
       : appendPathDirs(baseEnv, [this.managedBinDir], this.platform);
+    // SDK packages may appear while this Host is running. Derive fallback
+    // paths without probing disks or changing the system shell profile.
+    const vendorBins: string[] = [];
+    if (baseEnv.ANDROID_HOME || baseEnv.ANDROID_SDK_ROOT || baseEnv.HOME || baseEnv.USERPROFILE) {
+      const root = androidSdkRoot(baseEnv, this.platform);
+      vendorBins.push(join(root, "platform-tools"), join(root, "emulator"));
+    }
+    if (this.platform === "win32") {
+      // Portable WinGet links and the GitHub CLI MSI can be installed after
+      // this process inherited its PATH. Do not require a Host restart.
+      const local = windowsEnv(baseEnv, "LOCALAPPDATA");
+      const programs = windowsEnv(baseEnv, "PROGRAMFILES");
+      if (local) vendorBins.push(join(local, "Microsoft", "WinGet", "Links"));
+      if (programs) vendorBins.push(join(programs, "GitHub CLI"));
+    }
+    resolved = appendPathDirs(resolved, [this.nativeBinDir, ...vendorBins], this.platform);
     if (this.#minGitCmdDir) resolved = appendPathDirs(resolved, [this.#minGitCmdDir], this.platform);
     if (options.extraPrependDirs?.length) {
       resolved = prependPathDirs(resolved, options.extraPrependDirs, this.platform);

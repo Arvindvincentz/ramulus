@@ -1,4 +1,4 @@
-import { agentPreferenceOperation, type PreferenceOperation, preferenceIndex } from "@ramulus/core";
+import { agentPreferenceOperation, NativeCliId, type PreferenceOperation, preferenceIndex } from "@ramulus/core";
 
 // Page-only entries never imply a writable CLI option. Keep this index in sync with SETTING_ITEMS.
 const pages: Record<string, string[]> = {
@@ -60,6 +60,7 @@ const pages: Record<string, string[]> = {
     "host.computer.cursor",
     "host.computer.advanced",
   ],
+  nativeCli: NativeCliId.options.map((id) => `nativeCli.${id}`),
   system: [
     "host.diagCmd",
     "system.cli",
@@ -189,6 +190,7 @@ const terms: Record<string, string> = {
   keys: "快捷键",
   editor: "浏览器",
   systemPermissions: "系统权限",
+  nativeCli: "原生 命令行 工具 native cli tools",
   system: "环境 诊断",
   appearance: "外观 主题",
   voice: "语音",
@@ -197,6 +199,13 @@ const terms: Record<string, string> = {
   typography: "排版",
 };
 const itemTerms: Record<string, string> = {
+  "nativeCli.gh": "GitHub 拉取请求 pull request",
+  "nativeCli.android": "安卓 Android SDK",
+  "nativeCli.adb": "安卓 调试 Android Debug Bridge platform-tools",
+  "nativeCli.emulator": "安卓 模拟器 Android AVD",
+  "nativeCli.simctl": "模拟器 iOS Xcode Simulator",
+  "nativeCli.devicectl": "真机 iOS Xcode device",
+  "nativeCli.axe": "模拟器 触控 滑动 iOS Simulator tap swipe",
   "general.desktop": "桌面 托盘 后台 开机启动 tray background startup",
   "host.autoResume": "后台 断线 自动恢复 auto resume recovery",
   "general.worktreeDiscovery": "工作树 自动发现 worktree discovery",

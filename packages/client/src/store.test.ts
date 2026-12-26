@@ -2168,6 +2168,45 @@ describe("store", () => {
     expect(rows().map((e) => e.group)).toEqual(["authoritative", undefined, undefined]);
   });
 
+  it("invalidates cached native tool declarations when Skills change or disappear", async () => {
+    const stream = eventStream();
+    const store = makeStore(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/snapshot") return Response.json(snapshot);
+      if (path === "/api/events") return stream.response();
+      return new Response(null, { status: 404 });
+    });
+    await waitForState(store, (state) => state.connection === "live");
+    const key = "nativeCli:host";
+    const prime = () => store.resources.prime(key, [], { tags: ["library:skills"], staleTimeMs: 60_000 });
+    prime();
+    expect(store.resources.peek(key)?.stale).toBe(false);
+    stream.send({
+      seq: 4,
+      type: "library.upserted",
+      entry: {
+        id: "device-check",
+        revision: 1,
+        createdAt: 1,
+        targets: [],
+        resource: {
+          kind: "skill",
+          name: "device-check",
+          description: "Devices",
+          text: "Inspect",
+          nativeTools: ["adb"],
+        },
+      },
+    });
+    await waitForState(store, (state) => state.seq >= 4);
+    expect(store.resources.peek(key)?.stale).toBe(true);
+    prime();
+    expect(store.resources.peek(key)?.stale).toBe(false);
+    stream.send({ seq: 5, type: "library.removed", entryId: "device-check" });
+    await waitForState(store, (state) => state.seq >= 5);
+    expect(store.resources.peek(key)?.stale).toBe(true);
+  });
+
   it("applies reversible optimistic overlays keyed by commandId and reconciles or rolls back cleanly", async () => {
     const stream = eventStream();
     const pendingCmds = new Map<string, ReturnType<typeof deferred<Response>>>();

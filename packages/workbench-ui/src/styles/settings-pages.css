@@ -1935,6 +1935,176 @@
 }
 
 /* ── Settings › System & Environment Doctor ──────── */
+.native-cli-page .native-cli-install {
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+}
+.native-cli-install > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+.native-cli-install > span > :first-child {
+  width: 1em;
+  height: 1em;
+}
+.native-cli-install[aria-busy="true"] > span:first-child,
+.native-cli-install[aria-busy="false"] > span:last-child {
+  opacity: 0;
+}
+.native-cli-page .sys-toolbar {
+  gap: var(--space-1) var(--space-2);
+}
+.native-cli-page .sys-toolbar-acts {
+  margin-inline-start: auto;
+  max-width: 100%;
+  gap: var(--space-1);
+}
+.native-cli-page .sys-summary-pills {
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.native-cli-page .set-status.ok {
+  background: none;
+  padding-inline: 0;
+  color: var(--secondary);
+}
+.native-cli-page .set-status.ok::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--status-accepted);
+}
+.native-cli-page .sys-summary-pills .set-status {
+  font-size: var(--text-meta);
+}
+.native-cli-row > .ctl {
+  max-width: 100%;
+}
+/* Keep install and documentation together when the command wraps. */
+.native-cli-actions {
+  display: flex;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.native-cli-row .cmd-line {
+  max-width: 100%;
+  width: fit-content;
+}
+.native-cli-row .cmd-line code {
+  flex: auto;
+}
+.native-cli-filter {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+}
+.native-cli-filter .chip {
+  background: color-mix(in oklab, var(--status-attention) 9%, transparent);
+}
+.native-cli-filter[aria-pressed="true"] .chip {
+  color: var(--status-attention);
+  background: color-mix(in oklab, var(--status-attention) 16%, transparent);
+}
+.native-cli-page .set-status {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+}
+@container settings (max-width: 520px) {
+  .native-cli-page .sys-summary-pills {
+    flex: 1 1 min-content;
+    row-gap: 0;
+  }
+  .native-cli-page .native-cli-refresh {
+    width: var(--ctl-h, 34px);
+    height: var(--ctl-h, 34px);
+    padding: 0;
+    border-radius: var(--radius-round);
+  }
+  .native-cli-refresh > span:not(.spin) {
+    display: none;
+  }
+  .native-cli-page .set-section {
+    margin-top: var(--space-4);
+  }
+  .native-cli-page .set-section .sec-h {
+    margin-bottom: var(--space-1);
+  }
+  .native-cli-page .native-cli-row {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-3);
+  }
+  .native-cli-page .native-cli-row .rt-title {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+  }
+  .native-cli-row .rt {
+    display: contents;
+  }
+  .native-cli-row .rt > :is(b, .set-sub) {
+    flex-basis: 100%;
+  }
+  .native-cli-page .native-cli-install {
+    height: auto;
+    min-height: var(--ctl-h-sm);
+    padding-block: var(--space-1);
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .native-cli-row .set-sub {
+    margin: 0 0 var(--space-1);
+  }
+  .native-cli-row .cmd-line {
+    /* Keep copy buttons aligned and wrap actions before splitting a command. */
+    flex: 1 1 max-content;
+    margin: 0;
+    min-width: 0;
+    padding-inline: var(--space-2) 0;
+    gap: var(--space-1);
+  }
+  .native-cli-row .cmd-line code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .native-cli-row:has(.native-cli-install) .cmd-line {
+    flex-basis: 100%;
+    margin-bottom: var(--space-1);
+  }
+  .native-cli-row > .ctl {
+    margin-inline-start: auto;
+    align-self: center;
+  }
+}
+:root:is([data-pointer="coarse"], [data-tier="mobile"])
+  .native-cli-page
+  :is(.btn, .ibtn, .native-cli-filter, .rm-disc-sum) {
+  min-height: 44px;
+  min-width: 44px;
+}
+:root:is([data-pointer="coarse"], [data-tier="mobile"]) .native-cli-page .cmd-line {
+  padding-block: 0;
+}
+:root:is([data-pointer="coarse"], [data-tier="mobile"]) .native-cli-page :is(.btn, .ibtn, .chip)::after {
+  inset: 0;
+}
+.native-cli-skills {
+  margin-block: var(--space-4);
+}
 .sys-toolbar {
   display: flex;
   align-items: center;

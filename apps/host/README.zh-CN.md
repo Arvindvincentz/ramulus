@@ -2,6 +2,16 @@
 
 [English](README.md)
 
+仅管理会话可调用 `/api/system/cli/native/` 下的设备清单、画面与日志读取和显式操作接口。Host 复核当前目标并使用固定参数数组，画面与日志不进入持久事件。当前实例的有界内存回执用于恢复丢失的响应。重启后需重新检查设备或安装状态，不可重放结果未知的手势。
+
+在 macOS 上，Host 使用 Xcode 的 simctl 发现模拟器、管理开关机、读取日志，并提供备用截图路径。仅在读取画面时复用同一 Xcode 和设备集下已启动的 iOS 目标清单，最长 30 秒。每次截图仍需目标 UDID 对应的设备在线。输入前重新确认启动状态，使用可选的第三方工具 AXe。安装程序校验固定版本 AXe 2.3.0 通用包的摘要和发布者签名，通过后在私有命令目录中创建链接，不覆盖同名工具。使用自定义设备集时，两个工具都明确使用 `SIMULATOR_DEVICE_SET_PATH` 指定的绝对路径。Host 核对唯一活动屏幕和像素尺寸，将坐标转换为逻辑点，并将输入绑定到屏幕的编号与 UUID。回执仅确认操作已发出。丢失回执时禁止重放。
+
+选择模拟器后可复用经签名核验的 AXe 进程，按需截图并发送输入。每个 Host 最多保留两条管道，按可执行文件身份、Xcode、设备集和 UDID 隔离。每条管道同时只处理一条命令，闲置八秒后关闭。两次读取之间不会抓屏。对未旋转的单屏设备，抓屏前后核对屏幕身份。旋转后显式指定屏幕编号和 UUID。Host 校验返回的尺寸与 PNG 文件头，读取失败时改用 simctl。输入前始终重新核实已启动的 UDID，操作失败或结果未知时不会重放。
+
+在支持的系统上，Host 将官方 Android CLI 安装到 `runtimes/native/bin`，或使用 WinGet。SDK 组件通过 Android CLI 或 sdkmanager 安装，GitHub CLI 通过 Homebrew 或 WinGet 安装。Android 组合安装跳过已有命令，逐项验证新安装的组件。Host 子进程会在现有 PATH 之后查找所选 SDK 的 `platform-tools` 和 `emulator` 目录。优先采用指向绝对路径的 `ANDROID_HOME`，其次是 `ANDROID_SDK_ROOT`，最后使用系统默认位置。启动器支持 Apple 芯片和 Intel Mac、配有 `/usr/bin/curl` 的 Linux x64 和配有 WinGet 的 Windows x64。账号登录、许可确认、安装 Xcode 和选择系统镜像仍由用户完成。
+
+仅管理会话可访问 `GET /api/system/cli/native`。Host 检查 PATH、Android SDK 的 platform-tools 及当前选用的 Xcode 开发工具，只在 macOS 上运行带超时的系统查询。响应不含文件路径、凭据或设备标识。
+
 [受信设备管理](../../docs/zh-CN/architecture/remote-device-access.md) — 主机在提交受信操作前复核有效授权和目标。密钥库保存公钥凭证和有限的审计记录。以 `RAMULUS_DEVICE_MANAGEMENT=0` 重启可关闭受信管理并保留配对。
 
 已认证的非计量 Relay 会话启用穿透时，可在符合条件的附件和工作区预览区间 GET 上发送 `Want-Repr-Digest: sha-256=10`。Host 返回整个文件的 [RFC 9530 表示摘要](https://www.rfc-editor.org/rfc/rfc9530#section-3)。附件使用入库时的摘要。工作区预览按需从已授权的文件句柄分块读取，每块 64 KiB，发送前再次检查文件元数据和授权。普通读取不增加文件扫描。

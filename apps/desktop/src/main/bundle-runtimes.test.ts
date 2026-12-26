@@ -385,6 +385,7 @@ describe("stageBuiltinsCatalog", () => {
     const skills = listDirs("skills");
     expect(skills).toEqual(listDirs("skills", join(import.meta.dirname, "../../../../builtins")));
     expect(skills).toContain("ramulus-settings");
+    expect(skills).toContain("ramulus-native-cli");
     expect(skills).toContain("ramulus-video-studio");
     for (const page of ["timeline.md", "production.md"]) {
       expect(existsSync(join(stagedDir, "skills", "ramulus-video-studio", "references", page))).toBe(true);

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useHostTree } from "../host.tsx";
 import { lazyModule, type PreloadableComponent, recoverableLazy } from "../ui/lazy-chunk.tsx";
 import type { SettingPageId as PageId } from "./registry.ts";
+import type { NativeCliState } from "./use-native-cli-tools.ts";
 
 let settingsCssPromise: Promise<unknown> | null = null;
 export function preloadSettingsCss(): Promise<void> {
@@ -66,6 +67,7 @@ const PermissionsPage = settingsPage(() =>
   import("./PermissionsPage.tsx").then((m) => ({ default: m.PermissionsPage })),
 );
 const UsagePage = settingsPage(() => import("./UsagePage.tsx").then((m) => ({ default: m.UsagePage })));
+const NativeCliPage = settingsPage(() => import("./NativeCliPage.tsx").then((m) => ({ default: m.NativeCliPage })));
 const SystemDoctorPage = settingsPage(() =>
   import("./SystemDoctorPage.tsx").then((m) => ({ default: m.SystemDoctorPage })),
 );
@@ -93,6 +95,7 @@ const PAGE_PRELOADERS: Record<PageId, () => Promise<void>> = {
   peers: hostSettingsPages.preload,
   systemPermissions: SystemPermissionsPage.preload,
   data: DataPage.preload,
+  nativeCli: NativeCliPage.preload,
   system: SystemDoctorPage.preload,
   about: AboutPage.preload,
 };
@@ -105,6 +108,7 @@ export function SettingsPage({
   onReady,
   page,
   hostKey,
+  nativeCli,
   setHostKey,
   onNavigate,
   target,
@@ -113,6 +117,7 @@ export function SettingsPage({
   onReady: (page: PageId) => void;
   page: PageId;
   hostKey: string;
+  nativeCli: NativeCliState;
   setHostKey: (key: string) => void;
   onNavigate: (id: PageId, key?: string) => void;
   target?: string | undefined;
@@ -171,6 +176,8 @@ export function SettingsPage({
       return <SystemPermissionsPage target={target} onConsumeTarget={onConsumeTarget} />;
     case "data":
       return <DataPage />;
+    case "nativeCli":
+      return <NativeCliPage key={nativeCli.cacheKey} state={nativeCli} setHostKey={setHostKey} target={target} />;
     case "system":
       return <SystemDoctorPage hostKey={hostKey} setHostKey={setHostKey} onNavigate={onNavigate} />;
     case "about":

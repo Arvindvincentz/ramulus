@@ -10,6 +10,7 @@ import {
   ComputerTabView,
   ContextInspector,
   Conversation,
+  DevicesView,
   DiffView,
   FileView,
   GoalEditorView,
@@ -229,6 +230,9 @@ function preloadWorkbenchTabSurface(tabKey: string): void {
       break;
     case "browser":
       void BrowserView.preload();
+      break;
+    case "devices":
+      void DevicesView.preload();
       break;
     case "computer":
       void ComputerTabView.preload();

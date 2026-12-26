@@ -39,6 +39,39 @@ it("reads the linked Skill directly without installing it and refuses to replace
   }
 });
 
+it("preserves registered native tools through editor saves and respects changes in SKILL.md", () => {
+  const root = mkdtempSync(join(tmpdir(), "skill-tools-"));
+  try {
+    const store = new SkillStoreService(root);
+    const entry: LibraryEntry & { resource: LibrarySkill } = {
+      id: "demo",
+      revision: 1,
+      createdAt: 1,
+      targets: [],
+      resource: {
+        kind: "skill",
+        name: "check-device",
+        description: "Inspect a device",
+        text: "Check connections",
+        nativeTools: ["gh", "adb"],
+      },
+    };
+    store.syncFromResource(entry.resource);
+    const { text } = store.readFile(entry, "SKILL.md");
+    expect(text).toContain('nativeTools: ["gh","adb"]');
+    const saved = store.writeFile(entry, "SKILL.md", text.replace("connections", "devices"));
+    expect(saved.updatedSkill.nativeTools).toEqual(["gh", "adb"]);
+    const changed = store.writeFile(entry, "SKILL.md", text.replace('["gh","adb"]', "[simctl]"));
+    expect(changed.updatedSkill.nativeTools).toEqual(["simctl"]);
+    const invalid = store.writeFile(entry, "SKILL.md", text.replace('["gh","adb"]', "[unregistered]"));
+    expect(invalid.updatedSkill.nativeTools).toBeUndefined();
+    const removed = store.writeFile(entry, "SKILL.md", text.replace(/^nativeTools: .*$/m, ""));
+    expect(removed.updatedSkill.nativeTools).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("does not create a missing store during a read or resurrect a removed reference on guarded save", () => {
   const root = mkdtempSync(join(tmpdir(), "skill-read-"));
   try {

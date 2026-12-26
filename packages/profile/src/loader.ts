@@ -7,6 +7,7 @@ import {
   ExecutorId,
   estimateTokens,
   LibraryMcp,
+  NativeCliDeclarations,
   PackageSlug,
   type PackageValidationIssue,
   type PackageValidationResult,
@@ -276,6 +277,7 @@ function canonicalSkillFiles(pkg: {
   version: string;
   description: string;
   domain: SkillPackage["domain"];
+  nativeTools?: SkillPackage["nativeTools"];
   entryMarkdown: string;
   references: Readonly<Record<string, string>>;
 }): Record<string, string> {
@@ -285,6 +287,7 @@ function canonicalSkillFiles(pkg: {
     version: pkg.version,
     description: pkg.description,
     domain: pkg.domain,
+    ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
   };
   out["SKILL.md"] = renderFrontmatter(front, pkg.entryMarkdown);
   for (const [rel, body] of Object.entries(pkg.references)) {
@@ -479,11 +482,23 @@ function loadSkillInternal(
   }
   const references = readMdSubdir(files, "references", issues);
   const resolvedDomain = domain.success ? domain.data : "custom";
+  const nativeTools = NativeCliDeclarations.optional().safeParse(data.nativeTools);
+  if (!nativeTools.success) {
+    issues.push({
+      severity: "error",
+      code: "invalid_native_tools",
+      path: "SKILL.md",
+      message: "Expected registered native tool IDs in nativeTools",
+    });
+    return null;
+  }
+  const toolDeclarations = nativeTools.data?.length ? { nativeTools: [...new Set(nativeTools.data)] } : {};
   const canonicalFiles = canonicalSkillFiles({
     name,
     version,
     description,
     domain: resolvedDomain,
+    ...toolDeclarations,
     entryMarkdown: body,
     references,
   });
@@ -496,6 +511,7 @@ function loadSkillInternal(
     digest,
     description,
     domain: resolvedDomain,
+    ...toolDeclarations,
     entryMarkdown: body,
     references,
     readOnly: source === "builtin",

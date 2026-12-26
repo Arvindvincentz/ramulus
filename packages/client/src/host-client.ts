@@ -217,10 +217,16 @@ import {
   MediaPlaybackInfo,
   MediaStreamTicket,
   ModelEffortOptions,
+  NativeCliReport,
   NativeImportBatchResult,
   type NativeImportItemSpec,
+  NativeInventory,
   NativeInventorySnapshot,
   type NativeInventorySource,
+  NativeLogs,
+  type NativeRequest,
+  NativeResult,
+  NativeRoutes,
   NativeSessionSummary,
   NativeSyncStatus,
   type NotificationClearInput,
@@ -1530,6 +1536,14 @@ export interface HostClient {
   ): Promise<SchedulingRecommendation>;
   getReceipt?(commandId: string, signal?: AbortSignal): Promise<Receipt | null>;
   listHostExtensions?(signal?: AbortSignal): Promise<HostExtensionInfo[]>;
+  getNativeCliTools?(signal?: AbortSignal): Promise<NativeCliReport>;
+  nativeDevices?: {
+    list(signal?: AbortSignal): Promise<NativeInventory>;
+    screen(id: string, signal?: AbortSignal, previous?: Blob): Promise<Blob>;
+    logs(id: string, signal?: AbortSignal): Promise<{ text: string }>;
+    perform(input: NativeRequest, signal?: AbortSignal): Promise<NativeResult>;
+    result(key: Pick<NativeRequest, "instance" | "commandId">, signal?: AbortSignal): Promise<NativeResult>;
+  };
   getSystemDoctor(options?: AbortSignal | { fresh?: boolean; signal?: AbortSignal }): Promise<SystemDoctorReport>;
   installManagedRuntime(input: RuntimeInstallInput, signal?: AbortSignal): Promise<RuntimeInstallResult>;
   getCliInstallStatus?(signal?: AbortSignal): Promise<CliInstallStatus>;
@@ -3056,6 +3070,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     return params.size ? `${route}?${params}` : route;
   }
 
+  const frameDigests = new WeakMap<Blob, { id: string; digest: string }>();
   const operatorAvailable = !options.agentToken && (options.token || options.getToken) && isLoopbackOrigin(base);
   const browserStepUpCapable = !options.agentToken && !options.device && !options.token && !options.getToken;
   const adminAvailable = Boolean(!options.agentToken && (operatorAvailable || options.device || browserStepUpCapable));
@@ -4577,6 +4592,30 @@ export function createHostClient(options: HostClientOptions): HostClient {
         ...operator(signal, "POST", input),
         timeoutMs: 300_000,
       }),
+    getNativeCliTools: (signal) => json(NativeCliReport, SystemDoctorRoutes.nativeCli, operator(signal)),
+    nativeDevices: {
+      list: (signal) => json(NativeInventory, NativeRoutes.inventory, operator(signal)),
+      screen: async (id, signal, previous) => {
+        const known = previous && frameDigests.get(previous);
+        const match = known?.id === id ? known.digest : undefined;
+        const response = await request(NativeRoutes.read, {
+          ...operator(signal, "POST", { id, kind: "screen", previous: match }),
+          retry: false,
+        });
+        if (response.status === 204 && match && previous) return previous;
+        if (!/^image\/(png|jpeg)\b/.test(response.headers.get("content-type") ?? ""))
+          throw new HostRequestError(502, "invalid_frame", "Invalid device frame");
+        const frame = await measureBody(response, response.blob());
+        const digest = response.headers.get("etag")?.match(/^"([0-9a-f]{64})"$/)?.[1];
+        if (digest) frameDigests.set(frame, { id, digest });
+        return frame;
+      },
+      logs: (id, signal) => json(NativeLogs, NativeRoutes.read, operator(signal, "POST", { id, kind: "logs" })),
+      perform: (input, signal) =>
+        json(NativeResult, NativeRoutes.perform, { ...operator(signal, "POST", input), retry: false }),
+      result: ({ instance, commandId }, signal) =>
+        json(NativeResult, NativeRoutes.result, operator(signal, "POST", { instance, commandId })),
+    },
     getCliInstallStatus: (signal) => json(CliInstallStatus, SystemDoctorRoutes.cliStatus, operator(signal)),
     installCliToPath: (input, signal) =>
       json(CliInstallActionResult, SystemDoctorRoutes.cliInstall, operator(signal, "POST", input ?? {})),

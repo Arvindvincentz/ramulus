@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { HostRequestError } from "@ramulus/client/errors";
-import { PreferenceOperation, preferenceFields, type SettingsQuery, SettingsRoutes } from "@ramulus/core";
+import { NativeCliId, PreferenceOperation, preferenceFields, type SettingsQuery, SettingsRoutes } from "@ramulus/core";
 import { expect, it, vi } from "vitest";
 import { createCliRegistry, runCli } from "../cli.ts";
 import { formatErrorEnvelope } from "../framework/envelope.ts";
@@ -80,6 +80,19 @@ it("distinguishes a pre-feature Host from a lost window without falling back to 
   );
   expect(missing.envelope.error.code).toBe("not_found");
 });
+it("discovers native tool setup as an operator-only Workbench link", async () => {
+  const result = await runCli(["settings", "list", "--domain", "settings", "--search", "platform-tools", "--json"], {});
+  expect(JSON.parse(result.stdout).data).toContainEqual(
+    expect.objectContaining({
+      key: "nativeCli.adb",
+      page: "nativeCli",
+      support: "workbench",
+      operatorOnly: true,
+      command: `settings manage --input '{"kind":"open","item":"nativeCli.adb"}'`,
+    }),
+  );
+});
+
 it("covers every static settings entry and keeps the discovery catalog serializable", async () => {
   const src = readFileSync(
     new URL("../../../../packages/workbench-ui/src/settings/registry.ts", import.meta.url),
@@ -122,6 +135,7 @@ it("exposes typed management actions offline and keeps local control opt-in in t
   expect(actions.find((a: { kind: string }) => a.kind === "activate").access).toBe("check_target");
   expect(settingLinks.filter((row) => row.support === "workbench").map((row) => row.key)).toEqual([
     "data.settingsControl",
+    ...NativeCliId.options.map((id) => `nativeCli.${id}`),
   ]);
 });
 it("links every typed management action to the settings directory with the same access as the Host", async () => {
@@ -136,6 +150,7 @@ it("links every typed management action to the settings directory with the same 
       expect(action.access).toBe(action.operatorOnly ? (agent ? "human_only" : "operator") : "check_target");
     }
     const get = (key: string) => rows.find((row) => row.key === key);
+    expect(get("nativeCli.adb")?.access).toBe(agent ? "human_only" : "operator");
     expect(get("typo.presets")?.access).toBe("check_target");
     expect(get("appearance.customThemes")?.access).toBe("check_target");
     expect(get("keys.preset")?.operations).toContain("bind");

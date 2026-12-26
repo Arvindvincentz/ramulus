@@ -10,7 +10,7 @@ import { openAgentDraftWithContext } from "./actions.tsx";
 import { agentKey } from "./keys.ts";
 
 export interface VisualContextPacket {
-  kind: "browser" | "computer";
+  kind: "browser" | "computer" | "device";
   sessionId?: string | null;
   title: string;
   url?: string | null;
@@ -27,6 +27,7 @@ export interface VisualContextPacket {
 }
 
 export function buildVisualContextMarkdown(packet: VisualContextPacket): string {
+  if (packet.kind === "device") return packet.title;
   const lines: string[] = [];
   const cleanSessionId = packet.sessionId ? unscopeIdentifier(packet.sessionId) : null;
   const label = packet.title || packet.url || packet.targetId || cleanSessionId || packet.kind;
@@ -162,7 +163,8 @@ export async function sendVisualContextToAgent(
   }
 
   if (targetWs) {
-    const scenario: GuidanceScenario = packet.kind === "browser" ? "browser" : "computer";
+    const scenario: GuidanceScenario | null =
+      packet.kind === "device" ? null : packet.kind === "browser" ? "browser" : "computer";
     openAgentDraftWithContext(api, targetWs, text, material, {
       ...(opts.paneId ? { paneId: opts.paneId } : {}),
       guidanceScenario: scenario,

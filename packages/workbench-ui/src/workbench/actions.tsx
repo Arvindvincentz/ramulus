@@ -52,7 +52,17 @@ import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "./AgentPicker.tsx";
 import { formatContextTokens } from "./CarriedContextCard.tsx";
 import type { ChatExportFormat } from "./export-chat.ts";
-import { agentKey, browserKey, computerKey, contextKey, graphKey, termKey, wsAndRest, wtDiffKey } from "./keys.ts";
+import {
+  agentKey,
+  browserKey,
+  computerKey,
+  contextKey,
+  devicesKey,
+  graphKey,
+  termKey,
+  wsAndRest,
+  wtDiffKey,
+} from "./keys.ts";
 import { openLinkProjectDialog } from "./LinkProjectDialog.tsx";
 import { buildAgentAuthMenuItems, resolveAgentAuthFromApi } from "./model/agent-auth.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
@@ -1617,6 +1627,12 @@ export function workspaceMenuItems(api: ShellApi, w: Workspace): MenuItem[] {
           },
         ]
       : []),
+    { sep: true },
+    {
+      label: t("mobileTools.title"),
+      icon: "phone",
+      run: () => api.openTab(devicesKey(source?.key ?? "local"), { dest: "workbench" }),
+    },
     ...(mentionWsInCompanion.length ? [{ sep: true as const }, ...mentionWsInCompanion] : []),
     ...(isDerivedWorktree && archiveRow ? [{ sep: true as const }, archiveRow] : []),
   ]);

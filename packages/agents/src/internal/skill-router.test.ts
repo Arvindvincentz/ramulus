@@ -242,6 +242,24 @@ describe("Skill Router staging", () => {
     }
   });
 
+  it("only routes official CLI tasks to the native tools guide when enabled", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ramulus-router-native-cli-"));
+    const skillsRoot = join(root, "skills");
+    const core = makeSkill("ramulus-core", { source: "builtin" });
+    const native = makeSkill("ramulus-native-cli", { source: "builtin", nativeTools: ["gh"] });
+    try {
+      const enabled = await stageSystemSkillRouter({ skills: [core, native], skillsRoot });
+      expect(await readFile(enabled!.routerSkillPath, "utf8")).toContain("Settings → Native CLI tools");
+      const disabled = await stageSystemSkillRouter({ skills: [core], skillsRoot });
+      expect(await readFile(disabled!.routerSkillPath, "utf8")).not.toMatch(
+        /\*\*ramulus-native-cli\*\*|`ramulus-native-cli`|Settings → Native CLI tools/,
+      );
+      expect(existsSync(join(skillsRoot, "ramulus-env", ".skills", native.name))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("routes requested editing separately from ordinary capture and removes Studio when disabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "ramulus-router-studio-"));
     const skillsRoot = join(root, "skills");

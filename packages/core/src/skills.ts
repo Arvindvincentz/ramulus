@@ -4,6 +4,7 @@ import { z } from "zod";
 import { LibraryMcp } from "./library.ts";
 import { LibraryHook } from "./library-hooks.ts";
 import { AgentAccessMode, ExecutorId, Id } from "./model.ts";
+import { NativeCliDeclarations } from "./native-cli.ts";
 import {
   GuidanceScenario,
   RamulusEnvContext,
@@ -67,6 +68,7 @@ export const SkillPackage = z.object({
   digest: ContentDigest,
   description: z.string().trim().min(1).max(256),
   domain: SkillDomain.default("custom"),
+  nativeTools: NativeCliDeclarations.optional(),
   entryMarkdown: z.string().min(1).max(32_768),
   references: z.record(SafeRelativeMdPath, z.string().max(65_536)).default({}),
   readOnly: z.boolean().default(false),

@@ -628,6 +628,7 @@ export function extractPortableLibraryRecord(entry: Record<string, unknown>): Re
       config = sanitizeObjectDeep({
         version: resource.version,
         domain: resource.domain,
+        nativeTools: resource.nativeTools,
         argumentHint: resource.argumentHint,
       });
     }

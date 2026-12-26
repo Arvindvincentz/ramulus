@@ -2040,6 +2040,17 @@
   background: color-mix(in oklab, var(--text) 3%, var(--surface));
   font-size: var(--text-caption);
 }
+.lib-skill-tools {
+  margin-top: 12px;
+}
+.lib-skill-tools .help {
+  flex-basis: 100%;
+}
+:root[data-pointer="coarse"] .lib-skill-tools .btn,
+:root[data-tier="mobile"] .lib-skill-tools .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
 .lib-builtin-cli-strip code {
   flex: 1 1 auto;
   min-width: 0;

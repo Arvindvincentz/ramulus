@@ -13,6 +13,7 @@ import {
   type GuidanceScenario,
   isPermissionMode,
   type Mention,
+  type NativeDevice,
   normalizeBuiltinSkillsPolicy,
   type PermissionMode,
   parseQuietMinutes,
@@ -1000,6 +1001,8 @@ export interface UiState {
   terms: Record<string, TerminalTab>;
   /** Open browser tabs keyed by tabKey. */
   browsers: Record<string, BrowserTab>;
+  /** Only explicit selections in this window may start device reads. */
+  deviceTabs: Record<string, { scope: string; device: NativeDevice }>;
   transferring?: boolean;
   browserLanding?: {
     group: Group;
@@ -1831,6 +1834,7 @@ export interface UiStore extends StoreApi<UiState> {
 
 type ExcludedUiKeys =
   | "browserLanding"
+  | "deviceTabs"
   | "transferring"
   | "drafts"
   | "draftTokens"
@@ -2109,6 +2113,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     workspaceRegistration: p.workspaceRegistration ? { ...p.workspaceRegistration, sending: false } : null,
     prefs: sanitizePrefs(p.prefs, current.prefs),
     drafts: { ...(persisted.drafts ?? {}), ...current.drafts },
+    deviceTabs: current.deviceTabs,
     draftTokens: current.draftTokens,
     draftMaterials: current.draftMaterials,
     newDraftStash: current.newDraftStash,
@@ -2238,6 +2243,7 @@ export function createUiStore(
     fileSrc: {},
     terms: {},
     browsers: {},
+    deviceTabs: {},
     browserData: defaultBrowserData(),
     computerPrefs: defaultComputerLocalPrefs(),
     companionPreviewAccepted: false,

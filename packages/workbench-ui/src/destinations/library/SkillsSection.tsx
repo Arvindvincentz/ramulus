@@ -5,6 +5,7 @@ import {
   isBuiltinSkillEnabled,
   type LibraryEntry,
   LibraryResource,
+  NativeCliId,
   normalizeBuiltinSkillsPolicy,
   type ProfilePackage,
   type SkillPackage,
@@ -302,6 +303,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
   const [routerPolicy, setRouterPolicy] = useState<"routed" | "direct">(existing?.routerPolicy ?? "routed");
   const [disableModelInvocation, setDisableModelInvocation] = useState(Boolean(existing?.disableModelInvocation));
   const [argumentHint, setArgumentHint] = useState(existing?.argumentHint ?? "");
+  const [nativeTools, setNativeTools] = useState<NativeCliId[]>(existing?.nativeTools ?? []);
   const [note, setNote] = useState(entry?.note ?? "");
   const [localOnly, setLocalOnly] = useState(Boolean(entry?.localOnly));
   const [offHere, setOffHere] = useState(Boolean(entry?.offHere));
@@ -330,6 +332,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
       routerPolicy !== (existing?.routerPolicy ?? "routed") ||
       disableModelInvocation !== Boolean(existing?.disableModelInvocation) ||
       argumentHint !== (existing?.argumentHint ?? "") ||
+      NativeCliId.options.some((id) => nativeTools.includes(id) !== Boolean(existing?.nativeTools?.includes(id))) ||
       note !== (entry?.note ?? "") ||
       localOnly !== Boolean(entry?.localOnly) ||
       offHere !== Boolean(entry?.offHere)
@@ -350,6 +353,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
     initialRefs,
     localOnly,
     name,
+    nativeTools,
     note,
     offHere,
     refs,
@@ -387,6 +391,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
       ...(routerPolicy !== "routed" ? { routerPolicy } : {}),
       ...(disableModelInvocation ? { disableModelInvocation: true } : {}),
       ...(argumentHint.trim() ? { argumentHint: argumentHint.trim() } : {}),
+      ...(nativeTools.length ? { nativeTools } : {}),
       ...(existing?.version ? { version: existing.version } : {}),
       ...(existing?.linkedDir ? { linkedDir: existing.linkedDir } : {}),
       ...(existing?.hasCode ? { hasCode: true } : {}),
@@ -616,6 +621,29 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
                 />
               )}
             </div>
+          </div>
+
+          <div className="lib-builtin-cli-strip lib-skill-tools">
+            <span className="lbl">{t("nativeCli.title")}</span>
+            {NativeCliId.options.map((id) => {
+              const selected = nativeTools.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn sm mono${selected ? " primary" : ""}`}
+                  aria-pressed={selected}
+                  data-tip={t(`nativeCli.${id}`)}
+                  onClick={() =>
+                    setNativeTools((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+                  }
+                >
+                  {selected ? <Icon name="check" cls="xs" /> : null}
+                  {id}
+                </button>
+              );
+            })}
+            <span className="help">{t("nativeCli.declare")}</span>
           </div>
 
           <Disclosure variant="section" className="library-hook-options" summary={t("library.hook.options")}>
@@ -1183,6 +1211,23 @@ export function BuiltinSkillsSection({
                         <span>{t("common.copy")}</span>
                       </button>
                     </div>
+                    {skill.nativeTools?.length ? (
+                      <div className="lib-builtin-cli-strip">
+                        <Icon name="term" cls="xs" />
+                        <span className="dim">{t("nativeCli.title")}</span>
+                        {skill.nativeTools.map((id) => (
+                          <button
+                            type="button"
+                            key={id}
+                            className="btn xs mono"
+                            onClick={() => api.openSettings("nativeCli", `nativeCli.${id}`)}
+                          >
+                            {id}
+                            <Icon name="chev" cls="xs" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     <SkillMarkdownDocument text={skill.entryMarkdown} className="lib-builtin-md" />
                     {refKeys.length > 0 ? (
                       <div className="lib-ref-list">

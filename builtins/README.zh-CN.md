@@ -6,7 +6,7 @@
 
 ```text
 builtins/
-├── skills/                         # 17 个自包含内置 Skill（14 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
+├── skills/                         # 19 个自包含内置 Skill（16 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
 ├── profiles/                       # 5 个可独立复用的内置角色 Profile（PROFILE.md，与全部 5 种 RoleArchetype 一一对应，覆盖日常与工程任务）
 ├── suites/                         # 7 个通用协作范式内置编排 Suite（SUITE.md + orchestration.yaml + 引用优先 `requiresProfiles`/`requiresSkills` + 可选本地覆盖/模板）
 ├── topics/                         # 9 个离线 L3 CLI 帮助主题（`ramulus help <topic>`）
@@ -75,9 +75,9 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 | `reviewer` | `critic` | `read-only` | `quality` | `preferHeterogeneousFrom: [builder, writer]` | 独立审查与审计员：审查 diff、测试、安全与架构风险边界、文稿与事实出处 |
 | `writer` | `chronicler` | `workspace` | `knowledge` | — | 写作者与编辑：起草、润色、总结并翻译文章、技术文档、备忘录、邮件与提案 |
 
-## 17 个内置 Skill（`builtins/skills/`）
+## 19 个内置 Skill（`builtins/skills/`）
 
-### 14 个通用 `ramulus-env` 系统 Skill
+### 16 个通用 `ramulus-env` 系统 Skill
 
 启用的通用 Skill 自动暂存到私有 `<skillsRoot>/ramulus-env/.skills/` 目录，支持原生发现的执行器逐项加载。
 
@@ -90,8 +90,10 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 - `ramulus-help`（`help`）：只读产品概念指南（工作模型、原生能力与 Ramulus 能力边界、多 Host）
 - `ramulus-history`（`orchestration`）：只读搜索与查阅历史 Ramulus Agent 对话
 - `ramulus-library`（`library`）：查阅、校验、导出与导入 Skill、Profile、Suite 及能力库条目
+- `ramulus-native-cli`（`core`）按任务选择 GitHub、Android 和 Xcode 工具，说明如何使用可选的第三方工具 AXe 操作模拟器，并引导用户配置。
 - `ramulus-orchestration`（`orchestration`）：递归委派、任务 DAG、引用优先 `ContextBundle`、图谱查询、报告与 SSE 等待
 - `ramulus-plans`（`plans`）：查阅、触发与审阅周期/一次性计划及运行日志
+- `ramulus-settings`（`core`）查看或调整工作台外观、编辑偏好和 Agent 会话设置。
 - `ramulus-spec`（`spec`）：查阅、起草、在规划边界内修订、校验与追踪 Spec 和 Change
 - `ramulus-workspace-ops`（`workspace-ops`）：工作区文件与变更查看、目录派发以及带 SSE 等待的 Host 托管终端
 - `ramulus-worktree`（`worktree`）：Worktree 拓扑发现、无副作用冲突预览与原子创建/合并/对账

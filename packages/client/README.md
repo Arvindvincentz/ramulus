@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+The optional `HostClient.nativeDevices` API lists devices, retrieves binary frames and bounded logs, and submits a typed operation. Recover an interrupted submission through `result` with the original instance and command ID. Do not automatically retry input. Passing the previous screen Blob for the same device lets the Host answer with 204 for an unchanged frame. The client tracks digests by weak reference and reuses the supplied Blob. Enable Simulator input only for `simulatorInput: "axe"`. Send taps and swipes with the displayed frame’s original pixel dimensions. Leave conversion to the Host.
+
+`HostClient.getNativeCliTools` requests a typed `NativeCliReport` for the current operator. Callers can distinguish an unavailable method or older Host (404) from an access restriction (403).
+
 [Trusted device management](../../docs/en/architecture/remote-device-access.md) — Use the selected Host’s `deviceGrant` and `deviceManagement` for paired device actions. Recover uncertain writes by receipt ID and index. The local owner uses `deviceAccess.reviewManagement` for enrollment decisions.
 
 The `@ramulus/client/release-policy` entry reads bounded public policy responses without credentials. The native client retains its verified policy and rollout bucket in origin-local storage. Install handoff requires a fresh verification. [Release policy](../../docs/en/engineering/releases.md#roll-out-a-fix-across-clients) Policy reads can retry once on HTTP 502, 503 or 504 within the original deadline. The default wait is 250 ms. If the server sends `Retry-After`, only 0 or 1 second permits an immediate or delayed retry.

@@ -183,6 +183,7 @@ export const SystemDoctorRoutes = {
   doctor: "/api/system/doctor",
   installRuntime: "/api/system/runtime/install",
   cliStatus: "/api/system/cli",
+  nativeCli: "/api/system/cli/native",
   cliInstall: "/api/system/cli/install",
   cliUninstall: "/api/system/cli/uninstall",
 } as const;

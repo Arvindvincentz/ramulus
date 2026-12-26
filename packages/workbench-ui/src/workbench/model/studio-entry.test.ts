@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { webPlatform } from "../../platform.ts";
 import type { ShellApi } from "../../shell/api.ts";
+import { createGroup } from "../../state/layout.ts";
 import * as studio from "../../studio/entry.ts";
 import { workbenchDest } from "../index.tsx";
 import { workspaceStudio } from "./studio-entry.ts";
@@ -12,7 +13,12 @@ function setup() {
   const api = {
     t: (key: string) => key,
     ui: { getState: () => ({ ws: "w-other", prefs: { shortcuts: {} } }) },
-    host: { getState: () => state, directory: { sourceForWorkspace: () => source } },
+    host: {
+      getState: () => state,
+      directory: { sourceForWorkspace: (id: string) => (id === workspace.id ? source : undefined) },
+    },
+    group: () => createGroup(["agent:a-selected"], "target"),
+    openTab: vi.fn(),
     platform: webPlatform(),
     overlays: { toast: vi.fn() },
   } as unknown as ShellApi;
@@ -27,9 +33,17 @@ describe("Workspace Studio launch", () => {
       "wb.newAgent",
       "tab.browser",
       "wb.newComputer",
+      "mobileTools.title",
       "wb.newTerminal",
       "wb.openFile",
     ]);
+  });
+  it("opens mobile devices on the target pane's workspace Host", () => {
+    const { api, source } = setup();
+    source.key = "workspace-host";
+    const items = workbenchDest().tabs?.newTabItems?.(api, "target") ?? [];
+    items.find((item) => item.label === "mobileTools.title")?.run?.();
+    expect(api.openTab).toHaveBeenCalledWith("devices:workspace-host", { paneId: "target", dest: "workbench" });
   });
   it("opens Studio in the requested workspace and conversation", () => {
     const openVideoStudio = vi.spyOn(studio, "openVideoStudio").mockResolvedValue(undefined);

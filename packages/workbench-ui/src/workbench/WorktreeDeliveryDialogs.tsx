@@ -9,6 +9,7 @@ import { runCommand, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { findWorktreeParent } from "../model/tree.ts";
+import { nativeCliLinks } from "../native-cli-links.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -655,7 +656,15 @@ function WorktreePushPrBody({
         {prState.data && !ghReady && (!existingPr || existingPr.state !== "OPEN") ? (
           <div className="notice" role="status">
             <Icon name="info" cls="sm" />
-            <span>{t("wt.pr.ghUnavailable", { status: prState.data.ghStatus })}</span>
+            <span>
+              {t("wt.pr.ghUnavailable", {
+                status:
+                  prState.data.ghStatus === "not_authenticated" ? t("nativeCli.login") : t("nativeCli.status.missing"),
+              })}
+            </span>
+            <button type="button" className="btn xs" onClick={() => openUrl(api, nativeCliLinks.gh)}>
+              {t("nativeCli.gh")} <Icon name="externalLink" cls="xs" />
+            </button>
           </div>
         ) : null}
 

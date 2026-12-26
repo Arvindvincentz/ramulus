@@ -6,7 +6,7 @@ Single source of truth for all product-shipped Skills, Profiles, Suites, L3 CLI 
 
 ```text
 builtins/
-├── skills/                         # 17 self-contained built-in Skills (14 general `ramulus-env` Skills + 3 role-disjoint `ramulus-companion-*` Skills)
+├── skills/                         # 19 self-contained built-in Skills (16 general `ramulus-env` Skills + 3 role-disjoint `ramulus-companion-*` Skills)
 ├── profiles/                       # 5 reusable standalone built-in Role Profiles (PROFILE.md, 1:1 across all 5 RoleArchetypes & everyday + engineering work)
 ├── suites/                         # 7 generalized paradigm built-in Orchestration Suites (SUITE.md + orchestration.yaml + reference-first `requiresProfiles`/`requiresSkills` + optional local overrides/templates)
 ├── topics/                         # 9 offline L3 CLI Help Topics (`ramulus help <topic>`)
@@ -75,9 +75,9 @@ Every built-in Profile ships with `category`, `whenToUse`, and clickable `starte
 | `reviewer` | `critic` | `read-only` | `quality` | `preferHeterogeneousFrom: [builder, writer]` | Independent reviewer & auditor: diffs, tests, security/risk boundaries, drafts & factual claims |
 | `writer` | `chronicler` | `workspace` | `knowledge` | — | Writer & editor: drafts, polishes, summarizes & translates articles, docs, memos, emails & proposals |
 
-## 17 Built-in Skills (`builtins/skills/`)
+## 19 Built-in Skills (`builtins/skills/`)
 
-### 14 General `ramulus-env` System Skills
+### 16 General `ramulus-env` System Skills
 
 Enabled general Skills are staged privately under `<skillsRoot>/ramulus-env/.skills/` and exposed individually where native discovery is supported.
 
@@ -90,8 +90,10 @@ Enabled general Skills are staged privately under `<skillsRoot>/ramulus-env/.ski
 - `ramulus-help` (`help`): read-only product concept guides (work model, native vs. Ramulus boundaries, multi-Host)
 - `ramulus-history` (`orchestration`): read-only search and inspection of past Ramulus Agent conversations
 - `ramulus-library` (`library`): inspect, validate, export, and import Skills, Profiles, Suites, and Library entries
+- `ramulus-native-cli` (`core`) selects GitHub, Android and Xcode tools, explains optional third-party AXe for Simulator gestures and guides setup.
 - `ramulus-orchestration` (`orchestration`): recursive delegation, DAGs, reference-first `ContextBundle`, graph queries, reports, SSE wait
 - `ramulus-plans` (`plans`): inspect, trigger, and review recurring/one-shot Plans and Run logs
+- `ramulus-settings` (`core`) inspects or changes Workbench appearance, editing preferences and Agent session settings.
 - `ramulus-spec` (`spec`): inspect, draft, revise under Planning Boundary, validate, and track Specs and Changes
 - `ramulus-workspace-ops` (`workspace-ops`): workspace files/changes, directory dispatch, Host-managed terminals with SSE wait
 - `ramulus-worktree` (`worktree`): topology discovery, conflict preview, atomic create/merge/reconcile

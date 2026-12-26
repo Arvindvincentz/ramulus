@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+在 `SKILL.md` 中使用可选的 `nativeTools: [gh, adb]` 声明工具。加载器校验标识，将其纳入摘要并在导出时保留。已采用的能力库 Skill 在私有副本中提供配置提示，不增加启动检测，也不授予权限。
+
 `accountAdditions` 快照为每个指定的账号配置冻结额外的 Library 资源。身份验证选定账号后，Host 仅合并该账号的资源，移除内部映射后再启动适配器。没有该字段的旧会话快照仍可使用。
 
 自包含的 Skill、Profile（角色包）、Suite（编排模式包）以及离线 L3 帮助主题的加载器、注册表、校验器与 L0–L3 采纳解析器，由仓库根目录统一的 [`builtins/`](../../builtins/README.zh-CN.md) 目录驱动。
@@ -42,7 +44,7 @@ Agent 按需读取 Skill 正文和参考文件。Skill 正文超过 2,400 个估
 
 `resolveBuiltinsDir()` 按顺序定位统一目录：`RAMULUS_BUILTINS_DIR` 环境变量覆盖 → 打包应用的同级/上级资源目录（`Contents/Resources/builtins`）→ 仓库根目录 `builtins/`：
 
-- **`builtins/skills/` 下的 18 个内置 Skill**：15 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-computer-live`（按可用性提供）、`ramulus-video-studio`、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-settings`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Companion Skill（`ramulus-companion-main`、`ramulus-companion-worker`、`ramulus-companion-delegate`）。
+- **`builtins/skills/` 下的 19 个内置 Skill**：16 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-computer-live`（按可用性提供）、`ramulus-video-studio`、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-native-cli`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-settings`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Companion Skill（`ramulus-companion-main`、`ramulus-companion-worker`、`ramulus-companion-delegate`）。
 - **`builtins/profiles/` 下的 5 个独立内置 Profile**：与全部 5 种 `RoleArchetype` 一一对应，覆盖日常知识工作与软件工程：`coordinator`、`researcher`、`builder`、`reviewer`、`writer`。
 - **`builtins/suites/` 下的 7 个通用范式内置 Suite**（以引用优先方式从 5 个独立 Profile 组合每套 3–4 个角色，零套件私有角色副本）：
   - `delivery`：`goal-driven`（`hub-spoke`）、`spec-driven`（`pipeline-dag`，`requiresSkills: [ramulus-spec]`）、`parallel-fanout`（`worktree-fanout`）、`pipeline`（`pipeline-dag`）

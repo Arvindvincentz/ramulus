@@ -19,11 +19,13 @@ import { getRequestListener } from "@hono/node-server";
 import {
   deviceProofPayload,
   type HostInvitation,
+  NativeCliReport,
+  NativeRoutes,
   RuntimeInstallResult,
   SystemDoctorReport,
   SystemDoctorRoutes,
 } from "@ramulus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildMcpCodeWorkerEnv, resolveMcpCodeWorkerScript } from "../application/library/mcp-router.ts";
 import { createHost } from "../host.ts";
 import { loadOrCreateWindowsDpapiMasterKey } from "../security/vault.ts";
@@ -37,6 +39,7 @@ import {
   resolveExecutablesOnPath,
   resolveRuntimeDownloadSpec,
 } from "./manager.ts";
+import { inspectNativeCli } from "./native-cli.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -287,6 +290,29 @@ describe("Managed Runtime Manager", () => {
     expect(mgr.resolveEnv().PATH?.split(";")).not.toContain(cmd);
   });
 
+  it("uses SDK tools installed after startup as fallbacks without replacing PATH tools", () => {
+    const root = makeTempDir("native-sdk-");
+    const sdk = join(root, "sdk");
+    const primary = join(root, "bin");
+    const env = { PATH: primary, HOME: root, USERPROFILE: root, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk };
+    const manager = new RuntimeManager({ runtimesDir: join(root, "runtime"), bundledRuntimesDir: null, env });
+    const resolved = manager.resolveEnv();
+    const tools = join(sdk, "platform-tools");
+    expect(resolved.PATH?.split(delimiter).filter((p) => p === tools)).toHaveLength(1);
+    expect(resolved.PATH?.split(delimiter)).toContain(join(sdk, "emulator"));
+    expect(env.PATH).toBe(primary);
+    for (const standard of [
+      join(root, "Library", "Android", "sdk"),
+      join(root, "Android", "Sdk"),
+      join(root, "AppData", "Local", "Android", "Sdk"),
+    ]) {
+      writeFakeBinary(join(standard, "platform-tools"), "adb", "35.0.0");
+    }
+    writeFakeBinary(tools, "adb", "37.0.0");
+    expect(resolveExecutablesOnPath("adb", resolved)).toHaveLength(1);
+    writeFakeBinary(primary, "adb", "36.0.0");
+    expect(resolveExecutablesOnPath("adb", manager.resolveEnv())[0]).toContain(primary);
+  });
   it("merges managedBinDir into PATH via resolveEnv (prepends when bundled/managed active, appends as fallback)", () => {
     const root = makeTempDir("ramulus-rt-env-");
     const runtimesDir = join(root, "runtimes");
@@ -300,7 +326,14 @@ describe("Managed Runtime Manager", () => {
       env: { PATH: "/usr/bin:/bin" },
     });
     const fallbackEnv = mgrFallback.resolveEnv({ PATH: "/usr/bin:/bin" });
-    expect(fallbackEnv.PATH).toBe(`/usr/bin:/bin${delimiter}${mgrFallback.managedBinDir}`);
+    expect(fallbackEnv.PATH).toBe(
+      `/usr/bin:/bin${delimiter}${mgrFallback.managedBinDir}${delimiter}${mgrFallback.nativeBinDir}`,
+    );
+    writeFakeBinary(mgrFallback.nativeBinDir, "android", "1.0.0");
+    const fresh = new RuntimeManager({ runtimesDir, bundledRuntimesDir: null, env: { PATH: "/usr/bin:/bin" } });
+    expect(resolveExecutablesOnPath("android", fresh.resolveEnv())).toContain(
+      join(fresh.nativeBinDir, process.platform === "win32" ? "android.cmd" : "android"),
+    );
 
     // With bundled bun active -> prepended before system PATH, and extraPrependDirs comes first
     writeFakeBinary(bundledDir, "bun", "1.2.4");
@@ -656,6 +689,58 @@ describe("System Doctor & Runtime Install HTTP routes", () => {
     };
     return { home, host, app, origin, operatorHeaders };
   }
+
+  it("resolves registered tools without running PATH executables or exposing paths", async () => {
+    const home = makeTempDir("native-cli-");
+    const dir = join(home, "bin");
+    const sdk = join(home, "custom-sdk");
+    mkdirSync(dir);
+    const marker = join(home, "executed");
+    const gh = join(dir, "gh");
+    writeFileSync(gh, `#!/bin/sh\n: > "${marker}"\n`, { mode: 0o755 });
+    mkdirSync(join(sdk, "platform-tools"), { recursive: true });
+    writeFileSync(join(sdk, "platform-tools", "adb"), "", { mode: 0o755 });
+    const report = await inspectNativeCli(
+      { HOME: home, PATH: dir, ANDROID_HOME: sdk },
+      [{ name: "release", nativeTools: ["gh"] }],
+      "linux",
+    );
+    expect(report.tools).toEqual([
+      { id: "gh", status: "found", skills: ["release"] },
+      { id: "android", status: "missing", skills: [] },
+      { id: "adb", status: "sdk", skills: [] },
+      { id: "emulator", status: "missing", skills: [] },
+      { id: "simctl", status: "unsupported", skills: [] },
+      { id: "devicectl", status: "unsupported", skills: [] },
+      { id: "axe", status: "unsupported", skills: [] },
+    ]);
+    expect(existsSync(marker)).toBe(false);
+    expect(JSON.stringify(report)).not.toContain(home);
+  });
+
+  it("limits native CLI inspection to operators and maps Skill declarations", async () => {
+    // Read this checkout's declarations even when launched from an installed Host.
+    vi.stubEnv("RAMULUS_BUILTINS_DIR", undefined);
+    cleanups.push(() => {
+      vi.unstubAllEnvs();
+    });
+    const { origin, operatorHeaders } = await startHostFixture();
+    const url = origin + SystemDoctorRoutes.nativeCli;
+    expect((await fetch(url)).status).toBe(403);
+    const response = await fetch(url, { headers: operatorHeaders });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const report = NativeCliReport.parse(await response.json());
+    for (const route of Object.values(NativeRoutes)) {
+      const options = route === NativeRoutes.inventory ? {} : { method: "POST", body: "{}" };
+      expect((await fetch(origin + route, options)).status).toBe(403);
+      if (route !== NativeRoutes.inventory)
+        expect((await fetch(origin + route, { ...options, headers: operatorHeaders })).status).toBe(400);
+    }
+    expect(report.tools.find((tool) => tool.id === "gh")?.skills).toEqual(
+      expect.arrayContaining(["ramulus-native-cli", "ramulus-worktree"]),
+    );
+  });
 
   it("serves GET /api/system/doctor and POST /api/system/runtime/install to local operators and rejects non-operators with 403", async () => {
     const { host, origin, operatorHeaders } = await startHostFixture();

@@ -268,6 +268,7 @@ describe("Menu normalization and scenario-based condensation", () => {
     const manageEntry = localItems.find((it) => it.label === apiLocal.t("ws.menu.manage"));
     const manageSub = Array.isArray(manageEntry?.submenu) ? manageEntry.submenu : [];
     expect(manageSub.some((it) => it.label === apiLocal.t("avatar.customize"))).toBe(true);
+    expect(manageSub.some((it) => it.label === apiLocal.t("mobileTools.title"))).toBe(true);
     expect(manageSub.some((it) => it.label === apiLocal.t("ws.move"))).toBe(true);
     expect(manageSub.some((it) => it.label === apiLocal.t("ws.archive"))).toBe(true);
 

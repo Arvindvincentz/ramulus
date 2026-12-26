@@ -1567,6 +1567,7 @@ export class ProjectSyncService {
               name: pkg.name,
               description: pkg.description,
               text: pkg.entryMarkdown,
+              ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
               ...(Object.keys(pkg.references).length ? { references: pkg.references } : {}),
               version: pkg.version,
               digest: pkg.digest,

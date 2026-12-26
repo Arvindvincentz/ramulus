@@ -244,6 +244,7 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
       "ramulus-help",
       "ramulus-history",
       "ramulus-library",
+      "ramulus-native-cli",
       "ramulus-orchestration",
       "ramulus-plans",
       "ramulus-settings",

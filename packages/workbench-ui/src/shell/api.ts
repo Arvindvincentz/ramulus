@@ -302,9 +302,12 @@ function pruneOrphanedTabState(
   for (const g of Object.values(nextGroups)) {
     for (const key of allKeys(g)) liveKeys.add(key);
   }
+  const patch: Partial<UiState> = {};
+  // A reopened device tab must ask for a selection again.
+  const deviceTabs = pruneRecord(st.deviceTabs, (k) => liveKeys.has(k));
+  if (deviceTabs) patch.deviceTabs = deviceTabs;
   for (const entry of nextClosed) liveKeys.add(entry.key);
 
-  const patch: Partial<UiState> = {};
   const browsers = pruneRecord(st.browsers, (k) => liveKeys.has(k));
   if (browsers) patch.browsers = browsers;
   const terms = pruneRecord(st.terms, (id) => liveKeys.has(`term:${id}`));
@@ -1833,7 +1836,20 @@ function destOfKey(key: string): DestId {
   }
   if (t.startsWith("companion-")) return "companion";
   if (
-    ["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "goal", "project"].includes(t)
+    [
+      "agent",
+      "new",
+      "diff",
+      "wtdiff",
+      "term",
+      "browser",
+      "computer",
+      "devices",
+      "graph",
+      "context",
+      "goal",
+      "project",
+    ].includes(t)
   ) {
     return "workbench";
   }

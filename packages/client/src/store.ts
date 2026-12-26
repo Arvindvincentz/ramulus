@@ -5211,6 +5211,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       case "library.upserted":
       case "library.removed":
       case "bindings.updated":
+        if (e.type === "library.removed" || (e.type === "library.upserted" && e.entry.resource.kind === "skill")) {
+          invalidateResource("library:skills");
+        }
         invalidateResource("slashCommands");
         invalidateResource("agentContextDetail:");
         break;

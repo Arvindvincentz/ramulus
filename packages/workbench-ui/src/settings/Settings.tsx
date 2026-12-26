@@ -38,6 +38,7 @@ import { useUi } from "../state/ui-store.ts";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
 import { SurfacePending } from "../ui/lazy-chunk.tsx";
+import { deviceHostKey } from "../workbench/device-selection.ts";
 import { SetSection } from "./controls.tsx";
 import { openCloudSignInDialog } from "./host/CloudSignInDialog.tsx";
 import {
@@ -51,6 +52,8 @@ import {
   visibleSettingPages,
 } from "./registry.ts";
 import { preloadSettingsCss, preloadSettingsPage, SettingsPage } from "./SettingsPages.tsx";
+
+import { useNativeCliTools } from "./use-native-cli-tools.ts";
 
 type PageId = SettingPageId;
 
@@ -160,7 +163,23 @@ export function Settings() {
   }, [seat]);
   const [titled, setTitled] = useState(false);
   const [q, setQ] = useState("");
-  const [selectedHostKey, setSelectedHostKey] = useState("local");
+  const [selectedHostKey, setSelectedHostKey] = useState(() => {
+    const active = api.activeKey();
+    return active?.startsWith("devices:") ? deviceHostKey(active) : "local";
+  });
+  const nativeCli = useNativeCliTools(selectedHostKey);
+  const { attention } = nativeCli;
+  const cliBadge =
+    attention > 0 ? (
+      <span
+        className="set-nav-badge"
+        title={t("nativeCli.attention", { count: attention })}
+        role="img"
+        aria-label={t("nativeCli.attention", { count: attention })}
+      >
+        {attention}
+      </span>
+    ) : null;
   const [jump, setJump] = useState<{ page: PageId; key: string | undefined } | null>(null);
   const shortcuts = useUi((s) => s.prefs.shortcuts);
   const hideKeys = env.formFactor === "phone" && env.input.keyboardMode === "virtual";
@@ -569,6 +588,7 @@ export function Settings() {
                       onClick={() => go(item.id)}
                     >
                       {pageLabel(item)}
+                      {item.id === "nativeCli" ? cliBadge : null}
                     </button>
                   ))}
                 </nav>
@@ -703,7 +723,9 @@ export function Settings() {
                         <span className="lbl">
                           <span className="t">{pageLabel(item)}</span>
                         </span>
-                        {isNotifyDnd ? (
+                        {item.id === "nativeCli" ? (
+                          cliBadge
+                        ) : isNotifyDnd ? (
                           <span className="set-nav-badge" title={t("set.notify.dndActiveBadge")}>
                             {t("set.notify.dndActiveBadge")}
                           </span>
@@ -834,7 +856,9 @@ export function Settings() {
                               <span className="set-root-copy">
                                 <b>
                                   {pageLabel(item)}
-                                  {isNotifyDnd ? (
+                                  {item.id === "nativeCli" ? (
+                                    cliBadge
+                                  ) : isNotifyDnd ? (
                                     <span className="set-nav-badge">{t("set.notify.dndActiveBadge")}</span>
                                   ) : isSyncAttention ? (
                                     <span className="set-nav-badge">{t("cloudSync.lockedBadge")}</span>
@@ -887,6 +911,7 @@ export function Settings() {
                           onReady={markPageReady}
                           page={p.id}
                           hostKey={selectedHostKey}
+                          nativeCli={nativeCli}
                           setHostKey={setSelectedHostKey}
                           onNavigate={go}
                           target={jump?.page === p.id ? jump.key : undefined}

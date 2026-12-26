@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { LibraryHook } from "./library-hooks.ts";
 import { AgentAccessMode, ExecutorId, Id } from "./model.ts";
+import { NativeCliDeclarations } from "./native-cli.ts";
 import {
   GuidanceScenario,
   RamulusEnvContext,
@@ -212,6 +213,7 @@ export const LibrarySkill = z.object({
   /** Relative paths of non-SKILL.md files stored in this skill's directory (scripts/, assets/, templates/, code.js, etc.). */
   assetFiles: z.array(z.string().min(1).max(260)).max(256).optional(),
   domain: SkillDomain.optional(),
+  nativeTools: NativeCliDeclarations.optional(),
 });
 export type LibrarySkill = z.infer<typeof LibrarySkill>;
 

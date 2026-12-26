@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Use optional `nativeTools: [gh, adb]` in `SKILL.md` to declare registered tools. The portable loader validates IDs, includes them in the digest and preserves them on export. Adopted Library Skills carry a setup hint in their private copy. Discovery adds no startup probes and grants no permissions.
+
 The `accountAdditions` snapshot freezes additional Library resources for each targeted launch profile. The Host selects the active account after resolving authentication, then strips the private map before starting the adapter. Existing snapshots without this field remain valid.
 
 Self-contained Skill, Profile (role package), Suite (orchestration mode package), and offline L3 Help Topic loader, registry, validator, and L0–L3 adoption resolver backed by the unified root [`builtins/`](../../builtins/README.md) catalog.
@@ -42,7 +44,7 @@ Validation warns above 2,400 estimated tokens for a Skill body and 4,000 for eac
 
 `resolveBuiltinsDir()` locates the unified catalog via `RAMULUS_BUILTINS_DIR` override → packaged app sibling/parent (`Contents/Resources/builtins`) → repository root `builtins/`:
 
-- **18 built-in Skills** under `builtins/skills/`: 15 general built-in Skills (`ramulus-browser`, `ramulus-computer`, `ramulus-computer-live` when available, `ramulus-video-studio`, `ramulus-core`, `ramulus-genui`, `ramulus-help`, `ramulus-history`, `ramulus-library`, `ramulus-settings`, `ramulus-orchestration`, `ramulus-plans`, `ramulus-spec`, `ramulus-workspace-ops`, `ramulus-worktree`) plus 3 role-disjoint Companion Skills (`ramulus-companion-main`, `ramulus-companion-worker`, `ramulus-companion-delegate`).
+- **19 built-in Skills** under `builtins/skills/`: 16 general built-in Skills (`ramulus-browser`, `ramulus-computer`, `ramulus-computer-live` when available, `ramulus-video-studio`, `ramulus-core`, `ramulus-genui`, `ramulus-help`, `ramulus-history`, `ramulus-library`, `ramulus-native-cli`, `ramulus-orchestration`, `ramulus-plans`, `ramulus-settings`, `ramulus-spec`, `ramulus-workspace-ops`, `ramulus-worktree`) plus 3 role-disjoint Companion Skills (`ramulus-companion-main`, `ramulus-companion-worker`, `ramulus-companion-delegate`).
 - **5 standalone built-in Profiles** under `builtins/profiles/` mapped 1:1 across all 5 `RoleArchetype`s and both everyday knowledge work and software engineering: `coordinator`, `researcher`, `builder`, `reviewer`, `writer`.
 - **7 generalized paradigm built-in Suites** under `builtins/suites/` (reference-first composition of 3–4 roles from the 5 standalone Profiles, zero suite-local profile clones):
   - `delivery`: `goal-driven` (`hub-spoke`), `spec-driven` (`pipeline-dag`, `requiresSkills: [ramulus-spec]`), `parallel-fanout` (`worktree-fanout`), `pipeline` (`pipeline-dag`)

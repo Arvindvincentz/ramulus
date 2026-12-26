@@ -28,6 +28,7 @@ export type SettingPageId =
   | "systemPermissions"
   | "data"
   | "system"
+  | "nativeCli"
   | "about";
 
 export type SettingScope = "synced" | "device" | "host";
@@ -74,7 +75,7 @@ export const SETTING_GROUPS: readonly { g: MessageKey; pages: readonly SettingPa
   },
   { g: "set.group.ai", pages: ["agents", "providers", "permissions", "usage", "voice", "computer"] },
   { g: "set.group.device", pages: ["host", "peers", "systemPermissions"] },
-  { g: "set.group.system", pages: ["data", "system", "about"] },
+  { g: "set.group.system", pages: ["data", "nativeCli", "system", "about"] },
 ];
 
 const SETTING_PAGES: readonly SettingPageDef[] = [
@@ -596,6 +597,29 @@ const SETTING_PAGES: readonly SettingPageDef[] = [
       "导出",
       "恢复",
       "重置",
+    ],
+  },
+  {
+    id: "nativeCli",
+    group: "set.group.system",
+    label: "nativeCli.title",
+    rootSub: "nativeCli.sub",
+    icon: "term",
+    scope: "host",
+    keywords: [
+      "cli",
+      "native",
+      "tools",
+      "external",
+      "command line",
+      "skill",
+      "download",
+      "原生",
+      "工具",
+      "下载",
+      "外部",
+      "命令行",
+      "技能",
     ],
   },
   {
@@ -1804,6 +1828,55 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     keywords: ["doctor", "diagnostic", "cli", "诊断"],
   },
 
+  {
+    id: "nativeCli.gh",
+    page: "nativeCli",
+    label: "nativeCli.gh",
+    scope: "host",
+    keywords: ["gh", "github", "pr", "pull request", "actions", "仓库"],
+  },
+  {
+    id: "nativeCli.android",
+    page: "nativeCli",
+    label: "nativeCli.android",
+    scope: "host",
+    keywords: ["android", "emulator", "avd", "安卓", "模拟器"],
+  },
+  {
+    id: "nativeCli.adb",
+    page: "nativeCli",
+    label: "nativeCli.adb",
+    scope: "host",
+    keywords: ["adb", "android", "platform-tools", "调试"],
+  },
+  {
+    id: "nativeCli.emulator",
+    page: "nativeCli",
+    label: "nativeCli.emulator",
+    scope: "host",
+    keywords: ["android", "emulator", "avd", "virtual device", "模拟器", "安卓"],
+  },
+  {
+    id: "nativeCli.simctl",
+    page: "nativeCli",
+    label: "nativeCli.simctl",
+    scope: "host",
+    keywords: ["xcode", "ios", "simulator", "simctl", "模拟器"],
+  },
+  {
+    id: "nativeCli.devicectl",
+    page: "nativeCli",
+    label: "nativeCli.devicectl",
+    scope: "host",
+    keywords: ["xcode", "ios", "devicectl", "device", "真机"],
+  },
+  {
+    id: "nativeCli.axe",
+    page: "nativeCli",
+    label: "nativeCli.axe",
+    scope: "host",
+    keywords: ["axe", "ios", "simulator", "tap", "swipe", "模拟器", "触控", "滑动"],
+  },
   // System & Environment Doctor
   {
     id: "system.cli",

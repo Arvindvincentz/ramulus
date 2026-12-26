@@ -1,13 +1,16 @@
 ---
 name: ramulus-worktree
-version: "1.0.0"
+version: "1.1.0"
 description: "Isolate edits with worktree create. Move this conversation with worktree transfer. Check conflicts."
 domain: worktree
+nativeTools: [gh]
 ---
 
 # Ramulus Worktree & Cross-Worktree Coordination
 
 Use native Git for ordinary work in one checkout. For parallel writes or edits that could overlap unrelated changes, isolate the work in a sibling checkout. Each Git worktree is a Ramulus Workspace sharing a repository key. Check that the workspace is a Git repository and writable before creating or moving work. Keep read-only tasks observational.
+
+For GitHub PRs, check `gh auth status` on the workspace Host. If GitHub CLI is missing, point to **Settings → Native CLI tools** for the official download. Use the Compare link when available. Never expose credentials.
 
 ## Choose by intent
 

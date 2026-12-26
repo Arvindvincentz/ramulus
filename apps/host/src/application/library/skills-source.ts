@@ -222,6 +222,7 @@ function profilePackageToLibraryResource(pkg: ProfilePackage): LibraryProfile {
       name: s.name,
       description: s.description,
       domain: s.domain,
+      ...(s.nativeTools?.length ? { nativeTools: s.nativeTools } : {}),
       text: s.entryMarkdown,
       ...(Object.keys(s.references).length ? { references: s.references } : {}),
       version: s.version,
@@ -262,6 +263,7 @@ function suitePackageToLibraryResource(pkg: SuitePackage): LibrarySuite {
       name: s.name,
       description: s.description,
       domain: s.domain,
+      ...(s.nativeTools?.length ? { nativeTools: s.nativeTools } : {}),
       text: s.entryMarkdown,
       ...(Object.keys(s.references).length ? { references: s.references } : {}),
       version: s.version,
@@ -1336,6 +1338,7 @@ export class SkillsSourceService {
         name: targetName,
         description: loaded.pkg?.description ?? meta.description,
         text: loaded.pkg?.entryMarkdown ?? meta.text,
+        ...(meta.nativeTools?.length ? { nativeTools: meta.nativeTools } : {}),
         ...(loaded.pkg && Object.keys(loaded.pkg.references).length
           ? { references: loaded.pkg.references }
           : meta.references
@@ -2101,6 +2104,7 @@ export class SkillsSourceService {
             name: pkg.name,
             description: pkg.description,
             domain: pkg.domain,
+            ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
             text: pkg.entryMarkdown,
             ...(Object.keys(pkg.references).length ? { references: pkg.references } : {}),
             version: pkg.version,
@@ -2293,6 +2297,7 @@ export class SkillsSourceService {
           name: pkg.name,
           description: pkg.description,
           domain: pkg.domain,
+          ...(pkg.nativeTools?.length ? { nativeTools: pkg.nativeTools } : {}),
           text: pkg.entryMarkdown,
           ...(Object.keys(pkg.references).length ? { references: pkg.references } : {}),
           version: pkg.version,

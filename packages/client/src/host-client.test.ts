@@ -15,6 +15,32 @@ const clientFor = (fetch: typeof globalThis.fetch) => createHostClient({ baseUrl
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("reuses the displayed native frame only for the same target and never retries input", async () => {
+  const digest = "a".repeat(64);
+  const frame = () =>
+    new Response(new Uint8Array([1, 2]), { headers: { "content-type": "image/png", etag: `"${digest}"` } });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(frame())
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(frame())
+    .mockRejectedValueOnce(new Error("lost"));
+  const devices = clientFor(fetch).nativeDevices!;
+  const first = await devices.screen("a");
+  expect(await devices.screen("a", undefined, first)).toBe(first);
+  expect(await devices.screen("b", undefined, first)).not.toBe(first);
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ kind: "screen", id: "a", previous: digest });
+  expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({ kind: "screen", id: "b" });
+  await expect(
+    devices.perform({
+      instance: crypto.randomUUID(),
+      commandId: `c-${crypto.randomUUID()}`,
+      action: { kind: "key", id: "a", key: "home" },
+    }),
+  ).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
 it("negotiates the high-rate Studio timeline on project and camera responses", async () => {
   const capabilities = {
     fps120: true,
