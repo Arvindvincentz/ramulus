@@ -33,7 +33,10 @@ Project
 4. An Agent stays in its Workspace for its whole life. Only an unsent draft can be retargeted.
 5. A child Agent lives in its parent's Workspace, has its own context, and inherits the parent's executor and model. It can run in the foreground or background and delegate further.
 6. A fork is a sibling of its source, never its child, in the same Workspace.
-7. Archiving hides an Agent (and its unarchived descendants) as read-only while preserving full history. Settled Agents — including `idle`, `done`, `failed`, `interrupted`, `paused` and `unknown` — can be archived directly; archiving clears unread and non-blocking attention (such as failure notices) while preserving the Agent's state and any unreleased unknown-run safety lock. Archiving is blocked while the Agent or an unarchived descendant is actively running, starting or waiting, has an open permission approval or question, has a queued or held run, or is targeted by an enabled scheduled automation. Restoring an archived child also restores its archived ancestors and requires an unarchived Workspace.
+7. Archiving hides an Agent and its unarchived descendants, clears unread and attention indicators, and keeps their history available as read-only. Restoring a child also restores its archived ancestors and requires an unarchived Workspace.
+   - An enabled schedule targeting any Agent in the set blocks archiving. Stopping active work requires permission to stop it.
+   - The Host stops active work, expires pending approvals and questions, cancels queued or held runs, and releases locks on runs with unknown outcomes.
+   - Background native subagents can keep working after a parent turn completes. Archiving the parent interrupts any remaining child turns and closes their shared session. Completed turns keep their original outcomes.
 8. A Project can be deleted only when it has no Workspaces.
 9. A new-Agent draft submits its first message to the Workspace's Host. The Host creates an Agent and turn when it admits that run. Waiting work has a run record before it has an Agent.
 

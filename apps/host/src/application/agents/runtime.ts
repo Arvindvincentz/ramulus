@@ -695,6 +695,12 @@ export class AgentRuntime {
     return Boolean(r?.turn || r?.compacting || r?.changingGoal || this.subagentByChildId.get(agentId)?.turn);
   }
 
+  /** An idle owner can still host background work, even for a child already archived separately. */
+  isActiveForArchive(agentId: string): boolean {
+    const r = this.runs.get(agentId);
+    return this.isActive(agentId) || Boolean(r && (r.starting || this.hasActiveSubagents(r)));
+  }
+
   /** Bind the optional live update before commit so a replacement turn can never receive it. */
   prepareTurnEffort(
     agentId: string,
@@ -958,6 +964,10 @@ export class AgentRuntime {
       }
       return;
     }
+    this.detachSession(agentId, r);
+  }
+
+  private detachSession(agentId: string, r: Run): void {
     if (r.idleTimer) clearTimeout(r.idleTimer);
     r.idleTimer = null;
     const session = r.session;
@@ -3916,6 +3926,7 @@ export class AgentRuntime {
     }
     const r = this.runs.get(agentId);
     const graceMs = Math.min(this.stopTimeoutMs, options?.graceMs ?? 1_500);
+    let stopped = false;
     if (r?.turn) {
       const active = r.turn;
       const settled = this.waitForTurnSettled(agentId, graceMs);
@@ -3943,24 +3954,36 @@ export class AgentRuntime {
           ),
         );
       }
-      this.closeIdle(agentId);
-      return true;
+      stopped = true;
+    } else {
+      if (r?.starting) {
+        await Promise.race([
+          r.starting.catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, graceMs);
+            timer.unref?.();
+          }),
+        ]);
+        stopped = true;
+      }
+      if (this.reconcileStaleRunning(agentId, "Stopped before archiving")) stopped = true;
     }
-    if (r?.starting) {
-      await Promise.race([
-        r.starting.catch(() => undefined),
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, graceMs);
-          timer.unref?.();
-        }),
-      ]);
-      this.reconcileStaleRunning(agentId, "Stopped before archiving");
-      this.closeIdle(agentId);
-      return true;
+
+    // A completed parent turn can leave background children running, or a late
+    // event can reopen a child. Only the owner can retire their shared session.
+    if (r && this.hasActiveSubagents(r)) {
+      this.repo.write(() => this.finalizeOpenSubagents(agentId, "interrupted", true));
+      stopped = true;
     }
-    const reconciled = this.reconcileStaleRunning(agentId, "Stopped before archiving");
-    this.closeIdle(agentId);
-    return reconciled;
+    if (r?.compacting) {
+      // Compaction normally keeps the session warm, but must not keep an archived owner alive.
+      r.compactWaiter?.resolve();
+      this.detachSession(agentId, r);
+      stopped = true;
+    } else {
+      this.closeIdle(agentId);
+    }
+    return stopped;
   }
 
   async stop(agentId: string, expectedTurnId?: string, options?: { forceOnCancelError?: boolean }) {
@@ -4180,6 +4203,10 @@ export class AgentRuntime {
     r.compactWaiter = waiter;
     try {
       const session = await this.ensureSession(agentId);
+      if (this.agent(agentId).archived) {
+        if (r.session === session) this.detachSession(agentId, r);
+        throw new RuntimeError("archived", "Agent is archived");
+      }
       if (!session.compact) throw new RuntimeError("unsupported", "This Agent does not support context compaction");
       await session.compact(instructions);
       if (!waiter.settled) {
@@ -4192,6 +4219,7 @@ export class AgentRuntime {
         ]);
       }
       if (!waiter.settled) {
+        if (r.session !== session) throw new RuntimeError("transport_lost", "Native session closed during compaction");
         const trimmed = instructions?.trim() || null;
         const text = trimmed ? `Context compacted: ${trimmed}` : "Context compacted";
         this.repo.write(() => {
@@ -6114,7 +6142,7 @@ export class AgentRuntime {
         ...(cleanTitle && existingChild.titleSource !== "user" ? { title: cleanTitle } : {}),
         state: nextState,
         attention: status === "failed" ? "failure" : null,
-        unread: true,
+        unread: !existingChild.archived,
       });
     }
 
