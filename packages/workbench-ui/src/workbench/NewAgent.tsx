@@ -29,7 +29,8 @@ import { buildConnectionGuidance, useConnectionOverview } from "../host/use-conn
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { AgentMark, BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
+import { BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { updateComposerMemory, useComposerMemory } from "../model/host-composer-memory.ts";
 import { permissionHostKey, useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import { isRemote } from "../model/tree.ts";
@@ -58,6 +59,7 @@ import {
   resolveProfileChoices,
   resolveSuiteChoices,
 } from "./DraftOrchPickers.tsx";
+import { DraftStarters } from "./DraftStarters.tsx";
 import {
   DraftTargetBar,
   DraftTrayActions,
@@ -65,7 +67,6 @@ import {
   type DraftWorktreeState,
 } from "./DraftTargetPickers.tsx";
 import { agentKey, wsAndRest } from "./keys.ts";
-import { useAgentLabel } from "./labels.ts";
 import { preloadConversation } from "./lazy-surfaces.ts";
 import { type OptimisticSend, recordFirstPrompt } from "./model/entries.ts";
 import { defaultWorktreeBaseRef, useWorkspaceGitBranches } from "./model/worktree-telemetry.ts";
@@ -220,7 +221,6 @@ export function NewAgentDraft({
   const env = useDeviceEnvironment();
   const hidden = useTabHidden();
   const t = useT();
-  const label = useAgentLabel();
   const isMobileHub = layout === "mobile-hub";
   const keyWs = tabKey.includes(":") ? wsAndRest(tabKey).ws : "";
   const fallbackWs = defaultWorkspaceId ?? (keyWs || null);
@@ -241,7 +241,7 @@ export function NewAgentDraft({
   const project = useHostTree((s) => s.projects.find((p) => p.id === ws?.projectId));
   const host = useHostTree((s) => s.host);
   const executors = useHostTree((s) => (ws ? api.host.executorsForWorkspace?.(ws.id) : null) ?? s.executors);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
   const projects = useHostTree((s) => s.projects);
   const labels = useHostLabels();
@@ -732,29 +732,6 @@ export function NewAgentDraft({
       },
     });
   };
-
-  // leads read from this Workspace's own state; a lead about an existing Agent opens it
-  const here = agents.filter((a) => a.workspaceId === ws.id && !a.archived);
-  const need = here.find((a) => a.attention);
-  const idle = here.find((a) => a.state === "idle" && !a.parentId && a.id !== need?.id);
-  const leads = [
-    need
-      ? {
-          key: `n-${need.id}`,
-          mark: need,
-          html: t(`draft.lead.${need.attention ?? "approval"}` as "draft.lead.approval", { title: need.title }),
-          open: need.id,
-        }
-      : null,
-    idle
-      ? {
-          key: `i-${idle.id}`,
-          mark: idle,
-          html: t("draft.lead.idle", { title: idle.title, exec: label.execName(idle.executor) }),
-          open: idle.id,
-        }
-      : null,
-  ].filter((x) => x !== null);
 
   const remote = source ? !source.local : isRemote(ws, host);
   const hostKey = source?.key ?? "local";
@@ -1477,18 +1454,9 @@ export function NewAgentDraft({
     />
   );
 
-  const leadsEl =
-    !openingPrompt && leads.length ? (
-      <fieldset className="starters" aria-label={t("draft.starters")}>
-        {leads.map((l) => (
-          <button key={l.key} type="button" className="starter" onClick={() => api.openTab(agentKey(l.open))}>
-            <AgentMark agent={l.mark} label={label.mark(l.mark)} stateLabel={label.state(l.mark)} />
-            <span className="ell">{l.html}</span>
-            <Icon name="arrowDiag" cls="sm go" />
-          </button>
-        ))}
-      </fieldset>
-    ) : null;
+  const leadsEl = openingPrompt ? null : (
+    <DraftStarters key={ws.id} workspaceId={ws.id} agents={agents} onOpen={(id) => api.openTab(agentKey(id))} />
+  );
 
   if (isMobileHub) {
     return (

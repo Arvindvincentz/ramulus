@@ -7206,8 +7206,7 @@ section[data-activity] {
 }
 
 /* new-agent empty state */
-/* one 560-px column — identity, title, workspace pill, composer, then three
-   quiet leads. The composer is the only raised object on the page. */
+/* One centered column for the identity, workspace, composer and suggestions. */
 .newwrap {
   --new-measure: 600px;
   min-height: 100%;
@@ -7968,14 +7967,26 @@ section[data-activity] {
   width: 100%;
   max-width: none;
 }
-/* leads read as quiet, hushed resume lines — clean whitespace without divider lines */
+/* Reserve both lines so a live attention change can't recenter the composer. */
 .starters {
+  --starter-height: max(32px, 1lh + 12px);
   width: 100%;
   max-width: min(100%, calc(var(--new-measure) - 32px));
   margin-top: 20px;
-  display: flex;
-  flex-direction: column;
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  display: grid;
+  grid-template-rows: repeat(2, var(--starter-height));
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+}
+@media (pointer: coarse) {
+  .starters {
+    --starter-height: 44px;
+  }
+}
+:root[data-pointer="coarse"] .starters {
+  --starter-height: 44px;
 }
 .starter {
   display: flex;
@@ -7985,8 +7996,6 @@ section[data-activity] {
   padding: 6px 10px;
   border-radius: var(--radius-control);
   text-align: left;
-  font-size: var(--text-caption);
-  line-height: 1.45;
   color: var(--tertiary);
   transition:
     background var(--motion-feedback),
