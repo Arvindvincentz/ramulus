@@ -4,7 +4,12 @@ import { setTimeout as delay } from "node:timers/promises";
 // let it cancel both the backoff and the second request.
 export async function fetchRelease(
   url: string,
-  options: { signal: AbortSignal; redirect?: "error" | "follow"; headers?: Record<string, string> },
+  options: {
+    signal: AbortSignal;
+    method?: "HEAD" | "GET";
+    redirect?: "error" | "follow" | "manual";
+    headers?: Record<string, string>;
+  },
 ): Promise<Response> {
   const { signal } = options;
   signal.throwIfAborted();
@@ -24,7 +29,14 @@ export async function fetchRelease(
     const code = (error as { cause?: NodeJS.ErrnoException })?.cause?.code;
     if (
       !code ||
-      !["EAI_AGAIN", "ECONNRESET", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(code)
+      ![
+        "EAI_AGAIN",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "ERR_SSL_UNEXPECTED_EOF_WHILE_READING",
+        "UND_ERR_CONNECT_TIMEOUT",
+        "UND_ERR_SOCKET",
+      ].includes(code)
     ) {
       throw error;
     }

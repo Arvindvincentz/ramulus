@@ -246,7 +246,7 @@ Agent software and account/vault commands work on `--host local` (via the loopba
 
 - `pnpm ramulus agents` / `pnpm ramulus agents refresh [executor]`: list or re-probe executors and their native provenance/auth status. A targeted refresh uses the SDK timeout and reports a failed native probe as a command failure.
 - `pnpm ramulus agents software`: inspect installation provenance, installed vs latest version, and active software phase.
-- `pnpm ramulus agents check [executor]`: check official releases for one executor or all executors in batch.
+- `pnpm ramulus agents check [executor]` checks official releases for one executor or all executors in batch. A single check waits up to one minute for the same operation to finish. Inspect `phase`, `latestVersion` and `checkedAt` before updating. A completed check can still have no result or retain a previous version during an outage.
 - `pnpm ramulus agents install <executor> [version]` / `update [executor] [version]` / `rollback <executor> [version]` / `uninstall <executor>` / `cancel <executor>`: run native-global-first or managed software lifecycle actions.
 - `pnpm ramulus agents accounts [executor] [--json]` / `login <executor> [--method <id>] [--profile <id>] [--secret-stdin]` / `logout <executor> [provider]` / `profiles [executor]`: inspect accounts & rate limits, start unified login flows, sign out, or list isolated profiles.
 - `pnpm ramulus agents custom-list [--json]` / `custom-add <id> --command <cmd> [--name <name>] [--args ...] [--env K=V] [--icon <slug>] [--isolate-home]` / `custom-test <command> [--args ...]` / `custom-remove <id>`: register, live-test (`initialize` handshake), list, or remove Custom ACP executors on the selected Host.

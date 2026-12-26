@@ -29,6 +29,7 @@ import {
   findFastConfig,
   nativeEffortValue,
   normalizeEffortOptions,
+  openCodeDefaultEffort,
   selectConfig,
 } from "./internal/acp-catalog.ts";
 import { AGY_API_KEY_MODE_ENV } from "./internal/acp-discovery.ts";
@@ -103,6 +104,24 @@ describe("ACP adapter", () => {
     });
     expect(fx.inbound().map(({ method }) => method)).toEqual(["initialize", "session/new", "session/delete"]);
     expect(fx.inbound().at(-1)?.params).toEqual({ sessionId: "sess-1" });
+  });
+
+  it("requires an isolated OpenCode catalog database before probing without session/delete", async () => {
+    const fx = fixtureEnv("opencode", "fake-acp.mjs", { FAKE_ACP_CATALOG_DB: "1" });
+    const original = join(fx.dir, "history.db");
+    writeFileSync(original, "keep");
+    const env = { ...fx.env, OPENCODE_DB: original };
+    const readiness = await createAcpAdapter(opencodeConfig, { env }).probe();
+    expect(readiness.models.find((entry) => entry.isDefault)?.id).toBe("m1");
+    const path = fx.log().find((entry) => entry.catalogDb)?.catalogDb;
+    expect(path).toEqual(expect.stringContaining("ramulus-acp-discovery-"));
+    expect(existsSync(String(path))).toBe(false);
+    expect(readFileSync(original, "utf8")).toBe("keep");
+    expect((await acpCatalogEnvironment("opencode", fx.dir, env, "history")).OPENCODE_DB).toBe(original);
+
+    const old = fixtureEnv("opencode", "fake-acp.mjs", { OPENCODE_DB: original });
+    await createAcpAdapter(opencodeConfig, { env: old.env }).probe();
+    expect(old.inbound().some(({ method }) => method === "session/new")).toBe(false);
   });
 
   it("keeps Gemini mode acknowledgements out of replies without removing matching user-requested text", async () => {
@@ -232,6 +251,46 @@ describe("ACP adapter", () => {
       { method: "session/set_config_option", params: { sessionId: "sess-1", configId: "m2-effort", value: "high" } },
       { method: "session/prompt", params: { sessionId: "sess-1" } },
     ]);
+  });
+
+  it("applies the configured OpenCode default variant via ACP without overriding an explicit effort", async () => {
+    const model = "gateway/remote/auto/route";
+    const fx = fixtureEnv("opencode", "fake-acp.mjs", { FAKE_ACP_GATEWAY_MODEL: model, FAKE_ACP_DELETE: "1" });
+    const dir = join(fx.dir, ".config", "opencode");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "opencode.jsonc");
+    const settings = `// Native configuration
+      { "model": "${model}", "provider": { "gateway": { "models": {
+        "remote/auto/route": { "variants": { "default": { "reasoningEffort": "xhigh" } } }
+      } } } }`;
+    writeFileSync(file, settings);
+    const adapter = createAcpAdapter(opencodeConfig, { env: fx.env });
+    const probe = await adapter.probe();
+    expect(probe.models.find((entry) => entry.isDefault)).toMatchObject({
+      id: model,
+      defaultEffort: "auto",
+      nativeDefaultEffort: "xhigh",
+    });
+    const session = await adapter.start(startOptions(fx.dir));
+    sessions.push(session);
+    const writes = () => fx.inbound().filter(({ method }) => method === "session/set_config_option");
+    expect(writes()).toMatchObject([{ params: { value: "xhigh" } }]);
+    expect(await session.configureModel?.({ model: null, effort: "high" }, { model: null, effort: null })).toBe(true);
+    expect(writes().at(-1)?.params).toMatchObject({ value: "high" });
+    expect(await session.configureModel?.({ model: null, effort: null }, { model: null, effort: "high" })).toBe(true);
+    expect(writes().at(-1)?.params).toMatchObject({ value: "xhigh" });
+    sessions.push(await adapter.start(startOptions(fx.dir, { effort: "high" })));
+    expect(writes().at(-1)?.params).toMatchObject({ value: "high" });
+    expect(readFileSync(file, "utf8")).toBe(settings);
+    const overrides = {
+      provider: { gateway: { models: { "remote/auto/route": { options: { reasoningEffort: "high" } } } } },
+    };
+    const env = { ...fx.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(overrides) };
+    expect(await openCodeDefaultEffort(env, model, ["high", "xhigh"])).toBe("high");
+    expect(await openCodeDefaultEffort(env, model, ["xhigh"])).toBeNull();
+    expect(await openCodeDefaultEffort(env, "other/remote/auto/route", ["high"])).toBeNull();
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ model: `${model}#high` });
+    expect(await openCodeDefaultEffort(env, model, ["high", "xhigh"])).toBe("high");
   });
 
   it("exposes a named default effort and sends the Agent's empty value when restoring it", async () => {

@@ -61,6 +61,7 @@ import {
   findThinkingSiblingModelId,
   findThoughtConfig,
   nativeEffortValue,
+  openCodeDefaultEffort,
   type SelectConfigOption,
   selectChoices,
   selectConfig,
@@ -2261,6 +2262,14 @@ class AcpSession implements AgentSession {
     return { results, complete };
   }
 
+  async #canProbeEfforts(caps: acp.AgentCapabilities, isolated: boolean): Promise<boolean> {
+    if (isolated || caps.sessionCapabilities?.delete) return true;
+    // Only proceed if OpenCode actually opened the private OPENCODE_DB
+    // during initialize. Older binaries may ignore the environment override.
+    const db = this.executor === "opencode" && !this.#config.custom && this.#env.OPENCODE_DB;
+    return db ? (await stat(db).catch(() => null))?.isFile() === true : false;
+  }
+
   async discoverCatalog(
     init: AcpInitSnapshot,
     isolated: boolean,
@@ -2269,7 +2278,7 @@ class AcpSession implements AgentSession {
   ): Promise<AcpCatalogDiscovery> {
     try {
       const caps = init.agentCapabilities;
-      const canProbeEfforts = Boolean(isolated || caps.sessionCapabilities?.delete);
+      const canProbeEfforts = await this.#canProbeEfforts(caps, isolated);
       await this.#checkDiscoveryAuth(init);
       if (!model && init.modelState && arr(init.modelState.availableModels).length > 0) {
         const catalog = acpCatalogWithDetails([], init.modelState);
@@ -2306,6 +2315,13 @@ class AcpSession implements AgentSession {
         }
         const catalog = acpCatalogWithDetails(this.#configOptions, this.#legacyModels);
         let models = catalog.models;
+        if (this.executor === "opencode") {
+          const selected = models.find((entry) => entry.isDefault);
+          if (selected?.defaultEffort === "auto") {
+            const level = await openCodeDefaultEffort(this.#env, selected.id, selected.efforts);
+            if (level) selected.nativeDefaultEffort = level;
+          }
+        }
         let allEffortsPopulated = catalog.derivedFamilyEfforts;
         let hasFastTier = catalog.hasFastTier;
 
@@ -2407,7 +2423,7 @@ class AcpSession implements AgentSession {
   ): Promise<{ complete: boolean }> {
     const caps = init.agentCapabilities;
     await this.#checkDiscoveryAuth(init);
-    const canProbeEfforts = Boolean(isolated || caps.sessionCapabilities?.delete);
+    const canProbeEfforts = await this.#canProbeEfforts(caps, isolated);
     if (!canProbeEfforts || targetModels.length === 0) return { complete: false };
     const result = await withTimeout(
       this.#conn.agent.request("session/new", { cwd: this.#options.cwd, mcpServers: [] }),
@@ -3350,6 +3366,13 @@ class AcpSession implements AgentSession {
 
     const thoughtHasFast = Boolean(thinking && thinking.type === "select" && thoughtOptionHasFastVariants(thinking));
     let targetEffort = effort ?? (resetEffort ? this.#defaultEffort : null);
+    if (this.executor === "opencode" && !model && !effort && this.#defaultEffort === "auto" && extractedThought) {
+      // Some releases ignore variants.default. Select the advertised level
+      // directly, keeping the catalog recommendation for explicit model picks.
+      targetEffort =
+        (await openCodeDefaultEffort(this.#env, targetWireModel ?? previousModel, extractedThought.efforts)) ??
+        targetEffort;
+    }
     if (targetEffort === null && thoughtHasFast && fast !== undefined && extractedThought) {
       targetEffort = extractedThought.defaultEffort;
     }

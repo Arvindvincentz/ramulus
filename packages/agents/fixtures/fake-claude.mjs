@@ -560,6 +560,9 @@ onFrames((frame) => {
             supportedEffortLevels: process.env.FAKE_CLAUDE_XHIGH ? ["low", "high", "xhigh", "max"] : ["low", "high"],
           },
           { value: "haiku", displayName: "Haiku", description: "", supportsEffort: false },
+          ...(process.env.FAKE_CLAUDE_GATEWAY
+            ? [{ value: "remote/auto/route", supportedEffortLevels: ["high", "xhigh"] }]
+            : []),
         ],
         current_permission_mode: "default",
       });
@@ -595,7 +598,7 @@ onFrames((frame) => {
       return ok({ title: process.env.FAKE_CLAUDE_GENERATED_TITLE ?? "Optimize OAuth Token Refresh" });
     }
     if (req.subtype === "set_permission_mode") return ok({ mode: req.mode });
-    if (req.subtype === "apply_flag_settings") return ok({});
+    if (req.subtype === "apply_flag_settings" || req.subtype === "set_model") return ok({});
     if (req.subtype === "interrupt") {
       ok({});
       if (pending) send({ type: "control_cancel_request", request_id: pending.requestId });

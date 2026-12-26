@@ -2515,6 +2515,47 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
     });
   });
 
+  it("waits for a single release check and never consumes a replacement operation", async () => {
+    const pending = {
+      executor: "omp",
+      source: "external",
+      available: true,
+      installedVersion: "1.0.0",
+      latestVersion: null,
+      comparison: "unknown",
+      phase: "checking",
+      operation: "check",
+      operationId: "aaa3c367-7f36-4f39-9dad-eeea4d59f16b",
+      checkedAt: null,
+      error: null,
+    };
+    let currentId = pending.operationId;
+    let requests = 0;
+    const mock = await startMockComputerHost((req, path) => {
+      if (req.method === "POST" && path === "/api/agent-software/omp") {
+        requests++;
+        return { body: pending };
+      }
+      if (req.method === "GET" && path === "/api/agent-software") {
+        return { body: [{ ...pending, operationId: currentId, phase: "complete", latestVersion: "2.0.0" }] };
+      }
+      return { status: 404, body: {} };
+    });
+    const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };
+    try {
+      const result = await runCli(["agents", "check", "omp", "--json"], env);
+      expect(result.exitCode, result.stderr).toBe(EXIT_OK);
+      expect(JSON.parse(result.stdout).data).toMatchObject({ phase: "complete", latestVersion: "2.0.0" });
+      currentId = "f7e8955f-e963-4270-986d-82793c0aa879";
+      const replaced = await runCli(["executors", "check", "omp", "--json"], env);
+      expect(replaced.exitCode).not.toBe(EXIT_OK);
+      expect(replaced.stdout + replaced.stderr).toContain("software_check_changed");
+      expect(requests).toBe(2);
+    } finally {
+      await mock.close();
+    }
+  });
+
   it("supports custom-add extended flags, custom-update, custom-enable, custom-disable, install --confirm-external, and custom history keys", async () => {
     const received: { method: string; path: string; body: unknown }[] = [];
     const now = Date.now();

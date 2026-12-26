@@ -354,6 +354,11 @@ function claudeModelEffort(effort: string | null, model: ModelOption | null): st
   return claudeWireEffort(effort, model?.efforts);
 }
 
+function claudeSelectionEffort(selection: ModelSelection, model: ModelOption | null): string | null {
+  const native = selection.model === null ? model?.nativeDefaultEffort : null;
+  return claudeModelEffort(selection.effort ?? native ?? null, model);
+}
+
 function isUnsupportedClaudeControlError(message: string): boolean {
   const lower = message.toLowerCase();
   if (/\b(model not found|unknown model|invalid model|model .* unavailable|does not exist)\b/.test(lower)) {
@@ -497,8 +502,19 @@ function resolveDefaultLabel(model: JsonObject, entries: readonly JsonObject[]):
   return str(model.displayName) || "default";
 }
 
-export function toClaudeModels(value: unknown): ModelOption[] {
+export function toClaudeModels(
+  value: unknown,
+  settings?: { model: string | null; effortLevel: string | null },
+): ModelOption[] {
   const entries = arr(value).map((entry) => obj(entry));
+  // The synthetic "default" entry can still point at the vendor's model when
+  // the native settings select a gateway model. Only match advertised IDs.
+  const configured = settings?.model;
+  const selected =
+    !configured || entries.some((m) => m.value === configured && m.disabled !== true)
+      ? configured || "default"
+      : entries.find((m) => m.resolvedModel === configured && m.disabled !== true)?.value;
+  const effort = settings?.effortLevel ? canonicalizeEffort(settings.effortLevel) : null;
   return entries
     .map((model): ModelOption | null => {
       const id = str(model.value);
@@ -515,9 +531,10 @@ export function toClaudeModels(value: unknown): ModelOption[] {
         ...(resolved && resolved !== id ? { resolvedModel: resolved } : {}),
         efforts,
         defaultEffort: null,
+        ...(id === selected && effort && efforts.includes(effort) ? { nativeDefaultEffort: effort } : {}),
         ...(efforts.length === 0 ? { effortsKnown: true } : {}),
         ...(supportsFast !== undefined ? { supportsFast } : {}),
-        isDefault: id === "default",
+        isDefault: id === selected,
       };
     })
     .filter((m): m is ModelOption => m !== null);
@@ -556,7 +573,7 @@ async function listModels(
   try {
     if (signal?.aborted) return [];
     const response = await control.request({ subtype: "initialize" }, 15_000);
-    return toClaudeModels(response.models);
+    return toClaudeModels(response.models, await readClaudeSettingsEnv(env));
   } finally {
     signal?.removeEventListener("abort", onAbort);
     await proc.terminate(300);
@@ -1071,6 +1088,7 @@ class ClaudeSession implements AgentSession {
   #lastRateLimitNoticeKey: string | null = null;
   #lastAuthError: string | null = null;
   #catalogModels: ModelOption[] = [];
+  readonly #nativeSettings: ReturnType<typeof readClaudeSettingsEnv>;
 
   constructor(
     binary: string,
@@ -1081,6 +1099,7 @@ class ClaudeSession implements AgentSession {
     forkOpts?: ClaudeForkOptions,
   ) {
     this.#sourceSessionId = forkOpts?.sourceSessionId ?? null;
+    this.#nativeSettings = readClaudeSettingsEnv(env);
     this.#launchedPermissionMode = options.permissionMode;
     this.#initialSelection = { model: options.model, effort: options.effort, fast: options.fast };
     this.#sessionId = forkOpts ? (forkOpts.targetSessionId ?? randomUUID()) : (resumeId ?? randomUUID());
@@ -1116,7 +1135,7 @@ class ClaudeSession implements AgentSession {
       }
       // Startup barrier: a resume of an unknown session fails here instead of on first send.
       const initResponse = await this.#control.request({ subtype: "initialize" }, 30_000);
-      this.#catalogModels = toClaudeModels(initResponse.models);
+      this.#catalogModels = toClaudeModels(initResponse.models, await this.#nativeSettings);
       // The CLI launch flag uses the legacy vocabulary until initialize supplies the actual
       // model levels. Reconcile e.g. xhigh vs max before the first prompt, including resumes.
       const { model, effort, fast } = this.#initialSelection;
@@ -1365,7 +1384,7 @@ class ClaudeSession implements AgentSession {
 
   #findCatalogModel(model: string | null): ModelOption | null {
     if (this.#catalogModels.length === 0) return null;
-    if (!model) return this.#catalogModels.find((m) => m.id === "default" || m.isDefault) ?? null;
+    if (!model) return this.#catalogModels.find((m) => m.isDefault) ?? null;
     const byId = matchModelOption(model, this.#catalogModels);
     if (byId) return byId;
     const lower = model.trim().toLowerCase();
@@ -1389,8 +1408,16 @@ class ClaudeSession implements AgentSession {
     const resetToDefault = selection.model !== previous.model && selection.model === null;
     const matchedModel = this.#findCatalogModel(selection.model);
     const prevMatchedModel = this.#findCatalogModel(previous.model);
-    const nextEffort = claudeModelEffort(selection.effort, matchedModel);
-    const prevEffort = claudeModelEffort(previous.effort, prevMatchedModel);
+    // Older CLIs can accept set_model("default") without listing any models.
+    // Reopen if that alias could switch away from an unlisted configured model.
+    if (resetToDefault && !matchedModel) {
+      const configured = (await this.#nativeSettings).model;
+      if (configured && configured !== "default") return false;
+    }
+    // Sending effortLevel: null can leave the previous override in effect.
+    // Replay the advertised native default when clearing an explicit choice.
+    const nextEffort = claudeSelectionEffort(selection, matchedModel);
+    const prevEffort = claudeSelectionEffort(previous, prevMatchedModel);
     const effortChanged = nextEffort !== prevEffort || (selection.model !== previous.model && nextEffort !== null);
     const fastChanged = Boolean(selection.fast) !== Boolean(previous.fast);
     const wireModel = selection.model !== null ? (matchedModel?.id ?? selection.model) : null;
@@ -1402,7 +1429,7 @@ class ClaudeSession implements AgentSession {
     if (!resetToDefault && Object.keys(settings).length === 0) return true;
     try {
       if (resetToDefault) {
-        await this.#control.request({ subtype: "set_model", model: "default" });
+        await this.#control.request({ subtype: "set_model", model: matchedModel?.id ?? "default" });
       }
       if (Object.keys(settings).length > 0) {
         await this.#control.request({

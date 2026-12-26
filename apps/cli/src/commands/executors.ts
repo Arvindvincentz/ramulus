@@ -1,4 +1,5 @@
 // Executor readiness, software management, and custom ACP registry CLI commands.
+import { setTimeout as delay } from "node:timers/promises";
 import {
   AcpRegistryChannel,
   AgentSoftwareExecutor,
@@ -194,7 +195,25 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
               };
             }
           }
-          const out = await sw.request(execId.data, req);
+          // A check receipt acknowledges the job. Match its ID until the release lookup
+          // settles so a script can use latestVersion without racing a second operation.
+          const signal = req.action === "check" ? AbortSignal.timeout(60_000) : undefined;
+          let out = await sw.request(execId.data, req, signal);
+          if (signal) {
+            const operationId = out.operationId;
+            while (out.phase === "checking" || out.phase === "cancelling") {
+              await delay(500, undefined, { signal });
+              const next = (await sw.list(signal)).find((row) => row.executor === execId.data);
+              if (!operationId || !next || next.operationId !== operationId || next.operation !== "check") {
+                throw new CliError({
+                  exitCode: EXIT_ERROR,
+                  code: "software_check_changed",
+                  message: t("The version check was interrupted or replaced.", "版本检查已中断或被其他操作替换。"),
+                });
+              }
+              out = next;
+            }
+          }
           return { data: out };
         } finally {
           target.close();

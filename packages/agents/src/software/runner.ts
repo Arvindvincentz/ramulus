@@ -18,7 +18,8 @@ import {
   SpeedTracker,
   stripAnsi,
 } from "./progress.ts";
-import { type DetectedToolchains, detectToolchains, preferredGlobalNodeManager } from "./recipes.ts";
+import { prootNpmEnv } from "./proot-npm.ts";
+import { checkOmpRuntime, type DetectedToolchains, detectToolchains, preferredGlobalNodeManager } from "./recipes.ts";
 import { fetchRelease } from "./release-fetch.ts";
 
 export interface SoftwareRunCallbacks {
@@ -544,8 +545,11 @@ async function runNpmWithByteProgress(
       options.callbacks.onProgress?.({ ...update, stepLabel: options.stepLabel });
     });
 
+    const installEnv = await prootNpmEnv(packageName, effectiveEnv, cacheDir);
+    if (installEnv !== effectiveEnv)
+      options.callbacks.onLog?.(`Using binary copy fallback for ${packageName} under PRoot.`);
     return await runStreamingCommand(cmd.binary, cmd.args, {
-      env: effectiveEnv,
+      env: installEnv,
       ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
       signal: options.signal,
       onSpawn: options.callbacks.onSpawn,
@@ -709,6 +713,7 @@ export async function runNativeInstall(
   if (strategy === "npm_global") {
     if (!inst.npmPackage) throw new Error(`${manifest.name} does not configure an npm package name`);
     const spec = formatNpmPackageSpec(inst.npmPackage, options.version);
+    if (executor === "omp") await checkOmpRuntime(inst.npmPackage, options.version, options.env, options.signal);
     // Try available Node global package managers in deterministic order (`npm` → `pnpm` → `bun`).
     const orderedManagers: Array<"npm" | "pnpm" | "bun"> = [];
     const primary = preferredGlobalNodeManager(toolchains);
@@ -879,6 +884,7 @@ export async function runNativeUpdate(
       const pkg = provenance.packageName || inst.npmPackage;
       if (!pkg) throw new Error(`Unknown package name; cannot update via ${provenance.manager}`);
       const spec = formatNpmPackageSpec(pkg, options.version);
+      if (executor === "omp") await checkOmpRuntime(pkg, options.version, options.env, options.signal);
       let pmError: string | null = null;
       if (provenance.manager === "npm" && toolchains.npm) {
         const isLocal = provenance.scope === "local" && Boolean(provenance.prefix);

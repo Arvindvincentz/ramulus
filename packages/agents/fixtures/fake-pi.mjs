@@ -93,7 +93,8 @@ const appendGoal = (goal) => {
 };
 let entryN = 0;
 let model = { id: "m1", provider: "prov", name: "M1", reasoning: true, contextWindow: 128000 };
-let thinkingLevel = "medium";
+let thinkingLevel = process.env.FAKE_PI_THINKING_LEVEL || "medium";
+if (process.env.FAKE_PI_THINKING_MAP) model.thinkingLevelMap = JSON.parse(process.env.FAKE_PI_THINKING_MAP);
 const uiWaiting = new Map();
 let streaming = false;
 let abortId = null;

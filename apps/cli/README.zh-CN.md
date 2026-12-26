@@ -246,7 +246,7 @@ Agent 软件及账号/保险库命令适用于 `--host local`（通过回环 `Ra
 
 - `pnpm ramulus agents` / `pnpm ramulus agents refresh [executor]`：列出或重新探测执行器及其原生安装来源与认证状态。单个执行器的刷新沿用 SDK 超时设置，原生探测失败时命令会报告失败。
 - `pnpm ramulus agents software`：查看安装来源、当前版本与最新版本，以及正在进行的软件操作阶段。
-- `pnpm ramulus agents check [executor]`：检查单个或全部执行器的官方最新版本。
+- `pnpm ramulus agents check [executor]` 检查单个或全部执行器的官方最新版本。单项检查会等待同一操作结束，最长一分钟。升级前请核对 `phase`、`latestVersion` 和 `checkedAt`。若版本源暂时不可用，检查结束后仍可能没有结果，或保留上次已知版本。
 - `pnpm ramulus agents install <executor> [version]` / `update [executor] [version]` / `rollback <executor> [version]` / `uninstall <executor>` / `cancel <executor>`：执行原生全局优先或受管沙箱模式的软件生命周期操作。
 - `pnpm ramulus agents accounts [executor] [--json]` / `login <executor> [--method <id>] [--profile <id>] [--secret-stdin]` / `logout <executor> [provider]` / `profiles [executor]`：查看账号与额度限流、发起统一登录流程、登出或列出隔离账号配置档。
 - `pnpm ramulus agents custom-list [--json]` / `custom-add <id> --command <cmd> [--name <name>] [--args ...] [--env K=V] [--icon <slug>] [--isolate-home]` / `custom-test <command> [--args ...]` / `custom-remove <id>`：在所选 Host 上注册、实测（`initialize` 握手）、列出或移除自定义 ACP 执行器。

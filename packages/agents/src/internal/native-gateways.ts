@@ -323,6 +323,8 @@ export function stripJsonProviderSecrets(raw: string): string {
 // ── Claude Code settings.json env block ──
 
 export interface ClaudeSettingsGatewayInfo {
+  model: string | null;
+  effortLevel: string | null;
   baseUrl: string | null;
   hasApiKey: boolean;
   hasAuthToken: boolean;
@@ -359,9 +361,13 @@ export async function readClaudeSettingsEnv(env: NodeJS.ProcessEnv): Promise<Cla
   ]);
   const settingsEnv: Record<string, string> = {};
   let settingsApiKeyHelper = false;
+  let model = "";
+  let effortLevel = "";
   for (const doc of [baseJson, localJson]) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
     const rec = doc as JsonObject;
+    model = str(rec.model).trim() || model;
+    effortLevel = str(rec.effortLevel).trim() || effortLevel;
     if (str(rec.apiKeyHelper).trim().length > 0) settingsApiKeyHelper = true;
     const rawEnv = obj(rec.env);
     for (const [k, v] of Object.entries(rawEnv)) {
@@ -402,6 +408,8 @@ export async function readClaudeSettingsEnv(env: NodeJS.ProcessEnv): Promise<Cla
   const cloudProvider = useBedrock ? "bedrock" : useVertex ? "vertex" : useFoundry ? "foundry" : null;
 
   return {
+    model: env.ANTHROPIC_MODEL?.trim() || settingsEnv.ANTHROPIC_MODEL || model || null,
+    effortLevel: env.CLAUDE_CODE_EFFORT_LEVEL?.trim() || settingsEnv.CLAUDE_CODE_EFFORT_LEVEL || effortLevel || null,
     baseUrl,
     hasApiKey,
     hasAuthToken,

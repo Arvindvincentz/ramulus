@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import { type ModelOption, normalizeCanonicalEfforts, splitFastEffortToken } from "@ramulus/core";
+import { canonicalizeEffort, type ModelOption, normalizeCanonicalEfforts, splitFastEffortToken } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
 import { linkDirIfPresent, linkFileIfPresent, stageInputs } from "./isolation-links.ts";
 import { arr, type JsonObject, obj, str } from "./json.ts";
@@ -556,23 +556,56 @@ async function readOptional(path: string): Promise<string | null> {
   });
 }
 
-async function buildOpenCodeDiscoveryEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
-  const baseEnv: NodeJS.ProcessEnv = { ...env, OPENCODE_DISABLE_AUTOUPDATE: "true" };
+async function openCodeConfigLayers(env: NodeJS.ProcessEnv): Promise<JsonObject[]> {
   const home = env.HOME || env.USERPROFILE || homedir();
   const configHome = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
-  const configDir = join(configHome, "opencode");
-  const rawCfg =
-    (await readOptional(join(configDir, "opencode.json")).catch(() => null)) ??
-    (await readOptional(join(configDir, "opencode.jsonc")).catch(() => null)) ??
-    (await readOptional(join(configDir, "config.json")).catch(() => null));
-  if (!rawCfg) return baseEnv;
-  let userMcpKeys: string[] = [];
-  try {
-    const parsed = obj(JSON.parse(stripJsonComments(rawCfg)));
-    userMcpKeys = Object.keys(obj(parsed.mcp)).filter(Boolean);
-  } catch {
-    return baseEnv;
+  const dir = env.OPENCODE_CONFIG_DIR?.trim() || join(configHome, "opencode");
+  const paths = ["config.json", "opencode.json", "opencode.jsonc"].map((file) => join(dir, file));
+  if (env.OPENCODE_CONFIG?.trim()) paths.push(env.OPENCODE_CONFIG.trim());
+  const contents = await Promise.all(paths.map((file) => readOptional(file).catch(() => null)));
+  const layers: JsonObject[] = [];
+  for (const raw of [...contents, env.OPENCODE_CONFIG_CONTENT]) {
+    if (!raw) continue;
+    try {
+      layers.push(obj(JSON.parse(stripJsonComments(raw, { trailingCommas: true }))));
+    } catch {
+      // Leave syntax diagnostics to the native CLI.
+    }
   }
+  return layers;
+}
+
+/** ACP's "default" variant does not always carry the model's configured reasoning effort. */
+export async function openCodeDefaultEffort(
+  env: NodeJS.ProcessEnv,
+  model: string,
+  efforts: readonly string[],
+): Promise<string | null> {
+  const slash = model.indexOf("/");
+  if (slash <= 0 || !efforts.length) return null;
+  const provider = model.slice(0, slash);
+  const id = model.slice(slash + 1);
+  let selected = "";
+  let option = "";
+  let variant = "";
+  for (const layer of await openCodeConfigLayers(env)) {
+    selected = str(layer.model).trim() || selected;
+    const providerConfig = obj(obj(layer.provider ?? layer.providers)[provider]);
+    const entry = obj(obj(providerConfig.models)[id]);
+    option = str(obj(entry.options).reasoningEffort) || option;
+    variant = str(obj(obj(entry.variants).default).reasoningEffort) || variant;
+  }
+  // Match the complete provider and model, including any nested routing path.
+  const [base, suffix] = selected.split("#");
+  if (base !== model) return null;
+  const level = canonicalizeEffort(suffix || option || variant);
+  return level && level !== "auto" && efforts.includes(level) ? level : null;
+}
+
+async function buildOpenCodeDiscoveryEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const baseEnv: NodeJS.ProcessEnv = { ...env, OPENCODE_DISABLE_AUTOUPDATE: "true" };
+  const layers = await openCodeConfigLayers(env);
+  const userMcpKeys = layers.flatMap((layer) => Object.keys(obj(layer.mcp))).filter(Boolean);
   if (userMcpKeys.length === 0) return baseEnv;
   let overrides: Record<string, unknown> = {};
   if (env.OPENCODE_CONFIG_CONTENT) {
@@ -602,7 +635,13 @@ export async function acpCatalogEnvironment(
   env: NodeJS.ProcessEnv,
   purpose: "catalog" | "commands" | "history" = "catalog",
 ) {
-  if (id === "opencode") return buildOpenCodeDiscoveryEnv(env);
+  if (id === "opencode") {
+    // The native 1.x client cannot delete a probe session. Keep its catalog
+    // database inside the disposable discovery directory, never in history.
+    return buildOpenCodeDiscoveryEnv(
+      purpose === "catalog" ? { ...env, OPENCODE_DB: join(directory, "catalog.db") } : env,
+    );
+  }
   if (id !== "gemini") return env;
 
   // Gemini has no session/delete in ACP. Its disposable 0o700 home owns session and login-cache writes.

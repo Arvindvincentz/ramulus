@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { findAgentBinary } from "../internal/process.ts";
 import { AGENT_MANIFESTS } from "../registry.ts";
 import { detectInstallProvenance } from "./provenance.ts";
-import { checkLatestAgentVersion, resolveSoftwareCapabilities } from "./recipes.ts";
+import { checkLatestAgentVersion, checkOmpRuntime, resolveSoftwareCapabilities } from "./recipes.ts";
 import { fetchRelease } from "./release-fetch.ts";
 import { runNativeInstall, runNativeUpdate } from "./runner.ts";
 
@@ -101,6 +101,49 @@ it("retries a temporary outage once, respects Retry-After and stops on cancellat
   expect(request).toHaveBeenCalledTimes(4);
 });
 
+it("retries a transient GitHub release redirect without switching channels", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(
+      Object.assign(new TypeError("fetch failed"), { cause: { code: "ERR_SSL_UNEXPECTED_EOF_WHILE_READING" } }),
+    )
+    .mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { location: "/owner/repo/releases/tag/v1.2.3" } }),
+    );
+  expect(await checkLatestAgentVersion("goose", { env: {} })).toBe("1.2.3");
+  expect(request).toHaveBeenCalledTimes(2);
+  for (const [, init] of request.mock.calls) expect(init).toMatchObject({ method: "HEAD", redirect: "manual" });
+});
+
+it("reserves time for the GitHub API if the release redirect stalls", async () => {
+  const first = new AbortController();
+  const outer = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(outer.signal).mockReturnValueOnce(first.signal);
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).startsWith("https://github.com/")) {
+      first.abort();
+      init?.signal?.throwIfAborted();
+      throw new Error("Expected the redirect to have its own deadline");
+    }
+    init?.signal?.throwIfAborted();
+    return Response.json({ tag_name: "v1.2.3" });
+  });
+  expect(await checkLatestAgentVersion("hermes", { env: {} })).toBe("1.2.3");
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+  expect(String(request.mock.calls[1]?.[0])).toContain("api.github.com/repos/NousResearch/hermes-agent");
+});
+
+it("uses Kiro's native release check when missing and stays on the installed feed", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ version: "1.2.3" }));
+  expect(await checkLatestAgentVersion("kiro", { env: {} })).toBe("1.2.3");
+  expect(String(request.mock.calls[0]?.[0])).toContain("prod.download.cli.kiro.dev");
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const provenance = { kind: "native_self_managed", root: "home", label: "Kiro" } as const;
+  expect(await checkLatestAgentVersion("kiro", { env: {}, provenance })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
 it("resolves the actual scoped pnpm package inside its store", async () => {
   const path = join(
     await temp(),
@@ -141,6 +184,44 @@ function environment(home: string) {
     TMPDIR: home,
   };
 }
+
+it("checks the requested OMP package's Bun engine before installing or updating", async () => {
+  const home = await temp();
+  const env = environment(home);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json({ engines: { bun: ">=1.4.4" } }));
+  const pkg = "@oh-my-pi/pi-coding-agent";
+  const options = { env, version: "18.13.3", signal: AbortSignal.timeout(10_000), callbacks: { onSpawn: vi.fn() } };
+  await executable(home, "npm", "process.exit(9)");
+  await executable(home, "bun", "console.log('1.3.11')");
+  await expect(runNativeInstall("omp", "npm_global", options)).rejects.toThrow("Bun >=1.4.4 on PATH (found 1.3.11)");
+  await expect(
+    runNativeUpdate(
+      "omp",
+      join(home, "omp"),
+      {
+        kind: "package_manager",
+        manager: "npm",
+        packageName: pkg,
+        prefix: home,
+        scope: "global",
+        label: "npm",
+      },
+      options,
+    ),
+  ).rejects.toThrow("Bun >=1.4.4");
+  expect(options.callbacks.onSpawn).not.toHaveBeenCalled();
+  expect(String(request.mock.calls[0]?.[0])).toContain(`/${encodeURIComponent(pkg)}/18.13.3`);
+  await executable(home, "bun", "console.log('1.4.4')");
+  await expect(checkOmpRuntime(pkg, "18.13.3", env, options.signal)).resolves.toBeUndefined();
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await checkOmpRuntime(pkg, "18.13.3", { ...env, npm_config_registry: "https://mirror.invalid" }, options.signal);
+  expect(request.mock.calls.slice(-2).map(([url]) => new URL(String(url)).hostname)).toEqual([
+    "mirror.invalid",
+    "registry.npmjs.org",
+  ]);
+});
 
 it.each(["permission", "registry"])(
   "retains the npm prefix and registry when %s fails first",

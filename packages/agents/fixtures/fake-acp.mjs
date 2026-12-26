@@ -117,8 +117,15 @@ let copilotAllowAll = "off";
 let clineAutoApprove = false;
 let miniMaxPermission = "auto";
 let miniMaxGoal = null;
-let model = process.env.FAKE_ACP_AGY_STYLE ? "gemini-4-neon" : "m1";
-const defaultEffort = process.env.FAKE_ACP_AGY_STYLE ? "high" : process.env.FAKE_ACP_EMPTY_EFFORT ? "" : "low";
+const gatewayModel = process.env.FAKE_ACP_GATEWAY_MODEL;
+let model = gatewayModel ?? (process.env.FAKE_ACP_AGY_STYLE ? "gemini-4-neon" : "m1");
+const defaultEffort = gatewayModel
+  ? "default"
+  : process.env.FAKE_ACP_AGY_STYLE
+    ? "high"
+    : process.env.FAKE_ACP_EMPTY_EFFORT
+      ? ""
+      : "low";
 let effort = defaultEffort;
 const effortId = () =>
   process.env.FAKE_ACP_EFFORT_ID ??
@@ -177,6 +184,7 @@ const modelOptions = () =>
           type: "select",
           currentValue: model,
           options: [
+            ...(gatewayModel ? [{ value: gatewayModel, name: "Gateway" }] : []),
             { value: "m1", name: "M1" },
             { value: "m2", name: "M2" },
           ],
@@ -188,19 +196,21 @@ const modelOptions = () =>
           type: "select",
           currentValue: effort,
           options:
-            model === "m1"
-              ? [...(defaultEffort === "" ? [{ value: "", name: "Default" }] : []), { value: "low", name: "Low" }]
-              : [
-                  {
-                    group: "m2",
-                    name: "M2",
-                    options: [
-                      ...(process.env.FAKE_ACP_EFFORT_ID ? [{ value: "low", name: "Low" }] : []),
-                      { value: "medium", name: "Medium" },
-                      { value: "high", name: "High" },
-                    ],
-                  },
-                ],
+            gatewayModel && model === gatewayModel
+              ? ["default", "high", "xhigh"].map((value) => ({ value, name: value }))
+              : model === "m1"
+                ? [...(defaultEffort === "" ? [{ value: "", name: "Default" }] : []), { value: "low", name: "Low" }]
+                : [
+                    {
+                      group: "m2",
+                      name: "M2",
+                      options: [
+                        ...(process.env.FAKE_ACP_EFFORT_ID ? [{ value: "low", name: "Low" }] : []),
+                        { value: "medium", name: "Medium" },
+                        { value: "high", name: "High" },
+                      ],
+                    },
+                  ],
         },
         ...(process.env.FAKE_MINIMAX
           ? [
@@ -1313,6 +1323,10 @@ onFrames((frame) => {
   const { id, method, params } = frame;
   switch (method) {
     case "initialize":
+      if (process.env.FAKE_ACP_CATALOG_DB && process.env.OPENCODE_DB) {
+        writeFileSync(process.env.OPENCODE_DB, "isolated", { flag: "wx" });
+        log({ catalogDb: process.env.OPENCODE_DB });
+      }
       if (process.env.FAKE_ACP_LOG_ENV) {
         log({
           launchEnv: {

@@ -1427,6 +1427,21 @@ rl.on("line", (line) => {
     ]);
   });
 
+  it.each(["high", "xhigh"])("reports the effective Pi default %s even when settings request xhigh", async (level) => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", {
+      FAKE_PI_THINKING_LEVEL: level,
+      ...(level === "xhigh" ? { FAKE_PI_THINKING_MAP: JSON.stringify({ xhigh: "xhigh" }) } : {}),
+    });
+    tempDirs.push(fx.dir);
+    const dir = join(fx.dir, ".pi", "agent");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ prov: { type: "api_key" } }));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultThinkingLevel: "xhigh" }));
+    const defaults = (await createPiAdapter({ env: fx.env }).probe()).models.find((m) => m.isDefault);
+    expect(defaults?.defaultEffort).toBe(level);
+    expect(defaults?.efforts.includes("xhigh")).toBe(level === "xhigh");
+  });
+
   it("derives per-model thinking levels from thinkingLevelMap, preserves extension providers, enforces read-only --tools, and fixes configureModel/streaming/multi-step usage", async () => {
     // 1. Unit verification of Pi's thinkingLevelMap algorithm
     expect(PI_THINKING_LEVELS).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);

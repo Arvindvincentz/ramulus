@@ -101,6 +101,54 @@ describe("claude adapter", () => {
     );
   });
 
+  it("reports the advertised gateway default and only its supported native effort", async () => {
+    const fx = fixtureEnv("claude", "fake-claude.mjs", { FAKE_CLAUDE_GATEWAY: "1" });
+    tempDirs.push(fx.dir);
+    const dir = join(fx.dir, ".claude");
+    mkdirSync(dir);
+    const settings = JSON.stringify({ model: "remote/auto/route", effortLevel: "xhigh" });
+    writeFileSync(join(dir, "settings.json"), settings);
+    const adapter = createClaudeAdapter({ env: fx.env });
+    const probe = await adapter.probe();
+    expect(probe.models.filter((entry) => entry.isDefault)).toMatchObject([
+      { id: "remote/auto/route", defaultEffort: null, nativeDefaultEffort: "xhigh" },
+    ]);
+    expect(probe.models.find((entry) => entry.id === "default")?.defaultEffort).toBeNull();
+    const session = await adapter.start(startOptions(fx.dir, { model: "haiku", effort: null }));
+    sessions.push(session);
+    const selection = { model: null, effort: "high" };
+    await session.configureModel?.(selection, { model: "haiku", effort: null });
+    expect(fx.inbound().slice(-2)).toMatchObject([
+      { request: { subtype: "set_model", model: "remote/auto/route" } },
+      { request: { subtype: "apply_flag_settings", settings: { effortLevel: "high" } } },
+    ]);
+    await session.configureModel?.({ model: null, effort: null }, selection);
+    expect(fx.inbound().at(-1)?.request).toEqual({
+      subtype: "apply_flag_settings",
+      settings: { effortLevel: "xhigh" },
+    });
+    writeFileSync(join(dir, "settings.local.json"), JSON.stringify({ effortLevel: "high" }));
+    expect((await adapter.probe()).models.find((m) => m.isDefault)?.nativeDefaultEffort).toBe("high");
+    const override = await adapter.probe(undefined, { ANTHROPIC_MODEL: "haiku", CLAUDE_CODE_EFFORT_LEVEL: "high" });
+    expect(override.models.filter((entry) => entry.isDefault)).toMatchObject([{ id: "haiku", defaultEffort: null }]);
+    expect(override.models.some((entry) => entry.nativeDefaultEffort)).toBe(false);
+    expect(toClaudeModels([{ value: "default" }], { model: "unlisted", effortLevel: "high" })[0]?.isDefault).toBe(
+      false,
+    );
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
+  });
+
+  it("requests a reopen before resetting to an unlisted Claude gateway model", async () => {
+    const fx = fixtureEnv("claude", "fake-claude.mjs", { ANTHROPIC_MODEL: "remote/unlisted" });
+    tempDirs.push(fx.dir);
+    const previous = { model: "haiku", effort: null };
+    const session = await createClaudeAdapter({ env: fx.env }).start(startOptions(fx.dir, previous));
+    sessions.push(session);
+    const before = fx.inbound();
+    expect(await session.configureModel?.({ model: null, effort: null }, previous)).toBe(false);
+    expect(fx.inbound()).toEqual(before);
+  });
+
   it("resolves the concrete model name for Claude's default alias from description or resolvedModel", () => {
     expect(
       toClaudeModels([
@@ -1564,7 +1612,9 @@ rl.on("line", (line) => {
     );
     chmodSync(fakeClaude, 0o755);
 
-    const adapter = createClaudeAdapter({ env: { ...process.env, [binaryOverrideVar("claude")]: fakeClaude } });
+    const adapter = createClaudeAdapter({
+      env: { PATH: process.env.PATH, HOME: dir, [binaryOverrideVar("claude")]: fakeClaude },
+    });
     // Launch with fast: true -> applies fastMode: true on open!
     const session = await adapter.start(startOptions(dir, { permissionMode: "auto", fast: true }));
     sessions.push(session);

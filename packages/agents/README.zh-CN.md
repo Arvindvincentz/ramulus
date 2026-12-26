@@ -126,7 +126,11 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 有专用版本源时，按实际安装渠道检查版本，覆盖 Homebrew 的公式和桶、npm 包以及 Antigravity、Devin、Kimi Code 和 Kiro 的原生版本源。运行器使用各 CLI 支持的非交互参数。读取版本或安装脚本遇到临时网络错误时，会在时限内重试一次。首次用 npm 安装时，可按需切换至用户目录和官方源，两种回退可以任意顺序组合。升级保留原安装目录。换用其他包管理器前会先检查命令是否已经安装。
 
+安装或升级 Oh My Pi 的 npm 包之前，运行器会核对目标版本的最低 Bun 要求和 PATH 中首先命中的 Bun 版本。在 Linux 的 PRoot 环境中，运行器为 OpenCode 和 Claude Code 的 npm 安装后脚本临时加载兼容代码，触发脚本自身的文件复制逻辑。这样既能保持启动程序可用，也能让 npm 在升级时移除旧的可执行文件。
+
 ## 会话行为
+
+当原生模型目录支持已配置的推理档位时，Claude Code 和 OpenCode 会通过 `nativeDefaultEffort` 报告该档位。用户的显式选择优先。若 OpenCode 只报告通用的 `default` 变体，适配器会按顺序读取所配置模型的变体后缀、推理选项或旧版默认变体，并通过 ACP 选择匹配的档位。清除手动选择后会恢复原生默认值，用户配置文件保持不变。Pi 以 RPC 返回的实际状态为准，只有模型的 `thinkingLevelMap` 支持时才会提供 `xhigh` 或 `max`。
 
 实时协同中改口时，Codex 通过 `turn/steer` 的 `clientUserMessageId` 传递 Host 消息标识。原生用户消息出现 `clientId` 字段后，即便首条消息的值为空，会话也会声明 `expectsSteerEcho`。旧版服务端省略此字段时，仍沿用原生确认机制。适配器等待同一线程和回合中匹配的 `userMessage.clientId`，再等新的助手消息开始。输入匹配时适配器会立即发出 `turn.steerEcho`，无须等待追加指令调用返回。只有新的助手消息能携带 `afterInputId`。再次改口会重置关联。普通追加指令不发送此标识。
 
@@ -267,7 +271,7 @@ Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录�
 
 ACP 可以在初始化时直接返回模型。如果列举模型必须新建会话，而适配器既不能隔离也不能删除该会话，就会将模型选择和推理档位探测标为不可用。Agent 仍可使用原生默认配置。
 
-ACP 模型发现使用空工作目录且不发送任何提示词。命令发现使用所请求的 Workspace，以便 Agent 扫描项目级命令。OpenCode 会在发现后删除临时会话。Gemini、Copilot、Cline、Grok Build、Qoder、Goose、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy 与 Hermes Agent 使用临时 Agent 数据目录（Qoder 会生成一份剥离 `mcpServers`/`hooks` 且脱敏 Provider API Key 的私有 `settings.json` 副本，确保持久化模型切换绝不触碰 `~/.qoder/settings.json`）。Oh My Pi 使用临时主目录存放日志、会话文件、历史索引和模型缓存，并从所选配置读取设置和凭据，包括原生 `agent.db` 凭据库。适配器通过 `OMP_AGENT_DIR` 和 `PI_CODING_AGENT_DIR` 传递同一个目录，用 `--session-dir` 重定向临时会话。ACP 推理深度选项对应当前选中的原生模型。
+ACP 模型发现使用空工作目录且不发送任何提示词。命令发现使用所请求的 Workspace，以便 Agent 扫描项目级命令。OpenCode 使用临时数据库发现模型。如果当前版本不支持删除会话，适配器会先确认 CLI 已打开该临时数据库，再启动探测会话。Gemini、Copilot、Cline、Grok Build、Qoder、Goose、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy 与 Hermes Agent 使用临时 Agent 数据目录（Qoder 会生成一份剥离 `mcpServers`/`hooks` 且脱敏 Provider API Key 的私有 `settings.json` 副本，确保持久化模型切换绝不触碰 `~/.qoder/settings.json`）。Oh My Pi 使用临时主目录存放日志、会话文件、历史索引和模型缓存，并从所选配置读取设置和凭据，包括原生 `agent.db` 凭据库。适配器通过 `OMP_AGENT_DIR` 和 `PI_CODING_AGENT_DIR` 传递同一个目录，用 `--session-dir` 重定向临时会话。ACP 推理深度选项对应当前选中的原生模型。
 
 OpenCode、Qoder、Goose、Oh My Pi、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy、Hermes Agent 以及支持 `thought_level` 的 Custom ACP Agent 还可以针对指定模型解析推理深度选项（`modelEffortOptions`）。该查询会在所选 Workspace 下打开一个短暂的隔离会话、激活该模型、读取其 `thought_level` 选项，然后清理探测会话。
 
