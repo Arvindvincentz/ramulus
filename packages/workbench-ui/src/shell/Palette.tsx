@@ -534,7 +534,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
         sub: t("wb.view"),
         icon: view === "threads" ? ("annotate" as const) : ("branch" as const),
         searchText: `${t("wb.view")} ${view}`,
-        run: () => chooseWorkbenchView(api.ui, view, mobile),
+        run: () => chooseWorkbenchView(api.ui, view),
       })),
       ...(!mobile
         ? [

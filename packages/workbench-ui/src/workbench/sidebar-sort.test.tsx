@@ -10,6 +10,7 @@ import { webPlatform } from "../platform.ts";
 import { createShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
+import { chooseWorkbenchView } from "../state/workbench-view.ts";
 import * as avatars from "../ui/EntityAvatar.tsx";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { WorkbenchSidebarBody, WorkbenchSidebarTop } from "./Sidebar.tsx";
@@ -160,6 +161,7 @@ function renderSidebar(
     browserSessions: seedBrowsers,
   });
   const ui = createUiStore(null);
+  chooseWorkbenchView(ui, "worktrees");
   const i18n = createI18n("zh-CN");
   const platform = webPlatform();
 

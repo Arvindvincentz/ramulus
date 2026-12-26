@@ -74,22 +74,21 @@ it("reports elapsed DND deadlines without altering the stored deadline", () => {
   expect(reply.changes?.[0]).toMatchObject({ stored: p.notifications.dndUntil, effective: "off", reason: "expired" });
 });
 
-it("reports the active layout and resets the large-screen choice without overwriting the phone", () => {
-  const { next, reply } = evaluateSettings(
-    defaultPrefs(),
-    query({ "general.workbenchView": "threads", "general.mobileWorkbenchView": "threads" }),
-    { ...env, sync: true },
-  );
+it("reports one device choice and accepts the old phone key across layouts", () => {
+  const { next, reply } = evaluateSettings(defaultPrefs(), query({ "general.mobileWorkbenchView": "worktrees" }), {
+    ...env,
+    sync: true,
+  });
   expect(reply.sync).toBe("local_only");
-  expect(reply.changes?.[0]).toMatchObject({ scope: "window", before: "default", effective: "threads" });
-  expect(reply.changes?.[1]).toMatchObject({ scope: "window", stored: "threads", effective: null });
+  expect(next?.workbenchView).toBe("worktrees");
+  expect(reply.changes?.[0]).toMatchObject({ scope: "device", before: "threads", effective: "worktrees" });
   const reset = evaluateSettings(
     next!,
     { target: "example", action: "reset", items: [{ key: "general.workbenchView" }] },
-    env,
+    { ...env, compact: true },
   );
   expect(reset.next?.workbenchView).toBeNull();
-  expect(reset.reply.changes?.[0]).toMatchObject({ stored: "default", effective: "worktrees" });
+  expect(reset.reply.changes?.[0]).toMatchObject({ scope: "device", stored: "default", effective: "threads" });
   const phone = evaluateSettings(
     reset.next!,
     {
@@ -99,14 +98,14 @@ it("reports the active layout and resets the large-screen choice without overwri
     },
     { ...env, compact: true },
   );
-  expect(phone.reply.changes?.map(({ effective }) => effective)).toEqual([null, "threads"]);
-  const resetPhone = evaluateSettings(
-    reset.next!,
-    { target: "example", action: "reset", items: [{ key: "general.mobileWorkbenchView" }] },
-    { ...env, compact: true },
-  );
-  expect(resetPhone.next?.mobileWorkbenchView).toBe("worktrees");
-  expect(resetPhone.reply.changes?.[0]).toMatchObject({ stored: "worktrees", effective: "worktrees" });
+  expect(phone.reply.changes?.map(({ effective }) => effective)).toEqual(["threads", "threads"]);
+  expect(
+    evaluateSettings(
+      next!,
+      query({ "general.workbenchView": "threads", "general.mobileWorkbenchView": "worktrees" }),
+      env,
+    ).reply.result,
+  ).toBe("invalid_setting");
 });
 
 it("reads every registered scalar without exposing adjacent private data", () => {

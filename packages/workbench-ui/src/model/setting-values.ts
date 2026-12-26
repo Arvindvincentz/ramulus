@@ -14,6 +14,7 @@ import {
 } from "../state/ambient-backdrop.ts";
 import { applyShortcutPreset, detectShortcutPreset } from "../state/shortcuts.ts";
 import { defaultPrefs, type Prefs, sanitizePrefs } from "../state/ui-store.ts";
+import { savedWorkbenchView } from "../state/workbench-view.ts";
 import { resolveEffectiveStageGlass } from "../theme-chrome.ts";
 
 export interface SettingEnvironment {
@@ -42,6 +43,7 @@ function display(p: Prefs, f: PreferenceField): Scalar {
   if (f.key === "notifications.dndUntil") return v === null ? "off" : v === -1 ? "always" : v;
   if (f.key === "editor.indent" && v === "tab") return v;
   if (f.unit === "%" && (f.path === "zoom" || f.path === "stageScale")) return Math.round(Number(v) * 100);
+  if (f.key === "general.mobileWorkbenchView") return savedWorkbenchView(p);
   if (v === null && f.path === "workbenchView") return "default";
   if (v === null) return f.path === "accentColor" ? "default" : f.path === "backdropOpacity" ? "auto" : "follow";
   return v;
@@ -88,9 +90,7 @@ function actual(p: Prefs, f: PreferenceField, env: SettingEnvironment): { effect
     p.notifications.dndUntil <= Date.now()
   )
     return { effective: "off", reason: "expired" };
-  if (f.path === "workbenchView")
-    return env.compact ? { effective: null, reason: "compact" } : { effective: p.workbenchView ?? "worktrees" };
-  if (f.path === "mobileWorkbenchView" && !env.compact) return { effective: null, reason: "inactive_mode" };
+  if (f.path === "workbenchView") return { effective: savedWorkbenchView(p) };
   if (f.path === "appearance") return { effective: dark ? "dark" : "light" };
   if (f.key.startsWith("appearance.glass.") || f.key.startsWith("appearance.stageGlass.")) {
     if (f.key.endsWith(".dark") !== dark) return { effective: null, reason: "inactive_mode" };
@@ -162,8 +162,16 @@ export function evaluateSettings(
     fields.push(f);
     if (!edit || restore) continue;
     if ((f.touch && env.touch === false) || (f.wide && env.compact)) return { reply: { result: "unsupported" } };
-    const proposed = value !== undefined ? parsePreference(f, value) : display(defaults, f);
+    const proposed =
+      value !== undefined ? parsePreference(f, value) : f.path === "workbenchView" ? "default" : display(defaults, f);
     if (proposed === undefined) return { reply: { result: "invalid_setting" } };
+    if (
+      f.path === "workbenchView" &&
+      touched.has("general.workbenchView") &&
+      touched.has("general.mobileWorkbenchView") &&
+      proposed !== (draft.workbenchView ?? "default")
+    )
+      return { reply: { result: "invalid_setting" } };
     assign(draft, f, proposed);
   }
   if (edit && touched.has("appearance.backdrop") && !backdrop.includes(draft.backdrop) && q.action !== "photo")

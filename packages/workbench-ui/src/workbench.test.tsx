@@ -8,7 +8,7 @@ import { PairRoute, pairCodeFromLocation, reconnectPairedHost } from "./connecti
 import { createFixtureClient } from "./fixtures/index.ts";
 import { I18nProvider } from "./i18n.tsx";
 import { webPlatform } from "./platform.ts";
-import { chooseDestinationMenuItem } from "./shell/navigation.test-support.ts";
+import { chooseDestinationMenuItem, selectWorktrees } from "./shell/navigation.test-support.ts";
 import { formatChordText } from "./state/shortcuts.ts";
 import { preloadSettings, Workbench } from "./Workbench.tsx";
 
@@ -218,6 +218,7 @@ describe("<Workbench> with the fixture client", () => {
       },
     });
     render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    await selectWorktrees();
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       fireEvent.click(await screen.findByRole("button", { name: `新建 Agent ${formatChordText("⌘T")}` }));
@@ -280,7 +281,7 @@ describe("<Workbench> with the fixture client", () => {
     const text = "Keep this first message visible";
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
-      fireEvent.click(await screen.findByRole("button", { name: `新建 Agent ${formatChordText("⌘T")}` }));
+      fireEvent.click(await screen.findByRole("button", { name: `开始新对话 ${formatChordText("⌘T")}` }));
       fireEvent(
         await screen.findByRole("textbox", { name: "消息输入" }),
         new CustomEvent("ramulus:set-value", { detail: text }),
@@ -346,7 +347,7 @@ describe("<Workbench> with the fixture client", () => {
     try {
       const first = mount();
       await waitFor(() => expect(first.store.getState().connection).toBe("live"));
-      fireEvent.click(await screen.findByRole("button", { name: `新建 Agent ${formatChordText("⌘T")}` }));
+      fireEvent.click(await screen.findByRole("button", { name: `开始新对话 ${formatChordText("⌘T")}` }));
       const input = await screen.findByRole("textbox", { name: "消息输入" });
       fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "Original first send" }));
       fireEvent.click(screen.getByRole("button", { name: "发送" }));

@@ -13,6 +13,7 @@ import { I18nProvider, type T } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { createGroup, dropKey, moveTab, panes, splitWith, swapSplitChildren } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
+import { chooseWorkbenchView } from "../state/workbench-view.ts";
 import type { Overlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
 import { BrowserDevToolsPanel } from "../workbench/browser/BrowserDevToolsPanel.tsx";
@@ -345,6 +346,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     const keys = ["agent:a", "agent:b", "agent:c", "agent:d"];
     const { api, host, client, stage, unmounts } = createTrackedStage(keys);
     try {
+      chooseWorkbenchView(api.ui, "worktrees");
       render(stage(false));
       for (const key of keys) fireEvent.click(document.querySelector(`.tab[data-key="${key}"]`)!);
       const panel = (key: string) => document.querySelector<HTMLElement>(`[data-tab-panel="${key}"]`)!;

@@ -21,7 +21,7 @@ import {
 } from "./context.ts";
 import { dispatchNativeKeyboardEvent, keyboardVisible, useKeyboardStyles, useKeyboardValue } from "./keyboard.ts";
 import { isMobileCompanionTalk } from "./mobile-shell-meta.ts";
-import { chooseDestinationMenuItem } from "./navigation.test-support.ts";
+import { chooseDestinationMenuItem, selectWorktrees } from "./navigation.test-support.ts";
 
 afterEach(() => cleanup());
 
@@ -129,6 +129,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
     try {
       setViewport(1440, 900);
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       const originalTab = screen.getByRole("tab", { selected: true });
 

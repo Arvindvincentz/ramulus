@@ -30,7 +30,7 @@ import type { DestDef, PaletteItem, TabInfo } from "../shell/types.ts";
 import { activeKey, allKeys, findPane } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import { type UiState, useShortcutChord, useUi } from "../state/ui-store.ts";
-import { locateConversation, workbenchView } from "../state/workbench-view.ts";
+import { locateConversation, savedWorkbenchView, workbenchView } from "../state/workbench-view.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { trackMotionVisibility } from "../ui/motion-visibility.ts";
@@ -1013,7 +1013,7 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
   const api = useShell();
   const t = useT();
   const tier = useFormTier();
-  const view = useUi((s) => (tier === "mobile" ? s.prefs.mobileWorkbenchView : workbenchView(s)));
+  const view = useUi((s) => (tier === "mobile" ? savedWorkbenchView(s.prefs) : workbenchView(s)));
   const showInlineArchive = view === "threads" || (tier !== "mobile" && tier !== "medium-sheet");
   const archiveKbd = useShortcutChord("archive-agent");
   const agent = useStableAgent(tabKey && keyType(tabKey) === "agent" ? keyArg(tabKey) : undefined);

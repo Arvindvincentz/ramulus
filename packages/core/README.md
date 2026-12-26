@@ -233,6 +233,8 @@ The curves and colors for built-in Studio backgrounds live in `src/studio-art.ts
 
 `settings.ts` defines the explicit preference keys, scopes, allowed values and target message contracts. Add each new writable key with its settings item and validation rule. `configuration.ts` defines limited session, launch and Library views. Keep credential content and native instruction text out of these views.
 
+`general.workbenchView` is device-scoped and defaults to Threads. The legacy `general.mobileWorkbenchView` key still accepts `threads` and `worktrees` and reports the effective device choice.
+
 The operator views `SessionIdentity` and `LibraryConsumers` distinguish a proposed account from a lease and a recorded adoption from a future assignment. `PluginImpact` carries an opaque review version. `McpHealthReport` keeps the observed tool list separate from the enabled subset. An unknown enabled subset is nullable. The optional `LibraryEntry.serverRedacted` marks a partial, read-only projection of protected connection settings. `McpLoginStatus` exposes the flow ID, state and expiry only.
 
 The `AccountChange` contract distinguishes resolution from a reviewed binding or pool edit. `AccountImpact` reports affected scopes, fallback bindings and active lease references. The version binds the proposal to the Host and the relevant records. `selectExecutorBinding` uses workspace, project and executor scope in that order. Session overrides take precedence at launch.

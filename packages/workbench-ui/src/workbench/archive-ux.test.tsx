@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient, FIXTURE_SHOWCASE_AGENT } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
+import { selectWorktrees } from "../shell/navigation.test-support.ts";
 import { formatChordText, isMacPlatform } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
 import { agentMenuItems } from "./actions.tsx";
@@ -145,6 +146,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await waitFor(() => expect(document.querySelectorAll(".mob-agent-card").length).toBeGreaterThan(0));
 
+      await selectWorktrees();
       // 1. Mobile Workbench Hub keeps cards minimal (no inline archive button clutter), exposing Archive via card context menu / swipe tray
       expect(document.querySelector('.mob-agent-card [data-act="agent-archive"]')).toBeNull();
       const firstCardMain = document.querySelector<HTMLButtonElement>(".mob-agent-card .mob-agent-main");
@@ -250,6 +252,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await waitFor(() => expect(document.querySelector(".conv")).not.toBeNull());
 

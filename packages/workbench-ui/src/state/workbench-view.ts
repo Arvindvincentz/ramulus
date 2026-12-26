@@ -1,20 +1,24 @@
-import type { UiState, UiStore, WorkbenchView } from "./ui-store.ts";
+import type { Prefs, UiState, UiStore, WorkbenchView } from "./ui-store.ts";
 
-export function workbenchView(s: UiState): WorkbenchView {
-  return s.workbenchPeek ?? s.prefs.workbenchView ?? "worktrees";
+export function savedWorkbenchView(prefs: Prefs): WorkbenchView {
+  return prefs.workbenchView ?? "threads";
 }
 
-export function chooseWorkbenchView(ui: UiStore, view: WorkbenchView, mobile = false) {
+export function workbenchView(s: UiState): WorkbenchView {
+  return s.workbenchPeek ?? savedWorkbenchView(s.prefs);
+}
+
+export function chooseWorkbenchView(ui: UiStore, view: WorkbenchView) {
   ui.getState().set((s) => ({
     workbenchPeek: null,
-    prefs: { ...s.prefs, [mobile ? "mobileWorkbenchView" : "workbenchView"]: view },
+    prefs: { ...s.prefs, workbenchView: view },
   }));
 }
 
-/** Reveal the other navigation without changing the saved choice, workspace or tabs. */
+/** Temporarily show the current thread in its worktree, or return to the thread list. */
 export function locateConversation(ui: UiStore, sheet: boolean) {
   ui.getState().set((s) => ({
-    workbenchPeek: s.workbenchPeek ? null : workbenchView(s) === "threads" ? "worktrees" : "threads",
+    workbenchPeek: workbenchView(s) === "threads" ? "worktrees" : null,
     ...(sheet ? { sheet: true, rightSheet: false } : { left: true, dockPriority: "left" as const }),
   }));
 }

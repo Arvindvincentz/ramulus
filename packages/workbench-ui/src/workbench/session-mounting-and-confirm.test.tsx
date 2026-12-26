@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
+import { selectWorktrees } from "../shell/navigation.test-support.ts";
 import { Workbench } from "../Workbench.tsx";
 
 afterEach(() => {
@@ -174,6 +175,7 @@ async function mountWithOwnedSessionsAndWorktrees() {
 
   const host = createHostStore(patchedClient, { reconnectDelayMs: 50 });
   const view = render(<Workbench store={host} platform={webPlatform()} storageKey={null} synthetic />);
+  await selectWorktrees();
   await waitFor(() => {
     expect(screen.getAllByText(baseAgent.title).length).toBeGreaterThan(0);
   });

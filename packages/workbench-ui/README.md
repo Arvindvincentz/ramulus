@@ -422,6 +422,8 @@ The optional `platform.desktop.windows` adapter supplies an immutable launch ide
 
 ## Window and wallpaper preferences
 
+[Threads and Worktrees](../../docs/en/product/thread-worktree-views.md) share a device preference across layouts and windows in one local profile. Threads is the default. The view stays outside Host preference sync. Clicking a branch in Threads reveals its worktree in the current window until you return or choose a view.
+
 Desktop copies window-local preferences from the opener once. Each window keeps its active translucency and zoom while other windows change settings. On save, only edited preference fields replace the stored values. When a background is hidden by solid surfaces, Settings offers Soft without changing the sliders until selected. Photos use a 25% frame with a solid reading stage. Compact layouts always follow the main slider and preserve separate desktop overrides. Custom wallpaper bytes stay in IndexedDB. A local storage revision signals replacement or removal to other windows sharing the same origin and storage partition.
 
 Desktop uses `preloadWindowBackdrop` from `@ramulus/workbench-ui/windows` to subscribe to the same local photo as the Workbench. The launch screen releases its subscription when React replaces it or startup fails. The last subscriber releases the object URL.

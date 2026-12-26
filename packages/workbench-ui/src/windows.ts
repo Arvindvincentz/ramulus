@@ -48,8 +48,6 @@ const localFields = new Set([
   "openMode",
   "webLinks",
   "tabRows",
-  "workbenchView",
-  "mobileWorkbenchView",
 ]);
 export function sharedPrefs(prefs: object) {
   const shared = Object.fromEntries(Object.entries(prefs).filter(([key]) => !localFields.has(key)));

@@ -233,6 +233,8 @@ Host 声明 `controlsExclusion` 后，工作室客户端才会发送 `controlsWi
 
 `settings.ts` 定义显式偏好键、范围、取值和目标消息契约。新增可写键时同时声明设置项和校验规则。`configuration.ts` 定义会话、启动及资源库的受限视图，禁止包含凭据内容和原生指令正文。
 
+`general.workbenchView` 作用于当前设备，默认使用对话。旧键 `general.mobileWorkbenchView` 仍接受 `threads` 和 `worktrees`，读取时返回当前设备实际使用的视图。
+
 操作者视图 `SessionIdentity` 和 `LibraryConsumers` 分别区分候选账号与已有租约、采用记录与未来分配。`PluginImpact` 携带不透明的复核版本。`McpHealthReport` 分别表示已观测工具和启用的子集，未知的启用清单可为 `null`。可选字段 `LibraryEntry.serverRedacted` 标记受保护连接设置的只读摘要。`McpLoginStatus` 只包含流程 ID、状态与过期时间。
 
 `AccountChange` 区分查询解析与复核后的绑定或账号池修改。`AccountImpact` 报告影响范围、回退绑定与已有租约引用。版本关联提案、Host 和相关记录。`selectExecutorBinding` 依次检查工作区、项目与执行器绑定。启动时会话覆盖优先。

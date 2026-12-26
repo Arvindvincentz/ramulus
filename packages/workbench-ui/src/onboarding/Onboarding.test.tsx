@@ -176,16 +176,20 @@ describe("streamlined full-window onboarding", () => {
       // Step 4: Navigation & Rail showcase — live preview reflects presence + item toggles + no-rail switcher
       fireEvent.click(screen.getByRole("button", { name: /继续/ }));
       expect(dialog.dataset.step).toBe("layout");
-      expect(screen.getByRole("heading", { level: 1, name: "你习惯怎么找回任务？" })).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: "选择工作台视图" })).toBeTruthy();
       const preview = dialog.querySelector<HTMLElement>(".ob-rpv-frame");
       expect(preview?.dataset.rail).toBe("off");
       const example = preview?.querySelector<HTMLElement>(".ob-view-example");
-      expect(example?.dataset.view).toBe("worktrees");
+      expect(example?.dataset.view).toBe("threads");
+      expect(within(dialog).getByText(/只保存在这台设备上/)).toBeTruthy();
       const viewCards = within(dialog).getByRole("radiogroup", { name: "工作台视图" });
-      const treeCard = within(viewCards).getByRole("radio", { name: /按工作树.*专业/, checked: true });
-      const threadCard = within(viewCards).getByRole("radio", { name: /按对话.*简洁/, checked: false });
+      const treeCard = within(viewCards).getByRole("radio", { name: /工作树.*专业进阶.*Git 分支/, checked: false });
+      const threadCard = within(viewCards).getByRole("radio", { name: /对话.*简单易上手.*最近的对话/, checked: true });
       const draft = preview?.querySelector(".ob-pv-comp")?.textContent;
-      treeCard.focus();
+      threadCard.focus();
+      fireEvent.keyDown(threadCard, { key: "ArrowRight" });
+      expect(example?.dataset.view).toBe("worktrees");
+      expect(document.activeElement).toBe(treeCard);
       fireEvent.keyDown(treeCard, { key: "ArrowLeft" });
       expect(example?.dataset.view).toBe("threads");
       expect(preview?.querySelector(".ob-pv-comp")?.textContent).toBe(draft);
@@ -258,7 +262,7 @@ describe("streamlined full-window onboarding", () => {
       expect(screen.queryByText("触控与手势速览")).toBeNull();
 
       // Primary CTA: Start chatting
-      fireEvent.click(screen.getByRole("button", { name: /开始新对话/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /开始新对话/ }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ramulus 新手引导" })).toBeNull());
 
       // Remounting with autoOnboard does NOT auto-open again once onboarded is persisted
@@ -277,6 +281,34 @@ describe("streamlined full-window onboarding", () => {
     } finally {
       setViewport(prevW, prevH);
       localStorage.removeItem(storageKey);
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("carries a pending view across screen sizes and discards it on Escape", async () => {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      setViewport(1280, 820);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic autoOnboard />);
+      const dialog = await screen.findByRole("dialog", { name: "Ramulus 新手引导" });
+      const tour = within(dialog);
+      fireEvent.click(tour.getByRole("tab", { name: "导航布局" }));
+      fireEvent.click(tour.getByRole("radio", { name: /工作树.*专业进阶/ }));
+      await act(async () => setViewport(390, 844));
+      await waitFor(() => expect(dialog.dataset.step).toBe("ready"));
+      expect(tour.getByRole("radio", { name: /工作树.*专业进阶/, checked: true })).toBeTruthy();
+      await act(async () => setViewport(1280, 820));
+      await waitFor(() => expect(dialog.dataset.step).toBe("layout"));
+      expect(tour.getByRole("radio", { name: /工作树.*专业进阶/, checked: true })).toBeTruthy();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(screen.getByRole("button", { name: "工作台视图 · 对话" })).toBeTruthy();
+    } finally {
+      setViewport(width, height);
       store.stop();
       client.dispose();
     }
@@ -421,8 +453,10 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(within(dialog).getByRole("tab", { name: "导航布局" }));
       expect(dialog.dataset.step).toBe("layout");
       expect((within(dialog).getByRole("radio", { name: /无导航栏/ }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(within(dialog).getByRole("radio", { name: /工作树.*专业进阶/ }));
       fireEvent.click(within(dialog).getByRole("button", { name: /继续/ }));
       fireEvent.click(within(dialog).getByRole("button", { name: /打开工作树视图/ }));
+      await screen.findByRole("button", { name: "工作台视图 · 工作树" });
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ramulus 新手引导" })).toBeNull());
 
       // Real Workbench shell underneath now runs in no-rail mode with header switcher & bottom-left sidebar dock
@@ -490,9 +524,9 @@ describe("streamlined full-window onboarding", () => {
       expect(webDialog.dataset.profile).toBe("web-desktop");
       expect(within(webDialog).getAllByRole("tab")).toHaveLength(5);
 
-      // Jumping straight to Ready also uses the worktree default.
+      // Jumping straight to Ready also uses the thread default.
       fireEvent.click(within(webDialog).getByRole("tab", { name: "准备就绪" }));
-      expect(within(webDialog).getByRole("button", { name: /打开工作树视图/ })).toBeTruthy();
+      expect(within(webDialog).getByRole("button", { name: /开始新对话/ })).toBeTruthy();
 
       // Jump straight to Look & Companion via top glass pill stepper
       fireEvent.click(within(webDialog).getByRole("tab", { name: "外观与伙伴" }));
@@ -509,8 +543,9 @@ describe("streamlined full-window onboarding", () => {
 
       // Jump to Navigation step in English
       fireEvent.click(within(webDialog).getByRole("tab", { name: "Navigation" }));
-      expect(screen.getByRole("heading", { level: 1, name: "How do you find your way back to a task?" })).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: "Choose your workbench view" })).toBeTruthy();
 
+      fireEvent.click(within(webDialog).getByRole("radio", { name: /Worktrees/ }));
       // Ready opens the selected worktree view and offers optional setup links.
       fireEvent.click(within(webDialog).getByRole("tab", { name: "Ready" }));
       expect(screen.getByRole("button", { name: /Open worktree view/ })).toBeTruthy();
@@ -686,8 +721,10 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(screen.getByRole("tab", { name: "准备就绪" }));
       expect(mobileDialog.dataset.step).toBe("ready");
       const phoneChoices = within(mobileDialog).getByRole("radiogroup", { name: "工作台视图" });
-      const phoneThreads = within(phoneChoices).getByRole("radio", { name: /按对话/ });
-      const phoneTrees = within(phoneChoices).getByRole("radio", { name: /按工作树/ });
+      const phoneThreads = within(phoneChoices).getByRole("radio", { name: /对话.*简单易上手/ });
+      const phoneTrees = within(phoneChoices).getByRole("radio", { name: /工作树.*专业进阶/ });
+      expect(phoneThreads.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(phoneTrees);
       expect(phoneTrees.getAttribute("aria-checked")).toBe("true");
       fireEvent.click(phoneThreads);
       expect(phoneThreads.getAttribute("aria-checked")).toBe("true");

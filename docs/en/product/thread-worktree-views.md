@@ -6,9 +6,9 @@
 
 Select the list heading to choose **Threads** or **Worktrees**. The heading names the view. The row above it filters by status. Tablets and desktops show a menu and phones open a bottom sheet. You can also search General settings for “Workbench view” or choose a view in the command palette.
 
-Worktrees is the default on phones, tablets and desktops. The phone and larger layouts remember their choices independently.
+**Threads is the default.** Each device remembers your choice within its app or browser profile. Windows sharing that profile use the same view, even as you resize them. You can keep Worktrees on a computer and Threads on a tablet connected to the same Host.
 
-With window settings control enabled, use `ramulus settings get general.workbenchView general.mobileWorkbenchView --target <id>` to inspect both choices. Each accepts `threads` or `worktrees`. Resetting the larger layout returns it to `default` (Worktrees) and leaves the phone choice intact.
+With window settings control enabled, use `ramulus settings get general.workbenchView --target <id>` to check the preference. Choose `threads` or `worktrees`, or reset to `default` (Threads). The older `general.mobileWorkbenchView` key reads and changes the same view.
 
 ## Walk through one project
 
@@ -34,8 +34,10 @@ Orbit                                    Orbit
 | Surface | Threads | Worktrees |
 | --- | --- | --- |
 | Project | See top-level conversations directly, pinned first and then ordered by recent activity by default. Expand subtasks and attached tools as needed. Collapsed rows retain attention indicators. | Browse folders, nested worktrees, conversations and tools. Empty folders and manual ordering remain available. |
-| Reading pane | When a single pane contains only conversations, the title menu lists open threads and lets you switch or close the current one. | The workspace tab strip stays visible. The reveal button next to the active conversation temporarily opens Threads. |
+| Reading pane | When a single pane contains only conversations, the title menu lists open threads and lets you switch or close the current one. | The workspace tab strip stays visible. Use the list heading to switch to Threads. |
 | Creation | “Start a new thread” opens a draft. The project plus prefers the current conversation’s execution directory within the project and offers a location picker for ambiguous targets. | The folder plus opens the same draft and location picker in that folder. |
+
+In Threads, **Collapse all projects** hides conversations under their project headings and folds the Host sessions group. Click again to restore the previous expansion state. The reading pane stays open. If you manually closed every group, the same button opens them without expanding subtasks. A new filter reveals matches. You can fold those results separately. Clearing the filter restores the previous list.
 
 The views share search, status filters and archive visibility. When multiple Hosts are enabled, the heading menu also lets you group either view by project or Host. Each keeps its own sort order, expansion and scroll position. If filters hide the current conversation, choose “Clear filters and reveal”. Opening a draft, file, terminal or split restores the full tab strip in either view.
 
@@ -55,12 +57,12 @@ Use the top left selector to narrow the list to a single workspace. Its details 
 
 ## First use and resizing
 
-On tablets and desktops the Navigation step asks “How do you find your way back to a task?” “By worktree” is preselected. Choose the simple thread list to resume a recent chat or the advanced worktree view to browse by project and checkout. Both cards share one example. The highlighted conversation changes position while the unfinished reply stays in place. Arrow keys change the preview. The rail presets below work independently.
+On tablets and desktops, the Navigation step highlights two choices. **Threads · Easy to start** puts recent conversations first. **Worktrees · Advanced** groups conversations by project and Git branch for parallel work. Both cards share one example. The highlighted conversation changes position while the unfinished reply stays in place. Arrow keys change the preview. The rail presets below work independently.
 
-On a phone, choose the view on the Ready screen without an extra step. The primary Ready button saves the choice for the current layout. Threads can start a conversation. Worktrees opens the worktree list. A repeat tour returns to the workbench. Skipping or pressing Escape keeps your previous preference.
+On a phone, choose the view on the Ready screen without an extra step. The primary Ready button saves the choice on this device. Threads can start a conversation. Worktrees opens the worktree list. A repeat tour returns to the workbench. Skipping or pressing Escape keeps your previous preference.
 
-The existing [shell tiers](../../../packages/workbench-ui/src/shell/context.ts) control docking on desktops and landscape tablets. The portrait tablet sheet stays open while switching views and expanding folders. Selecting a conversation dismisses it. Narrowing to a phone ends a temporary reveal. Widening restores your saved view with the current conversation selected. Narrowing on the Navigation step shows the phone Ready screen and widening restores the pending selection.
+The existing [shell tiers](../../../packages/workbench-ui/src/shell/context.ts) control docking on desktops and landscape tablets. The portrait tablet sheet stays open while switching views and expanding folders. Selecting a conversation dismisses it. Narrowing to a phone ends a temporary reveal. Widening restores your saved view with the current conversation selected. Narrowing on the Navigation step shows the phone Ready screen and keeps the same pending choice across resizes.
 
 ## Data and state
 
-The [sidebar](../../../packages/workbench-ui/src/workbench/Sidebar.tsx) uses one visible Agent index. Execution uses `agent.workspaceId`. Tree placement uses [sidebarAgentWorktrees](../../../packages/workbench-ui/src/workbench/model/agent-ownership.ts). The [view preference](../../../packages/workbench-ui/src/state/workbench-view.ts) belongs to the window. Temporary reveals live in memory. Both stay outside Host sync. [Stage](../../../packages/workbench-ui/src/shell/Stage.tsx) keeps panes and editors mounted with existing conversation, tab and draft keys.
+The [sidebar](../../../packages/workbench-ui/src/workbench/Sidebar.tsx) uses one visible Agent index. Execution uses `agent.workspaceId`. Tree placement uses [sidebarAgentWorktrees](../../../packages/workbench-ui/src/workbench/model/agent-ownership.ts). The [view preference](../../../packages/workbench-ui/src/state/workbench-view.ts) is stored in the local client profile. A temporary reveal stays in the current window’s memory. Both stay outside Host sync. [Stage](../../../packages/workbench-ui/src/shell/Stage.tsx) keeps panes and editors mounted with existing conversation, tab and draft keys.

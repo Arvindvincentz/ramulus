@@ -14,7 +14,7 @@ import { createWorkbenchActions } from "../workbench/actions.tsx";
 import { workbenchDest } from "../workbench/index.tsx";
 import { openWebLink } from "../workbench/model/web-links.ts";
 import { createShellApi, draftKey } from "./api.ts";
-import { primaryModifier } from "./navigation.test-support.ts";
+import { primaryModifier, selectWorktrees } from "./navigation.test-support.ts";
 import type { DestDef } from "./types.ts";
 import { useWebLinks } from "./use-web-links.ts";
 
@@ -966,6 +966,7 @@ describe("Workbench default split opening (openMode)", () => {
     try {
       setViewport(1440, 900);
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
 
       // Open an Agent in pane 1, then open a second Agent in a non-keepEmpty right split

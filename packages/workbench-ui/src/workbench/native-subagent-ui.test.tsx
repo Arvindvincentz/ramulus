@@ -204,6 +204,10 @@ describe("Native subagent Workbench UI", () => {
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
 
+      const parent = await screen.findByRole("treeitem", { name: /^审阅渲染器订阅清理/ });
+      expect(parent.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(parent.querySelector(".row-chev")!);
+
       // Native subagents appear nested in the Left Sidebar with data-native-subagent="true" and role chips.
       const subRow = await screen.findByText("审计事件退订测试");
       const subNode = subRow.closest<HTMLElement>(".sb-agent-node");

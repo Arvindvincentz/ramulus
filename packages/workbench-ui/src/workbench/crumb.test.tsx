@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { runCommand } from "../host.tsx";
 import { webPlatform } from "../platform.ts";
+import { selectWorktrees } from "../shell/navigation.test-support.ts";
 import { Workbench } from "../Workbench.tsx";
 
 function setViewport(width: number, height: number) {
@@ -244,6 +245,7 @@ describe("Workbench topbar breadcrumb", () => {
     };
     try {
       const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const check = (key: string, label: string) => {
         expect(container.querySelector(".new-target-seg.is-project .nt-name")?.textContent).toBe(label);
         expect(container.querySelector(".crumb [data-personal-host] .crumb-label")?.textContent).toBe(label);

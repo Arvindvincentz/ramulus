@@ -38,8 +38,7 @@ async function openPermissionsSettings() {
 }
 
 function openNewDraft() {
-  const btns = screen.getAllByRole("button", { name: "新建 Agent" });
-  fireEvent.click(btns[0] as HTMLElement);
+  fireEvent.click(screen.getByRole("button", { name: /^开始新对话 / }));
 }
 
 describe("Permissions settings tab, icon-only PermChip, and preference memory", () => {

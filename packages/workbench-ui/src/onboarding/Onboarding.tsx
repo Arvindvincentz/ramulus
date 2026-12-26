@@ -88,7 +88,7 @@ import {
   useUi,
   type WorkbenchView,
 } from "../state/ui-store.ts";
-import { chooseWorkbenchView } from "../state/workbench-view.ts";
+import { chooseWorkbenchView, savedWorkbenchView } from "../state/workbench-view.ts";
 import { glassPatch, glassPreset } from "../theme-chrome.ts";
 import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -279,8 +279,8 @@ export function Onboarding() {
     initialStepPref === "connect" && steps.some((s) => s.id === "connect") ? "connect" : "welcome";
 
   const returning = useUi((s) => s.onboarded);
-  const [phoneView, setPhoneView] = useState(prefs.mobileWorkbenchView);
-  const [draftView, setDraftView] = useState<WorkbenchView>(prefs.workbenchView ?? "worktrees");
+  const [pendingView, setPendingView] = useState<WorkbenchView | null>(null);
+  const draftView = pendingView ?? savedWorkbenchView(prefs);
   const [activeStepId, setActiveStepId] = useState<StepId>(resolvedInitialStep);
   const [seenSteps, setSeenSteps] = useState<ReadonlySet<StepId>>(
     () => new Set<StepId>(["welcome", resolvedInitialStep]),
@@ -822,7 +822,7 @@ export function Onboarding() {
 
   const primaryAction = (): MessageKey => {
     if (returning) return "wb.view.return";
-    if (isPhone && isHostConnected && phoneView === "worktrees") return "wb.view.openWorktrees";
+    if (isPhone && isHostConnected && draftView === "worktrees") return "wb.view.openWorktrees";
     if (!largeLayout) return isMobileRemote && !isHostConnected ? "ob.ready.enter" : "ob.ready.startChatting";
     if (!connected) return "ob.ready.enter";
     if (!activeWorkspaces.length) return "wb.openFolder";
@@ -833,12 +833,8 @@ export function Onboarding() {
     const selected = activeWorkspaces.find((ws) => ws.id === api.ui.getState().ws);
     const complete = (workspaceId?: string) =>
       finish(() => {
-        if (isPhone) {
-          chooseWorkbenchView(api.ui, phoneView, true);
-          if (returning || phoneView === "worktrees") return api.go("workbench");
-        } else if (largeLayout && seenSteps.has("layout")) {
-          chooseWorkbenchView(api.ui, draftView);
-        }
+        if (isPhone || seenSteps.has("layout") || pendingView) chooseWorkbenchView(api.ui, draftView);
+        if (isPhone && (returning || draftView === "worktrees")) return api.go("workbench");
         if (returning) return;
         if (!largeLayout) {
           if (activeWorkspaces.length) api.actions.newAgent();
@@ -1119,7 +1115,7 @@ export function Onboarding() {
               {step.id === "layout" ? (
                 <WorkspaceLayoutStep
                   view={draftView}
-                  onViewChange={setDraftView}
+                  onViewChange={setPendingView}
                   profile={profile}
                   prefs={prefs}
                   setPrefs={setPrefs}
@@ -1142,8 +1138,8 @@ export function Onboarding() {
                       <div className="ob-phone-views">
                         <h2>{t("wb.view.question")}</h2>
                         <WorkbenchViewOptions
-                          view={phoneView}
-                          onViewChange={setPhoneView}
+                          view={draftView}
+                          onViewChange={setPendingView}
                           onHapticSelect={hapticSelection}
                         />
                       </div>
@@ -2336,22 +2332,25 @@ function WorkbenchViewOptions({
 }) {
   const t = useT();
   return (
-    <WizardOptionGroup label={t("wb.view")} layout="grid" cls="ob-views">
-      {(["threads", "worktrees"] as const).map((mode) => (
-        <WizardOptionCard
-          key={mode}
-          leading={<Icon name={mode === "threads" ? "annotate" : "branch"} />}
-          badge={t(mode === "threads" ? "wb.view.simple" : "wb.view.advanced")}
-          selected={view === mode}
-          onSelect={() => {
-            onHapticSelect();
-            onViewChange(mode);
-          }}
-          title={t(mode === "threads" ? "wb.view.byThread" : "wb.view.byWorktree")}
-          description={t(mode === "threads" ? "wb.view.threadHint" : "wb.view.treeHint")}
-        />
-      ))}
-    </WizardOptionGroup>
+    <div className="ob-view-choice">
+      <p className="ob-view-note">{t("wb.view.deviceHint")}</p>
+      <WizardOptionGroup label={t("wb.view")} layout="grid" cls="ob-views">
+        {(["threads", "worktrees"] as const).map((mode) => (
+          <WizardOptionCard
+            key={mode}
+            icon={mode === "threads" ? "annotate" : "branch"}
+            badge={t(mode === "threads" ? "wb.view.simple" : "wb.view.advanced")}
+            selected={view === mode}
+            onSelect={() => {
+              onHapticSelect();
+              onViewChange(mode);
+            }}
+            title={t(`wb.view.${mode}`)}
+            description={t(mode === "threads" ? "wb.view.threadDescription" : "wb.view.treeDescription")}
+          />
+        ))}
+      </WizardOptionGroup>
+    </div>
   );
 }
 

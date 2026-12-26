@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { sharedWindowKey, windowStorageKey } from "../windows.ts";
 import { createUiStore, extractSyncedPrefs } from "./ui-store.ts";
 import { chooseWorkbenchView, locateConversation, showThreadTitle, workbenchView } from "./workbench-view.ts";
 
 describe("workbench view choice", () => {
-  it("keeps old windows on worktrees, saves explicit choices and never saves a reveal", () => {
+  it("starts with threads, saves explicit choices and never saves a reveal", () => {
     const key = "test.ramulus.workbench.view";
     const ui = createUiStore(key);
     try {
       expect(ui.getState().prefs.workbenchView).toBeNull();
-      expect(workbenchView(ui.getState())).toBe("worktrees");
+      expect(workbenchView(ui.getState())).toBe("threads");
       chooseWorkbenchView(ui, "threads");
       const { groups, comp, ws, prefs } = ui.getState();
       expect(extractSyncedPrefs(prefs).data).not.toHaveProperty("workbenchView");
@@ -45,7 +46,7 @@ describe("workbench view choice", () => {
       const invalid = createUiStore(key);
       try {
         expect(invalid.getState().prefs.workbenchView).toBeNull();
-        expect(invalid.getState().prefs.mobileWorkbenchView).toBe("worktrees");
+        expect(workbenchView(invalid.getState())).toBe("threads");
         expect(invalid.getState().threadSort).toBe("recent");
       } finally {
         invalid.dispose();
@@ -56,25 +57,72 @@ describe("workbench view choice", () => {
     }
   });
 
-  it("persists the phone Hub independently from desktop and tablet", () => {
-    const key = "test.ramulus.workbench.phone";
-    localStorage.removeItem(key);
-    let ui = createUiStore(key);
+  it("shares the device choice across windows, without sharing reveals or syncing with the Host", () => {
+    const main = windowStorageKey();
+    const child = windowStorageKey("other");
+    localStorage.setItem(main, JSON.stringify({ state: { prefs: { workbenchView: "worktrees" } } }));
+    localStorage.setItem(sharedWindowKey, JSON.stringify({ state: { prefs: { locale: "en" } } }));
+    const open = (key: string) => createUiStore(key, { desktopWindow: true });
+    const notify = () =>
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: sharedWindowKey, newValue: localStorage.getItem(sharedWindowKey) }),
+      );
+    const second = open(child);
+    const first = open(main);
     try {
-      expect(ui.getState().prefs.mobileWorkbenchView).toBe("worktrees");
-      chooseWorkbenchView(ui, "worktrees");
-      chooseWorkbenchView(ui, "threads", true);
-      expect(workbenchView(ui.getState())).toBe("worktrees");
-      expect(extractSyncedPrefs(ui.getState().prefs).data).not.toHaveProperty("mobileWorkbenchView");
-      ui.dispose();
-      ui = createUiStore(key);
-      expect(ui.getState().prefs.mobileWorkbenchView).toBe("threads");
-      expect(workbenchView(ui.getState())).toBe("worktrees");
-      chooseWorkbenchView(ui, "worktrees", true);
-      chooseWorkbenchView(ui, "threads");
-      expect(ui.getState().prefs.mobileWorkbenchView).toBe("worktrees");
+      expect(workbenchView(second.getState())).toBe("worktrees");
+      expect(extractSyncedPrefs(first.getState().prefs).data).not.toHaveProperty("workbenchView");
+      locateConversation(first, false);
+      expect(first.getState().workbenchPeek).toBeNull();
+      chooseWorkbenchView(first, "threads");
+      first.flush?.();
+      notify();
+      expect(workbenchView(second.getState())).toBe("threads");
+      locateConversation(second, false);
+      expect(workbenchView(first.getState())).toBe("threads");
+      chooseWorkbenchView(first, "worktrees");
+      first.flush?.();
+      notify();
+      expect(second.getState().workbenchPeek).toBeNull();
+      expect(workbenchView(second.getState())).toBe("worktrees");
+      const restored = open(child);
+      expect(workbenchView(restored.getState())).toBe("worktrees");
+      restored.dispose();
     } finally {
-      ui.dispose();
+      first.dispose();
+      second.dispose();
+      for (const key of [main, child, sharedWindowKey]) localStorage.removeItem(key);
+    }
+  });
+
+  it("adopts the old phone choice once without applying the old phone default to a desktop", () => {
+    const key = "test.ramulus.view.migrate";
+    const legacy = JSON.stringify({ state: { prefs: { workbenchView: null, mobileWorkbenchView: "worktrees" } } });
+    const width = window.innerWidth;
+    const load = (w: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+      const ui = createUiStore(key);
+      try {
+        return workbenchView(ui.getState());
+      } finally {
+        ui.dispose();
+      }
+    };
+    try {
+      localStorage.setItem(key, legacy);
+      expect(load(390)).toBe("worktrees");
+      expect(load(1180)).toBe("worktrees");
+      localStorage.setItem(key, legacy);
+      expect(load(1440)).toBe("threads");
+      expect(load(390)).toBe("threads");
+      localStorage.setItem(
+        key,
+        JSON.stringify({ state: { prefs: { workbenchView: "worktrees", mobileWorkbenchView: "threads" } } }),
+      );
+      expect(load(1440)).toBe("worktrees");
+      expect(load(390)).toBe("worktrees");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
       localStorage.removeItem(key);
     }
   });

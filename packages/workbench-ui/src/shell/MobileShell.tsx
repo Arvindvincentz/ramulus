@@ -84,6 +84,7 @@ import {
   type TextScale,
   useUi,
 } from "../state/ui-store.ts";
+import { savedWorkbenchView } from "../state/workbench-view.ts";
 import { transitionThemePrefs } from "../theme-transition.ts";
 import { BottomSheet, type SheetDetent } from "../ui/BottomSheet.tsx";
 import { CoachHint } from "../ui/CoachHint.tsx";
@@ -2673,7 +2674,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const hostSourceCount = useHostTree((s) => s.hostSources?.length ?? 0);
   const conn = useConnectionOverview();
   const status = useUi((s) => s.wbStatus);
-  const view = useUi((s) => s.prefs.mobileWorkbenchView);
+  const view = useUi((s) => savedWorkbenchView(s.prefs));
   const tree = view === "worktrees";
   // Filters reveal matching rows without overwriting the folds in the full tree.
   const savedOpen = useUi((s) => (tree && status === "all" ? s.open : null));

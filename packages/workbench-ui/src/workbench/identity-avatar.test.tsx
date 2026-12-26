@@ -343,8 +343,7 @@ describe("Project & Worktree identity avatars", () => {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
 
       // Threads shows the horizontal workspace rail in the All Workspaces Hub.
-      fireEvent.click(await screen.findByRole("button", { name: "工作台视图 · 工作树" }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^对话/ }));
+      await screen.findByRole("button", { name: "工作台视图 · 对话" });
       await waitFor(() => expect(document.querySelector(".mob-ws-rail")).not.toBeNull());
       expect(document.querySelectorAll(".mob-ws-rail .mob-ws-chip").length).toBeGreaterThanOrEqual(3);
 

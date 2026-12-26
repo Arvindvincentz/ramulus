@@ -13,6 +13,7 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import * as platformIO from "../platform-io.ts";
 import * as settingsPages from "../settings/SettingsPages.tsx";
+import { selectWorktrees } from "../shell/navigation.test-support.ts";
 import { outboxStore } from "../state/outbox-store.ts";
 import { Workbench } from "../Workbench.tsx";
 import { setWindowInactive } from "../workbench/use-now.ts";
@@ -872,6 +873,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
       const { container } = render(
         <Workbench store={store} platform={createMobileMockPlatform()} storageKey={null} autoOnboard={false} />,
       );
+      await selectWorktrees();
       const button = container.querySelector<HTMLElement>('[data-act="host-connection"]');
       const list = container.querySelector(".mob-worktrees");
       const card = list?.querySelector<HTMLButtonElement>(".mob-agent-main");

@@ -273,11 +273,18 @@ export const preferenceFields: readonly PreferenceField[] = [
   ),
   field("general.sendKey", "sendKey", device, ["enter", "mod-enter"], "发送键"),
   field("general.openMode", "openMode", win, ["split", "tab"], "打开方式 分屏"),
-  field("general.workbenchView", "workbenchView", win, ["default", "threads", "worktrees"], "工作台视图 对话 工作树"),
+  field(
+    "general.workbenchView",
+    "workbenchView",
+    device,
+    ["default", "threads", "worktrees"],
+    "工作台视图 对话 工作树",
+  ),
+  // Keep the original phone setting as a compatibility alias for the device view.
   field(
     "general.mobileWorkbenchView",
-    "mobileWorkbenchView",
-    win,
+    "workbenchView",
+    device,
     ["threads", "worktrees"],
     "手机 工作台视图 对话 工作树",
     "general.workbenchView",

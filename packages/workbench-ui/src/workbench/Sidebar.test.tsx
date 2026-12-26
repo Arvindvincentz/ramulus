@@ -8,7 +8,7 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import { formatWorkspacePath, indexAgents, workspaceSignals } from "../model/tree.ts";
 import { webPlatform } from "../platform.ts";
 import { getInputModality, setInputModalityForTest } from "../shell/environment.ts";
-import { chooseDestinationMenuItem } from "../shell/navigation.test-support.ts";
+import { chooseDestinationMenuItem, selectWorktrees } from "../shell/navigation.test-support.ts";
 import { buildRowRails } from "../shell/rails.ts";
 import { Workbench } from "../Workbench.tsx";
 // Compile the destinations before timing the cross-destination interaction.
@@ -279,11 +279,11 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
-      const trigger = await screen.findByRole("button", { name: "工作台视图 · 工作树" });
+      const trigger = await screen.findByRole("button", { name: "工作台视图 · 对话" });
       trigger.focus();
       fireEvent.click(trigger, { detail: 1 });
       const views = await screen.findAllByRole("menuitemradio");
-      expect(views.map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      expect(views.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
       expect(document.activeElement).toBe(trigger);
       fireEvent.click(trigger, { detail: 1 });
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
@@ -306,7 +306,9 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
-      const sidebar = await screen.findByRole("button", { name: "工作台视图 · 工作树" });
+      const sidebar = await screen.findByRole("button", { name: "工作台视图 · 对话" });
+      fireEvent.click(sidebar);
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^工作树/ }));
       expect(document.querySelector(".sb-proj-head .sb-seg")).toBeNull();
       const row = (node: string) => document.querySelector<HTMLElement>(`[data-node="${node}"]`)!;
       await waitFor(() => expect(row("a:a-review")).toBeTruthy());
@@ -322,6 +324,8 @@ describe("rebuilt destination sidebars", () => {
       const panel = () => document.querySelector('[data-tab-panel="agent:a-review"]');
       await waitFor(() => expect(panel()).toBeTruthy());
       const before = panel();
+      expect(screen.queryByRole("button", { name: "在对话中定位" })).toBeNull();
+      expect(document.querySelector(".tabs .conversation-locate")).toBeNull();
       fireEvent.click(row("w:w-renderer"));
       expect(row("w:w-renderer").getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(sidebar);
@@ -355,8 +359,7 @@ describe("rebuilt destination sidebars", () => {
     try {
       setInputModalityForTest({ primaryPointer: "coarse", canHover: false });
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
-      fireEvent.click(await screen.findByRole("button", { name: "工作台视图 · 工作树" }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^对话/ }));
+      await screen.findByRole("button", { name: "工作台视图 · 对话" });
       const row = await screen.findByRole("treeitem", { name: /^审阅渲染器订阅清理/ });
       const active = () => document.querySelector(".conversation-heading")?.textContent;
       await waitFor(() => expect(active()).toBeTruthy());
@@ -388,8 +391,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
-      fireEvent.click(await screen.findByRole("button", { name: "工作台视图 · 工作树" }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^对话/ }));
+      await screen.findByRole("button", { name: "工作台视图 · 对话" });
       fireEvent.click(await screen.findByRole("treeitem", { name: /^审阅渲染器订阅清理/ }));
       const heading = await waitFor(() => {
         const button = document.querySelector<HTMLButtonElement>(".conversation-heading");
@@ -422,6 +424,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await screen.findByRole("treeitem", { name: /^主检出，Ramulus/ });
       vi.useFakeTimers();
       const peek = async (node: string) => {
@@ -489,6 +492,7 @@ describe("rebuilt destination sidebars", () => {
     const title = "完善仓库 Wiki 工作台 · 另一版";
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const idleRow = await screen.findByRole("treeitem", { name: `${title}，Codex，空闲` });
       expect(idleRow.querySelector(".amark .chk")).toBeNull();
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
@@ -530,11 +534,91 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
+  it("folds thread projects including the active one and restores the previous list without remounting the panel", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
+      const panel = () => document.querySelector('[data-tab-panel="agent:a-review"]');
+      await waitFor(() => expect(row("a:a-review")).toBeTruthy());
+      fireEvent.click(row("a:a-review")!);
+      await waitFor(() => expect(panel()).toBeTruthy());
+      const active = panel();
+      fireEvent.click(row("p:p-personal")!);
+      const button = screen.getByRole<HTMLButtonElement>("button", { name: "收起所有项目" });
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-label")).toBe("恢复项目展开状态");
+      expect(row("host-sessions")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-ramulus")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-essay")?.getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(document.querySelector(".sb-wb-tree .row.agent")).toBeNull());
+      expect(panel()).toBe(active);
+
+      const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
+      fireEvent.click(filters.getByRole("button", { name: "需要你" }));
+      expect(button.disabled).toBe(false);
+      expect(row("a:a-wiki")).toBeTruthy();
+      fireEvent.click(button);
+      expect(row("p:p-ramulus")?.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(button);
+      expect(row("a:a-wiki")).toBeTruthy();
+      fireEvent.click(filters.getByRole("button", { name: "全部" }));
+      expect(row("p:p-ramulus")?.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(button);
+      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-essay")?.getAttribute("aria-expanded")).toBe("true");
+      expect(row("a:a-review")?.getAttribute("aria-current")).toBe("true");
+      expect(panel()).toBe(active);
+
+      fireEvent.click(button);
+      fireEvent.click(filters.getByRole("button", { name: "已完成" }));
+      fireEvent.click(screen.getByRole("button", { name: "清除筛选并定位" }));
+      expect(row("a:a-review")?.getAttribute("aria-current")).toBe("true");
+      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("expands manually closed thread groups without expanding all subtasks and supports folding from More", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
+      await waitFor(() => expect(row("host-sessions")).toBeTruthy());
+      fireEvent.click(row("a:a-review")!.querySelector(".row-chev")!);
+      expect(row("a:a-sub2")).toBeTruthy();
+      const groups = [...document.querySelectorAll<HTMLElement>(".sb-wb-tree .row.proj")];
+      for (const group of groups) fireEvent.click(group);
+      const button = screen.getByRole("button", { name: "展开所有项目" });
+      fireEvent.click(button);
+      expect(groups.every((group) => group.getAttribute("aria-expanded") === "true")).toBe(true);
+      expect(row("a:a-sub2")).toBeTruthy();
+      expect(row("a:a-scroll")?.getAttribute("aria-expanded")).toBe("false");
+
+      fireEvent.click(
+        within(document.querySelector<HTMLElement>(".sb-proj-head")!).getByRole("button", { name: "更多操作" }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "收起所有项目" }));
+      expect(groups.every((group) => group.getAttribute("aria-expanded") === "false")).toBe(true);
+      fireEvent.click(button);
+      expect(row("a:a-sub2")).toBeTruthy();
+      expect(row("a:a-scroll")?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps visible worktrees when folding conversations and restores manual disclosures after filtering", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
       await waitFor(() => expect(row("a:a-scroll")).toBeTruthy());
       fireEvent.click(row("a:a-scroll")!);
@@ -585,8 +669,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
-      fireEvent.click(await screen.findByRole("button", { name: "工作台视图 · 工作树" }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: /^对话/ }));
+      await screen.findByRole("button", { name: "工作台视图 · 对话" });
       const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
       const agent = () => row("a:a-scroll")!;
@@ -607,9 +690,10 @@ describe("rebuilt destination sidebars", () => {
       fireEvent.click(row("host-sessions")!);
       expect(row("host-sessions")?.getAttribute("aria-expanded")).toBe("false");
 
-      const fold = screen.getByRole("button", { name: "收拢项目树" });
+      const fold = screen.getByRole("button", { name: "收起所有项目" });
       fireEvent.click(fold);
-      expect(agent().getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-ramulus")?.getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(agent()).toBeNull());
       fireEvent.click(fold);
       expect(session()).toBeTruthy();
       expect(row("host-sessions")?.getAttribute("aria-expanded")).toBe("false");
@@ -618,8 +702,9 @@ describe("rebuilt destination sidebars", () => {
         name: "更多操作",
       });
       fireEvent.click(more);
-      fireEvent.click(await screen.findByRole("menuitem", { name: "全部收起到工作区" }));
-      expect(agent().getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(await screen.findByRole("menuitem", { name: "收起所有项目" }));
+      expect(row("p:p-ramulus")?.getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(agent()).toBeNull());
       fireEvent.click(more);
       fireEvent.click(await screen.findByRole("menuitem", { name: "全部展开" }));
       expect(agent().getAttribute("aria-expanded")).toBe("true");
@@ -638,6 +723,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const project = () => screen.getByRole("treeitem", { name: "Ramulus" });
       const search = await screen.findByRole("textbox", { name: "筛选 Agent 或工作区" });
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
@@ -669,6 +755,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
       await waitFor(() => expect(row("a:a-theme")).toBeTruthy());
       fireEvent.click(row("a:a-theme")!);
@@ -727,6 +814,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
       await waitFor(() => expect(row("a:a-sub3")).toBeTruthy());
       expect(row("a:a-sub3")!.querySelector(".sb-agent-location")).toBeNull();
@@ -763,6 +851,7 @@ describe("rebuilt destination sidebars", () => {
       const store = createHostStore(client, { reconnectDelayMs: 50 });
       try {
         render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+        await selectWorktrees();
         const row = await screen.findByRole("treeitem", { name: /^渲染器实验/ });
         const mainRow = screen.getByRole("treeitem", { name: /^主检出，Ramulus/ });
         expect(mainRow.hasAttribute("data-tip")).toBe(false);
@@ -793,6 +882,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await screen.findByRole("treeitem", { name: /^完善仓库 Wiki 工作台，Codex/ });
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
       const needs = filters.getByRole("button", { name: "需要你" });
@@ -859,6 +949,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });
 
@@ -1000,6 +1091,7 @@ describe("rebuilt destination sidebars", () => {
 
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });
 
@@ -1129,6 +1221,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });
 
@@ -1197,6 +1290,7 @@ describe("rebuilt destination sidebars", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await selectWorktrees();
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ });
 
@@ -1385,6 +1479,12 @@ describe("rebuilt destination sidebars", () => {
       // The same project on two machines needs a label for each workspace group.
       await waitFor(() => expect(sidebar.querySelectorAll(".sb-comp-member .sb-host-head")).toHaveLength(2));
       expect(sidebar.querySelector(".host-chip, .host-chip-dot")).toBeNull();
+      const composite = sidebar.querySelector('[data-node="cp:group:shared"]')!;
+      const fold = within(sidebar).getByRole("button", { name: "收起所有项目" });
+      fireEvent.click(fold);
+      expect(composite.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(fold);
+      expect(composite.getAttribute("aria-expanded")).toBe("true");
       const offlineGroup = sidebar.querySelector<HTMLElement>('.sb-host-group[data-host-key="peer-2"]')!;
       const retry = within(offlineGroup).getByRole("button", { name: /Studio/ });
       expect(offlineGroup.querySelectorAll("button")).toHaveLength(1);
@@ -1392,7 +1492,7 @@ describe("rebuilt destination sidebars", () => {
       expect(directory.recheck).toHaveBeenCalledWith("peer-2", { reason: "manual" });
 
       expect(sidebar.querySelectorAll(".sb-seg")).toHaveLength(1);
-      fireEvent.click(within(sidebar).getByRole("button", { name: "工作台视图 · 工作树" }));
+      fireEvent.click(within(sidebar).getByRole("button", { name: "工作台视图 · 对话" }));
       expect((await screen.findByRole("menuitemradio", { name: "按项目" })).getAttribute("aria-checked")).toBe("true");
       const byHostBtn = await screen.findByRole("menuitemradio", { name: "按 Host" });
       fireEvent.click(byHostBtn);

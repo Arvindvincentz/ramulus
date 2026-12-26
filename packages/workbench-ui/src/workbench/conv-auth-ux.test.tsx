@@ -357,9 +357,7 @@ describe("Conversation account stream hygiene & non-stream switching", () => {
     const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
     await waitFor(() => expect(store.getState().connection).toBe("live"));
 
-    const newBtns = await screen.findAllByRole("button", { name: /新建 Agent/ });
-    expect(newBtns.length).toBeGreaterThan(0);
-    fireEvent.click(newBtns[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /^开始新对话 / }));
 
     const newWrap = await waitFor(() => {
       const wrap = container.querySelector<HTMLElement>('[data-tab-panel]:not([aria-hidden="true"]) .newwrap');

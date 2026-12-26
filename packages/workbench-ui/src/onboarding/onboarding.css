@@ -4607,52 +4607,117 @@
 }
 
 .ob-phone-views h2 {
-  font-size: var(--text-body);
-  font-weight: 600;
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
 }
-.ob-phone-views .ob-views {
-  margin-block: 10px 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.ob-view-choice {
+  container: view-choice / inline-size;
 }
-.ob-phone-views .ob-views .wiz-opt {
-  min-width: 0;
-  padding: 12px;
+.ob-view-note {
+  margin: -6px 0 16px;
+  font-size: var(--text-control);
+  color: var(--secondary);
+  line-height: 1.5;
 }
-.ob-views {
-  margin-block: 16px 20px;
+.ob-phone-views .ob-view-note {
+  margin: 6px 0 12px;
+}
+.ob-views.wiz-opts {
+  gap: 12px;
 }
 .ob-views .wiz-opt {
   position: relative;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  border-radius: var(--radius-nav);
+  min-width: 0;
+  padding: 16px;
+  gap: 12px;
+  border-radius: var(--radius-card);
 }
 .ob-views .wiz-radio {
   position: absolute;
-  inset: 14px 14px auto auto;
+  inset-block-start: 20px;
+  inset-inline-end: 16px;
 }
 .ob-views .wiz-opt-t {
   flex: none;
   max-width: 100%;
+  gap: 6px;
 }
 .ob-views .wiz-opt-t b {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
   flex-wrap: wrap;
-  gap: 2px 6px;
+  gap: 5px 8px;
 }
-.ob-views .wiz-opt-t .ell {
+.ob-views .wiz-opt-t .ell,
+.ob-views .wiz-badge {
+  max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .ob-views .wiz-badge {
-  background: none;
-  padding: 0;
-  color: var(--secondary);
   font-size: var(--text-caption);
-  font-weight: 400;
+  font-weight: var(--weight-semibold);
+  padding: 3px 9px;
+  line-height: 1.35;
 }
+.ob-views .wiz-opt-desc {
+  font-size: var(--text-nav);
+  text-wrap: pretty;
+}
+@container view-choice (max-width: 440px) {
+  .ob-views.wiz-opts.grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+.ob-phone-views .wiz-opt {
+  flex-direction: row;
+  padding: 14px;
+  gap: 10px;
+}
+.ob-phone-views .wiz-opt-t {
+  flex: 1;
+}
+.ob-phone-views .wiz-radio {
+  position: static;
+  align-self: center;
+}
+
+/* Keep the choice above the fixed footer on short, landscape phones. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ob[data-profile="phone"] .ob-ready {
+    gap: 10px;
+  }
+  .ob[data-profile="phone"] .ob-ready-head {
+    flex-direction: row;
+    text-align: start;
+    gap: 14px;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .ob[data-profile="phone"] .ob-ready-art {
+    width: 88px;
+    height: 56px;
+  }
+  .ob[data-profile="phone"] .ob-ready-head-copy {
+    align-items: flex-start;
+  }
+  .ob-phone-views .ob-view-note {
+    margin: 4px 0 8px;
+  }
+  .ob[data-profile="phone"] .ob-ready-head .ob-eyebrow {
+    display: none;
+  }
+  .ob[data-profile="phone"] .ob-ready-head .ob-lead {
+    margin-top: 4px;
+    text-align: start;
+  }
+}
+
 .ob-view-example {
   display: grid;
   min-width: 0;

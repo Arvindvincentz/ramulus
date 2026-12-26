@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+
 import { CommandOutcomeUnknownError, createHostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
@@ -7,6 +8,7 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
+import { selectWorktrees } from "../shell/navigation.test-support.ts";
 import { outboxStore } from "../state/outbox-store.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
@@ -792,6 +794,7 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     };
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
+      await selectWorktrees();
       await open();
       const picker = document.querySelector<HTMLInputElement>(`${composer} input[type="file"]:not([accept])`)!;
       const files = Array.from({ length: 7 }, (_, i) => new File([`body-${i}`], `${i}.txt`, { type: "text/plain" }));

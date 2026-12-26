@@ -2,7 +2,7 @@ import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { type PaneNode, selectTab } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
-import { locateConversation, workbenchView } from "../state/workbench-view.ts";
+import { locateConversation } from "../state/workbench-view.ts";
 import { useFormTier, useShell } from "./context.ts";
 import type { TabsDef } from "./types.ts";
 import { usePressMenu } from "./use-press-menu.ts";
@@ -11,23 +11,20 @@ export function LocateConversation({ location }: { location?: string | undefined
   const api = useShell();
   const tier = useFormTier();
   const t = useT();
-  const view = useUi(workbenchView);
   const temporary = useUi((s) => s.workbenchPeek !== null);
-  const threads = view === "threads";
-  const label = temporary
-    ? t(threads ? "wb.view.backWorktrees" : "wb.view.backThreads")
-    : t(threads ? "wb.view.findWorktree" : "wb.view.findThread");
+  if (!temporary && !location) return null;
+  const label = t(temporary ? "wb.view.backThreads" : "wb.view.findWorktree");
   return (
     <button
-      className={location || temporary ? "conversation-locate" : "ibtn"}
+      className="conversation-locate"
       type="button"
       data-tip={label}
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => locateConversation(api.ui, tier === "medium-sheet")}
     >
-      <Icon name={temporary ? "back" : threads ? "branch" : "annotate"} cls="sm" />
-      {location || temporary ? <span className="ell">{temporary ? label : location}</span> : null}
+      <Icon name={temporary ? "back" : "branch"} cls="sm" />
+      <span className="ell">{temporary ? label : location}</span>
     </button>
   );
 }

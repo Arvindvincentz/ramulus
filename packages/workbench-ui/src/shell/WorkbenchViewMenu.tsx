@@ -34,7 +34,7 @@ export function WorkbenchViewMenu({
           sub: t(choice === "threads" ? "wb.view.threadHint" : "wb.view.treeHint"),
           icon: choice === "threads" ? "annotate" : "branch",
           checked: choice === view,
-          run: () => chooseWorkbenchView(api.ui, choice, tier === "mobile"),
+          run: () => chooseWorkbenchView(api.ui, choice),
         }));
         if (groupMode) {
           items.push({ sep: true });
